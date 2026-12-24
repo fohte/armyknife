@@ -107,10 +107,18 @@ function render(
   })
 }
 
-function renderedRows() {
+// The text of each heading and row, per group.
+function renderedGroups() {
   return Array.from(
-    document.querySelectorAll('.pending-card-row-heading'),
-    (heading) => Array.from(heading.children, (part) => part.textContent),
+    document.querySelectorAll('.pending-cards-group'),
+    (group) =>
+      Array.from(
+        group.querySelectorAll(
+          '.pending-cards-group-heading, .pending-card-row-heading',
+        ),
+        (line) =>
+          Array.from(line.childNodes, (part) => part.textContent).join('|'),
+      ),
   )
 }
 
@@ -141,8 +149,9 @@ afterEach(() => {
   container.remove()
 })
 
-it('lists by waiting time, later items last, naming each child', () => {
-  render({
+it.each([
+  {
+    name: 'the own group first, then children by their oldest waiting item',
     sessions: [childReview],
     cards: [
       todo(childB, 'B waiting', 1),
@@ -151,17 +160,114 @@ it('lists by waiting time, later items last, naming each child', () => {
       todo(own, 'Own later', 4, true),
       todo(own, 'Own waiting', 5),
     ],
-  })
+    expected: [
+      ['This session', 'Own waiting', 'Own later|later'],
+      [
+        `${childA.sessionTitle}|↗`,
+        'crit のレビュー',
+        'A waiting',
+        'A later|later',
+      ],
+      [`${childB.sessionTitle}|↗`, 'B waiting'],
+    ],
+  },
+  {
+    name: 'later-only groups last, comparing children by what waits',
+    sessions: [],
+    cards: [
+      todo(childA, 'A later', 1, true),
+      todo(own, 'Own later', 2, true),
+      todo(childB, 'B waiting', 3),
+      todo(childA, 'A waiting', 4),
+    ],
+    expected: [
+      [`${childB.sessionTitle}|↗`, 'B waiting'],
+      [`${childA.sessionTitle}|↗`, 'A waiting', 'A later|later'],
+      ['This session', 'Own later|later'],
+    ],
+  },
+  {
+    name: 'no heading for own items alone',
+    sessions: [],
+    cards: [todo(own, 'First', 1), todo(own, 'Second', 2)],
+    expected: [['First', 'Second']],
+  },
+  {
+    name: 'a heading for a single child',
+    sessions: [],
+    cards: [todo(childA, 'First', 1), todo(childA, 'Second', 2)],
+    expected: [[`${childA.sessionTitle}|↗`, 'First', 'Second']],
+  },
+])('lists $name', ({ sessions, cards, expected }) => {
+  render({ sessions, cards })
 
-  expect(renderedRows()).toEqual([
-    ['crit のレビュー', `From ${childA.sessionTitle}`],
-    ['B waiting', `From ${childB.sessionTitle}`],
-    ['A waiting', `From ${childA.sessionTitle}`],
-    ['Own waiting'],
-    ['A later', `From ${childA.sessionTitle} · later`],
-    ['Own later', 'later'],
-  ])
+  expect(renderedGroups()).toEqual(expected)
 })
+
+it('opens the child conversation from its heading', async () => {
+  const onSelectSession = vi.fn()
+  render({
+    cards: [todo(childA, 'First', 1), todo(childA, 'Second', 2)],
+    onSelectSession,
+  })
+  await click('a.pending-cards-group-heading')
+
+  expect(onSelectSession.mock.calls).toEqual([[childA.sessionId]])
+})
+
+it.each([
+  { list: 'the desktop list', isMobile: false },
+  { list: 'the phone list', isMobile: true },
+])(
+  'keeps the heading on top of $list without covering a focused row',
+  async ({ isMobile }) => {
+    container.style.paddingTop = ''
+    render({
+      cards: Array.from({ length: 9 }, (_, index) =>
+        todo(childA, `Item ${String(index + 1)}`, index + 1),
+      ),
+      isMobile,
+    })
+    const find = (selector: string) => {
+      const element = document.querySelector<HTMLElement>(selector)
+      if (element === null) throw new Error(`Missing element: ${selector}`)
+      return element
+    }
+    const rowSelector = `[data-pending-key="${childA.sessionId}:todo:4"]`
+    const measure = () => {
+      const list = find('.pending-cards-list').getBoundingClientRect()
+      const heading = find(
+        '.pending-cards-group-heading',
+      ).getBoundingClientRect()
+      const row = find(rowSelector).getBoundingClientRect()
+      return {
+        headingOffset: Math.round(heading.top - list.top),
+        rowClear:
+          Math.round(row.top) >= Math.round(heading.bottom) &&
+          Math.round(row.bottom) <= Math.round(list.bottom),
+      }
+    }
+    // Puts the row right under the heading, inside the list.
+    find('.pending-cards-list').scrollTop +=
+      find(rowSelector).getBoundingClientRect().top -
+      find('.pending-cards-list').getBoundingClientRect().top
+    const covered = measure()
+    act(() => {
+      find(rowSelector).focus()
+    })
+    const focused = measure()
+    await click(rowSelector)
+    await click('.pending-cards-back')
+    const back = measure()
+
+    const actual = () => ({ covered, focused, back })
+    expect(actual()).toEqual({
+      covered: { headingOffset: 0, rowClear: false },
+      focused: { headingOffset: 0, rowClear: true },
+      back: { headingOffset: 0, rowClear: true },
+    })
+  },
+)
 
 it('opens the child conversation from the sender of an item', async () => {
   const onSelectSession = vi.fn()
@@ -171,21 +277,29 @@ it('opens the child conversation from the sender of an item', async () => {
   expect(onSelectSession.mock.calls).toEqual([[childA.sessionId]])
 })
 
-it('opens items in the order they are listed as each one is answered', () => {
-  const oldestChild = todo(childA, 'Child item', 1)
+it('opens the rest of a session before the next one', () => {
+  const childFirst = todo(childA, 'Child first', 1)
   const ownFirst = todo(own, 'Own first', 2)
-  const ownSecond = todo(own, 'Own second', 3)
+  const childSecond = todo(childA, 'Child second', 3)
+  const ownSecond = todo(own, 'Own second', 4)
   render({
-    cards: [oldestChild, ownFirst, ownSecond],
-    defaultItemKey: 'sample-child-a:todo:1',
+    cards: [childFirst, ownFirst, childSecond, ownSecond],
+    defaultItemKey: `${session.id}:todo:2`,
   })
   const opened = [openedTitle()]
-  render({ cards: [ownFirst, ownSecond] })
+  render({ cards: [childFirst, childSecond, ownSecond] })
   opened.push(openedTitle())
-  render({ cards: [ownSecond] })
+  render({ cards: [childFirst, childSecond] })
+  opened.push(openedTitle())
+  render({ cards: [childSecond] })
   opened.push(openedTitle())
 
-  expect(opened).toEqual(['Child item', 'Own first', 'Own second'])
+  expect(opened).toEqual([
+    'Own first',
+    'Own second',
+    'Child first',
+    'Child second',
+  ])
 })
 
 const a1 = todo(childA, 'A first', 1)
@@ -230,6 +344,11 @@ it.each([
     name: 'the oldest of two child items',
     cards: [todo(childB, 'Item', 1), todo(childA, 'Other', 2)],
     expected: `From ${childB.sessionTitle}`,
+  },
+  {
+    name: 'the oldest item, though the list starts with an own one',
+    cards: [todo(childA, 'Item', 1), todo(own, 'Other', 2)],
+    expected: `From ${childA.sessionTitle}`,
   },
 ])('names a child on the line: $name', ({ cards, expected }) => {
   render({ cards, defaultOpen: false })

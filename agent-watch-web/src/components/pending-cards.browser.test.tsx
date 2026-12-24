@@ -1192,25 +1192,6 @@ it.each([
   ])
 })
 
-it('orders a pending review with cards by its waiting time', () => {
-  const oldestTodo: PendingCard = {
-    ...todo,
-    item: { ...todo.item, createdAt: '2001-01-01T00:00:00Z' },
-  }
-  render(
-    props({ sessions: [childReview], cards: [oldestTodo], defaultOpen: true }),
-  )
-
-  expect(
-    Array.from(
-      document.querySelectorAll(
-        '.pending-cards-list .pending-card-row-heading > strong',
-      ),
-      (item) => item.textContent,
-    ),
-  ).toEqual(['Check the sample result', 'crit のレビュー'])
-})
-
 it('opens the list on the requested row, also after it has been closed', async () => {
   const requestedKey = `${session.id}:todo:2`
   const onRequestedKeyHandled = vi.fn()

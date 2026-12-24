@@ -16,6 +16,7 @@ import {
   isLater,
   kindOf,
   listedCards,
+  pendingGroups,
   pendingItems,
   pendingReviews,
   senderOf,
@@ -98,12 +99,15 @@ export function PendingCards({
     : pendingReviews(sessions, session.id, elapsedStore)
   const rootRef = useRef<HTMLDivElement>(null)
   const allItems = pendingItems(cards, reviews)
-  const items = pendingItems(
+  const oldestFirst = pendingItems(
     listedCards(cards, pendingCardOperationKeys),
     reviews,
   )
-  const waiting = items.filter((item) => !isLater(item))
-  const later = items.filter(isLater)
+  const groups = pendingGroups(oldestFirst)
+  // In the order of the list, which answering follows.
+  const items = groups.flatMap((group) => group.items)
+  const waiting = oldestFirst.filter((item) => !isLater(item))
+  const later = oldestFirst.filter(isLater)
   const { view, expandedKey, setView } = usePendingCardSelection({
     items,
     allItems,
@@ -215,10 +219,11 @@ export function PendingCards({
         >
           {openedItem === undefined ? (
             <PendingCardList
-              items={items}
+              groups={groups}
               onSelect={(key) => {
                 setView({ key })
               }}
+              onSelectSession={onSelectSession}
             />
           ) : (
             <PendingCardItem
