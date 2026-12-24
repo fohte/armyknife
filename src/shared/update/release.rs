@@ -385,7 +385,7 @@ mod tests {
         all(target_os = "linux", target_arch = "x86_64"),
         all(target_os = "linux", target_arch = "aarch64"),
     ))]
-    // multi_thread keeps the mock server responding while the test's own task is blocked.
+    // Same runtime flavor as the one `a update` runs on.
     #[tokio::test(flavor = "multi_thread")]
     async fn downloads_an_asset_published_after_many_pending_responses() {
         // Each request costs 2 of the 128 units of tokio's cooperative budget.
