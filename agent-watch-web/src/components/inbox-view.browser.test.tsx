@@ -146,6 +146,50 @@ it('insets the iPhone Later group without horizontal overflow at 390 pixels', ()
   })
 })
 
+it.each<{ name: string; category: Session['category']; topBorder: string }>([
+  {
+    name: 'leaves the line above Later to the last item row',
+    category: 'needs_action',
+    topBorder: '0px',
+  },
+  {
+    name: 'draws the line above Later when there are no items',
+    category: 'later',
+    topBorder: '1px',
+  },
+])('$name on the iPhone', ({ category, topBorder }) => {
+  const session: Session = {
+    id: 'fixture-line-session',
+    category,
+    isPaused: false,
+    kind: null,
+    title: 'Revisit the fictional retry policy',
+    preview: null,
+    elapsedSeconds: 60,
+    unread: false,
+    task: null,
+    repo: 'fixture-org/repo',
+    project: 'fixture project',
+    parent: null,
+    ancestorSessionIds: [],
+    pullRequest: null,
+    waitingItems: [{ kind: 'Question', since: '2026-06-01T12:00:00Z' }],
+  }
+  act(() => {
+    root?.render(
+      <div className="agent-watch-shell" data-layout="mobile">
+        <InboxView {...baseInboxProps} sessions={[session]} isMobile />
+      </div>,
+    )
+  })
+
+  const laterTopBorder = () => {
+    const row = container.querySelector('.later-collapsed-row')
+    return row === null ? null : getComputedStyle(row).borderTopWidth
+  }
+  expect(laterTopBorder()).toBe(topBorder)
+})
+
 it('draws the folded rows as designed inside the iPhone shell', () => {
   const laterSession: Session = {
     id: 'fixture-later-session',

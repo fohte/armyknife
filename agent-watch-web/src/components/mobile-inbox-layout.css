@@ -255,6 +255,14 @@
   border-top: 0;
 }
 
+/* The last item row already draws the line above Later. */
+.agent-watch-shell[data-layout='mobile']
+  .inbox-item-group
+  + .later-collapsed-row,
+.story-mobile-layout .inbox-item-group + .later-collapsed-row {
+  border-top: 0;
+}
+
 .agent-watch-shell[data-layout='mobile'] .later-collapsed-row,
 .story-mobile-layout .later-collapsed-row {
   padding: 0 16px;
