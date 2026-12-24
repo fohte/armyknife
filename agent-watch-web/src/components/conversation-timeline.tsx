@@ -7,6 +7,7 @@ import type { KeyboardEvent, ReactNode, Ref } from 'react'
 import { useEffect, useRef } from 'react'
 
 import type { AsyncAction } from '#async-action-feedback'
+import { isAsyncActionRunningStatus } from '#async-action-model'
 import type {
   CommandOutputRefresh,
   CommandOutputStart,
@@ -102,7 +103,13 @@ export function ConversationTimeline({
   const pendingActions = actions
     .filter(
       (action) =>
-        action.sessionId === sessionId && action.kind !== 'until_done',
+        action.sessionId === sessionId &&
+        action.kind !== 'until_done' &&
+        // The result of a command reaches the conversation as a message, which
+        // takes the place of the line, unless the record has an error.
+        (action.kind !== 'command' ||
+          action.error !== undefined ||
+          isAsyncActionRunningStatus(action.status)),
     )
     .toSorted(
       (left, right) =>

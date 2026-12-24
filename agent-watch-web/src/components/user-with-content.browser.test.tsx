@@ -252,6 +252,102 @@ Output:
   expect(actual()).toEqual({ isCommandResult: 'true', isHighlighted: 'true' })
 })
 
+const scriptResult = `Command exited with code 0 in ~/src/example.
+
+Command:
+\`\`\`
+$ cd packages/example
+make
+\`\`\`
+
+Output:
+\`\`\`
+built
+\`\`\``
+
+function commandResultSnapshot() {
+  const group = container.querySelector('.chat-user-group')
+  return {
+    ownMessage: group?.getAttribute('data-own-message') ?? null,
+    label: group?.getAttribute('aria-label') ?? null,
+    hasSender: container.querySelector('.chat-from') !== null,
+    heading: container.querySelector('.command-result-heading')?.textContent,
+    lines:
+      container.querySelector('.command-result-lines')?.textContent ?? null,
+    output: container.querySelector('.command-result-output')?.textContent,
+  }
+}
+
+it('shows a command result as a frame whose lines open and close', async () => {
+  const timestamp = '2026-06-01T12:00:00Z'
+  const localTime = formatMessageTime(timestamp, now) ?? 'invalid timestamp'
+  render(
+    { type: 'user', text: scriptResult, timestamp, rewindId: 'fixture' },
+    { canRewind: true },
+  )
+  const toggle = async () => {
+    const button = container.querySelector('button[aria-expanded]')
+    if (button !== null) await act(async () => userEvent.click(button))
+    return commandResultSnapshot()
+  }
+  const closed = {
+    ownMessage: null,
+    label: null,
+    hasSender: false,
+    heading: `Rancd packages/example+1 line${localTime}`,
+    lines: null,
+    output: '~/src/example\nbuilt',
+  }
+
+  const toggledStates = async () => [
+    commandResultSnapshot(),
+    await toggle(),
+    await toggle(),
+  ]
+  const opened = {
+    ...closed,
+    heading: `Rancd packages/exampleHide lines${localTime}`,
+    lines: 'cd packages/example\nmake',
+  }
+
+  expect(await toggledStates()).toEqual([closed, opened, closed])
+})
+
+it.each([
+  {
+    name: 'queued',
+    undelivered: false,
+    expected: { time: 'Queued', label: null, band: false },
+  },
+  {
+    name: 'not delivered',
+    undelivered: true,
+    expected: {
+      time: null,
+      label: 'Command result, not delivered',
+      band: true,
+    },
+  },
+])('shows a $name command result', ({ undelivered, expected }) => {
+  render(
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: scriptResult }],
+      ...(undelivered ? { undelivered: true } : {}),
+    },
+    undelivered ? { undelivered: { state: 'resend' } } : {},
+  )
+
+  const actual = () => ({
+    time: container.querySelector('.command-result-time')?.textContent ?? null,
+    label:
+      container.querySelector('.chat-user-group')?.getAttribute('aria-label') ??
+      null,
+    band: container.querySelector('.chat-undelivered-band') !== null,
+  })
+  expect(actual()).toEqual(expected)
+})
+
 it('shows the local send time above a user message', () => {
   const timestamp = '2026-06-01T12:00:00Z'
   const localTime = formatMessageTime(timestamp, now) ?? 'invalid timestamp'

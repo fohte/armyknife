@@ -1,36 +1,157 @@
 import { expect, it } from 'vitest'
 
-import { isCommandResultText } from '#components/command-result-message'
+import { parseCommandResult } from '#components/command-result-message'
+
+const lines = (...text: string[]) => text.join('\n')
+
+const message = (status: string, command: string, output: string) =>
+  lines(
+    `Command ${status} in ~/src/example.`,
+    '',
+    'Command:',
+    '```',
+    command,
+    '```',
+    '',
+    output,
+  )
+
+const block = (label: string, content: string, fence = '```') =>
+  lines(`${label}:`, fence, content, fence)
 
 it.each([
   {
-    name: 'a timeout reported in minutes',
-    status: 'timed out after 10 minutes',
+    name: 'a successful command',
+    text: message(
+      'exited with code 0',
+      '$ printf safe',
+      block('Output', 'safe'),
+    ),
+    expected: {
+      status: 'succeeded',
+      exitCode: 0,
+      cwd: '~/src/example',
+      command: 'printf safe',
+      output: 'safe',
+    },
   },
   {
-    name: 'a timeout reported in seconds',
-    status: 'timed out after 30 seconds',
-  },
-  { name: 'an exit code', status: 'exited with code 1' },
-  { name: 'a cancellation', status: 'cancelled' },
-])('recognizes a command result with $name', ({ status }) => {
-  expect(
-    isCommandResultText(
-      `Command ${status} in /workspace/example.\n\nCommand:\n$ printf safe`,
+    name: 'several commands run at once',
+    text: message(
+      'exited with code 2',
+      lines('$ printf first', '$ printf second'),
+      block('Output', 'firstsecond'),
     ),
-  ).toBe(true)
-})
-
-it.each([
-  { name: 'one output block', blocks: 'Output:\nsample' },
+    expected: {
+      status: 'failed',
+      exitCode: 2,
+      cwd: '~/src/example',
+      command: lines('printf first', 'printf second'),
+      output: 'firstsecond',
+    },
+  },
   {
-    name: 'separate stdout and stderr blocks',
-    blocks: 'stdout:\nsample\n\nstderr:\n(empty)',
-  },
-])('recognizes a command result with $name', ({ blocks }) => {
-  expect(
-    isCommandResultText(
-      `Command exited with code 0 in /workspace/example.\n\nCommand:\n$ printf safe\n\n${blocks}`,
+    name: 'a script whose heredoc writes a prompt',
+    text: message(
+      'exited with code 0',
+      lines("$ cat <<'EOF' > notes.md", '$ make', 'EOF', 'wc -l notes.md'),
+      block('Output', '1 notes.md'),
     ),
-  ).toBe(true)
+    expected: {
+      status: 'succeeded',
+      exitCode: 0,
+      cwd: '~/src/example',
+      command: lines(
+        "cat <<'EOF' > notes.md",
+        '$ make',
+        'EOF',
+        'wc -l notes.md',
+      ),
+      output: '1 notes.md',
+    },
+  },
+  {
+    name: 'output that holds a code block',
+    text: message(
+      'exited with code 0',
+      '$ cat README.md',
+      block('Output', lines('```sh', 'make', '```'), '````'),
+    ),
+    expected: {
+      status: 'succeeded',
+      exitCode: 0,
+      cwd: '~/src/example',
+      command: 'cat README.md',
+      output: lines('```sh', 'make', '```'),
+    },
+  },
+  {
+    name: 'a cancellation without output',
+    text: message('cancelled', '$ sleep 60', block('Output', '(empty)')),
+    expected: {
+      status: 'cancelled',
+      cwd: '~/src/example',
+      command: 'sleep 60',
+      output: '(empty)',
+    },
+  },
+  {
+    name: 'a timeout with separate stdout and stderr',
+    text: message(
+      'timed out after 10 minutes',
+      '$ make',
+      lines(block('stdout', 'built\n'), '', block('stderr', 'warning')),
+    ),
+    expected: {
+      status: 'timedOut',
+      cwd: '~/src/example',
+      command: 'make',
+      output: lines('built', 'warning'),
+    },
+  },
+  {
+    name: 'an empty stdout',
+    text: message(
+      'timed out after 30 seconds',
+      '$ make',
+      lines(block('stdout', '(empty)'), '', block('stderr', 'warning')),
+    ),
+    expected: {
+      status: 'timedOut',
+      cwd: '~/src/example',
+      command: 'make',
+      output: 'warning',
+    },
+  },
+  {
+    name: 'an empty stdout and stderr',
+    text: message(
+      'exited with code 0',
+      '$ true',
+      lines(block('stdout', '(empty)'), '', block('stderr', '(empty)')),
+    ),
+    expected: {
+      status: 'succeeded',
+      exitCode: 0,
+      cwd: '~/src/example',
+      command: 'true',
+      output: '(empty)',
+    },
+  },
+  {
+    name: 'output without a code block',
+    text: message('exited with code 0', '$ true', 'Output:\nsample'),
+    expected: null,
+  },
+  {
+    name: 'text after the output',
+    text: message(
+      'exited with code 0',
+      '$ true',
+      lines(block('Output', 'sample'), '', 'Why did this happen?'),
+    ),
+    expected: null,
+  },
+])('reads $name', ({ text, expected }) => {
+  expect(parseCommandResult(text)).toEqual(expected)
 })

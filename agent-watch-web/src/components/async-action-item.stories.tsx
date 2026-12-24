@@ -1018,7 +1018,10 @@ ${state === 'succeeded' ? 'sample output' : 'sample error'}
           />
         ) : null}
         <div style={{ marginTop: 'auto', paddingTop: 4 }}>
-          <AsyncActionItem action={action} form="line" time={time} />
+          {/* The result frame takes the place of the line once the command ends. */}
+          {state === 'running' ? (
+            <AsyncActionItem action={action} form="line" time={time} />
+          ) : null}
         </div>
         <div
           style={{

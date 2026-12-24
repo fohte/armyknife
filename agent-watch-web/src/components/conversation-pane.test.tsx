@@ -5791,25 +5791,22 @@ it.each([
     response: { exitCode: 0, succeeded: true },
     commandLabel: '! printf safe, ran',
     toast: 'Ran commandprintf safe',
-    conversationLine: 'Ran command · <time>',
   },
   {
     name: 'nonzero exit',
     response: { exitCode: 1, succeeded: false },
     commandLabel: '! printf safe, exit 1',
     toast: 'Command failed · exit 1printf safeShow output',
-    conversationLine: 'Command failed (exit 1) · <time>',
   },
   {
     name: 'exit code 124',
     response: { exitCode: 124, succeeded: false },
     commandLabel: '! printf safe, exit 124',
     toast: 'Command failed · exit 124printf safeShow output',
-    conversationLine: 'Command failed (exit 124) · <time>',
   },
 ])(
   'executes a bang command from a todo card and reports $name',
-  async ({ response, commandLabel, toast, conversationLine }) => {
+  async ({ response, commandLabel, toast }) => {
     const markdown = 'Check `! printf safe`.'
     // Without an earlier timed message, the result line would count as older
     // than the whole conversation and go to the top.
@@ -5956,12 +5953,6 @@ Output:
       toast: document.body.querySelector('.async-action-toast-stack')
         ?.textContent,
       timelineOrder: conversationTimelineOrder(),
-      conversationLine: normalizeAsyncActionLineTime(
-        container.querySelector('.async-action-item--line')?.textContent,
-      ),
-      conversationLineButtons: container
-        .querySelector('.async-action-item--line')
-        ?.querySelectorAll('button').length,
     }
     if (!response.succeeded) {
       const showOutputButton = requireElement(
@@ -6009,9 +6000,7 @@ Output:
       finalState: {
         command: commandLabel,
         toast,
-        timelineOrder: ['todo', 'command', 'output'],
-        conversationLine,
-        conversationLineButtons: 0,
+        timelineOrder: ['todo', 'output'],
       },
       outputNavigation: {
         highlighted: response.succeeded ? null : 'true',
@@ -6155,16 +6144,12 @@ Output:
         ? target.dataset['conversationIndex']
         : null,
     ),
-    lineButtons: container
-      .querySelector('.async-action-item--line')
-      ?.querySelectorAll('button').length,
   })
   expect(snapshot()).toEqual({
     indices: ['11', '12', '13'],
     highlighted: [null, 'true', null],
     pendingOutputCount: '0',
     scrollTargets: ['12'],
-    lineButtons: 0,
   })
 })
 

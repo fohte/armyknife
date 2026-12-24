@@ -107,6 +107,19 @@ function isCommand(word: string, shellCommands: ReadonlySet<string>): boolean {
   return shellCommands.has(word)
 }
 
+/** The script of a command result message without the `$ ` before each command. */
+export function stripCommandPrompts(lines: readonly string[]): string {
+  const script: string[] = []
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = (lines[index] ?? '').replace(/^\$ /, '')
+    // A heredoc may write lines that start with `$ ` of their own.
+    const bodies = heredocBodies(lines, index, line) ?? []
+    script.push(line, ...bodies)
+    index += bodies.length
+  }
+  return script.join('\n')
+}
+
 /**
  * The command inline code of a message can run, or null. `shellCommands` is
  * null until the list of the commands of the shell has been read.

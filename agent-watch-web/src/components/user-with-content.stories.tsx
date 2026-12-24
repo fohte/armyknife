@@ -142,6 +142,39 @@ Output:
   ),
 }
 
+export const UndeliveredCommandResult: Story = {
+  name: 'An undelivered command result has the resend band under its frame',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [
+        {
+          type: 'text',
+          text: `Command exited with code 0 in ~/src/example/web-app.
+
+Command:
+\`\`\`
+$ printf 'sample output'
+\`\`\`
+
+Output:
+\`\`\`
+sample output
+\`\`\``,
+        },
+      ],
+      queuedPromptId: 'fixture-undelivered-result',
+      undelivered: true,
+    },
+    undelivered: {
+      state: 'resend',
+      messageIds: ['fixture-undelivered-result'],
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
+  },
+}
+
 export const RewindMenuShowsEngineOptions: Story = {
   name: 'The Claude user message shows all rewind options',
   args: {

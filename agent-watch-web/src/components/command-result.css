@@ -1,0 +1,124 @@
+.command-result {
+  display: flex;
+  min-width: 0;
+  box-sizing: border-box;
+  flex-direction: column;
+  border: 1px solid var(--aw-bg-pressed);
+  background: var(--aw-bg-palette-muted);
+  color: var(--aw-text-primary);
+}
+
+.command-result-header {
+  padding: 0 14px;
+}
+
+.command-result-heading {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.command-result-heading svg,
+.command-result-status,
+.command-result-more,
+.command-result-time {
+  flex: none;
+}
+
+.command-result-status {
+  color: var(--aw-text-body);
+}
+
+.command-result[data-status='succeeded'] svg {
+  color: var(--aw-color-success);
+}
+
+.command-result:is([data-status='failed'], [data-status='timedOut'])
+  :is(svg, .command-result-status) {
+  color: var(--aw-color-error);
+}
+
+.command-result[data-status='cancelled'] :is(svg, .command-result-status) {
+  color: var(--aw-text-muted);
+}
+
+.command-result-command {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-result-more {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--aw-text-primary);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  text-decoration: underline dotted var(--aw-text-muted);
+  text-underline-offset: 4px;
+}
+
+.command-result-time {
+  color: var(--aw-text-muted);
+  font-size: 12px;
+}
+
+.command-result-lines {
+  padding: 0 0 10px 21px;
+  font-family: var(--font-mono);
+  font-size: 12.25px;
+  line-height: 19px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.command-result-output {
+  box-sizing: border-box;
+  max-height: 210px;
+  margin: 0;
+  overflow-y: auto;
+  padding: 10px 14px;
+  border-top: 1px solid var(--aw-bg-pressed);
+  background: var(--aw-bg-inbox);
+  color: var(--aw-text-body);
+  font-family: var(--font-mono);
+  font-size: 12.25px;
+  line-height: 19px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The containers clip what is drawn outside them. */
+.command-result-output:focus-visible {
+  outline-offset: -2px;
+}
+
+.command-result-cwd {
+  color: var(--aw-text-muted);
+}
+
+.command-result[data-mobile='true'] .command-result-heading {
+  min-height: 40px;
+  font-size: 14px;
+}
+
+.command-result[data-mobile='true'] .command-result-more {
+  min-height: 44px;
+}
+
+.command-result[data-mobile='true'] .command-result-lines {
+  font-size: 12px;
+}
+
+.command-result[data-mobile='true'] .command-result-output {
+  max-height: 200px;
+  font-size: 11.5px;
+}

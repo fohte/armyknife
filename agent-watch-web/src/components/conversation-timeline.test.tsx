@@ -221,11 +221,6 @@ it.each([
     expected: 'Closed session and deleted worktree · 10:21',
   },
   {
-    kind: 'command' as const,
-    status: 'ranCommand' as const,
-    expected: 'Ran command · 10:20',
-  },
-  {
     kind: 'work_type' as const,
     status: 'workTypeSet' as const,
     expected: 'Work type updated',
@@ -248,4 +243,45 @@ it.each([
       ],
     }),
   ).toEqual(['No messages yet.', expected])
+})
+
+it.each<{ name: string; overrides: Partial<AsyncAction>; expected: string[] }>([
+  {
+    name: 'keeps the line of a running command',
+    overrides: { status: 'runningCommand' },
+    expected: ['First', 'Running command… · 10:05'],
+  },
+  {
+    name: 'leaves out a command that succeeded',
+    overrides: { status: 'ranCommand' },
+    expected: ['First'],
+  },
+  {
+    name: 'leaves out a command that failed with a result',
+    overrides: { status: 'commandFailed', exitCode: 1 },
+    expected: ['First'],
+  },
+  {
+    name: 'leaves out a command that was cancelled',
+    overrides: { status: 'cancelledCommand' },
+    expected: ['First'],
+  },
+  {
+    name: 'keeps the line of a command without a result',
+    overrides: {
+      status: 'commandFailed',
+      error: 'session has ended',
+      retryable: false,
+    },
+    expected: ['First', 'Command failedsession has ended · 10:05'],
+  },
+])('$name', ({ overrides, expected }) => {
+  const createdAt = new Date(2034, 2, 19, 10, 5).getTime()
+
+  expect(
+    renderRows({
+      actions: [action(1, createdAt, { kind: 'command', ...overrides })],
+      messages: [{ label: 'First' }],
+    }),
+  ).toEqual(expected)
 })
