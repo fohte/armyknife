@@ -75,7 +75,8 @@ const meta = {
             : 'story-inbox-container'
         }
         data-layout={context.args.isMobile ? 'mobile' : 'desktop'}
-        style={{ width: context.args.isMobile ? 390 : 460 }}
+        // The groups stack as in the Inbox, not side by side as flex items.
+        style={{ display: 'block', width: context.args.isMobile ? 390 : 460 }}
       >
         <Story />
       </div>
