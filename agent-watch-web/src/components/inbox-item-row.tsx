@@ -12,11 +12,19 @@ import {
   inboxKindLabel,
 } from '#inbox-items'
 import { repositoryName } from '#nav-session-tree'
+import { getPageClockTime } from '#page-clock'
 import {
   shouldShowUntilDoneResultPreview,
   untilDoneResultNote,
 } from '#until-done-presentation'
 import { usePageClockTime } from '#use-page-clock-time'
+
+// A separate component so that the ticking clock re-renders only the age.
+function InboxItemAge({ since }: { since: number }) {
+  const nowMs = usePageClockTime(1_000)
+  const seconds = Math.max(0, Math.floor((nowMs - since) / 1_000))
+  return <span className="inbox-item-age">{formatSessionAge(seconds)}</span>
+}
 
 export function InboxItemRow({
   item,
@@ -28,20 +36,22 @@ export function InboxItemRow({
   closing?: boolean
 }) {
   const { session, waiting } = item
-  const nowMs = usePageClockTime(1_000)
+  const result = session.untilDoneResult
+  const snapshotMs = getPageClockTime()
+  // The note of a resumed wait expires, so only those rows follow the clock.
+  const tracksResumedResult =
+    result?.outcome === 'resumed' &&
+    shouldShowUntilDoneResultPreview(result, session, snapshotMs)
+  const liveMs = usePageClockTime(1_000, 0, tracksResumedResult)
+  const nowMs = tracksResumedResult ? liveMs : snapshotMs
   const title = inboxItemTitle(item)
   const repository = session.repo.trim()
-  const result = session.untilDoneResult
   // Why the session is back in the Inbox.
   const note =
     result !== undefined &&
     shouldShowUntilDoneResultPreview(result, session, nowMs)
       ? untilDoneResultNote(result)
       : ''
-  const waitingSeconds = Math.max(
-    0,
-    Math.floor((nowMs - inboxItemWaitingSince(item)) / 1_000),
-  )
 
   return (
     <span className={`inbox-item-row${isMobile ? ' is-mobile' : ''}`}>
@@ -90,7 +100,7 @@ export function InboxItemRow({
           </span>
         ) : null}
       </span>
-      <span className="inbox-item-age">{formatSessionAge(waitingSeconds)}</span>
+      <InboxItemAge since={inboxItemWaitingSince(item)} />
     </span>
   )
 }
