@@ -1365,20 +1365,7 @@ it.each([
   ).toEqual(expected)
 })
 
-function linkedTaskPlacement() {
-  const row = container.querySelector('[aria-label="Full status details"] li')
-  const name = row?.querySelector('span')
-  const link = name?.querySelector('a')
-  if (!row || !name || !link) return null
-  const linkLeft = link.getBoundingClientRect().left
-  return {
-    href: link.getAttribute('href'),
-    roomForOutline: linkLeft - name.getBoundingClientRect().left,
-    offsetInRow: linkLeft - row.getBoundingClientRect().left,
-  }
-}
-
-it('keeps the links of the counted work between turns', async () => {
+async function openLinkedTaskList() {
   renderRunningWork({
     kind: 'background-tasks',
     backgroundTasks: [
@@ -1394,9 +1381,35 @@ it('keeps the links of the counted work between turns', async () => {
   })
 
   await userEvent.click(page.getByRole('button'))
+}
 
-  expect(linkedTaskPlacement()).toEqual({
-    href: 'https://example.com/a',
+it('keeps the links of the counted work between turns', async () => {
+  await openLinkedTaskList()
+
+  expect(
+    Array.from(
+      container.querySelectorAll('[aria-label="Full status details"] a'),
+      (link) => link.getAttribute('href'),
+    ),
+  ).toEqual(['https://example.com/a'])
+})
+
+function linkPlacementInTaskRow() {
+  const row = container.querySelector('[aria-label="Full status details"] li')
+  const name = row?.querySelector('span')
+  const link = name?.querySelector('a')
+  if (!row || !name || !link) return null
+  const linkLeft = link.getBoundingClientRect().left
+  return {
+    roomForOutline: linkLeft - name.getBoundingClientRect().left,
+    offsetInRow: linkLeft - row.getBoundingClientRect().left,
+  }
+}
+
+it('leaves room for the focus outline of a link without moving its text', async () => {
+  await openLinkedTaskList()
+
+  expect(linkPlacementInTaskRow()).toEqual({
     roomForOutline: 4,
     offsetInRow: 0,
   })
