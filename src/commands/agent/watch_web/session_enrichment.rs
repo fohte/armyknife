@@ -15,6 +15,7 @@ use crate::infra::tq::TqGithubLink;
 mod approvals;
 mod cache;
 mod cache_refresh;
+mod open_pull_requests;
 mod task_metadata_fetch;
 mod task_metadata_wait;
 mod task_projects;
