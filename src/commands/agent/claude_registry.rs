@@ -113,9 +113,7 @@ fn is_registrant_running(entry: &RegistryEntry) -> bool {
     else {
         return true;
     };
-    let resolution =
-        TimeDelta::milliseconds(1).max(crate::infra::process::process_start_time_resolution());
-    process_started_at.signed_duration_since(registered_at) <= resolution
+    !crate::infra::process::process_started_after(process_started_at, registered_at)
 }
 
 /// The running Claude Code process that has registered `session_id`. Fails

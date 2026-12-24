@@ -15,7 +15,7 @@ use crate::commands::agent::types::Session;
 #[cfg(test)]
 use crate::shared::human_in_the_loop::ReviewDocumentOperationLock;
 use crate::shared::human_in_the_loop::{
-    LockGuard, ReviewDocumentMarker, editor_has_unsaved_input, finish_ack_fifo_path,
+    LockGuard, ReviewDocumentMarker, UnsavedInput, editor_unsaved_input, finish_ack_fifo_path,
     finish_request_fifo_path, review_document_marker,
 };
 
@@ -42,7 +42,7 @@ use related_issue_titles::{
 type SessionLoader = Arc<dyn Fn(&str) -> anyhow::Result<Option<Session>> + Send + Sync>;
 type ReviewDocumentEditLock = Arc<tokio::sync::Mutex<()>>;
 type ReviewDocumentActionRegistry = Arc<tokio::sync::Mutex<ReviewDocumentActionRegistryState>>;
-type UnsavedInputCheck = Arc<dyn Fn(&std::path::Path) -> bool + Send + Sync>;
+type UnsavedInputCheck = Arc<dyn Fn(&std::path::Path) -> UnsavedInput + Send + Sync>;
 
 struct ReviewDocumentActionRegistryState {
     records: HashMap<(String, String), execute::ActionRecord>,
@@ -68,6 +68,9 @@ struct ReviewDocumentEditRequest {
     revision: String,
     frontmatter: serde_json::Value,
     body: String,
+    /// Ends the review even if the editor does not answer. Unused by Save.
+    #[serde(default)]
+    discard_unresponsive_editor: bool,
 }
 
 #[derive(Serialize)]
@@ -130,7 +133,7 @@ fn router_with_dependencies(
         }),
         issue_title_lookup,
         pull_request_number_lookup,
-        Arc::new(editor_has_unsaved_input),
+        Arc::new(editor_unsaved_input),
     )
 }
 
@@ -146,7 +149,7 @@ fn router_with_injected_action_executor(
         executor,
         no_issue_title_lookup(),
         pull_request_number::no_pull_request_number_lookup(),
-        Arc::new(editor_has_unsaved_input),
+        Arc::new(editor_unsaved_input),
     )
 }
 
@@ -156,7 +159,7 @@ fn router_with_action_executor(
     executor: execute::ActionExecutor,
     issue_title_lookup: IssueTitleLookup,
     pull_request_number_lookup: PullRequestNumberLookup,
-    has_unsaved_input: UnsavedInputCheck,
+    unsaved_input: UnsavedInputCheck,
 ) -> Router {
     Router::new()
         .route("/sessions/{id}/review-documents", get(get_review_documents))
@@ -185,7 +188,7 @@ fn router_with_action_executor(
             post(execute::execute_review_document),
         )
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
-        .layer(Extension(has_unsaved_input))
+        .layer(Extension(unsaved_input))
         .with_state((
             Arc::new(load_session) as SessionLoader,
             Arc::new(tokio::sync::Mutex::new(())) as ReviewDocumentEditLock,
@@ -305,14 +308,14 @@ async fn finish_review_document(
         IssueTitleLookup,
         PullRequestNumberLookup,
     )>,
-    Extension(has_unsaved_input): Extension<UnsavedInputCheck>,
+    Extension(unsaved_input): Extension<UnsavedInputCheck>,
     RoutePath(session_id): RoutePath<String>,
     axum::Json(request): axum::Json<ReviewDocumentEditRequest>,
 ) -> Result<axum::Json<ReviewDocumentSaved>, save::ReviewDocumentSaveError> {
     let _edit_guard = edit_lock.lock().await;
     let finish = save::FinishReview {
         signal: b'0',
-        has_unsaved_input,
+        unsaved_input,
     };
     let revision =
         save::save_document_for_session(load_session, session_id, request, Some(finish)).await?;
@@ -354,7 +357,7 @@ async fn finish_review_document_by_id(
         IssueTitleLookup,
         PullRequestNumberLookup,
     )>,
-    Extension(has_unsaved_input): Extension<UnsavedInputCheck>,
+    Extension(unsaved_input): Extension<UnsavedInputCheck>,
     RoutePath((session_id, document_id)): RoutePath<(String, String)>,
     axum::Json(request): axum::Json<ReviewDocumentEditRequest>,
 ) -> Result<axum::Json<ReviewDocumentSaved>, save::ReviewDocumentSaveError> {
@@ -366,7 +369,7 @@ async fn finish_review_document_by_id(
         request,
         Some(save::FinishReview {
             signal: b'0',
-            has_unsaved_input,
+            unsaved_input,
         }),
     )
     .await
@@ -517,7 +520,7 @@ mod tests {
     use super::related_issue_titles::IssueTitleLookup;
     use super::{
         ReviewDocumentOperationLock, ReviewDocumentResponse, ReviewDocumentRoots,
-        ReviewDocumentSummary, finish_ack_fifo_path, finish_request_fifo_path,
+        ReviewDocumentSummary, UnsavedInput, finish_ack_fifo_path, finish_request_fifo_path,
         no_issue_title_lookup, open_review_documents, review_document_revision,
         router_with_action_executor, router_with_dependencies,
         router_with_injected_action_executor, router_with_path_roots_and_pr_number_lookup,
@@ -3325,15 +3328,26 @@ mod tests {
         );
     }
 
-    fn router_with_unsaved_editor(session: Session, roots: ReviewDocumentRoots) -> axum::Router {
+    fn router_with_editor(
+        session: Session,
+        roots: ReviewDocumentRoots,
+        unsaved_input: UnsavedInput,
+    ) -> axum::Router {
         router_with_action_executor(
             move |_| Ok(Some(session.clone())),
             roots,
             Arc::new(|_, _| Box::pin(async { anyhow::bail!("no action should run") })),
             no_issue_title_lookup(),
             no_pull_request_number_lookup(),
-            Arc::new(|_: &Path| true),
+            Arc::new(move |_: &Path| unsaved_input),
         )
+    }
+
+    fn unresponsive_editor_body() -> serde_json::Value {
+        serde_json::json!({
+            "code": "review_editor_unresponsive",
+            "error": "The editor in tmux is not responding and may have unsaved input. Try again, or discard that input to continue.",
+        })
     }
 
     fn unsaved_input_body() -> serde_json::Value {
@@ -3352,18 +3366,74 @@ mod tests {
 
     #[cfg(unix)]
     #[rstest]
-    #[case::finish("review-document/finish", None, unsaved_input_body())]
-    #[case::finish_by_id("review-documents/fixture-review/finish", None, unsaved_input_body())]
-    #[case::direct_action("review-document/action", None, unsaved_input_body())]
-    #[case::stale_finish("review-document/finish", Some("Saved in tmux."), draft_changed_body())]
+    #[case::finish(
+        "review-document/finish",
+        UnsavedInput::Present,
+        false,
+        None,
+        unsaved_input_body()
+    )]
+    #[case::finish_by_id(
+        "review-documents/fixture-review/finish",
+        UnsavedInput::Present,
+        false,
+        None,
+        unsaved_input_body()
+    )]
+    #[case::direct_action(
+        "review-document/action",
+        UnsavedInput::Present,
+        false,
+        None,
+        unsaved_input_body()
+    )]
+    #[case::discard_does_not_cover_reported_input(
+        "review-document/finish",
+        UnsavedInput::Present,
+        true,
+        None,
+        unsaved_input_body()
+    )]
+    #[case::unresponsive_finish(
+        "review-document/finish",
+        UnsavedInput::Unresponsive,
+        false,
+        None,
+        unresponsive_editor_body()
+    )]
+    #[case::unresponsive_finish_by_id(
+        "review-documents/fixture-review/finish",
+        UnsavedInput::Unresponsive,
+        false,
+        None,
+        unresponsive_editor_body()
+    )]
+    #[case::unresponsive_direct_action(
+        "review-document/action",
+        UnsavedInput::Unresponsive,
+        false,
+        None,
+        unresponsive_editor_body()
+    )]
+    #[case::stale_finish(
+        "review-document/finish",
+        UnsavedInput::Present,
+        false,
+        Some("Saved in tmux."),
+        draft_changed_body()
+    )]
     #[case::stale_direct_action(
         "review-document/action",
+        UnsavedInput::Present,
+        false,
         Some("Saved in tmux."),
         draft_changed_body()
     )]
     #[tokio::test]
-    async fn refuses_to_end_a_review_whose_editor_has_unsaved_input(
+    async fn refuses_to_end_a_review_whose_editor_may_hold_input(
         #[case] route: &str,
+        #[case] unsaved_input: UnsavedInput,
+        #[case] discard: bool,
         #[case] saved_after_opening: Option<&str>,
         #[case] expected_body: serde_json::Value,
         running_pr_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
@@ -3389,12 +3459,13 @@ mod tests {
                     "frontmatter": {"steps": {"submit": false}},
                     "body": "Edited in watch-web.",
                     "action": "create_pr",
+                    "discardUnresponsiveEditor": discard,
                 })
                 .to_string(),
             ))
             .expect("request should be valid");
 
-        let response = send(&router_with_unsaved_editor(session, roots), request).await;
+        let response = send(&router_with_editor(session, roots, unsaved_input), request).await;
         let signaled_bytes = read_fifo_signal_or_pending(&mut finish_reader, &mut [0_u8; 1])
             .expect("finish request FIFO read should succeed");
 
@@ -3433,7 +3504,7 @@ mod tests {
             Arc::new(|_, _| Box::pin(async { anyhow::bail!("no action should run") })),
             no_issue_title_lookup(),
             no_pull_request_number_lookup(),
-            Arc::new(|_: &Path| false),
+            Arc::new(|_: &Path| UnsavedInput::None),
         );
         let request = Request::post("/sessions/fixture-session/review-document/finish")
             .header("content-type", "application/json")
@@ -3511,7 +3582,11 @@ mod tests {
             ))
             .expect("request should be valid");
 
-        let response = send(&router_with_unsaved_editor(session, roots), request).await;
+        let response = send(
+            &router_with_editor(session, roots, UnsavedInput::Present),
+            request,
+        )
+        .await;
 
         assert_eq!(
             (
@@ -3528,6 +3603,142 @@ mod tests {
                     }),
                 ),
                 "Edited in watch-web.".to_string(),
+            ),
+        );
+    }
+
+    /// Without a process ID line, so that no signal is sent.
+    const RECORDED_EDITOR: &str = indoc! {"
+        /run/nvim.sock
+        /opt/nvim/bin/nvim
+    "};
+
+    #[cfg(unix)]
+    #[rstest]
+    #[tokio::test]
+    async fn keeps_the_editor_record_when_the_finish_request_cannot_be_sent(
+        running_pr_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
+    ) {
+        let (_temp_dir, roots, document_path, session, _review_lock) = running_pr_draft;
+        let mut record_path = document_path.clone().into_os_string();
+        record_path.push(".nvim-server");
+        let record_path = PathBuf::from(record_path);
+        std::fs::write(&record_path, RECORDED_EDITOR).expect("editor record should be written");
+        // Nothing reads the finish request FIFO, so signaling it fails.
+        let app = router_with_editor(session, roots, UnsavedInput::Unresponsive);
+        let request = Request::post("/sessions/fixture-session/review-document/finish")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": "fixture-review",
+                    "revision": current_revision(&document_path),
+                    "frontmatter": {"steps": {"submit": false}},
+                    "body": "Edited in watch-web.",
+                    "discardUnresponsiveEditor": true,
+                })
+                .to_string(),
+            ))
+            .expect("request should be valid");
+
+        let (status, _) = send(&app, request).await;
+
+        assert_eq!(
+            (status, std::fs::read_to_string(&record_path).ok()),
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Some(RECORDED_EDITOR.to_string())
+            ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::ended("review-document/finish", b'0', StatusCode::OK, false)]
+    #[case::ended_by_id("review-documents/fixture-review/finish", b'0', StatusCode::OK, false)]
+    #[case::handler_failed_after_the_editor_ended(
+        "review-document/finish",
+        b'1',
+        StatusCode::INTERNAL_SERVER_ERROR,
+        false
+    )]
+    #[case::rejected_by_the_review_process(
+        "review-document/action",
+        b'2',
+        StatusCode::CONFLICT,
+        true
+    )]
+    #[case::unknown_acknowledgement(
+        "review-document/finish",
+        b'x',
+        StatusCode::INTERNAL_SERVER_ERROR,
+        true
+    )]
+    #[tokio::test]
+    async fn discards_an_unresponsive_editor_and_keeps_its_record_unless_the_review_ends(
+        #[case] route: &str,
+        #[case] acknowledgement: u8,
+        #[case] expected_status: StatusCode,
+        #[case] record_restored: bool,
+        running_pr_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
+    ) {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let (_temp_dir, roots, document_path, session, _review_lock) = running_pr_draft;
+        let mut record_path = document_path.clone().into_os_string();
+        record_path.push(".nvim-server");
+        let record_path = PathBuf::from(record_path);
+        std::fs::write(&record_path, RECORDED_EDITOR).expect("editor record should be written");
+        let mut finish_reader = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(finish_request_fifo_path(&document_path))
+            .expect("finish request FIFO reader should be opened");
+        let app = router_with_editor(session, roots, UnsavedInput::Unresponsive);
+        let request = Request::post(format!("/sessions/fixture-session/{route}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": "fixture-review",
+                    "revision": current_revision(&document_path),
+                    "frontmatter": {"steps": {"submit": false}},
+                    "body": "Edited in watch-web.",
+                    "action": "create_pr",
+                    "discardUnresponsiveEditor": true,
+                })
+                .to_string(),
+            ))
+            .expect("request should be valid");
+        let finish_task = tokio::spawn(async move { send(&app, request).await });
+        let started_at = std::time::Instant::now();
+        let finish_bytes_read = loop {
+            let bytes_read = read_fifo_signal_or_pending(&mut finish_reader, &mut [0_u8; 1])
+                .expect("finish request FIFO read should succeed");
+            if bytes_read > 0 || started_at.elapsed() >= Duration::from_secs(2) {
+                break bytes_read;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        let record_when_signaled = record_path.exists();
+        if finish_bytes_read > 0 {
+            crate::shared::human_in_the_loop::signal_fifo_with_byte(
+                &finish_ack_fifo_path(&document_path),
+                acknowledgement,
+            );
+        }
+        let (status, _) = finish_task.await.expect("finish task should not panic");
+
+        assert_eq!(
+            (
+                finish_bytes_read,
+                record_when_signaled,
+                status,
+                std::fs::read_to_string(&record_path).ok(),
+            ),
+            (
+                1,
+                false,
+                expected_status,
+                record_restored.then(|| RECORDED_EDITOR.to_string()),
             ),
         );
     }

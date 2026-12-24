@@ -92,6 +92,7 @@
   box-sizing: border-box;
   display: flex;
   width: 100%;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
   border: 1px solid #3a2f0b;
@@ -110,6 +111,23 @@
 
 .review-document-editor-unsaved > div {
   min-width: 0;
+  flex: 1;
+}
+
+.review-document-editor-unsaved > p {
+  display: flex;
+  flex: 1 0 100%;
+  justify-content: flex-end;
+  margin: 2px 0 0;
+}
+
+.review-document-actions .review-document-editor-unsaved button {
+  height: auto;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--aw-color-error);
+  background: transparent;
+  color: var(--aw-color-error);
 }
 
 .review-document-editor-unsaved strong {
@@ -190,6 +208,9 @@
   .review-document-finish,
 .session-review-panel[data-size='phone']
   .review-document-direct-button-row
+  button,
+.session-review-panel[data-size='phone']
+  .review-document-editor-unsaved
   button {
   flex: 1 1 auto;
 }
@@ -202,4 +223,13 @@
 
 .session-review-panel[data-size='phone'] .review-document-editor-unsaved {
   font-size: 12.5px;
+}
+
+/* A long label wraps, so the fixed button height of the phone layout cannot apply. */
+.session-review-panel[data-size='phone']
+  .review-document-actions
+  .review-document-editor-unsaved
+  button {
+  height: auto;
+  min-height: 44px;
 }

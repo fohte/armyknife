@@ -1240,6 +1240,22 @@ export const UnsavedEditorInputRefusesCreatePr: Story = {
   },
 }
 
+export const UnresponsiveEditorRefusesCreatePr: Story = {
+  name: 'The toast says the PR was not created because the editor is not responding.',
+  args: {
+    action: {
+      id: 9,
+      kind: 'review_document',
+      reviewDocumentAction: 'Create PR',
+      sessionId: 'example-session',
+      sessionTitle: 'Review the example draft',
+      status: 'editorUnresponsive',
+      createdAt: 1_800_000_000_000,
+    },
+    form: 'toast',
+  },
+}
+
 export const PrDraftConflictShowsCompare: Story = {
   name: 'The toast explains that the draft changed and offers Compare.',
   args: {

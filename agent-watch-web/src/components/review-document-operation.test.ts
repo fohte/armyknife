@@ -635,140 +635,209 @@ it.each([
 }[])(
   'refuses $name while the editor has unsaved input, until the next action',
   async ({ action, summary, buttonLabel, expectedLabel, expectedTitle }) => {
-    const loadedDocument = {
-      id: 'fixture-review',
-      revision: 'fixture-revision',
-      frontmatter: { title: 'Original title' },
-      body: 'Original body',
-    }
-    const editedDocument = { ...loadedDocument, body: 'User-edited body' }
-    let states: ReviewDocumentStates = {
-      [loadedDocument.id]: {
-        sessionId: 'fixture-session',
-        reviewDocumentId: loadedDocument.id,
-        document: editedDocument,
-        loadedDocument,
-        error: null,
-        loading: false,
-        refreshError: null,
-        refreshAfterAction: false,
-        saveStatus: 'idle',
-        saveError: null,
-        newerVersionAvailable: false,
-        view: 'edit',
-      },
-    }
-    let resolveRefusal: () => void = () => undefined
-    const refused = new Promise<void>((resolve) => {
-      resolveRefusal = resolve
-    })
-    const setState: Dispatch<SetStateAction<ReviewDocumentStates>> = (
-      update,
-    ) => {
-      states = typeof update === 'function' ? update(states) : update
-      if (states[loadedDocument.id]?.refusedButtonLabel !== undefined) {
-        resolveRefusal()
-      }
-    }
-    const { feedback, starts, runs } = recordingFeedback()
-    const refreshCalls: string[] = []
-    const requestClock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
-
-    requestReviewDocumentAction(
-      'fixture-session',
-      editedDocument,
-      summary,
+    await expectEditorRefusal({
+      code: 'review_editor_unsaved',
+      status: 'editorUnsaved',
       action,
-      setState,
-      () =>
-        Promise.resolve(
-          err(
-            Object.assign(new Error('The editor has unsaved input.'), {
-              code: 'review_editor_unsaved',
-            }),
-          ),
-        ),
-      'Fixture session',
-      feedback,
-      {
-        refreshDocument: () => refreshCalls.push('refresh'),
-        ...(buttonLabel === undefined
-          ? {}
-          : { buttonLabel, conflictActionLabel: 'Send back' }),
-      },
-    )
-    requestClock.mockRestore()
-    await refused
-    const refusedState = states[loadedDocument.id]
-    const outcome = await runs[0]
-    const label = starts[0]?.reviewDocumentAction
-
-    requestReviewDocumentAction(
-      'fixture-session',
-      editedDocument,
       summary,
-      'save',
-      setState,
-      () => new Promise(() => undefined),
-      'Fixture session',
-      null,
-    )
-
-    const snapshot = () => ({
-      state: {
-        body: refusedState?.document?.body,
-        status: refusedState?.saveStatus,
-        error: refusedState?.saveError,
-        refusedButtonLabel: refusedState?.refusedButtonLabel,
-        pendingAction: refusedState?.pendingAction,
-      },
-      refusedButtonLabelAfterNextAction:
-        states[loadedDocument.id]?.refusedButtonLabel,
-      refreshCalls,
-      lines: starts.length,
-      line: {
-        label,
-        outcome,
-        positionedAt: starts[0]?.positionedAt,
-        copy:
-          label === undefined || outcome === undefined
-            ? null
-            : copyAsyncAction({
-                id: 1,
-                kind: 'review_document',
-                sessionId: 'fixture-session',
-                sessionTitle: 'Fixture session',
-                status: outcome.status,
-                reviewDocumentAction: label,
-                createdAt: 1,
-              }),
-      },
-    })
-    expect(snapshot()).toEqual({
-      state: {
-        body: 'User-edited body',
-        status: 'idle',
-        error: null,
-        refusedButtonLabel: expectedLabel,
-        pendingAction: undefined,
-      },
-      refusedButtonLabelAfterNextAction: undefined,
-      refreshCalls: [],
-      lines: 1,
-      line: {
-        label: expectedLabel,
-        outcome: { status: 'editorUnsaved' },
-        // Only finish starts its line after the response.
-        positionedAt: action === 'finish' ? 1_000 : undefined,
-        copy: {
-          title: expectedTitle,
-          line: expectedTitle,
-          icon: 'failure',
-        },
-      },
+      buttonLabel,
+      expectedLabel,
+      expectedTitle,
+      expectedUnresponsiveAction: undefined,
     })
   },
 )
+
+it.each([
+  {
+    name: 'PR creation',
+    action: 'create_pr' as const,
+    buttonLabel: undefined,
+    expectedLabel: 'Create PR',
+    expectedTitle: 'Did not create PR · editor is not responding',
+  },
+  {
+    name: 'send back',
+    action: 'finish' as const,
+    buttonLabel: 'Send back',
+    expectedLabel: 'Send back',
+    expectedTitle: 'Did not send back · editor is not responding',
+  },
+])(
+  'refuses $name while the editor is not responding, until the next action',
+  async ({ action, buttonLabel, expectedLabel, expectedTitle }) => {
+    await expectEditorRefusal({
+      code: 'review_editor_unresponsive',
+      status: 'editorUnresponsive',
+      action,
+      summary: {
+        id: 'fixture-review',
+        kind: 'pr_draft',
+        target: {},
+        canSave: true,
+        canFinish: true,
+      },
+      buttonLabel,
+      expectedLabel,
+      expectedTitle,
+      expectedUnresponsiveAction: action,
+    })
+  },
+)
+
+async function expectEditorRefusal({
+  code,
+  status,
+  action,
+  summary,
+  buttonLabel,
+  expectedLabel,
+  expectedTitle,
+  expectedUnresponsiveAction,
+}: {
+  code: string
+  status: 'editorUnsaved' | 'editorUnresponsive'
+  action: 'finish' | ReviewDocumentAction
+  summary: ReviewDocumentSummary
+  buttonLabel: string | undefined
+  expectedLabel: string
+  expectedTitle: string
+  expectedUnresponsiveAction: 'finish' | ReviewDocumentAction | undefined
+}) {
+  const loadedDocument = {
+    id: 'fixture-review',
+    revision: 'fixture-revision',
+    frontmatter: { title: 'Original title' },
+    body: 'Original body',
+  }
+  const editedDocument = { ...loadedDocument, body: 'User-edited body' }
+  let states: ReviewDocumentStates = {
+    [loadedDocument.id]: {
+      sessionId: 'fixture-session',
+      reviewDocumentId: loadedDocument.id,
+      document: editedDocument,
+      loadedDocument,
+      error: null,
+      loading: false,
+      refreshError: null,
+      refreshAfterAction: false,
+      saveStatus: 'idle',
+      saveError: null,
+      newerVersionAvailable: false,
+      view: 'edit',
+    },
+  }
+  let resolveRefusal: () => void = () => undefined
+  const refused = new Promise<void>((resolve) => {
+    resolveRefusal = resolve
+  })
+  const setState: Dispatch<SetStateAction<ReviewDocumentStates>> = (update) => {
+    states = typeof update === 'function' ? update(states) : update
+    if (states[loadedDocument.id]?.refusedButtonLabel !== undefined) {
+      resolveRefusal()
+    }
+  }
+  const { feedback, starts, runs } = recordingFeedback()
+  const refreshCalls: string[] = []
+  const requestClock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+
+  requestReviewDocumentAction(
+    'fixture-session',
+    editedDocument,
+    summary,
+    action,
+    setState,
+    () =>
+      Promise.resolve(
+        err(Object.assign(new Error('The review editor refused.'), { code })),
+      ),
+    'Fixture session',
+    feedback,
+    {
+      refreshDocument: () => refreshCalls.push('refresh'),
+      ...(buttonLabel === undefined
+        ? {}
+        : { buttonLabel, conflictActionLabel: 'Send back' }),
+    },
+  )
+  requestClock.mockRestore()
+  await refused
+  const refusedState = states[loadedDocument.id]
+  const outcome = await runs[0]
+  const label = starts[0]?.reviewDocumentAction
+
+  requestReviewDocumentAction(
+    'fixture-session',
+    editedDocument,
+    summary,
+    'save',
+    setState,
+    () => new Promise(() => undefined),
+    'Fixture session',
+    null,
+  )
+
+  const snapshot = () => ({
+    state: {
+      body: refusedState?.document?.body,
+      status: refusedState?.saveStatus,
+      error: refusedState?.saveError,
+      refusedButtonLabel: refusedState?.refusedButtonLabel,
+      unresponsiveAction: refusedState?.unresponsiveAction,
+      pendingAction: refusedState?.pendingAction,
+    },
+    afterNextAction: {
+      refusedButtonLabel: states[loadedDocument.id]?.refusedButtonLabel,
+      unresponsiveAction: states[loadedDocument.id]?.unresponsiveAction,
+    },
+    refreshCalls,
+    lines: starts.length,
+    line: {
+      label,
+      outcome,
+      positionedAt: starts[0]?.positionedAt,
+      copy:
+        label === undefined || outcome === undefined
+          ? null
+          : copyAsyncAction({
+              id: 1,
+              kind: 'review_document',
+              sessionId: 'fixture-session',
+              sessionTitle: 'Fixture session',
+              status: outcome.status,
+              reviewDocumentAction: label,
+              createdAt: 1,
+            }),
+    },
+  })
+  expect(snapshot()).toEqual({
+    state: {
+      body: 'User-edited body',
+      status: 'idle',
+      error: null,
+      refusedButtonLabel: expectedLabel,
+      unresponsiveAction: expectedUnresponsiveAction,
+      pendingAction: undefined,
+    },
+    afterNextAction: {
+      refusedButtonLabel: undefined,
+      unresponsiveAction: undefined,
+    },
+    refreshCalls: [],
+    lines: 1,
+    line: {
+      label: expectedLabel,
+      outcome: { status },
+      // Only finish starts its line after the response.
+      positionedAt: action === 'finish' ? 1_000 : undefined,
+      copy: {
+        title: expectedTitle,
+        line: expectedTitle,
+        icon: 'failure',
+      },
+    },
+  })
+}
 
 const commentUrl =
   'https://github.com/sample-owner/sample-repo/issues/12#issuecomment-345'

@@ -35,11 +35,16 @@ export function copyAsyncAction(action: AsyncAction) {
         return action.kind === 'review_document'
           ? reviewDocumentConflictCopy(action.reviewDocumentAction)
           : { title: '', line: '' }
-      case 'editorUnsaved': {
+      case 'editorUnsaved':
+      case 'editorUnresponsive': {
         if (action.reviewDocumentAction === undefined) {
           return { title: '', line: '' }
         }
-        const title = `${refusedActionTitle(action.reviewDocumentAction)} · editor has unsaved input`
+        const reason =
+          action.status === 'editorUnsaved'
+            ? 'editor has unsaved input'
+            : 'editor is not responding'
+        const title = `${refusedActionTitle(action.reviewDocumentAction)} · ${reason}`
         return { title, line: title }
       }
       case 'merging':

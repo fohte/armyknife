@@ -101,6 +101,7 @@ export function AsyncActionItem({
     action.status !== 'prConflict' &&
     action.status !== 'draftConflict' &&
     action.status !== 'editorUnsaved' &&
+    action.status !== 'editorUnresponsive' &&
     action.retryable !== false
   const canShowCommandOutput =
     action.kind === 'command' && action.status === 'commandFailed'

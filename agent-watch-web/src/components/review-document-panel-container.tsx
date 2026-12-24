@@ -63,7 +63,10 @@ export function ReviewDocumentPanelContainer({
     onOpenConflict()
     updateState((current) => ({ ...current, conflictView: 'compare' }))
   }
-  const onAction = (action: 'save' | ReviewDocumentAction) => {
+  const onAction = (
+    action: 'save' | ReviewDocumentAction,
+    discardUnresponsiveEditor = false,
+  ) => {
     requestReviewDocumentAction(
       sessionId,
       document,
@@ -77,6 +80,35 @@ export function ReviewDocumentPanelContainer({
         invalidateReads,
         refreshDocument,
         onOpenDraftConflict: openDraftConflict,
+        discardUnresponsiveEditor,
+      },
+    )
+  }
+  const finishReview = (
+    buttonLabel: string,
+    discardUnresponsiveEditor = false,
+  ) => {
+    const forTranslation = buttonLabel === 'Approve for translation'
+    requestReviewDocumentAction(
+      sessionId,
+      document,
+      summary,
+      'finish',
+      setStates,
+      run,
+      sessionTitle,
+      feedback,
+      {
+        frontmatter: frontmatterForReviewFinish(
+          document.frontmatter,
+          forTranslation,
+        ),
+        invalidateReads,
+        refreshDocument,
+        onOpenDraftConflict: openDraftConflict,
+        conflictActionLabel: forTranslation ? buttonLabel : 'Send back',
+        buttonLabel,
+        discardUnresponsiveEditor,
       },
     )
   }
@@ -196,50 +228,28 @@ export function ReviewDocumentPanelContainer({
         onAction('save')
       }}
       onFinish={(buttonLabel) => {
-        requestReviewDocumentAction(
-          sessionId,
-          document,
-          summary,
-          'finish',
-          setStates,
-          run,
-          sessionTitle,
-          feedback,
-          {
-            frontmatter: frontmatterForReviewFinish(
-              document.frontmatter,
-              false,
-            ),
-            invalidateReads,
-            refreshDocument,
-            onOpenDraftConflict: openDraftConflict,
-            conflictActionLabel: 'Send back',
-            buttonLabel,
-          },
-        )
+        finishReview(buttonLabel)
       }}
       onApproveForTranslation={() => {
-        requestReviewDocumentAction(
-          sessionId,
-          document,
-          summary,
-          'finish',
-          setStates,
-          run,
-          sessionTitle,
-          feedback,
-          {
-            frontmatter: frontmatterForReviewFinish(document.frontmatter, true),
-            invalidateReads,
-            refreshDocument,
-            onOpenDraftConflict: openDraftConflict,
-            conflictActionLabel: 'Approve for translation',
-            buttonLabel: 'Approve for translation',
-          },
-        )
+        finishReview('Approve for translation')
       }}
       onSubmit={(action) => {
         onAction(action)
+      }}
+      editorUnresponsive={state.unresponsiveAction !== undefined}
+      onDiscardEditorInput={() => {
+        const { unresponsiveAction, refusedButtonLabel } = state
+        if (
+          unresponsiveAction === undefined ||
+          refusedButtonLabel === undefined
+        ) {
+          return
+        }
+        if (unresponsiveAction === 'finish') {
+          finishReview(refusedButtonLabel, true)
+        } else {
+          onAction(unresponsiveAction, true)
+        }
       }}
     />
   )

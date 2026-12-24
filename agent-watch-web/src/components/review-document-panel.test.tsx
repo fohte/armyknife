@@ -4639,3 +4639,175 @@ it.each([
     })
   },
 )
+
+function refusalSummary(
+  kind: ReviewDocumentSummary['kind'],
+  target: ReviewDocumentSummary['target'] = {},
+): ReviewDocumentSummary {
+  return {
+    id: 'fixture-refused',
+    kind,
+    target,
+    canSave: true,
+    canFinish: true,
+  }
+}
+
+it.each([
+  {
+    button: 'Create PR',
+    did: 'create PR',
+    act: 'create the PR',
+    summary: refusalSummary('pr_draft'),
+  },
+  {
+    button: 'Submit PR',
+    did: 'submit PR',
+    act: 'submit the PR',
+    summary: refusalSummary('pr_draft', { pullRequestLookupUnavailable: true }),
+  },
+  {
+    button: 'Update PR #42',
+    did: 'update PR #42',
+    act: 'update PR #42',
+    summary: refusalSummary('pr_draft', { pullRequestNumber: 42 }),
+  },
+  {
+    button: 'Create issue',
+    did: 'create issue',
+    act: 'create the issue',
+    summary: refusalSummary('draft', { repository: 'example/service' }),
+  },
+  {
+    button: 'Update issue',
+    did: 'update issue',
+    act: 'update the issue',
+    summary: refusalSummary('issue_body'),
+  },
+  {
+    button: 'Post comment',
+    did: 'post comment',
+    act: 'post the comment',
+    summary: refusalSummary('issue_comment'),
+  },
+  {
+    button: 'Post replies',
+    did: 'post replies',
+    act: 'post the replies',
+    summary: refusalSummary('review_replies'),
+  },
+  {
+    button: 'Approve for translation',
+    did: 'approve for translation',
+    act: 'approve for translation',
+    summary: refusalSummary('pr_draft'),
+    frontmatter: { steps: { 'ready-for-translation': false } },
+    body: '日本語の本文',
+  },
+  {
+    button: 'Finish',
+    did: 'finish',
+    act: 'finish',
+    summary: refusalSummary('draft'),
+  },
+  {
+    button: 'Send back',
+    did: 'send back',
+    act: 'send back',
+    summary: refusalSummary('pr_draft'),
+  },
+])(
+  'offers to discard the input of an unresponsive editor after $button',
+  async ({
+    button,
+    did,
+    act: phrase,
+    summary,
+    frontmatter = { title: 'Fixture title' },
+    body = 'Fixture body',
+  }) => {
+    let discarded = 0
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          summary={summary}
+          frontmatter={frontmatter}
+          body={body}
+          refusedButtonLabel={button}
+          editorUnresponsive
+          onDiscardEditorInput={() => {
+            discarded += 1
+          }}
+        />,
+      ),
+    )
+
+    await act(async () => {
+      await page
+        .getByRole('button', { name: `Discard tmux input and ${phrase}` })
+        .click()
+    })
+
+    const snapshot = () => ({
+      alerts: Array.from(
+        container.querySelectorAll('[role="alert"]'),
+        (alert) => ({
+          title: alert.querySelector('strong')?.textContent,
+          next: alert.querySelector(':scope > div > span')?.textContent,
+        }),
+      ),
+      discarded,
+    })
+    expect(snapshot()).toEqual({
+      alerts: [
+        {
+          title: `Did not ${did} · the editor in tmux is not responding`,
+          next: `It may have unsaved input. Press ${button} to try again, or discard that input and ${phrase} now. Your edits here are kept.`,
+        },
+      ],
+      discarded: 1,
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'the review cannot be finished',
+    canFinish: false,
+    summary: refusalSummary('draft'),
+    frontmatter: {},
+    body: 'Fixture body',
+    button: 'Finish',
+  },
+  {
+    name: 'Japanese text has replaced Create PR',
+    canFinish: true,
+    summary: refusalSummary('pr_draft'),
+    frontmatter: { steps: { 'ready-for-translation': false } },
+    body: '日本語の本文',
+    button: 'Create PR',
+  },
+])(
+  'cannot discard the tmux input once $name',
+  ({ canFinish, summary, frontmatter, body, button }) => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          summary={summary}
+          frontmatter={frontmatter}
+          body={body}
+          canFinish={canFinish}
+          refusedButtonLabel={button}
+          editorUnresponsive
+        />,
+      ),
+    )
+
+    expect(
+      container.querySelector<HTMLButtonElement>('[role="alert"] button')
+        ?.disabled,
+    ).toBe(true)
+  },
+)

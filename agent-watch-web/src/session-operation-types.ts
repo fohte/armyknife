@@ -134,6 +134,7 @@ export type SessionOperation =
       revision: string
       frontmatter: JsonValue
       body: string
+      discardUnresponsiveEditor?: boolean
     }
   | {
       type: 'review_document_action'
@@ -144,6 +145,7 @@ export type SessionOperation =
       body: string
       action: ReviewDocumentAction
       expectedPullRequestTarget?: ExpectedPullRequestTarget
+      discardUnresponsiveEditor?: boolean
     }
 
 export type CloseChangeStatus = 'M' | 'A' | 'D' | 'R' | '??'

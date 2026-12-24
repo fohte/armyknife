@@ -3,8 +3,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
 use crate::shared::human_in_the_loop::{
-    LockGuard, ReviewDocumentOperationLock, ReviewFinishAcknowledgement, finish_ack_fifo_path,
-    finish_request_fifo_path, open_fifo_reader, signal_review_finish_and_wait,
+    DiscardedEditor, LockGuard, ReviewDocumentOperationLock, ReviewFinishAcknowledgement,
+    UnsavedInput, finish_ack_fifo_path, finish_request_fifo_path, open_fifo_reader,
+    signal_review_finish_and_wait,
 };
 
 use super::{
@@ -15,7 +16,7 @@ use super::{
 /// Ends the review once the document is written.
 pub(super) struct FinishReview {
     pub(super) signal: u8,
-    pub(super) has_unsaved_input: UnsavedInputCheck,
+    pub(super) unsaved_input: UnsavedInputCheck,
 }
 
 #[derive(Debug)]
@@ -23,6 +24,7 @@ pub(super) enum ReviewDocumentSaveError {
     Status(StatusCode),
     RevisionConflict,
     UnsavedEditorInput,
+    UnresponsiveEditor,
 }
 
 impl IntoResponse for ReviewDocumentSaveError {
@@ -42,6 +44,14 @@ impl IntoResponse for ReviewDocumentSaveError {
                 Json(serde_json::json!({
                     "code": "review_editor_unsaved",
                     "error": "The editor in tmux has unsaved input. Save or discard it in tmux, then try the action again."
+                })),
+            )
+                .into_response(),
+            Self::UnresponsiveEditor => (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "code": "review_editor_unresponsive",
+                    "error": "The editor in tmux is not responding and may have unsaved input. Try again, or discard that input to continue."
                 })),
             )
                 .into_response(),
@@ -107,12 +117,19 @@ pub(super) async fn save_document_for_session(
             return Err(StatusCode::CONFLICT.into());
         }
         // Finishing kills the editor, which would drop what it has not written.
-        if finish
+        let discards_editor = match finish
             .as_ref()
-            .is_some_and(|finish| (finish.has_unsaved_input)(&marker.path))
+            .map(|finish| (finish.unsaved_input)(&marker.path))
         {
-            return Err(ReviewDocumentSaveError::UnsavedEditorInput);
-        }
+            None | Some(UnsavedInput::None) => false,
+            Some(UnsavedInput::Present) => {
+                return Err(ReviewDocumentSaveError::UnsavedEditorInput);
+            }
+            Some(UnsavedInput::Unresponsive) if request.discard_unresponsive_editor => true,
+            Some(UnsavedInput::Unresponsive) => {
+                return Err(ReviewDocumentSaveError::UnresponsiveEditor);
+            }
+        };
         let mut ack_reader = if finish.is_some() {
             Some(
                 open_fifo_reader(&finish_ack_fifo_path(&marker.path)).map_err(|error| {
@@ -130,6 +147,15 @@ pub(super) async fn save_document_for_session(
             let ack_reader = ack_reader
                 .as_mut()
                 .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+            // Every return without `kill` puts the record back.
+            let discarded = if discards_editor {
+                DiscardedEditor::discard(&marker.path).map_err(|error| {
+                    tracing::warn!(%error, "failed to discard the unresponsive review editor");
+                    StatusCode::INTERNAL_SERVER_ERROR
+                })?
+            } else {
+                None
+            };
             let acknowledgement =
                 signal_review_finish_and_wait(review_lock, &fifo_path, ack_reader, signal)
                     .map_err(|error| {
@@ -141,12 +167,24 @@ pub(super) async fn save_document_for_session(
                         }
                     })?;
             match ReviewFinishAcknowledgement::from_signal_byte(acknowledgement) {
-                Some(ReviewFinishAcknowledgement::Completed) => {}
+                Some(ReviewFinishAcknowledgement::Completed) => {
+                    if let Some(discarded) = discarded {
+                        discarded.kill();
+                    }
+                }
                 Some(ReviewFinishAcknowledgement::UnsavedEditorInput) => {
                     return Err(ReviewDocumentSaveError::UnsavedEditorInput);
                 }
-                Some(ReviewFinishAcknowledgement::HandlerRejected) | None => {
+                // The editor has ended even though the handler failed.
+                Some(ReviewFinishAcknowledgement::HandlerRejected) => {
+                    if let Some(discarded) = discarded {
+                        discarded.kill();
+                    }
                     tracing::warn!("review completion handler rejected the finish request");
+                    return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
+                }
+                None => {
+                    tracing::warn!("unknown review finish acknowledgement");
                     return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
                 }
             }

@@ -130,6 +130,16 @@ fn process_started_at_from(start_time: ProcessStartTime) -> Option<DateTime<Utc>
     }
 }
 
+/// Whether a process started after `recorded_at`, which means that it reuses
+/// the ID of the process that was recorded then.
+pub(crate) fn process_started_after(
+    process_started_at: DateTime<Utc>,
+    recorded_at: DateTime<Utc>,
+) -> bool {
+    let resolution = TimeDelta::milliseconds(1).max(process_start_time_resolution());
+    process_started_at.signed_duration_since(recorded_at) > resolution
+}
+
 /// Returns the precision of the OS-provided process start timestamp.
 pub(crate) fn process_start_time_resolution() -> TimeDelta {
     #[cfg(target_os = "linux")]
