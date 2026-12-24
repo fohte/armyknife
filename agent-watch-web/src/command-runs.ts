@@ -113,7 +113,8 @@ export function createCommandRunTracker() {
     runId(start: CommandStart) {
       return runIds.get(startKey(start))
     },
-    // Calls `listener` whenever `runId` may answer differently.
+    // Calls `listener` when a list arrives or a started run gets its ID. `begin`
+    // forgets the previous run without calling it.
     subscribe(listener: () => void) {
       waiting.add(listener)
       return () => {
