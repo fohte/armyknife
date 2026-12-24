@@ -417,6 +417,8 @@ mod tests {
         pub(super) codex_idle: Mutex<bool>,
         pub(super) pending_status_checks: tokio::sync::Notify,
         pub(super) include_pending_permission_request: Mutex<bool>,
+        // Reads `a agent bg run` state from this registry when set.
+        pub(super) tasks_root: Mutex<Option<PathBuf>>,
         pub(super) restart_notifications: tokio::sync::Notify,
         message_error: Mutex<Option<String>>,
         restart_error: Mutex<Option<String>>,
@@ -465,6 +467,7 @@ mod tests {
                 codex_idle: Mutex::new(false),
                 pending_status_checks: tokio::sync::Notify::new(),
                 include_pending_permission_request: Mutex::new(false),
+                tasks_root: Mutex::new(None),
                 restart_notifications: tokio::sync::Notify::new(),
                 message_error: Mutex::new(None),
                 restart_error: Mutex::new(None),
@@ -492,14 +495,34 @@ mod tests {
         }
     }
 
-    impl ActionRuntime for FakeRuntime {
-        fn include_pending_status(&self, session: &mut Session) {
+    impl FakeRuntime {
+        fn finish_status_check(&self, session: &mut Session) {
             if *self.include_pending_permission_request.lock().unwrap() {
                 session
                     .pending_permission_agent_ids
                     .insert("fixture-permission".to_string());
             }
             self.pending_status_checks.notify_one();
+        }
+    }
+
+    impl ActionRuntime for FakeRuntime {
+        fn include_pending_status(&self, session: &mut Session) {
+            if let Some(tasks_root) = self.tasks_root.lock().unwrap().as_deref() {
+                crate::commands::agent::session_status::include_pending_status_in(
+                    session, tasks_root,
+                );
+            }
+            self.finish_status_check(session);
+        }
+
+        fn include_restart_blocking_status(&self, session: &mut Session) {
+            if let Some(tasks_root) = self.tasks_root.lock().unwrap().as_deref() {
+                crate::commands::agent::session_status::include_restart_blocking_status_in(
+                    session, tasks_root,
+                );
+            }
+            self.finish_status_check(session);
         }
 
         fn codex_thread_is_idle(&self, _session_id: &str) -> bool {
@@ -669,7 +692,7 @@ mod tests {
             session: &Session,
         ) -> Result<bool> {
             let mut effective_session = session.clone();
-            self.include_pending_status(&mut effective_session);
+            self.include_restart_blocking_status(&mut effective_session);
             let codex_idle = effective_session.status == SessionStatus::Paused
                 || effective_session.engine != Engine::Codex
                 || self.codex_thread_is_idle(&effective_session.session_id);

@@ -16,6 +16,7 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
     Send + Sync
 {
     fn include_pending_status(&self, session: &mut Session);
+    fn include_restart_blocking_status(&self, session: &mut Session);
     fn codex_thread_is_idle(&self, session_id: &str) -> bool;
     fn resume_session(&self, session: &Session) -> Result<Option<String>>;
     fn retry_resume(
@@ -71,6 +72,10 @@ pub(in crate::commands::agent::watch_web) struct LiveActionRuntime;
 impl ActionRuntime for LiveActionRuntime {
     fn include_pending_status(&self, session: &mut Session) {
         crate::commands::agent::session_status::include_pending_status(session);
+    }
+
+    fn include_restart_blocking_status(&self, session: &mut Session) {
+        crate::commands::agent::session_status::include_restart_blocking_status(session);
     }
 
     fn codex_thread_is_idle(&self, session_id: &str) -> bool {
@@ -216,7 +221,7 @@ impl ActionRuntime for LiveActionRuntime {
                     return false;
                 }
                 let mut effective_session = current_session.clone();
-                self.include_pending_status(&mut effective_session);
+                self.include_restart_blocking_status(&mut effective_session);
                 let codex_idle = effective_session.status
                     == super::super::super::types::SessionStatus::Paused
                     || effective_session.engine != Engine::Codex
