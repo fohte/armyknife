@@ -7,6 +7,7 @@ import { ResizableColumns } from '#components/resizable-columns'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import type { SessionTabReference } from '#components/session-view-tabs'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
+import { useInboxBesidePane } from '#components/use-inbox-beside-pane'
 import type { SessionOperation } from '#session-operations'
 import {
   defaultExpandedSessionIds,
@@ -14,6 +15,7 @@ import {
   type SessionTreeViewState,
 } from '#session-tree-model'
 import type { Session, SessionTreeNode } from '#types'
+import type { InboxItemPaneState } from '#use-inbox-item-pane'
 
 type SessionTreeCacheEntry = {
   sessions: readonly SessionTreeNode[]
@@ -77,6 +79,8 @@ type InboxConversationPanesProps = {
   inboxProps: Omit<ComponentProps<typeof InboxView>, 'isMobile'>
   sessions?: readonly Session[]
   selectedSession: Session | null | undefined
+  // What stands in place of the conversation on a desktop.
+  itemPane?: InboxItemPaneState | null
   linkedMessageId?: string | null
   linkedMessageRequestId?: number
   onLinkedMessageConsumed?: () => void
@@ -102,6 +106,7 @@ type InboxConversationPanesProps = {
   onOptimisticSessionOperation?: (operation: SessionOperation) => void
   onSelectSession: (id: string) => void
   onSelectMessage?: (sessionId: string, messageId: string) => void
+  onOpenStarredSession?: (id: string) => void
   composerFocusRequest?: { sessionId: string; requestId: number } | null
   onComposerFocusRequestHandled?: (requestId: number) => void
   mobileUpdateNotice?: ReactNode
@@ -113,6 +118,7 @@ export function InboxConversationPanes({
   inboxProps,
   sessions = [],
   selectedSession,
+  itemPane = null,
   linkedMessageId,
   linkedMessageRequestId = 0,
   onLinkedMessageConsumed,
@@ -135,6 +141,7 @@ export function InboxConversationPanes({
   onOptimisticSessionOperation,
   onSelectSession,
   onSelectMessage,
+  onOpenStarredSession,
   composerFocusRequest = null,
   onComposerFocusRequestHandled = () => undefined,
   mobileUpdateNotice,
@@ -360,8 +367,30 @@ export function InboxConversationPanes({
       })
     })
   }, [selectedSession?.id])
+  const closeSession = (sessionId: string) => {
+    sessionConversationCache?.clearCachedConversation(sessionId)
+    onCloseSession(sessionId)
+  }
+  const composerFocusRequestIdFor = (sessionId: string) =>
+    composerFocusRequest?.sessionId === sessionId
+      ? composerFocusRequest.requestId
+      : null
+  const { besidePane, contentRef } = useInboxBesidePane({
+    itemPane,
+    sessions,
+    sessionRefreshRevisions,
+    composerFocusRequestIdFor,
+    onComposerFocusRequestHandled,
+    onOpenSessionTab,
+    onSelectSession,
+    onOpenStarredSession,
+    onSelectMessage,
+    onClose: closeSession,
+    onOptimisticSessionOperation,
+  })
   const conversationPane =
     newSessionPane ??
+    besidePane ??
     (selectedSession != null && (!isMobile || showMobileConversation) ? (
       <ConversationPane
         key={selectedSession.id}
@@ -400,15 +429,10 @@ export function InboxConversationPanes({
         }}
         {...(onRestartSession === undefined ? {} : { onRestartSession })}
         onClose={() => {
-          sessionConversationCache?.clearCachedConversation(selectedSession.id)
-          onCloseSession(selectedSession.id)
+          closeSession(selectedSession.id)
         }}
         isToday={selectedSession.isToday === true}
-        composerFocusRequestId={
-          composerFocusRequest?.sessionId === selectedSession.id
-            ? composerFocusRequest.requestId
-            : null
-        }
+        composerFocusRequestId={composerFocusRequestIdFor(selectedSession.id)}
         onComposerFocusRequestHandled={onComposerFocusRequestHandled}
         onToggleToday={(isToday) => {
           inboxProps.onToggleToday(selectedSession.id, isToday)
@@ -433,7 +457,7 @@ export function InboxConversationPanes({
         // Beside the list, nothing to show means no pane and no separator.
         !inboxHidden && conversationPane === null ? null : (
           // Always wrapped, so an appearing error does not remount the pane.
-          <div className="inbox-conversation-content">
+          <div className="inbox-conversation-content" ref={contentRef}>
             {inboxHidden && inboxProps.error !== null ? (
               <p className="load-message is-error" role="status">
                 {inboxProps.error}

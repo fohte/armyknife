@@ -1,25 +1,13 @@
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useOptimistic,
-  useRef,
-} from 'react'
+import { type ReactNode, useCallback, useRef } from 'react'
 
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
-import { commandResultMatchesCommands } from '#components/command-result-message'
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import type { SessionTabReference } from '#components/session-view-tabs'
 import { useConversationCards } from '#components/use-conversation-cards'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import { useConversationPaneActions } from '#components/use-conversation-pane-actions'
-import { useConversationPaneData } from '#components/use-conversation-pane-data'
-import { useConversationPaneOperation } from '#components/use-conversation-pane-operation'
-import { useConversationPanePendingPermissionActions } from '#components/use-conversation-pane-pending-permission-actions'
-import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
-import { useConversationPaneTerminalAction } from '#components/use-conversation-pane-terminal-action'
+import { useConversationPaneSession } from '#components/use-conversation-pane-session'
 import { useConversationPanels } from '#components/use-conversation-panels'
 import { useConversationSessionTabs } from '#components/use-conversation-session-tabs'
 import { useLinkedMessageMissingNotice } from '#components/use-linked-message-missing-notice'
@@ -29,13 +17,8 @@ import {
   useSessionTree,
 } from '#components/use-session-tree'
 import { useSessionWorkType } from '#components/use-session-work-type'
-import { useStartupDeadlineRefresh } from '#components/use-startup-deadline-refresh'
 import { useSessionLinkTargets } from '#session-link-targets'
-import { useSessionOperations } from '#session-operation-context'
-import {
-  applyConversationOperation,
-  type SessionOperation,
-} from '#session-operations'
+import type { SessionOperation } from '#session-operations'
 import type { SessionTreeViewState } from '#session-tree-model'
 import type { Session, SessionTreeNode } from '#types'
 
@@ -131,7 +114,6 @@ export function ConversationPane({
   const selectLinkedSession = useCallback((id: string) => {
     onSelectSessionRef.current(id)
   }, [])
-  const { pendingOperations, run, confirm } = useSessionOperations()
   const { sessionTree, sessionTreeError } = useSessionTree({
     session,
     initialSessionTree,
@@ -148,8 +130,6 @@ export function ConversationPane({
     actionsSettled,
     clearErrors,
     conversation,
-    conversationRef,
-    currentSessionId,
     error,
     loadOlder,
     loadNewer,
@@ -175,75 +155,32 @@ export function ConversationPane({
     messagesLoadedAt,
     pruneOldMessages,
     refresh,
-    refreshActions,
-    refreshForOperation,
-    setError,
-  } = useConversationPaneData({
-    sessionId: session.id,
-    linkedMessageId: linkedMessage?.id ?? null,
-    linkedMessageRequestId: linkedMessage?.requestId ?? 0,
-    ...(linkedMessage === null ? {} : { onLinkedMessageMissing }),
+    run,
+    pendingConversationOperations,
+    displayedConversation,
+    onOpenInTerminal,
+    openInTerminalStatus,
+    setPaneError,
+    retryResume,
+    isRetryingResume,
+    onCommandStarted,
+    onCommandExecuted,
+    operationError,
+    onAction,
+    pendingPermissionActions,
+    interruptPending,
+  } = useConversationPaneSession({
+    session,
     refreshKey,
-    pendingOperations,
-    confirm,
+    linkedMessage,
+    onLinkedMessageMissing,
+    onOptimisticSessionOperation,
   })
   const workType = useSessionWorkType({
     sessionId: session.id,
     sessionTitle: session.title,
     refreshKey,
   })
-  useStartupDeadlineRefresh({
-    startup: actions?.startup,
-    startupAt: actions?.startupAt,
-    refreshActions,
-  })
-  const [optimisticConversation, dispatchConversationOperation] = useOptimistic(
-    conversation,
-    (current, operation: SessionOperation) =>
-      applyConversationOperation(current, operation),
-  )
-  const pendingConversationOperations = useMemo(
-    () =>
-      pendingOperations.filter(({ operation }) => {
-        if (operation.sessionId === session.id) return true
-        if (
-          operation.type !== 'proposal_answer' &&
-          operation.type !== 'todo_resolve'
-        ) {
-          return false
-        }
-        return (
-          conversation.pendingDescendantCards?.some(
-            (card) =>
-              card.sessionId === operation.sessionId &&
-              card.item.type ===
-                (operation.type === 'proposal_answer' ? 'proposal' : 'todo') &&
-              card.item.seq === operation.seq,
-          ) === true
-        )
-      }),
-    [conversation.pendingDescendantCards, pendingOperations, session.id],
-  )
-  const nextMessageCountBefore = useRef<number | null>(null)
-  useEffect(() => {
-    nextMessageCountBefore.current = pendingConversationOperations.reduce(
-      (nextCount, pending) =>
-        pending.operation.type === 'message' &&
-        pending.operation.messageCountBefore !== undefined
-          ? Math.max(nextCount, pending.operation.messageCountBefore + 1)
-          : nextCount,
-      conversation.total,
-    )
-  }, [conversation.total, pendingConversationOperations])
-  const displayedConversation = useMemo(
-    () =>
-      pendingConversationOperations.reduce(
-        (current, { operation }) =>
-          applyConversationOperation(current, operation),
-        optimisticConversation,
-      ),
-    [optimisticConversation, pendingConversationOperations],
-  )
   const cards = useConversationCards({
     sessionId: session.id,
     loadedCards: conversation.pendingDescendantCards,
@@ -254,49 +191,6 @@ export function ConversationPane({
       !loading && !linkedMessageLookupPending && !linkedMessageLookupFailed,
     onSelectMessage,
   })
-  const { onOpenInTerminal, openInTerminalStatus } =
-    useConversationPaneTerminalAction({
-      sessionId: session.id,
-      currentSessionId,
-      run,
-    })
-  const setPaneError = useCallback(
-    (nextError: string | null) => {
-      if (nextError === null) {
-        clearErrors()
-      } else {
-        setError(nextError)
-      }
-    },
-    [clearErrors, setError],
-  )
-  const { retryResume, isRetrying: isRetryingResume } =
-    useConversationPaneResumeRetry({
-      sessionId: session.id,
-      sessionTitle: session.title,
-      refreshActions,
-      setError: setPaneError,
-      run,
-    })
-  const onCommandStarted = useCallback(
-    () =>
-      conversationRef.current.start + conversationRef.current.messages.length,
-    [conversationRef],
-  )
-  const onCommandExecuted = useCallback(
-    async (commands: readonly string[], startIndex: number | null) => {
-      await refresh()
-      const current = conversationRef.current
-      const index = current.messages.findLastIndex(
-        (message, localIndex) =>
-          (startIndex === null || current.start + localIndex >= startIndex) &&
-          commandResultMatchesCommands(message, commands),
-      )
-      return index < 0 ? null : current.start + index
-    },
-    [conversationRef, refresh],
-  )
-
   const { onRewind } = useConversationPaneActions({
     sessionId: session.id,
     sessionTitle: session.title,
@@ -307,30 +201,6 @@ export function ConversationPane({
     setError: setPaneError,
     onSelectSession,
   })
-  const { error: operationError, onAction } = useConversationPaneOperation({
-    sessionId: session.id,
-    conversationRef,
-    nextMessageCountBefore,
-    dispatchConversationOperation,
-    onOptimisticSessionOperation,
-    refreshForOperation,
-    clearErrors,
-    run,
-  })
-  const pendingPermissionActions = useConversationPanePendingPermissionActions(
-    session.id,
-    pendingOperations,
-  )
-  const displayOpenInTerminalStatus = pendingOperations.some(
-    ({ operation }) =>
-      operation.sessionId === session.id && operation.type === 'focus',
-  )
-    ? { state: 'sending' as const }
-    : openInTerminalStatus
-  const interruptPending = pendingOperations.some(
-    ({ operation }) =>
-      operation.sessionId === session.id && operation.type === 'interrupt',
-  )
   const { messages, backgroundTasks } = displayedConversation
   const {
     summaries: reviewDocumentSummaries,
@@ -431,7 +301,7 @@ export function ConversationPane({
       onComposerFocusRequestHandled={onComposerFocusRequestHandled}
       mobileUpdateNotice={isMobile ? mobileUpdateNotice : undefined}
       pendingPermissionActions={pendingPermissionActions}
-      openInTerminalStatus={displayOpenInTerminalStatus}
+      openInTerminalStatus={openInTerminalStatus}
       interruptPending={interruptPending}
       loading={loading}
       error={operationError ?? error}

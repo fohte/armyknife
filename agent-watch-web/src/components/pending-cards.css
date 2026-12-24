@@ -470,11 +470,6 @@ a.pending-cards-group-heading {
   flex-wrap: wrap;
 }
 
-.pending-card-waiting {
-  color: var(--aw-text-body);
-  font-size: 13px;
-}
-
 .pending-card-review-open[data-slot='button'] {
   height: 28px;
   align-self: flex-start;

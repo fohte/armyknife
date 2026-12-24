@@ -19,6 +19,7 @@ export function useAppSelectedSession({
   selectedId,
   loaded,
   navigationRows,
+  navigationAnchorRows,
   navigableSessions,
   isMobile,
   view,
@@ -30,6 +31,8 @@ export function useAppSelectedSession({
   selectedId: string | null
   loaded: boolean
   navigationRows: readonly SessionNavigationRow[]
+  // Every row the list holds, folded ones included.
+  navigationAnchorRows: readonly SessionNavigationRow[]
   navigableSessions: readonly Session[]
   isMobile: boolean
   view: ReturnType<typeof useSessionHistory>['view']
@@ -89,15 +92,24 @@ export function useAppSelectedSession({
     navigate,
   })
 
-  // The Inbox has no row for a looked-up session or an ended one, so loading
-  // such a URL opens the conversation itself.
-  const urlSelectionRef = useRef(selectedId)
+  // A URL whose session has ended, or has no row in the Inbox, opens the
+  // conversation itself.
+  const [urlSelection, setUrlSelection] = useState(selectedId)
   const opensFromUrl =
-    lookup?.status === 'found' || listedSession?.isEnded === true
+    lookup?.status === 'found' ||
+    listedSession?.isEnded === true ||
+    (!isMobile &&
+      listedSession !== undefined &&
+      !navigationAnchorRows.some(({ session }) => session.id === selectedId))
+  // The Inbox must not choose another session before that happens.
+  const isOpeningFromUrl =
+    urlSelection !== null &&
+    urlSelection === selectedId &&
+    !conversationOpen &&
+    (isLookingUp || opensFromUrl)
   useEffect(() => {
-    const urlSelection = urlSelectionRef.current
     if (urlSelection === null || !loaded || isLookingUp) return
-    urlSelectionRef.current = null
+    setUrlSelection(null)
     if (
       view === 'inbox' &&
       !conversationOpen &&
@@ -113,6 +125,7 @@ export function useAppSelectedSession({
     navigate,
     opensFromUrl,
     selectedId,
+    urlSelection,
     view,
   ])
 
@@ -147,6 +160,7 @@ export function useAppSelectedSession({
     selectedVisibleGroupId,
     selectedInboxRow,
     setSelectedInboxRow,
+    isOpeningFromUrl,
     showMobileConversation: showConversation,
     referencedSessions,
   }

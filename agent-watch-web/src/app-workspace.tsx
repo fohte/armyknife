@@ -67,8 +67,7 @@ export function AppWorkspace({
     sort: state.inboxSort,
     sortStorageAvailable: state.inboxSortStorageAvailable,
     onSortChange: actions.setInboxSort,
-    selectedId: state.selectedId,
-    selectedGroupId: state.selectedVisibleGroupId,
+    ...state.listSelection,
     sessions: state.inboxSessions,
     filterQuery: state.inboxFilterQuery,
     onFilterQueryChange: actions.setInboxFilterQuery,
@@ -131,6 +130,7 @@ export function AppWorkspace({
           inboxProps={inboxProps}
           sessions={state.sessions}
           selectedSession={state.selectedSession}
+          itemPane={state.itemPane}
           linkedMessageId={state.messageId}
           linkedMessageRequestId={state.linkedMessageRequestId}
           onLinkedMessageConsumed={actions.clearLinkedMessage}
@@ -190,6 +190,7 @@ export function AppWorkspace({
               actions.openMessageFromNavigation,
             )
           }}
+          onOpenStarredSession={actions.openSessionFromNavigation}
           composerFocusRequest={state.composerFocusRequest}
           onComposerFocusRequestHandled={actions.onComposerFocusRequestHandled}
           mobileUpdateNotice={mobileUpdateNotice}

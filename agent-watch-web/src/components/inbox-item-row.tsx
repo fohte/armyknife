@@ -4,7 +4,7 @@ import '#components/inbox-item-row.css'
 
 import { LoaderCircle } from 'lucide-react'
 
-import { formatSessionAge } from '#components/format-session-age'
+import { InboxItemAge } from '#components/inbox-item-age'
 import {
   type InboxItem,
   inboxItemTitle,
@@ -19,13 +19,6 @@ import {
   untilDoneResultNote,
 } from '#until-done-presentation'
 import { usePageClockTime } from '#use-page-clock-time'
-
-// A separate component so that the ticking clock re-renders only the age.
-function InboxItemAge({ since }: { since: number }) {
-  const nowMs = usePageClockTime(1_000)
-  const seconds = Math.max(0, Math.floor((nowMs - since) / 1_000))
-  return <span className="inbox-item-age">{formatSessionAge(seconds)}</span>
-}
 
 export function InboxItemRow({
   item,
@@ -101,7 +94,10 @@ export function InboxItemRow({
           </span>
         ) : null}
       </span>
-      <InboxItemAge since={inboxItemWaitingSince(item)} />
+      <InboxItemAge
+        className="inbox-item-age"
+        since={inboxItemWaitingSince(item)}
+      />
     </span>
   )
 }

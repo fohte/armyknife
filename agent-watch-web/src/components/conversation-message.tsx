@@ -93,6 +93,8 @@ export type ConversationMessageRowProps = {
   isMobile: boolean
   message: ChatItem
   cardPresentation?: 'conversation' | 'pending'
+  // A title shown above a question or permission card.
+  titleAbove?: string
   imageSources?: Readonly<Record<string, string | null>>
   pendingAction: PendingPermissionActionState
   openInTerminalStatus: OpenInTerminalStatus
@@ -147,6 +149,7 @@ function renderMessageContent({
   isMobile,
   message,
   cardPresentation = 'conversation',
+  titleAbove,
   imageSources,
   conversationIndex,
   pendingAction,
@@ -320,6 +323,7 @@ function renderMessageContent({
         {...(message.requestId === undefined
           ? {}
           : { requestId: message.requestId })}
+        {...(titleAbove === undefined ? {} : { titleAbove })}
         questions={message.questions}
         canAnswer={canAnswer}
         keyboardActive={questionKeyboardActive}
@@ -458,6 +462,7 @@ function renderMessageContent({
       pendingAction={pendingAction}
       openInTerminalStatus={openInTerminalStatus}
       isCodex={sessionEngine === 'codex'}
+      {...(titleAbove === undefined ? {} : { titleAbove })}
       onAction={(action, permissionIdentity) => {
         void onAction(
           action,

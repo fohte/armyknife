@@ -27,6 +27,8 @@ type MessageComposerProps = {
   onFocusRequestHandled?: (requestId: number) => void
   actionsSettled?: boolean
   placeholder: string
+  // Whether there is a conversation whose messages the keys can move between.
+  messageMovesAvailable?: boolean
   disabled: boolean
   isSending: boolean
   isProcessingAttachments: boolean
@@ -53,6 +55,7 @@ export function MessageComposer({
   onFocusRequestHandled,
   actionsSettled = true,
   placeholder,
+  messageMovesAvailable = true,
   disabled,
   isSending,
   isProcessingAttachments,
@@ -160,7 +163,8 @@ export function MessageComposer({
   const keyHint = isMobile
     ? undefined
     : `↵ Send · ⇧↵ / ⌥↵ New line${canInterrupt && !isInterrupting ? ' · Esc Interrupt' : ''}`
-  const keyHint2 = isMobile ? undefined : '⌥↑ / ⌥↓ My messages'
+  const keyHint2 =
+    isMobile || !messageMovesAvailable ? undefined : '⌥↑ / ⌥↓ My messages'
 
   return (
     <form

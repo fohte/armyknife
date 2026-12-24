@@ -46,6 +46,8 @@ type SessionKeyboardNavigationOptions = {
     mode?: HistoryMode,
   ) => void
   toggleSessionInfo: () => void
+  // False where no conversation is beside the list to hold the column.
+  sessionInfoAvailable?: boolean
   focusComposer: () => boolean
   openNewSession: () => void
 }
@@ -71,6 +73,7 @@ export function useSessionKeyboardNavigation({
   newSessionMode,
   navigate,
   toggleSessionInfo,
+  sessionInfoAvailable = true,
   focusComposer,
   openNewSession,
 }: SessionKeyboardNavigationOptions) {
@@ -97,7 +100,8 @@ export function useSessionKeyboardNavigation({
         event.metaKey &&
         event.key === '.' &&
         selectedId !== null &&
-        sessionShown
+        sessionShown &&
+        sessionInfoAvailable
       ) {
         event.preventDefault()
         if (!unpinSessionInfo()) toggleSessionInfo()
@@ -205,6 +209,7 @@ export function useSessionKeyboardNavigation({
     setSelectedInboxRow,
     submitLater,
     toggleSessionInfo,
+    sessionInfoAvailable,
     focusComposer,
     openNewSession,
     view,

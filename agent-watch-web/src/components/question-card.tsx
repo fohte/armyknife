@@ -33,6 +33,8 @@ type QuestionCardProps = {
   onAnswer: (answers: Record<string, string>) => Promise<boolean>
   onSkip: () => Promise<boolean>
   onOpenInTerminal: () => void
+  // A title shown above the card, which the card then does not repeat.
+  titleAbove?: string
 }
 
 function serializeSelections(selected: Record<string, string[]>) {
@@ -65,6 +67,7 @@ export function QuestionCard({
   onAnswer,
   onSkip,
   onOpenInTerminal,
+  titleAbove,
 }: QuestionCardProps) {
   const sessionConversationKeyboardActive =
     useSessionConversationKeyboardActive()
@@ -309,7 +312,7 @@ export function QuestionCard({
       onKeyDownCapture={handleKeyDownCapture}
       ref={cardRef}
     >
-      <h2>Question</h2>
+      {titleAbove === undefined ? <h2>Question</h2> : null}
       {canAnswer &&
       !resolved &&
       (!answerDraft.storageAvailable || !selectionDraft.storageAvailable) ? (
@@ -343,9 +346,14 @@ export function QuestionCard({
             key={`${String(questionIndex)}-${question.question}`}
           >
             <h3>{questionPromptHeader(question, questionIndex)}</h3>
-            <MarkdownMessage className="chat-question-text">
-              {question.question}
-            </MarkdownMessage>
+            {/* The title above shows a question on one line in full. */}
+            {questions.length === 1 &&
+            question.question === titleAbove &&
+            !question.question.includes('\n') ? null : (
+              <MarkdownMessage className="chat-question-text">
+                {question.question}
+              </MarkdownMessage>
+            )}
             {question.multi_select ? (
               <p className="chat-question-multi-select">
                 Select one or more choices.

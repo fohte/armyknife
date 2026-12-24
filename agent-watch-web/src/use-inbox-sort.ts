@@ -26,6 +26,13 @@ export function useInboxSort({
   navigableRows,
 }: UseInboxSortOptions) {
   const [sortState, setSortState] = useState(readInboxSort)
+  const orderedItems = useMemo(
+    () =>
+      groupInboxItems(navigationItems, sortState.sort).flatMap(
+        (group) => group.items,
+      ),
+    [navigationItems, sortState.sort],
+  )
   // The order the Inbox lists its rows in: items, then Later, then Done.
   const sortedNavigationAnchorRows = useMemo(() => {
     const sorted = sortInboxSessionsByCategory(
@@ -33,9 +40,7 @@ export function useInboxSort({
       sortState.sort,
     )
     return [
-      ...groupInboxItems(navigationItems, sortState.sort)
-        .flatMap((group) => group.items)
-        .map(({ session, key }) => ({ session, groupId: key })),
+      ...orderedItems.map(({ session, key }) => ({ session, groupId: key })),
       ...laterSessionRowsForDisplay(
         sorted.filter((session) => session.category === 'later'),
       ),
@@ -43,7 +48,7 @@ export function useInboxSort({
         .filter((session) => session.category === 'done')
         .map((session) => ({ session, groupId: null })),
     ]
-  }, [navigationItems, navigationSessions, sortState.sort])
+  }, [orderedItems, navigationSessions, sortState.sort])
   const navigableRowKeys = useMemo(
     () => new Set(navigableRows.map(sessionNavigationRowKey)),
     [navigableRows],
@@ -70,6 +75,7 @@ export function useInboxSort({
     navigableSessions: sortedNavigableSessions,
     navigationRows: sortedNavigableRows,
     navigationAnchorRows: sortedNavigationAnchorRows,
+    orderedItems,
     setSort,
   }
 }

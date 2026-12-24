@@ -24,13 +24,15 @@ import { SessionInfoSheet } from '#components/session-info-sheet'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
 import { SessionViewPanelStack } from '#components/session-view-panel-stack'
-import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
-import { useConversationPaneComposer } from '#components/use-conversation-pane-composer'
-import { useConversationPaneInput } from '#components/use-conversation-pane-input'
+import {
+  sessionLifecycleOptions,
+  useConversationLifecycleBand,
+} from '#components/use-conversation-lifecycle-band'
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
 import { useConversationPaneTimeline } from '#components/use-conversation-pane-timeline'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
 import { useMobileMessageActions } from '#components/use-mobile-message-actions'
+import { useSessionReplyComposer } from '#components/use-session-reply-composer'
 import type { RewindMode } from '#types'
 
 export function ConversationPaneView(props: ConversationPaneViewProps) {
@@ -128,17 +130,9 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     resume,
     isResumePending,
   } = useConversationLifecycleBand({
-    sessionId: session.id,
+    ...sessionLifecycleOptions(session, actions ?? null),
     sessionRefreshKey,
-    startup: actions?.startup,
-    startupAt: actions?.startupAt,
-    isEnded,
-    restartWhenIdle: session.restartWhenIdle === true,
     isResuming,
-    endedAt: session.updatedAt,
-    canResume: actions?.resume !== false,
-    resumeDisabledReason: actions?.resumeDisabledReason,
-    canOpenInTerminal: actions?.openInTerminal ?? false,
     isMobile,
     retryPending,
     onAction,
@@ -160,18 +154,20 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     draft,
     updateDraft,
     storageAvailable,
-    attachments,
-    error: attachmentError,
-    isSending,
-    isProcessingAttachments,
-    onPasteFiles,
-    removeAttachment,
-    sendMessage,
-  } = useConversationPaneComposer({
-    sessionId: session.id,
-    messageEnabled: actions?.message !== false,
+    attachmentError,
+    isFileDragActive,
+    dragHandlers,
+    composerProps,
+  } = useSessionReplyComposer({
+    session,
+    actions: actions ?? null,
+    actionsSettled,
+    skills,
+    isMobile,
     externalSending: sending,
+    interruptPending,
     onAction: onLifecycleAction,
+    onClearError,
   })
   const {
     focusDraft,
@@ -246,26 +242,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
       statusBandState?.kind === 'permission',
     )
   }
-  const {
-    handlePasteFiles,
-    interrupt,
-    isFileDragActive,
-    isInterrupting,
-    onComposerKeyDown,
-    onDragEnter,
-    onDragOver,
-    onDragLeave,
-    onDrop,
-  } = useConversationPaneInput({
-    isMobile,
-    canInterrupt: actions?.interrupt === true,
-    interruptPending,
-    onAction,
-    onClearError,
-    onPasteFiles,
-    updateDraft,
-    sendMessage,
-  })
   const displayedError =
     attachmentError !== null && attachmentError !== ''
       ? attachmentError
@@ -280,10 +256,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
       className="conversation-pane"
       data-mobile={isMobile ? 'true' : undefined}
       aria-label={`Conversation with ${session.title}`}
-      onDragEnter={onDragEnter}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
+      {...dragHandlers}
     >
       {fileDropActive || isFileDragActive ? (
         <FileDropIndicator
@@ -461,35 +434,15 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
             ) : null}
             {isMobile && pendingCardEditing ? null : (
               <MessageComposer
-                draft={draft}
+                {...composerProps}
                 focusDraft={focusDraft}
                 focusRequestId={composerFocusRequestId}
                 onFocusRequestHandled={onComposerFocusRequestHandled}
-                actionsSettled={actionsSettled}
-                engine={session.engine}
-                skills={skills}
                 placeholder={
                   session.pullRequest
                     ? `Message PR ${String(session.pullRequest.number)}`
                     : 'Message session'
                 }
-                disabled={actions?.message === false}
-                isSending={isSending}
-                isProcessingAttachments={isProcessingAttachments}
-                isMobile={isMobile}
-                canInterrupt={actions?.interrupt === true}
-                isInterrupting={isInterrupting || interruptPending}
-                attachments={attachments}
-                onDraftChange={updateDraft}
-                onKeyDown={onComposerKeyDown}
-                onPasteFiles={handlePasteFiles}
-                onRemoveAttachment={removeAttachment}
-                onSend={() => {
-                  void sendMessage()
-                }}
-                onInterrupt={() => {
-                  interrupt()
-                }}
               />
             )}
           </>

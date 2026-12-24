@@ -1501,3 +1501,33 @@ it('shows the terminal fallback for questions without a watch-web request', () =
     promptCount: 2,
   })
 })
+
+it.each([
+  {
+    name: 'omits a question the title above shows in full',
+    question: 'Which direction?',
+    shown: false,
+  },
+  {
+    name: 'keeps a question over several lines below its title',
+    question: 'Which direction?\n\n- North\n- South',
+    shown: true,
+  },
+])('$name', ({ question, shown }) => {
+  renderQuestion(
+    props({
+      titleAbove: question,
+      questions: [
+        {
+          header: 'Direction',
+          question,
+          choices: [{ label: 'North' }],
+          multi_select: false,
+          answer: null,
+        },
+      ],
+    }),
+  )
+
+  expect(container.querySelector('.chat-question-text') !== null).toBe(shown)
+})

@@ -34,6 +34,8 @@ type ConfirmationTimeout = {
 }
 
 type SessionOperationContextValue = {
+  // How many operations that answer or end a wait have succeeded, per session.
+  succeededCounts: ReadonlyMap<string, number>
   pendingOperations: readonly PendingSessionOperation[]
   run: (
     operation: SessionOperation,
@@ -44,6 +46,18 @@ type SessionOperationContextValue = {
 
 const STATE_CONFIRMATION_TIMEOUT_MS = 10_000
 
+// The operations after which what a session waited for is expected to go.
+const SETTLING_OPERATIONS: ReadonlySet<SessionOperation['type']> = new Set([
+  'answer',
+  'permission',
+  'proposal_answer',
+  'todo_resolve',
+  'message',
+  'close',
+  'later',
+  'later_until_done',
+])
+
 const SessionOperationContext =
   createContext<SessionOperationContextValue | null>(null)
 
@@ -51,6 +65,9 @@ function useOperationRunner(): SessionOperationContextValue {
   const [pendingOperations, setPendingOperations] = useState<
     PendingSessionOperation[]
   >([])
+  const [succeededCounts, setSucceededCounts] = useState<
+    ReadonlyMap<string, number>
+  >(() => new Map())
   const confirmationTimeouts = useRef(new Map<number, ConfirmationTimeout>())
   const nextPendingOperationId = useRef(0)
   const [, startOperationTransition] = useTransition()
@@ -141,6 +158,14 @@ function useOperationRunner(): SessionOperationContextValue {
         )
         return result
       }
+      if (SETTLING_OPERATIONS.has(operation.type)) {
+        setSucceededCounts((current) =>
+          new Map(current).set(
+            operation.sessionId,
+            (current.get(operation.sessionId) ?? 0) + 1,
+          ),
+        )
+      }
       const confirmedOperation =
         operation.type === 'message' &&
         isRecord(result.value) &&
@@ -192,7 +217,7 @@ function useOperationRunner(): SessionOperationContextValue {
     },
     [clearConfirmationTimeout, confirm, expireUnconfirmedOperation],
   )
-  return { pendingOperations, run, confirm }
+  return { pendingOperations, succeededCounts, run, confirm }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -204,11 +229,9 @@ export function SessionOperationProvider({
 }: {
   children: React.ReactNode
 }) {
-  const { pendingOperations, run, confirm } = useOperationRunner()
+  const value = useOperationRunner()
   return (
-    <SessionOperationContext.Provider
-      value={{ pendingOperations, run, confirm }}
-    >
+    <SessionOperationContext.Provider value={value}>
       {children}
     </SessionOperationContext.Provider>
   )

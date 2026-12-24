@@ -5,7 +5,7 @@ import { PaneSnapshot } from '#components/pane-snapshot'
 import type { PermissionRequestIdentity } from '#components/permission-card'
 import { usePaneSnapshot } from '#components/use-pane-snapshot'
 import { useSessionResume } from '#components/use-session-resume'
-import type { SessionActions } from '#types'
+import type { Session, SessionActions } from '#types'
 
 type ConversationAction = (
   action: string,
@@ -143,5 +143,23 @@ export function useConversationLifecycleBand({
     openInTerminal,
     resume,
     isResumePending,
+  }
+}
+
+// What the band reads from the session and from what it currently allows.
+export function sessionLifecycleOptions(
+  session: Session,
+  actions: SessionActions | null,
+) {
+  return {
+    sessionId: session.id,
+    startup: actions?.startup,
+    startupAt: actions?.startupAt,
+    isEnded: actions?.message === false,
+    restartWhenIdle: session.restartWhenIdle === true,
+    endedAt: session.updatedAt,
+    canResume: actions?.resume !== false,
+    resumeDisabledReason: actions?.resumeDisabledReason,
+    canOpenInTerminal: actions?.openInTerminal ?? false,
   }
 }

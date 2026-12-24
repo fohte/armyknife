@@ -361,3 +361,60 @@ it('opens the command session when output is requested from another view', async
     `inbox:${otherSession.id}:true`,
   )
 })
+
+function ReplacedConversationHarness() {
+  const feedback = useOptionalAsyncActionFeedback()
+  const [openedId, setOpenedId] = useState<string | null>(null)
+  usePendingMergeRetryNavigation({
+    isMobile: false,
+    view: 'inbox',
+    selectedId: session.id,
+    conversationOpen: openedId !== null,
+    newSessionMode: null,
+    conversationReplaced: openedId === null,
+    sessions: [session],
+    openSessionInInbox: setOpenedId,
+  })
+
+  return (
+    <>
+      <output data-testid="opened">{openedId}</output>
+      <button
+        type="button"
+        onClick={() => {
+          const actionId = feedback?.start({
+            kind: 'command',
+            sessionId: session.id,
+            sessionTitle: session.title,
+            command: "printf 'sample output'",
+            run: () =>
+              Promise.resolve({ status: 'commandFailed', exitCode: 1 }),
+          })
+          if (actionId !== undefined) feedback?.requestCommandOutput(actionId)
+        }}
+      >
+        Show command output
+      </button>
+    </>
+  )
+}
+
+it('opens the conversation for command output while something else stands beside the list', async () => {
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <SessionOperationProvider>
+          <ReplacedConversationHarness />
+        </SessionOperationProvider>
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+  await act(async () => {
+    requireElement(container.querySelector('button')).click()
+    await Promise.resolve()
+  })
+
+  expect(container.querySelector('[data-testid="opened"]')?.textContent).toBe(
+    session.id,
+  )
+})

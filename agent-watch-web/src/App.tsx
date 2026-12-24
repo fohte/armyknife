@@ -23,7 +23,7 @@ import {
   ReferencedItemsContext,
 } from '#referenced-items'
 import { ReferencedSessionsContext } from '#referenced-sessions'
-import { useSessionHistory } from '#session-history'
+import { isInboxListHidden, useSessionHistory } from '#session-history'
 import { SessionOperationProvider } from '#session-operation-context'
 import type { Session } from '#types'
 import { useAppNavigationActions } from '#use-app-navigation-actions'
@@ -35,6 +35,7 @@ import { useAppSessionOperations } from '#use-app-session-operations'
 import { useAppSessionProjection } from '#use-app-session-projection'
 import { useAppWindowEffects } from '#use-app-window-effects'
 import { useComposerFocus } from '#use-composer-focus'
+import { useInboxItemPane } from '#use-inbox-item-pane'
 import { useLaterDeadlineClock } from '#use-later-deadline-clock'
 import { useLaterSessionActions } from '#use-later-session-actions'
 import { useNewSession } from '#use-new-session'
@@ -240,6 +241,7 @@ function AppContent() {
     selectedVisibleGroupId,
     selectedInboxRow,
     setSelectedInboxRow,
+    isOpeningFromUrl,
     showMobileConversation,
     referencedSessions,
   } = useAppSelectedSession({
@@ -247,6 +249,7 @@ function AppContent() {
     selectedId,
     loaded,
     navigationRows: inboxSort.navigationRows,
+    navigationAnchorRows: inboxSort.navigationAnchorRows,
     navigableSessions: inboxSort.navigableSessions,
     isMobile,
     view,
@@ -254,6 +257,27 @@ function AppContent() {
     navigate,
     openSession: openSessionInInbox,
   })
+  const inboxItemPane = useInboxItemPane({
+    active:
+      loaded &&
+      !isMobile &&
+      view === 'inbox' &&
+      !isInboxListHidden({ conversationOpen, newSessionMode }) &&
+      !isOpeningFromUrl,
+    items: inboxSort.orderedItems,
+    anchorRows: inboxSort.navigationAnchorRows,
+    sessions: sessionsWithElapsedTime,
+    selectedId,
+    selectedRow: selectedInboxRow,
+    selectedGroupId,
+    selectedVisibleGroupId,
+    closableSessions,
+    setSelectedRow: setSelectedInboxRow,
+    navigate,
+  })
+  // The information column has no place beside an item or the empty screen.
+  const conversationBesideList =
+    inboxItemPane.pane === null || inboxItemPane.pane.type === 'conversation'
   const {
     closeMobileNav,
     openMobilePalette,
@@ -310,15 +334,15 @@ function AppContent() {
   useAppSessionNavigationEffects({
     isMobile,
     navigableSessions: inboxSort.navigableSessions,
-    closableSessions,
+    closableSessions: inboxItemPane.keyboard.closableSessions,
     inboxSessions,
     navigationRows: inboxSort.navigationRows,
-    navigationAnchorRows: inboxSort.navigationAnchorRows,
+    navigationAnchorRows: inboxItemPane.keyboard.anchorRows,
     sort: inboxSort.sort,
     inboxFilterQuery,
     conversationOpen,
     selectedId,
-    selectedGroupId,
+    selectedGroupId: inboxItemPane.keyboard.selectedGroupId,
     selectedInboxRow,
     setSelectedInboxRow,
     view,
@@ -333,6 +357,7 @@ function AppContent() {
     openLater,
     navigate,
     toggleSessionInfo,
+    sessionInfoAvailable: conversationBesideList,
     focusComposer,
     newSessionMode,
     openNewSession,
@@ -343,6 +368,7 @@ function AppContent() {
     selectedId,
     conversationOpen,
     newSessionMode,
+    conversationReplaced: !conversationBesideList,
     sessions: sessionsWithElapsedTime,
     openSessionInInbox: openSessionFromNavigation,
   })
@@ -356,7 +382,8 @@ function AppContent() {
               view,
               selectedId,
               selectedGroupId,
-              selectedVisibleGroupId,
+              listSelection: inboxItemPane.listSelection,
+              itemPane: inboxItemPane.pane,
               messageId,
               linkedMessageRequestId,
               selectedSession,
