@@ -613,6 +613,30 @@ export const PhoneStacksMultipleToasts: Story = {
   decorators: [withPhoneReplyComposer],
 }
 
+export const PhoneActivityOffersToOpenDraft: Story = {
+  name: 'The phone Activity offers to open a refused draft across the row.',
+  parameters: {
+    layout: 'fullscreen',
+    viewport: { defaultViewport: 'mobile2' },
+  },
+  args: {
+    actions: [
+      {
+        id: 1,
+        kind: 'review_document',
+        reviewDocumentAction: 'Create PR',
+        sessionId: 'example-session',
+        sessionTitle: 'Review the example draft',
+        status: 'editorUnresponsive',
+        createdAt: 1_800_000_000_000,
+      },
+    ],
+    toastIds: [],
+    activityOpen: true,
+  },
+  decorators: [withPhoneNavigation(1, true)],
+}
+
 export const PhoneShowsClosedSessionAndMergeFailure: Story = {
   name: 'The phone keeps a closed session and failed merge visible together.',
   parameters: { viewport: { defaultViewport: 'mobile2' } },

@@ -1241,7 +1241,7 @@ export const UnsavedEditorInputRefusesCreatePr: Story = {
 }
 
 export const UnresponsiveEditorRefusesCreatePr: Story = {
-  name: 'The toast says the PR was not created because the editor is not responding.',
+  name: 'The toast says the PR was not created by the unresponsive editor and offers to open the draft.',
   args: {
     action: {
       id: 9,
@@ -1576,17 +1576,7 @@ const unresponsiveEditorAction: AsyncAction = {
   createdAt: 1_800_000_000_000,
 }
 
-export const UnresponsiveEditorToast: Story = {
-  name: 'The toast offers to open the draft an unresponsive editor refused.',
-  args: { action: unresponsiveEditorAction, form: 'toast' },
-}
-
 export const UnresponsiveEditorLine: Story = {
   name: 'The conversation line offers to open the refused draft.',
   args: { action: unresponsiveEditorAction, form: 'line' },
-}
-
-export const UnresponsiveEditorInActivity: Story = {
-  name: 'Activity offers to open the refused draft.',
-  args: { action: unresponsiveEditorAction, form: 'row' },
 }
