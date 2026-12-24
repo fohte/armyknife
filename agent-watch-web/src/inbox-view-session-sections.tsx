@@ -10,8 +10,8 @@ import type { Session } from '#types'
 type InboxViewSessionSectionsProps = {
   error: string | null
   loaded: boolean
-  sessionCount: number
-  filteredSessionCount: number
+  rowCount: number
+  filteredRowCount: number
   itemGroups: readonly InboxItemGroup[]
   later: readonly Session[]
   laterExpanded: boolean
@@ -36,8 +36,8 @@ type InboxViewSessionSectionsProps = {
 export function renderInboxViewSessionSections({
   error,
   loaded,
-  sessionCount,
-  filteredSessionCount,
+  rowCount,
+  filteredRowCount,
   itemGroups,
   later,
   laterExpanded,
@@ -70,10 +70,10 @@ export function renderInboxViewSessionSections({
           Loading sessions…
         </p>
       ) : null}
-      {loaded && sessionCount === 0 ? (
+      {loaded && rowCount === 0 ? (
         <p className="load-message">No sessions to show.</p>
       ) : null}
-      {loaded && sessionCount > 0 && filteredSessionCount === 0 ? (
+      {loaded && rowCount > 0 && filteredRowCount === 0 ? (
         <p className="load-message">No sessions match these filters.</p>
       ) : null}
       <InboxItemList

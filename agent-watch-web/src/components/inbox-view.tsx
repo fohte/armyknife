@@ -220,8 +220,8 @@ export function InboxView({
       {renderInboxViewSessionSections({
         error,
         loaded,
-        sessionCount: items.length + otherSessions.length,
-        filteredSessionCount: filteredItems.length + filteredSessions.length,
+        rowCount: items.length + otherSessions.length,
+        filteredRowCount: filteredItems.length + filteredSessions.length,
         itemGroups: groupInboxItems(filteredItems, inboxSort),
         later,
         laterExpanded,
