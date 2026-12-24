@@ -16,7 +16,8 @@ use crate::infra::process::is_process_alive;
 /// What ended a [`wait_for_exit_or_readable_fd`].
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FdWake {
-    /// One of the pids exited. A pid that is already gone counts as exited.
+    /// One of the pids exited. A pid that is already gone counts as exited, as does an unreaped
+    /// child, which stays unreaped.
     Exited,
     Readable,
     TimedOut,
@@ -26,7 +27,8 @@ pub(crate) enum FdWake {
 /// indefinitely). `fd` must stay open during the call.
 ///
 /// An exit wins when both are pending, so read `fd` once more before treating the exit as final.
-/// End of file can count as `Readable`, so a caller waiting on a FIFO should hold a writer open.
+/// End of file can count as `Readable`, so a FIFO needs a writer held open, as a reader from
+/// `open_fifo_reader` does itself.
 pub(crate) fn wait_for_exit_or_readable_fd(
     pids: &[u32],
     fd: RawFd,
@@ -69,7 +71,10 @@ fn wait_with_kqueue(pids: &[u32], fd: RawFd, timeout: Option<Duration>) -> io::R
 fn poll_for_exit_or_readable_fd(pids: &[u32], fd: RawFd, timeout: Option<Duration>) -> FdWake {
     let deadline = timeout.map(|timeout| Instant::now() + timeout);
     loop {
-        if pids.iter().any(|&pid| !is_process_alive(pid)) {
+        if pids
+            .iter()
+            .any(|&pid| !is_process_alive(pid) || is_unreaped_exit(pid))
+        {
             return FdWake::Exited;
         }
         let remaining = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
@@ -99,6 +104,18 @@ fn poll_for_exit_or_readable_fd(pids: &[u32], fd: RawFd, timeout: Option<Duratio
     }
 }
 
+/// Whether `pid` is a child that exited and was not reaped, which `is_process_alive` reports as
+/// alive. Leaves it unreaped.
+fn is_unreaped_exit(pid: u32) -> bool {
+    // SAFETY: all zeroes is a valid `siginfo_t`.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let options = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+    // SAFETY: `info` outlives the call, and `WNOWAIT` does not reap.
+    let waited = unsafe { libc::waitid(libc::P_PID, pid, &mut info, options) };
+    // SAFETY: the pid stays zero unless `waitid` reported an exit.
+    waited == 0 && unsafe { info.si_pid() } != 0
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::CString;
@@ -112,7 +129,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::shared::testing::spawn_exiting_child;
+    use crate::shared::testing::{fork_exiting_child, spawn_exiting_child, wait_until_zombie};
 
     type Wait = fn(&[u32], RawFd, Option<Duration>) -> FdWake;
 
@@ -235,6 +252,26 @@ mod tests {
         reaper.join().expect("reaper should finish");
 
         assert_eq!(wake, FdWake::Exited);
+    }
+
+    #[rstest]
+    #[case::default(wait_for_exit_or_readable_fd as Wait)]
+    #[case::polling(poll_for_exit_or_readable_fd as Wait)]
+    #[cfg_attr(target_os = "macos", case::kqueue(kqueue_only as Wait))]
+    fn reports_an_unreaped_child_without_reaping_it(#[case] wait: Wait, fifo: Fifo) {
+        let pid = fork_exiting_child(0);
+        wait_until_zombie(pid);
+
+        let wake = wait(
+            &[pid],
+            fifo.reader.as_raw_fd(),
+            Some(Duration::from_secs(2)),
+        );
+        let child = libc::pid_t::try_from(pid).expect("child pid should fit in pid_t");
+        // SAFETY: a null status is allowed.
+        let reaped = unsafe { libc::waitpid(child, std::ptr::null_mut(), 0) };
+
+        assert_eq!((wake, reaped), (FdWake::Exited, child));
     }
 
     #[rstest]

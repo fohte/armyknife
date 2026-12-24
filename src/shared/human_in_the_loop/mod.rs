@@ -454,9 +454,8 @@ fn create_fifo_with_suffix(document_path: &Path, suffix: &str) -> Result<PathBuf
 /// Wait for a FIFO signal until `timeout`, returning `TerminalLaunchFailed` on expiry.
 /// Used for the started-FIFO so a dead terminal emulator doesn't cause the parent process to hang.
 ///
-/// On macOS a FIFO with no writer attached returns `Ok(0)` from `read` (spurious
-/// EOF). To handle that while honoring a deadline we stay in non-blocking mode
-/// and poll with short sleeps until either data arrives or the deadline passes.
+/// `file` is non-blocking, so this polls with short sleeps until either data arrives or the
+/// deadline passes.
 #[cfg(unix)]
 fn wait_for_fifo_signal_with_timeout(
     mut file: std::fs::File,

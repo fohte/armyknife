@@ -136,9 +136,12 @@ pub(super) fn remove_fifo_if_present(fifo_path: &Path) -> io::Result<()> {
     }
 }
 
+/// Opened for writing too: a reader that is its own writer never reaches end of file, which would
+/// end every wait on it at once after the other writers close.
 pub(crate) fn open_fifo_reader(fifo_path: &Path) -> super::Result<File> {
     let file = OpenOptions::new()
         .read(true)
+        .write(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(fifo_path)?;
     if !file.metadata()?.file_type().is_fifo() {
@@ -323,6 +326,8 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
+    use crate::infra::process::{FdWake, wait_for_exit_or_readable_fd};
+
     struct ActiveReview {
         _temp_dir: TempDir,
         document_path: PathBuf,
@@ -346,6 +351,20 @@ mod tests {
             document_path,
             _review_lock: review_lock,
         }
+    }
+
+    #[test]
+    fn reader_stays_quiet_after_a_writer_closes() {
+        let directory = tempfile::tempdir().expect("temporary review directory");
+        let path =
+            create_fifo_at_path(&directory.path().join("signal")).expect("FIFO should be created");
+        let reader = open_fifo_reader(&path).expect("FIFO reader should open");
+        drop(open_fifo_writer(&path).expect("FIFO writer should open"));
+
+        let wake =
+            wait_for_exit_or_readable_fd(&[], reader.as_raw_fd(), Some(Duration::from_millis(50)));
+
+        assert_eq!(wake, FdWake::TimedOut);
     }
 
     #[test]

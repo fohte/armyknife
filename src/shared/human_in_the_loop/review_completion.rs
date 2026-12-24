@@ -171,47 +171,6 @@ mod tests {
         ready_file: PathBuf,
     }
 
-    struct WaitingReviewEditor {
-        started_at: Instant,
-    }
-
-    impl ReviewEditorChild for WaitingReviewEditor {
-        fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
-            if self.started_at.elapsed() >= Duration::from_secs(10) {
-                use std::os::unix::process::ExitStatusExt;
-                Ok(Some(ExitStatus::from_raw(1 << 8)))
-            } else {
-                Ok(None)
-            }
-        }
-
-        fn terminate_and_wait(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    struct TimedFakeReviewEditor {
-        started_at: Instant,
-        timeout: Duration,
-        termination_count: Arc<AtomicUsize>,
-    }
-
-    impl ReviewEditorChild for TimedFakeReviewEditor {
-        fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
-            if self.started_at.elapsed() >= self.timeout {
-                use std::os::unix::process::ExitStatusExt;
-                Ok(Some(ExitStatus::from_raw(1 << 8)))
-            } else {
-                Ok(None)
-            }
-        }
-
-        fn terminate_and_wait(&mut self) -> std::io::Result<()> {
-            self.termination_count.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }
-    }
-
     impl ReviewEditorRunner for WaitingReviewEditorRunner {
         fn run(
             &self,
@@ -228,9 +187,7 @@ mod tests {
             let mut finish_reader = open_fifo_reader(finish_fifo_path)?;
             std::fs::write(&self.ready_file, "ready")?;
             editor::wait_for_editor_or_finish_request(
-                &mut WaitingReviewEditor {
-                    started_at: Instant::now(),
-                },
+                &mut FakeReviewEditor::default(),
                 &mut finish_reader,
                 document_path,
             )
@@ -371,13 +328,20 @@ mod tests {
         }
     }
 
+    /// An editor that runs until a finish request terminates it.
+    #[derive(Default)]
     struct FakeReviewEditor {
         termination_count: Arc<AtomicUsize>,
     }
 
     impl ReviewEditorChild for FakeReviewEditor {
-        fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-            Ok(None)
+        fn id(&self) -> u32 {
+            // A process that outlives the wait.
+            std::process::id()
+        }
+
+        fn wait(&mut self) -> std::io::Result<ExitStatus> {
+            Err(std::io::Error::other("the editor never exits"))
         }
 
         fn terminate_and_wait(&mut self) -> std::io::Result<()> {
@@ -458,9 +422,7 @@ mod tests {
             self.ready_sender
                 .send(())
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
-            let mut child = TimedFakeReviewEditor {
-                started_at: Instant::now(),
-                timeout: Duration::from_secs(10),
+            let mut child = FakeReviewEditor {
                 termination_count: self.termination_count.clone(),
             };
             editor::wait_for_editor_or_finish_request_with(

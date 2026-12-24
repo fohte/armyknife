@@ -5,7 +5,7 @@ use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::{HumanInTheLoopError, Result, open_fifo_writer, try_read_fifo_byte};
+use super::{HumanInTheLoopError, Result, try_read_fifo_byte};
 use crate::infra::process::{FdWake, wait_for_exit_or_readable_fd};
 
 /// The editor's shpool session or the review child's lock entry can appear shortly after launch.
@@ -34,9 +34,6 @@ fn wait_with_timing(
     startup_timeout: Duration,
     mut resolve_process_pid: impl FnMut() -> Result<Option<u32>>,
 ) -> Result<u8> {
-    // Once every writer has closed, the FIFO is at end of file, which can end each following wait
-    // at once. Holding a writer prevents that.
-    let _writer = open_fifo_writer(fifo_path)?;
     let fd = file.as_raw_fd();
     let startup_deadline = Instant::now() + startup_timeout;
     let mut consecutive_check_failures = 0;
@@ -276,7 +273,7 @@ mod tests {
                 Ok(None)
             })
             .map_err(|error| error.to_string());
-        // Without the held writer, the polling fallback sleeps a whole interval on the hangup.
+        // At end of file, the polling fallback would sleep a whole interval on the hangup.
         let signal_arrived_promptly = started.elapsed() < Duration::from_millis(450);
         writer.join().expect("writer should finish");
 
