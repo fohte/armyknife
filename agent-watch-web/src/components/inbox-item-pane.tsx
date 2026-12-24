@@ -11,7 +11,10 @@ import {
 } from '#components/inbox-item-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { MessageComposer } from '#components/message-composer'
-import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
+import {
+  sessionLifecycleOptions,
+  useConversationLifecycleBand,
+} from '#components/use-conversation-lifecycle-band'
 import { useConversationPaneSession } from '#components/use-conversation-pane-session'
 import { useSessionReplyComposer } from '#components/use-session-reply-composer'
 import { webUiTabId } from '#components/web-ui-tab-id'
@@ -85,17 +88,9 @@ export function InboxItemPane({
   })
   const { lifecycleBand, onLifecycleAction, openInTerminal } =
     useConversationLifecycleBand({
-      sessionId: session.id,
+      ...sessionLifecycleOptions(session, actions ?? null),
       sessionRefreshKey: refreshKey,
-      startup: actions?.startup,
-      startupAt: actions?.startupAt,
-      isEnded: actions?.message === false,
-      restartWhenIdle: session.restartWhenIdle === true,
       isResuming: false,
-      endedAt: session.updatedAt,
-      canResume: actions?.resume !== false,
-      resumeDisabledReason: actions?.resumeDisabledReason,
-      canOpenInTerminal: actions?.openInTerminal ?? false,
       isMobile: false,
       retryPending: isRetryingResume,
       onAction,

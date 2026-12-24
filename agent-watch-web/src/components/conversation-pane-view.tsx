@@ -24,7 +24,10 @@ import { SessionInfoSheet } from '#components/session-info-sheet'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
 import { SessionViewPanelStack } from '#components/session-view-panel-stack'
-import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
+import {
+  sessionLifecycleOptions,
+  useConversationLifecycleBand,
+} from '#components/use-conversation-lifecycle-band'
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
 import { useConversationPaneTimeline } from '#components/use-conversation-pane-timeline'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
@@ -127,17 +130,9 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     resume,
     isResumePending,
   } = useConversationLifecycleBand({
-    sessionId: session.id,
+    ...sessionLifecycleOptions(session, actions ?? null),
     sessionRefreshKey,
-    startup: actions?.startup,
-    startupAt: actions?.startupAt,
-    isEnded,
-    restartWhenIdle: session.restartWhenIdle === true,
     isResuming,
-    endedAt: session.updatedAt,
-    canResume: actions?.resume !== false,
-    resumeDisabledReason: actions?.resumeDisabledReason,
-    canOpenInTerminal: actions?.openInTerminal ?? false,
     isMobile,
     retryPending,
     onAction,
