@@ -9,15 +9,15 @@ use tokio::time::Instant;
 
 use super::super::test_support::{
     PullRequestFetcherHarness, branch_key, cache_with_fetchers, pull_request_fetcher_harness,
-    pull_request_progress, session, session_with_branch,
+    pull_request_progress, session, session_with_branch, wait_for_refresh,
 };
 use super::super::{
     EnrichmentUpdates, FETCH_TIMEOUT, PullRequestFetcher, PullRequestKey, SessionEnrichmentCache,
-    TaskMetadataFetcher,
+    SessionTaskMetadata, TaskMetadataFetcher,
 };
 use super::PullRequests;
 use crate::commands::agent::types::{Session, SessionStatus};
-use crate::infra::github::PrState;
+use crate::infra::github::{PrCiState, PrMergeableState, PrProgressInfo, PrState};
 
 fn cache(updates: EnrichmentUpdates, fetcher: PullRequestFetcher) -> SessionEnrichmentCache {
     let task_fetcher: TaskMetadataFetcher =
@@ -180,6 +180,161 @@ async fn a_refresh_brings_every_key_up_to_date(
             (number_key(11), 11, PrState::Merged),
             (branch_key("feature/example"), 11, PrState::Merged),
         ]),
+    );
+}
+
+fn judged(head: &str, mergeable: PrMergeableState) -> PrProgressInfo {
+    PrProgressInfo {
+        head_sha: Some(head.to_string()),
+        mergeable: Some(mergeable),
+        ..pull_request_progress(11, PrState::Open)
+    }
+}
+
+#[rstest]
+#[case::same_head_keeps_the_judgment(
+    PrMergeableState::Conflicting,
+    PrMergeableState::Conflicting,
+    judged("sample-head", PrMergeableState::Unknown),
+    judged("sample-head", PrMergeableState::Conflicting),
+    false
+)]
+#[case::one_key_holds_the_judgment(
+    PrMergeableState::Unknown,
+    PrMergeableState::Conflicting,
+    judged("sample-head", PrMergeableState::Unknown),
+    judged("sample-head", PrMergeableState::Conflicting),
+    true
+)]
+#[case::other_values_are_new(
+    PrMergeableState::Conflicting,
+    PrMergeableState::Conflicting,
+    PrProgressInfo {
+        ci_state: PrCiState::Failed,
+        ..judged("sample-head", PrMergeableState::Unknown)
+    },
+    PrProgressInfo {
+        ci_state: PrCiState::Failed,
+        ..judged("sample-head", PrMergeableState::Conflicting)
+    },
+    true
+)]
+#[case::new_head(
+    PrMergeableState::Conflicting,
+    PrMergeableState::Conflicting,
+    judged("next-head", PrMergeableState::Unknown),
+    judged("next-head", PrMergeableState::Unknown),
+    true
+)]
+#[case::merged(
+    PrMergeableState::Conflicting,
+    PrMergeableState::Conflicting,
+    PrProgressInfo {
+        pull_request: pull_request_progress(11, PrState::Merged).pull_request,
+        ..judged("sample-head", PrMergeableState::Unknown)
+    },
+    PrProgressInfo {
+        pull_request: pull_request_progress(11, PrState::Merged).pull_request,
+        ..judged("sample-head", PrMergeableState::Unknown)
+    },
+    true
+)]
+#[case::never_judged(
+    PrMergeableState::Unknown,
+    PrMergeableState::Unknown,
+    judged("sample-head", PrMergeableState::Unknown),
+    judged("sample-head", PrMergeableState::Unknown),
+    false
+)]
+#[tokio::test]
+async fn an_unknown_mergeability_does_not_replace_the_judgment_of_the_same_head(
+    #[case] number_held: PrMergeableState,
+    #[case] branch_held: PrMergeableState,
+    #[case] fetched: PrProgressInfo,
+    #[case] expected: PrProgressInfo,
+    #[case] notified: bool,
+) {
+    let fetcher: PullRequestFetcher = Arc::new(move |_, _| {
+        let fetched = fetched.clone();
+        Box::pin(async move { Ok(HashMap::from([(number_key(11), Some(fetched))])) })
+    });
+    let updates = EnrichmentUpdates::new();
+    let receiver = updates.subscribe();
+    let cache = cache(updates, fetcher);
+    seed(
+        &cache,
+        HashMap::from([
+            (number_key(11), Some(judged("sample-head", number_held))),
+            (
+                branch_key("feature/example"),
+                Some(judged("sample-head", branch_held)),
+            ),
+        ]),
+    )
+    .await;
+
+    cache
+        .refresh_open_pull_requests(&[creator("session-a", &[11])])
+        .await;
+
+    assert_eq!(
+        (value(&cache).await, receiver.has_changed().unwrap()),
+        (
+            HashMap::from([
+                (number_key(11), Some(expected.clone())),
+                (branch_key("feature/example"), Some(expected)),
+            ]),
+            notified,
+        ),
+    );
+}
+
+#[tokio::test]
+async fn a_branch_invalidated_before_a_refresh_is_still_looked_up_by_the_next_list() {
+    let scopes = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&scopes);
+    let fetcher: PullRequestFetcher = Arc::new(move |sessions, queries| {
+        let branches = sessions
+            .iter()
+            .filter_map(|session| session.pr_context.as_ref())
+            .map(|context| context.branch.clone())
+            .collect::<Vec<_>>();
+        let numbers = queries.iter().map(|query| query.number).collect::<Vec<_>>();
+        let fetched = branches
+            .iter()
+            .map(|branch| branch_key(branch))
+            .chain(numbers.iter().map(|number| number_key(*number)))
+            .map(|key| (key, Some(pull_request_progress(11, PrState::Open))))
+            .collect::<HashMap<_, _>>();
+        recorded.lock().unwrap().push((branches, numbers));
+        Box::pin(async move { Ok(fetched) })
+    });
+    let updates = EnrichmentUpdates::new();
+    let mut receiver = updates.subscribe();
+    let cache = cache(updates, fetcher);
+    let mut session = session_with_branch("session-a");
+    session.created_pr_urls = creator("session-a", &[11]).created_pr_urls;
+    let sessions = [session];
+    let task_metadata = SessionTaskMetadata::default();
+
+    cache.pull_requests(&sessions, &task_metadata).await;
+    wait_for_refresh(&mut receiver).await;
+    cache
+        .invalidate_pull_request("example-owner", "example-repository", 11)
+        .await;
+    cache.refresh_open_pull_requests(&sessions).await;
+    receiver.mark_unchanged();
+    cache.pull_requests(&sessions, &task_metadata).await;
+    wait_for_refresh(&mut receiver).await;
+
+    let branches = vec!["feature/example".to_string()];
+    assert_eq!(
+        *scopes.lock().unwrap(),
+        vec![
+            (branches.clone(), vec![11]),
+            (Vec::new(), vec![11]),
+            (branches, Vec::new()),
+        ],
     );
 }
 

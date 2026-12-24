@@ -11,9 +11,9 @@ use tokio::time::Instant;
 use super::task_pull_requests::{
     normalized_pull_request_key, pull_request_key_identity, submitted_pr_queries_for_sessions,
 };
-use super::{PullRequestKey, SessionEnrichmentCache, pull_request_can_refresh};
+use super::{CacheState, PullRequestKey, SessionEnrichmentCache, pull_request_can_refresh};
 use crate::commands::agent::types::Session;
-use crate::infra::github::PrProgressInfo;
+use crate::infra::github::{PrMergeableState, PrProgressInfo, PrState};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -119,21 +119,51 @@ impl SessionEnrichmentCache {
             let mut keys = keys_holding(&state.value, &identity)
                 .cloned()
                 .collect::<HashSet<_>>();
-            keys.insert(number_key);
-            for key in keys {
-                state.failed_at.remove(&key);
-                state.attempted_at.insert(key.clone(), now);
-                // Only requested keys are ever pruned.
-                state.last_requested.entry(key.clone()).or_insert(now);
-                let previous = state.value.insert(key, Some(progress.clone()));
-                changed |= previous.flatten().as_ref() != Some(progress);
+            keys.insert(number_key.clone());
+            let mut progress = progress.clone();
+            if progress.pull_request.state == PrState::Open
+                && progress.mergeable == Some(PrMergeableState::Unknown)
+                && let Some(mergeable) = last_mergeability(&state, &keys, &progress)
+            {
+                progress.mergeable = Some(mergeable);
             }
+            for key in keys {
+                let previous = state.value.insert(key, Some(progress.clone()));
+                changed |= previous.flatten().as_ref() != Some(&progress);
+            }
+            // Only the number was asked, so a branch key keeps its pending lookup of
+            // which pull request the branch has.
+            state.failed_at.remove(&number_key);
+            state.attempted_at.insert(number_key.clone(), now);
+            // Only requested keys are ever pruned.
+            state.last_requested.entry(number_key).or_insert(now);
         }
         drop(state);
         if changed {
             self.pull_requests.updates.notify();
         }
     }
+}
+
+/// The mergeability last judged for the head of `fetched`. GitHub answers
+/// `UNKNOWN` after the base branch moves, until it has recomputed.
+fn last_mergeability(
+    state: &CacheState<PullRequests, PullRequestKey>,
+    keys: &HashSet<PullRequestKey>,
+    fetched: &PrProgressInfo,
+) -> Option<PrMergeableState> {
+    keys.iter()
+        .filter_map(|key| Some((key, state.value.get(key)?.as_ref()?)))
+        .filter(|(_, held)| {
+            held.head_sha == fetched.head_sha
+                && matches!(
+                    held.mergeable,
+                    Some(PrMergeableState::Mergeable | PrMergeableState::Conflicting)
+                )
+        })
+        // The most recently looked up key has the newest judgment.
+        .max_by_key(|(key, _)| state.attempted_at.get(key))
+        .and_then(|(_, held)| held.mergeable)
 }
 
 /// The keys whose cached value is the pull request `identity`.
