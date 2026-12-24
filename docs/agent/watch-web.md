@@ -90,7 +90,7 @@ For local browser access, watch-web uses the registered local URL. Remote browse
 
 The panel shows per-session usage and the latest Claude Code and Codex quota snapshots. Claude Code status-line integrations can record usage with `a agent hook usage record`; see that command's `--help` for its input contract.
 
-To include account quotas from CLIProxyAPI, set both `ARMYKNIFE_CLIPROXYAPI_URL` and `ARMYKNIFE_CLIPROXYAPI_API_KEY` before starting watch-web. The URL is the CLIProxyAPI server root. If the server adds `quota_windows` to a Claude credential, account quotas come from it. Otherwise they come from the response headers CLIProxyAPI last recorded, so an account that has not handled a request recently can show stale values or none. API errors appear separately from the direct engine quotas.
+To include account quotas from CLIProxyAPI, set both `ARMYKNIFE_CLIPROXYAPI_URL` and `ARMYKNIFE_CLIPROXYAPI_API_KEY` before starting watch-web. The URL is the CLIProxyAPI server root. Account quotas show their last recorded observation, so values can be stale. They come from a Claude credential's `quota_windows` if the server adds it; otherwise from the response headers CLIProxyAPI recorded, so an account that has not handled a request recently can also show none. API errors appear separately from the direct engine quotas.
 
 ## Agent Watch desktop app
 
