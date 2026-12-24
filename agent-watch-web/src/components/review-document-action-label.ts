@@ -28,3 +28,26 @@ export function reviewDocumentActionLabel(
       return 'Create issue'
   }
 }
+
+// What the button did, to go before the issue or pull request it did it to.
+export function reviewDocumentDidLabel(
+  action: ReviewDocumentAction,
+  summary: Pick<ReviewDocumentSummary, 'target'>,
+) {
+  switch (action) {
+    case 'post_comment':
+      return 'Posted comment on'
+    case 'create_pr':
+      return summary.target.pullRequestNumber !== undefined
+        ? 'Updated'
+        : summary.target.pullRequestLookupUnavailable === true
+          ? 'Submitted'
+          : 'Created'
+    case 'post_replies':
+      return 'Posted replies on'
+    case 'update_issue':
+      return 'Updated'
+    case 'create_issue':
+      return 'Created'
+  }
+}

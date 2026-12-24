@@ -8,6 +8,10 @@ import { page, userEvent } from 'vitest/browser'
 
 import type { AsyncAction } from '#async-action-feedback'
 import { AsyncActionItem } from '#components/async-action-item'
+import {
+  createReferencedItemStores,
+  ReferencedItemsContext,
+} from '#referenced-items'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -618,4 +622,134 @@ it.each([
       ?.textContent,
   })
   expect(snapshot()).toEqual({ role: 'status', line: expected })
+})
+
+const commentResult = {
+  did: 'Posted comment on',
+  reference: 'sample-org/example-service#412',
+  url: 'https://github.com/sample-org/example-service/issues/412#issuecomment-345',
+}
+
+const linkWithoutTitle = {
+  text: 'Posted comment on sample-org/example-service#412',
+  icon: 'GitHub',
+}
+
+const linkWithTitle = {
+  text: 'Posted comment on sample-org/example-service#412 Delivery stops',
+  icon: 'Open',
+}
+
+it.each([
+  {
+    name: 'the item in the toast',
+    form: 'toast' as const,
+    lookup: 'found' as const,
+    expected: linkWithTitle,
+  },
+  {
+    name: 'the item in Activity',
+    form: 'row' as const,
+    lookup: 'found' as const,
+    expected: linkWithTitle,
+  },
+  {
+    name: 'the item in the conversation line',
+    form: 'line' as const,
+    lookup: 'found' as const,
+    expected: linkWithTitle,
+  },
+  {
+    name: 'an item being loaded',
+    form: 'toast' as const,
+    lookup: 'loading' as const,
+    expected: linkWithoutTitle,
+  },
+  {
+    name: 'an item that failed to load',
+    form: 'toast' as const,
+    lookup: 'failed' as const,
+    expected: linkWithoutTitle,
+  },
+  {
+    name: 'an item that was not found',
+    form: 'toast' as const,
+    lookup: 'missing' as const,
+    expected: linkWithoutTitle,
+  },
+  {
+    name: 'an item with no store',
+    form: 'toast' as const,
+    lookup: null,
+    expected: linkWithoutTitle,
+  },
+])('links a result to $name', ({ form, lookup, expected }) => {
+  const stores = createReferencedItemStores()
+  const requests: (readonly string[])[] = []
+  const entry =
+    lookup === 'found'
+      ? {
+          status: lookup,
+          value: {
+            reference: commentResult.reference,
+            title: 'Delivery stops',
+            kind: 'issue' as const,
+            state: 'open' as const,
+          },
+        }
+      : lookup === null
+        ? undefined
+        : { status: lookup }
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ReferencedItemsContext.Provider
+        value={
+          lookup === null
+            ? null
+            : {
+                ...stores,
+                github: {
+                  ...stores.github,
+                  get: () => entry,
+                  request: (references) => requests.push(references),
+                },
+              }
+        }
+      >
+        <AsyncActionItem
+          action={{
+            id: 8,
+            kind: 'review_document',
+            sessionId: 'example-review-session',
+            sessionTitle: 'Review the notification route',
+            status: 'reviewDocumentActionSucceeded',
+            reviewDocumentAction: 'Post comment',
+            result: commentResult,
+            createdAt: 1_799_000_000_024,
+          }}
+          form={form}
+        />
+      </ReferencedItemsContext.Provider>,
+    )
+  })
+
+  const snapshot = () => {
+    const link = container.querySelector('a')
+    return {
+      text: container.querySelector('strong')?.textContent,
+      icon: link?.querySelector('svg')?.getAttribute('aria-label'),
+      href: link?.getAttribute('href'),
+      target: link?.getAttribute('target'),
+      rel: link?.getAttribute('rel'),
+      requests,
+    }
+  }
+  expect(snapshot()).toEqual({
+    ...expected,
+    href: commentResult.url,
+    target: '_blank',
+    rel: 'noopener noreferrer',
+    requests: lookup === null ? [] : [[commentResult.reference]],
+  })
 })

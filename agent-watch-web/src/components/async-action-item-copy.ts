@@ -17,6 +17,10 @@ export function copyAsyncAction(action: AsyncAction) {
           line: `${action.reviewDocumentAction ?? 'Review action'} in progress`,
         }
       case 'reviewDocumentActionSucceeded':
+        // The link to the result follows these words.
+        if (action.result !== undefined) {
+          return { title: action.result.did, line: action.result.did }
+        }
         return {
           title: `${action.reviewDocumentAction ?? 'Review action'} completed`,
           line: `${action.reviewDocumentAction ?? 'Review action'} completed`,

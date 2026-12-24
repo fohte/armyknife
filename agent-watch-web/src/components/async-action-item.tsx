@@ -16,6 +16,7 @@ import { type AsyncAction } from '#async-action-feedback'
 import { AsyncActionCommandControls } from '#components/async-action-command-controls'
 import { copyAsyncAction } from '#components/async-action-item-copy'
 import { AsyncActionItemUntilDone } from '#components/async-action-item-until-done'
+import { AsyncActionResultLink } from '#components/async-action-result-link'
 import { CloseChecksList } from '#components/close-checks-list'
 import { canDiscardWorktrees } from '#session-operation-types'
 
@@ -141,7 +142,15 @@ export function AsyncActionItem({
             onDetails={onDetails}
           />
         ) : (
-          <strong>{label}</strong>
+          <strong>
+            {label}
+            {action.result === undefined ? null : (
+              <>
+                {' '}
+                <AsyncActionResultLink result={action.result} />
+              </>
+            )}
+          </strong>
         )}
         {form !== 'line' &&
         action.kind !== 'command' &&

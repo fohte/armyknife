@@ -6,7 +6,11 @@ import {
 } from '#async-action-feedback'
 import { type ReviewDocumentResponse } from '#components/conversation-pane-response'
 import { formatSessionLocalTime } from '#components/format-session-time'
-import { reviewDocumentActionLabel } from '#components/review-document-action-label'
+import { githubReferenceOfUrl } from '#components/markdown-references'
+import {
+  reviewDocumentActionLabel,
+  reviewDocumentDidLabel,
+} from '#components/review-document-action-label'
 import type { ReviewDocumentPreviousEdit } from '#components/review-document-conflict-model'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { useSessionOperations } from '#session-operation-context'
@@ -260,7 +264,14 @@ export function requestReviewDocumentAction(
             result.match(
               (response) => {
                 onSuccess(response)
-                resolve({ status: 'reviewDocumentActionSucceeded' })
+                const result =
+                  action === 'save' || action === 'finish'
+                    ? undefined
+                    : actionResult(action, summary, response)
+                resolve({
+                  status: 'reviewDocumentActionSucceeded',
+                  ...(result === undefined ? {} : { result }),
+                })
               },
               (error) => {
                 const conflictDetectedAt = onError(error)
@@ -356,6 +367,30 @@ export function requestReviewDocumentAction(
       run: () => Promise.resolve(outcome),
     })
   }
+}
+
+// Undefined when the response does not say which issue or pull request it was.
+function actionResult(
+  action: ReviewDocumentAction,
+  summary: ReviewDocumentSummary,
+  response: unknown,
+) {
+  if (
+    typeof response !== 'object' ||
+    response === null ||
+    !('url' in response) ||
+    typeof response.url !== 'string'
+  ) {
+    return undefined
+  }
+  const reference = githubReferenceOfUrl(response.url)
+  return reference === undefined
+    ? undefined
+    : {
+        did: reviewDocumentDidLabel(action, summary),
+        reference,
+        url: response.url,
+      }
 }
 
 function isReviewDocumentRevisionConflict(error: Error) {

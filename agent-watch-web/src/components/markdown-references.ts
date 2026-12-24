@@ -61,6 +61,16 @@ const githubUrlSource = String.raw`https://github\.com/([a-z0-9][a-z0-9-]*)/([\w
 const githubUrlPattern = new RegExp(githubUrlSource, 'gi')
 const wholeGithubUrlPattern = new RegExp(`^${githubUrlSource}$`, 'i')
 
+// The `owner/repo#number` of the URL of an issue or pull request, which may
+// point at a comment in it.
+export function githubReferenceOfUrl(url: string): string | undefined {
+  const [, owner, repo, number] =
+    url.split('#')[0]?.match(wholeGithubUrlPattern) ?? []
+  return owner === undefined || repo === undefined || number === undefined
+    ? undefined
+    : `${owner}/${repo}#${number}`
+}
+
 // An ID that runs on into more hex digits is part of a longer string.
 function sessionIdsIn(value: string) {
   return Array.from(value.matchAll(sessionIdPattern)).filter((match) => {

@@ -770,6 +770,124 @@ it.each([
   },
 )
 
+const commentUrl =
+  'https://github.com/sample-owner/sample-repo/issues/12#issuecomment-345'
+const issueUrl = 'https://github.com/sample-owner/sample-repo/issues/12'
+const pullRequestUrl = 'https://github.com/sample-owner/sample-repo/pull/73'
+
+it.each([
+  {
+    name: 'a posted comment',
+    action: 'post_comment' as const,
+    target: {},
+    url: commentUrl,
+    did: 'Posted comment on',
+    reference: 'sample-owner/sample-repo#12',
+  },
+  {
+    name: 'a created issue',
+    action: 'create_issue' as const,
+    target: {},
+    url: issueUrl,
+    did: 'Created',
+    reference: 'sample-owner/sample-repo#12',
+  },
+  {
+    name: 'an updated issue',
+    action: 'update_issue' as const,
+    target: {},
+    url: issueUrl,
+    did: 'Updated',
+    reference: 'sample-owner/sample-repo#12',
+  },
+  {
+    name: 'a created PR',
+    action: 'create_pr' as const,
+    target: {},
+    url: pullRequestUrl,
+    did: 'Created',
+    reference: 'sample-owner/sample-repo#73',
+  },
+  {
+    name: 'an updated PR',
+    action: 'create_pr' as const,
+    target: { pullRequestNumber: 73 },
+    url: pullRequestUrl,
+    did: 'Updated',
+    reference: 'sample-owner/sample-repo#73',
+  },
+  {
+    name: 'a submitted PR',
+    action: 'create_pr' as const,
+    target: { pullRequestLookupUnavailable: true },
+    url: pullRequestUrl,
+    did: 'Submitted',
+    reference: 'sample-owner/sample-repo#73',
+  },
+  {
+    name: 'posted replies',
+    action: 'post_replies' as const,
+    target: {},
+    url: pullRequestUrl,
+    did: 'Posted replies on',
+    reference: 'sample-owner/sample-repo#73',
+  },
+])(
+  'links the result of $name',
+  async ({ action, target, url, did, reference }) => {
+    expect(await succeededOutcome(action, target, { url })).toEqual({
+      status: 'reviewDocumentActionSucceeded',
+      result: { did, reference, url },
+    })
+  },
+)
+
+it.each([
+  { name: 'no URL', response: {} },
+  {
+    name: 'a URL outside GitHub',
+    response: { url: 'https://example.com/sample-owner/sample-repo/issues/12' },
+  },
+  {
+    name: 'a URL of something else on GitHub',
+    response: { url: 'https://github.com/sample-owner/sample-repo' },
+  },
+])('has no result link for a response with $name', async ({ response }) => {
+  expect(await succeededOutcome('post_comment', {}, response)).toEqual({
+    status: 'reviewDocumentActionSucceeded',
+  })
+})
+
+function succeededOutcome(
+  action: ReviewDocumentAction,
+  target: ReviewDocumentSummary['target'],
+  response: Record<string, unknown>,
+) {
+  const { feedback, runs } = recordingFeedback()
+  requestReviewDocumentAction(
+    'fixture-session',
+    {
+      id: 'fixture-review',
+      revision: 'fixture-revision',
+      frontmatter: {},
+      body: 'Fixture body',
+    },
+    {
+      id: 'fixture-review',
+      kind: 'draft',
+      target,
+      canSave: true,
+      canFinish: true,
+    },
+    action,
+    () => undefined,
+    () => Promise.resolve(ok({ success: true, ...response })),
+    'Fixture session',
+    feedback,
+  )
+  return runs[0]
+}
+
 function recordingFeedback() {
   const starts: StartAsyncActionOptions[] = []
   const runs: Promise<AsyncActionOutcome>[] = []
