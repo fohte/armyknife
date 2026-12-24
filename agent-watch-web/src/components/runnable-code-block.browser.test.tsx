@@ -332,6 +332,17 @@ it('keeps a command running when Escape is pressed', async () => {
   })
 })
 
+it('leaves the focus moved elsewhere while counting when the count ends', async () => {
+  render()
+  click('.code-block-run-button')
+  act(() => {
+    container.querySelector('textarea')?.focus()
+  })
+  await advance(3)
+
+  expect(document.activeElement?.getAttribute('aria-label')).toEqual('Reply')
+})
+
 // The list of commands is kept for the page, so only this test can read it.
 it('reads the list of commands again after a failure, then keeps it', async () => {
   const message = '```\necho first\n```'

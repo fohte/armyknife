@@ -82,8 +82,7 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
       context,
       onCountEnd: (cancelHadFocus) => {
         if (!cancelHadFocus) return
-        // The sheet of a phone keeps the focus inside, on whatever takes the
-        // place of Cancel.
+        // The sheet of a phone keeps the focus inside.
         if (isMobile) focusFrame.current = true
         else triggerRef.current?.focus()
       },
