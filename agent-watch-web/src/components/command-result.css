@@ -31,16 +31,19 @@
   color: var(--aw-text-body);
 }
 
-.command-result[data-status='succeeded'] svg {
+.command-result[data-status='succeeded'] .command-result-heading svg {
   color: var(--aw-color-success);
 }
 
 .command-result:is([data-status='failed'], [data-status='timedOut'])
+  .command-result-heading
   :is(svg, .command-result-status) {
   color: var(--aw-color-error);
 }
 
-.command-result[data-status='cancelled'] :is(svg, .command-result-status) {
+.command-result[data-status='cancelled']
+  .command-result-heading
+  :is(svg, .command-result-status) {
   color: var(--aw-text-muted);
 }
 
@@ -80,6 +83,18 @@
   overflow-wrap: anywhere;
 }
 
+.command-result-todo {
+  padding: 0 0 8px 21px;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.command-result-todo a.reference-link {
+  color: var(--aw-text-body);
+}
+
 .command-result-output {
   box-sizing: border-box;
   max-height: 210px;
@@ -116,6 +131,15 @@
 
 .command-result[data-mobile='true'] .command-result-lines {
   font-size: 12px;
+}
+
+.command-result[data-mobile='true'] .command-result-todo {
+  font-size: 13px;
+}
+
+/* A taller tap target that leaves the line as it is. */
+.command-result[data-mobile='true'] .command-result-todo a.reference-link {
+  padding: 10px 0;
 }
 
 .command-result[data-mobile='true'] .command-result-output {

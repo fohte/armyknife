@@ -161,14 +161,14 @@ it.each([
     ),
     buttons: ['.command-code', '.command-frame-run'],
     command: 'git status -s',
-    sent: {},
+    sent: todoRequiring(),
   },
   {
     name: 'nothing when a marked block has no button, beside one that has',
     body: ['```', '! echo done', '```', '', ...UNFINISHED_HEREDOC].join('\n'),
     buttons: ['.code-block-run-button'],
     command: 'echo done',
-    sent: {},
+    sent: todoRequiring(),
   },
 ])('requires $name', async ({ body, buttons, command, sent }) => {
   mount(

@@ -1,6 +1,12 @@
-import type { Meta, StoryObj } from '@storybook/react-vite'
+import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
 import { CommandResult } from '#components/command-result'
+import { ReferenceWriter } from '#components/markdown-reference-links'
+import {
+  createReferencedItemStores,
+  type ReferencedCard,
+  ReferencedItemsContext,
+} from '#referenced-items'
 
 const script = `cd packages/notify
 bun install --frozen-lockfile
@@ -107,4 +113,73 @@ export const Queued: Story = {
 export const Phone: Story = {
   name: 'A result on a phone has a taller heading and smaller output',
   args: { ...MultipleLines.args, isMobile: true },
+}
+
+// Stands in for what the stores know about the to-do.
+function withTodoCard(state: ReferencedCard['state']): Decorator {
+  const stores = createReferencedItemStores()
+  const card = {
+    status: 'found' as const,
+    value: {
+      reference: 'todo-3',
+      title: 'Run the tests and check them',
+      state,
+    },
+  }
+  const items = { ...stores, cards: { ...stores.cards, get: () => card } }
+  return (Story) => (
+    <ReferencedItemsContext.Provider value={items}>
+      <ReferenceWriter.Provider value="sample-session">
+        <Story />
+      </ReferenceWriter.Provider>
+    </ReferencedItemsContext.Provider>
+  )
+}
+
+const todoResult = (state: string) => ({
+  ...meta.args.result,
+  todo: { seq: 3, state },
+})
+
+export const TodoDone: Story = {
+  name: 'A result that completed its to-do says now done',
+  args: { result: todoResult('now done') },
+  decorators: [withTodoCard('done')],
+}
+
+export const TodoOpen: Story = {
+  name: 'A failed result says its to-do is still open',
+  args: {
+    result: { ...todoResult('still open'), status: 'failed', exitCode: 1 },
+  },
+  decorators: [withTodoCard('waiting')],
+}
+
+export const TodoWaiting: Story = {
+  name: 'A successful result says other commands of its to-do have not succeeded',
+  args: {
+    result: todoResult('still open, other commands have not succeeded yet'),
+  },
+  decorators: [withTodoCard('waiting')],
+}
+
+export const TodoAlreadyClosed: Story = {
+  name: 'A result of a to-do closed during the run says already closed',
+  args: { result: todoResult('already closed') },
+  decorators: [withTodoCard('done')],
+}
+
+export const TodoMultipleLinesOpen: Story = {
+  name: 'The to-do line is below all lines of an open script',
+  args: {
+    result: { ...todoResult('now done'), command: script },
+    defaultLinesOpen: true,
+  },
+  decorators: [withTodoCard('done')],
+}
+
+export const TodoPhone: Story = {
+  name: 'A to-do line on a phone has larger text and a taller link',
+  args: { result: todoResult('now done'), isMobile: true },
+  decorators: [withTodoCard('done')],
 }

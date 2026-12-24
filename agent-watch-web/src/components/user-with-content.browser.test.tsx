@@ -6,9 +6,15 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
+import { ReferenceWriter } from '#components/markdown-reference-links'
+import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 import { formatMessageTime } from '#components/message-time'
 import { UserWithContent } from '#components/user-with-content'
 import { getImageLightboxState } from '#image-lightbox-state.test'
+import {
+  createReferencedItemStores,
+  ReferencedItemsContext,
+} from '#referenced-items'
 import type { ChatItem, RewindMode } from '#types'
 
 const imageSource = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='
@@ -312,6 +318,53 @@ it('shows a command result as a frame whose lines open and close', async () => {
   }
 
   expect(await toggledStates()).toEqual([closed, opened, closed])
+})
+
+it('links the to-do of a command result and looks it up', () => {
+  const stores = createReferencedItemStores()
+  const card = {
+    status: 'found' as const,
+    value: {
+      reference: 'todo-3',
+      title: 'Run the checks',
+      state: 'done' as const,
+    },
+  }
+  const request = vi.fn()
+  const items = {
+    ...stores,
+    cards: { ...stores.cards, get: () => card, request },
+  }
+  const text = scriptResult.replace(
+    '\n\n',
+    '\n\nRun from todo-3, which is now done.\n\n',
+  )
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ReferencedItemsContext.Provider value={items}>
+        <MarkdownSessionLinksProvider sessions={[]}>
+          <ReferenceWriter.Provider value="sample-session">
+            <UserWithContent message={{ type: 'user', text }} now={now} />
+          </ReferenceWriter.Provider>
+        </MarkdownSessionLinksProvider>
+      </ReferencedItemsContext.Provider>,
+    )
+  })
+
+  const actual = () => {
+    const line = container.querySelector('.command-result-todo')
+    return {
+      text: line?.textContent,
+      href: line?.querySelector('a')?.getAttribute('href'),
+      requested: request.mock.calls,
+    }
+  }
+  expect(actual()).toEqual({
+    text: 'todo-3Run the checks · now done',
+    href: '?session=sample-session&message=todo-3',
+    requested: [[['sample-session/todo-3']]],
+  })
 })
 
 it.each([

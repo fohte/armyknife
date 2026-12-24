@@ -266,7 +266,29 @@ async fn handed_over_command_completes_its_todo(mut action_context: ActionContex
     get_run(&router, &uri).await;
 
     let todos = store::agent_todos_from(&sessions_dir, "sample-session").unwrap();
-    assert_eq!(todos[0].resolution, Some(store::TodoResolution::Completed));
+    let message = formatdoc! {"
+        Command exited with code 0 in {cwd}.
+
+        Run from todo-1, which is now done.
+
+        Command:
+        ```
+        $ cat gate
+        ```
+
+        Output:
+        ```
+        (empty)
+        ```",
+        cwd = action_context.temp_dir.path().display(),
+    };
+    assert_eq!(
+        (todos[0].resolution, sent_messages(&action_context)),
+        (
+            Some(store::TodoResolution::Completed),
+            vec![json!(add_id_marker(&message, "<message-id>"))],
+        ),
+    );
 }
 
 #[rstest]

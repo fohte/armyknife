@@ -183,12 +183,12 @@ async fn run_and_deliver(
             .await?;
     let cancelled = control.end();
     // Before the delivery, which can fail.
-    if !cancelled && result.exit_code == 0 {
-        todo_completion::record_success(&state.command_runs, &sessions_dir, &run_id).await;
-    }
+    let succeeded = !cancelled && result.exit_code == 0;
+    let todo =
+        todo_completion::settle(&state.command_runs, &sessions_dir, &run_id, succeeded).await;
     let home = crate::shared::dirs::home_dir();
     let cwd = display_cwd(&session.cwd, home.as_deref());
-    let result_message = command_result_message(&commands, &cwd, &result, cancelled);
+    let result_message = command_result_message(&commands, &cwd, &result, cancelled, todo.as_ref());
     deliver(
         state,
         session.session_id,
@@ -227,14 +227,19 @@ async fn wait_for_adopted(
     let cancelled = control.end();
     let home = crate::shared::dirs::home_dir();
     let cwd = display_cwd(&handed.cwd, home.as_deref());
-    let result_message = command_result_message(&handed.listed.commands, &cwd, &result, cancelled);
 
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-    if !cancelled && result.exit_code == 0 {
-        let run_id = &handed.listed.run_id;
-        todo_completion::record_success(&state.command_runs, &sessions_dir, run_id).await;
-    }
+    let succeeded = !cancelled && result.exit_code == 0;
+    let run_id = &handed.listed.run_id;
+    let todo = todo_completion::settle(&state.command_runs, &sessions_dir, run_id, succeeded).await;
+    let result_message = command_result_message(
+        &handed.listed.commands,
+        &cwd,
+        &result,
+        cancelled,
+        todo.as_ref(),
+    );
     let session = load_session(state.clone(), handed.listed.session_id.clone()).await?;
     let marker = user_marker(&session, &sessions_dir).await?;
     deliver(
