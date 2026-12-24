@@ -318,17 +318,18 @@ function fileList(files: File[]) {
   return transfer.files
 }
 
-function dispatchImeEnter(isComposing: boolean, keyCode?: number) {
+function dispatchKey(init: KeyboardEventInit, keyCode?: number) {
   const event = new KeyboardEvent('keydown', {
     bubbles: true,
-    isComposing,
-    key: 'Enter',
+    cancelable: true,
+    ...init,
   })
   if (keyCode !== undefined)
     Object.defineProperty(event, 'keyCode', { value: keyCode })
   act(() => {
     requireInput().dispatchEvent(event)
   })
+  return event
 }
 
 function requireElement(selector: string): HTMLElement {
@@ -553,7 +554,7 @@ const keyCases: PanelCase[] = [
   {
     name: 'Composition Enter does not choose a directory',
     action: () => {
-      dispatchImeEnter(true)
+      dispatchKey({ key: 'Enter', isComposing: true })
       return Promise.resolve()
     },
     expected: {
@@ -569,7 +570,7 @@ const keyCases: PanelCase[] = [
   {
     name: 'Legacy IME keyCode 229 does not choose a directory',
     action: () => {
-      dispatchImeEnter(false, 229)
+      dispatchKey({ key: 'Enter' }, 229)
       return Promise.resolve()
     },
     expected: {
@@ -644,6 +645,25 @@ const keyCases: PanelCase[] = [
       inputValue: '/de',
       selectedOption: 'claude-engine',
       checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Composition Escape keeps the skill suggestions open',
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.type(requireInput(), '/de')
+      dispatchKey({ key: 'Escape', isComposing: true })
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '/de',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      skillOptions: ['/deploy', '/describe'],
+      activeSkill: '/deploy',
     },
   },
   {
@@ -969,7 +989,7 @@ const keyCases: PanelCase[] = [
     name: 'IME Enter does not start a session',
     initial: { selectedDirectory },
     action: () => {
-      dispatchImeEnter(true)
+      dispatchKey({ key: 'Enter', isComposing: true })
       return Promise.resolve()
     },
     expected: {
@@ -1018,6 +1038,80 @@ it.each(keyCases)('$name', async (testCase) => {
   await renderPanel(testCase)
   await act(async () => testCase.action())
   expect(snapshot()).toEqual(testCase.expected)
+})
+
+it.each([
+  {
+    name: 'Composition keys are left to the IME while choosing a directory',
+    testCase: {},
+    keys: ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'],
+    expected: {
+      inputLabel: 'Directory',
+      selectedOption: 'Select directory /Users/example/work/service',
+      checkedValues: [],
+    },
+  },
+  {
+    name: 'Composition keys are left to the IME while writing a message',
+    testCase: {
+      initial: { selectedDirectory },
+      defaultRow: 'model' as const,
+    },
+    keys: [
+      'ArrowDown',
+      'ArrowUp',
+      'ArrowLeft',
+      'ArrowRight',
+      'Backspace',
+      'Enter',
+      'Escape',
+    ],
+    expected: {
+      inputLabel: 'First message',
+      selectedOption: 'claude-model',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+])('$name', async ({ testCase, keys, expected }) => {
+  await renderPanel(testCase)
+
+  const events = keys.flatMap((key) => [
+    dispatchKey({ key, isComposing: true }),
+    dispatchKey({ key }, 229),
+  ])
+
+  const outcome = () => ({
+    handledKeys: events
+      .filter((event) => event.defaultPrevented)
+      .map((event) => event.key),
+    ...snapshot(),
+  })
+  expect(outcome()).toEqual({
+    handledKeys: [],
+    startCalls: [],
+    openFormCalls: [],
+    closeCalls: [],
+    inputValue: '',
+    ...expected,
+  })
+})
+
+it('Modified Enter on iPhone is left to the browser', async () => {
+  await renderPanel({ initial: { selectedDirectory }, isMobile: true })
+
+  const events = [
+    dispatchKey({ key: 'Enter', shiftKey: true }),
+    dispatchKey({ key: 'Enter', altKey: true }),
+  ]
+
+  const outcome = () => ({
+    defaultPrevented: events.map((event) => event.defaultPrevented),
+    startCalls: start.mock.calls,
+  })
+  expect(outcome()).toEqual({
+    defaultPrevented: [false, false],
+    startCalls: [],
+  })
 })
 
 it('The PC option list shows options for both engines', async () => {
