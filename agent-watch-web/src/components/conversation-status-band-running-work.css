@@ -18,6 +18,10 @@
   color: var(--aw-text-disabled);
 }
 
+.conversation-status-band-separator:has(+ .conversation-status-band-counts) {
+  color: var(--aw-text-disabled);
+}
+
 .conversation-status-band-running-work {
   padding: 2px max(24px, calc((100% - 712px) / 2)) 10px
     max(39px, calc((100% - 712px) / 2 + 15px));

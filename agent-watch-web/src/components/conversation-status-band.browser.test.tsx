@@ -1389,3 +1389,37 @@ it('keeps the links of the counted work between turns', async () => {
     ),
   ).toEqual(['https://example.com/a'])
 })
+
+it.each([
+  {
+    name: 'with counts',
+    restartPending: true,
+    expected: ['rgb(2, 2, 2)', 'rgb(2, 2, 2)'],
+  },
+  {
+    name: 'without counts',
+    restartPending: false,
+    expected: ['rgb(1, 1, 1)'],
+  },
+])(
+  'colors the dots of the first line $name',
+  ({ restartPending, expected }) => {
+    // The design tokens are not loaded here, so two distinct values stand in.
+    container.style.setProperty('--aw-text-muted', 'rgb(1, 1, 1)')
+    container.style.setProperty('--aw-text-disabled', 'rgb(2, 2, 2)')
+    renderRunningWork({
+      kind: 'working',
+      backgroundTasks: runningWork,
+      restartPending,
+    })
+
+    expect(
+      Array.from(
+        container.querySelectorAll(
+          '.conversation-status-band-separator, .conversation-status-band-counts > [aria-hidden]',
+        ),
+        (dot) => getComputedStyle(dot).color,
+      ),
+    ).toEqual(expected)
+  },
+)
