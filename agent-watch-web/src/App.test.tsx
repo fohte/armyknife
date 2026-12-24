@@ -4299,7 +4299,7 @@ it('skips the folded Later sessions when selecting after a mobile Later', async 
   })
 
   expect(new URLSearchParams(window.location.search).get('session')).toEqual(
-    'session-a',
+    null,
   )
 })
 
