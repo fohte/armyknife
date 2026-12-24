@@ -35,6 +35,7 @@ const landmarks = [
   ['.conversation-ended:not(.conversation-restart-pending)', 'ended banner'],
   ['.stuck-session-band', 'stuck band'],
   ['.pending-cards', 'pending cards'],
+  ['.conversation-status-band', 'status band'],
   ['.conversation-composer', 'composer'],
 ] as const
 
@@ -68,13 +69,37 @@ it.each([
     name: 'above the composer',
     restartWhenIdle: false,
     overrides: {},
-    expected: ['header', 'pending cards', 'composer'],
+    expected: ['header', 'pending cards', 'status band', 'composer'],
   },
   {
     name: 'below the restart banner',
     restartWhenIdle: true,
     overrides: {},
+    expected: [
+      'header',
+      'restart banner',
+      'pending cards',
+      'status band',
+      'composer',
+    ],
+  },
+  {
+    name: 'below the restart banner while the session is starting',
+    restartWhenIdle: true,
+    overrides: { startup: 'pending' as const },
     expected: ['header', 'restart banner', 'pending cards'],
+  },
+  {
+    name: 'nowhere in an ended conversation with a pending restart',
+    restartWhenIdle: true,
+    overrides: { message: false },
+    expected: ['header', 'restart banner'],
+  },
+  {
+    name: 'nowhere while a session with a pending restart is stuck',
+    restartWhenIdle: true,
+    overrides: { startup: 'stuck' as const },
+    expected: ['header', 'restart banner'],
   },
   {
     name: 'nowhere in an ended conversation',

@@ -409,7 +409,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
           {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
         />
-        {lifecycleBand === null ? (
+        {/* A pending restart shows a band too, but its session still runs. */}
+        {!isEnded && actions?.startup === undefined ? (
           <>
             <ConversationStatusBand
               state={statusBandState}
