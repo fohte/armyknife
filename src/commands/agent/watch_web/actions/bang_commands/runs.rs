@@ -354,6 +354,7 @@ fn handover_path(name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::pin::pin;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -395,6 +396,19 @@ mod tests {
         reach(&run.control());
 
         assert_eq!(runs.close_for_handover().now_or_never().is_some(), closes);
+    }
+
+    #[tokio::test]
+    async fn closes_once_a_starting_command_has_its_shell() {
+        let runs = CommandRuns::default();
+        let run = begin(&runs, "printf safe").await;
+        let mut closing = pin!(runs.close_for_handover());
+
+        let while_starting = (&mut closing).now_or_never().is_some();
+        start(&run.control());
+        let once_started = closing.now_or_never().is_some();
+
+        assert_eq!((while_starting, once_started), (false, true));
     }
 
     async fn begin(runs: &CommandRuns, command: &str) -> ActiveRun {
