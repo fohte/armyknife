@@ -11,7 +11,7 @@ use super::super::super::{
 use super::super::events::ClaudeEffect;
 use super::super::questions::{append_questions, parse_question_answers, tool_use_result_answers};
 use super::super::thinking;
-use super::super::user_input::{content_blocks, user_content, user_text};
+use super::super::user_input::{content_blocks, slash_command_text, user_content, user_text};
 use super::tool_results::tool_result_blocks;
 use super::{ClaudeParserState, ToolUse};
 
@@ -137,7 +137,7 @@ impl ClaudeParserState {
                 effects.push(ClaudeEffect::FlushTools);
                 effects.push(ClaudeEffect::Inbound {
                     record: classifier_record(record),
-                    text: record.get("message").map(user_text).unwrap_or_default(),
+                    text: system_record_text(record),
                     images: Vec::new(),
                     use_user_marker: false,
                     simplify_slash_command: false,
@@ -268,6 +268,22 @@ fn task_notification_display_text(text: &str) -> Option<&str> {
     )
 }
 
+fn system_record_text(record: &Value) -> String {
+    let Some(content) = record
+        .get("content")
+        .and_then(Value::as_str)
+        .filter(|content| !content.trim().is_empty())
+    else {
+        return record.get("message").map(user_text).unwrap_or_default();
+    };
+    // Slash command records would otherwise reach the screen as raw markup.
+    content
+        .starts_with("<command-name>")
+        .then(|| slash_command_text(content))
+        .flatten()
+        .unwrap_or_else(|| content.to_owned())
+}
+
 fn classifier_record(record: &Value) -> Value {
     const FIELDS: &[&str] = &[
         "type",
@@ -281,7 +297,6 @@ fn classifier_record(record: &Value) -> Value {
         "hookErrors",
         "preventedContinuation",
         "durationMs",
-        "content",
         "is_error",
         "isError",
         "failed",
@@ -355,11 +370,69 @@ fn tool_result_failed(record: &Value, block: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
+    use indoc::indoc;
     use rstest::rstest;
     use serde_json::json;
 
     use super::tool_result_failure;
-    use crate::commands::agent::watch_web::messages::ToolFailure;
+    use crate::commands::agent::watch_web::messages::{ChatItem, EventKind, ToolFailure};
+
+    fn event(kind: EventKind, text: &str) -> ChatItem {
+        ChatItem::Event {
+            kind,
+            text: text.to_owned(),
+            failed: false,
+            timestamp: None,
+        }
+    }
+
+    #[rstest]
+    #[case::informational_is_a_separate_row_from_the_compact_boundary(
+        indoc! {r#"
+            {"type":"system","subtype":"compact_boundary","content":"Fictional boundary body."}
+            {"type":"system","subtype":"informational","tag":"compacted_while_away","content":"The fictional conversation was compacted while you were away."}
+        "#},
+        vec![
+            event(EventKind::CompactBoundary, "Context compacted"),
+            event(EventKind::System, "The fictional conversation was compacted while you were away."),
+        ],
+    )]
+    #[case::scheduled_task_fire(
+        r#"{"type":"system","subtype":"scheduled_task_fire","content":"Running the fictional scheduled task."}"#,
+        vec![event(EventKind::System, "Running the fictional scheduled task.")],
+    )]
+    #[case::bridge_status(
+        r#"{"type":"system","subtype":"bridge_status","content":"The fictional bridge is active."}"#,
+        vec![event(EventKind::System, "The fictional bridge is active.")],
+    )]
+    #[case::local_command_output_is_a_hook_row(
+        r#"{"type":"system","subtype":"local_command","content":"<local-command-stdout>Fictional output.\nSecond line.</local-command-stdout>"}"#,
+        vec![event(EventKind::Hook, "Fictional output. Second line.")],
+    )]
+    #[case::local_command_invocation_hides_the_markup(
+        r#"{"type":"system","subtype":"local_command","content":"<command-name>/inspect</command-name>\n<command-message>inspect</command-message>\n<command-args>fixture-argument</command-args>"}"#,
+        vec![event(EventKind::System, "/inspect fixture-argument")],
+    )]
+    #[case::away_summary(
+        r#"{"type":"system","subtype":"away_summary","content":"The fictional task finished."}"#,
+        vec![event(EventKind::System, "recap: The fictional task finished.")],
+    )]
+    #[case::content_wins_over_the_message(
+        r#"{"type":"system","subtype":"informational","content":"Fictional content body.","message":{"content":"Fictional message body."}}"#,
+        vec![event(EventKind::System, "Fictional content body.")],
+    )]
+    #[case::blank_content_falls_back_to_the_message(
+        r#"{"type":"system","subtype":"informational","content":"  ","message":{"content":"Fictional message body."}}"#,
+        vec![event(EventKind::System, "Fictional message body.")],
+    )]
+    fn shows_the_body_of_system_records(#[case] transcript: &str, #[case] expected: Vec<ChatItem>) {
+        assert_eq!(
+            super::super::super::parse(Cursor::new(transcript), None, None, None).unwrap(),
+            expected,
+        );
+    }
 
     #[rstest]
     #[case::interrupted(
