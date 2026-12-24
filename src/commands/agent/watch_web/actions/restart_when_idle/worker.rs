@@ -237,7 +237,7 @@ async fn process_pending_inner(
     let runtime_for_status = worker_context.runtime.clone();
     let mut session_with_pending = session.clone();
     let (session_with_pending, codex_idle) = tokio::task::spawn_blocking(move || {
-        runtime_for_status.include_pending_status(&mut session_with_pending);
+        runtime_for_status.include_restart_blocking_status(&mut session_with_pending);
         let should_check_codex = session_with_pending.engine == Engine::Codex
             && session_with_pending.status != SessionStatus::Paused;
         let codex_idle = !should_check_codex

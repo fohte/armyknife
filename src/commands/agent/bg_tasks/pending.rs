@@ -113,6 +113,27 @@ pub(crate) struct PendingTask {
     pub stdout_path: PathBuf,
 }
 
+impl PendingTask {
+    /// A crit review started by `a agent bg run` is detached from the agent. `a agent bg auto`
+    /// records `/bin/sh` as the program, so it never matches.
+    fn survives_restart(&self) -> bool {
+        self.command
+            .as_deref()
+            .and_then(<[String]>::first)
+            .and_then(|program| Path::new(program).file_name())
+            .is_some_and(|name| name == "crit" || name == "crit-approval")
+    }
+}
+
+/// Whether the session has a task that an agent restart must wait for.
+pub(crate) fn has_restart_blocking_in(tasks_root: &Path, session_id: &str) -> Result<bool> {
+    let (tasks, stale_cleared) = pending_tasks_in(tasks_root, session_id)?;
+    if stale_cleared {
+        store::touch_session(session_id)?;
+    }
+    Ok(tasks.iter().any(|task| !task.survives_restart()))
+}
+
 pub(crate) fn pending_tasks(session_id: &str) -> Result<Vec<PendingTask>> {
     let tasks_root = tasks_dir()?;
     let (tasks, stale_cleared) = pending_tasks_in(&tasks_root, session_id)?;

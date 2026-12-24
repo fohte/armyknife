@@ -231,6 +231,55 @@ async fn restart_when_idle_restarts_an_already_idle_session_immediately(
 }
 
 #[rstest]
+#[tokio::test]
+async fn restart_when_idle_does_not_wait_for_a_detached_crit_review(action_context: ActionContext) {
+    let mut session = session("fixture-session");
+    session.status = SessionStatus::Stopped;
+    session.updated_at = chrono::Utc::now() - chrono::Duration::seconds(11);
+    action_context.save_session(&session);
+    let tasks_root = action_context.temp_dir.path().join("tasks");
+    let task_dir = tasks_root.join(crate::shared::hex::encode(b"fixture-session"));
+    std::fs::create_dir_all(&task_dir).unwrap();
+    std::fs::write(
+        task_dir.join("00000000-0000-4000-8000-000000000001.pending"),
+        json!({
+            "parent_pid": std::process::id(),
+            "worker_pid": null,
+            "command_pid": null,
+            "command": ["crit"],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    *action_context.runtime.tasks_root.lock().unwrap() = Some(tasks_root);
+
+    let response = action_context
+        .router()
+        .oneshot(restart_when_idle_request())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            response_snapshot(response, &action_context).await,
+            pending_restart(&action_context),
+        ),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "restart",
+                    "sessionId": "fixture-session",
+                    "engine": Engine::Claude,
+                }],
+            }),
+            false,
+        ),
+    );
+}
+
+#[rstest]
 #[tokio::test(start_paused = true)]
 async fn restart_when_idle_waits_ten_seconds_after_a_claude_stop(action_context: ActionContext) {
     let mut session = session("fixture-session");

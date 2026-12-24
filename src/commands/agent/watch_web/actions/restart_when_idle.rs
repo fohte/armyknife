@@ -26,9 +26,12 @@ pub(super) fn should_restart_when_idle_except_codex(session: &Session) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::agent::session_status::include_restart_blocking_status_in;
     use crate::commands::agent::types::TmuxInfo;
+    use crate::shared::hex;
     use rstest::{fixture, rstest};
     use std::collections::BTreeSet;
+    use std::path::Path;
     use tempfile::TempDir;
 
     #[derive(Debug, Clone, Copy)]
@@ -167,6 +170,58 @@ mod tests {
             should_restart_when_idle(&session, conditions.codex_idle),
             expected
         );
+    }
+
+    fn write_task_marker(tasks_root: &Path, session_id: &str, command: Option<&[&str]>) {
+        let directory = tasks_root.join(hex::encode(session_id.as_bytes()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join(format!("{}.pending", uuid::Uuid::new_v4())),
+            serde_json::json!({
+                "parent_pid": std::process::id(),
+                "worker_pid": null,
+                "command_pid": null,
+                "command": command,
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    #[rstest]
+    #[case::crit(&[Some(&["crit"][..])], &[], true)]
+    #[case::crit_approval_by_path(&[Some(&["/opt/example/bin/crit-approval", "--example"][..])], &[], true)]
+    #[case::other_command(&[Some(&["make", "example-check"][..])], &[], false)]
+    #[case::crit_and_other_command(&[Some(&["crit"][..]), Some(&["make"][..])], &[], false)]
+    #[case::crit_through_shell(&[Some(&["/bin/sh", "-c", "crit"][..])], &[], false)]
+    #[case::command_not_recorded(&[None], &[], false)]
+    #[case::crit_and_agent_owned_task(&[Some(&["crit"][..])], &["fixture-task"], false)]
+    fn restart_does_not_wait_for_detached_crit_reviews(
+        stopped_session: (TempDir, Session),
+        #[case] commands: &[Option<&[&str]>],
+        #[case] agent_task_ids: &[&str],
+        #[case] expected: bool,
+    ) {
+        let (directory, mut session) = stopped_session;
+        for command in commands {
+            write_task_marker(directory.path(), &session.session_id, *command);
+        }
+        session.pending_bg_task_ids = agent_task_ids.iter().map(|id| id.to_string()).collect();
+
+        include_restart_blocking_status_in(&mut session, directory.path());
+
+        assert_eq!(should_restart_when_idle(&session, true), expected);
+    }
+
+    #[rstest]
+    fn restart_waits_when_the_task_registry_is_unreadable(stopped_session: (TempDir, Session)) {
+        let (directory, mut session) = stopped_session;
+        let tasks_root = directory.path().join("not-a-directory");
+        std::fs::write(&tasks_root, "").unwrap();
+
+        include_restart_blocking_status_in(&mut session, &tasks_root);
+
+        assert!(!should_restart_when_idle(&session, true));
     }
 
     #[rstest]

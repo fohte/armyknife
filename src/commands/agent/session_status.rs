@@ -66,6 +66,25 @@ pub(crate) fn include_pending_status_in_with_cleanup(
     );
 }
 
+/// Like [`include_pending_status`], but ignores tasks that survive an agent restart. Only for
+/// deciding whether to restart: the result understates the pending work.
+pub(crate) fn include_restart_blocking_status(session: &mut Session) {
+    match bg_tasks::tasks_dir() {
+        Ok(root) => include_restart_blocking_status_in(session, &root),
+        Err(error) => apply_pending_status(session, Err(error)),
+    }
+}
+
+pub(crate) fn include_restart_blocking_status_in(
+    session: &mut Session,
+    tasks_root: &std::path::Path,
+) {
+    apply_pending_status(
+        session,
+        bg_tasks::has_restart_blocking_in(tasks_root, &session.session_id),
+    );
+}
+
 /// Includes registry state on Stop without touching the session record while
 /// the hook is preparing its own session update.
 pub(crate) fn include_pending_status_for_stop(session: &mut Session) {

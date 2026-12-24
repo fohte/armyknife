@@ -503,6 +503,7 @@ mod tests {
 
     impl ActionRuntime for TestRuntime {
         fn include_pending_status(&self, _session: &mut Session) {}
+        fn include_restart_blocking_status(&self, _session: &mut Session) {}
 
         fn codex_thread_is_idle(&self, _session_id: &str) -> bool {
             true
