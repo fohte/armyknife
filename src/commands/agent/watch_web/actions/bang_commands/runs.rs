@@ -1,13 +1,19 @@
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OwnedMutexGuard, watch};
 
 use super::super::keyed_mutex_registry::KeyedMutexRegistry;
 use super::control::CommandControl;
+
+mod handover;
+
+pub(in crate::commands::agent::watch_web) use handover::running_runs_path;
+pub(super) use handover::{AdoptedRun, HandedOverRun};
 
 // How long a restart keeps the result of a finished run.
 const CARRIED_OVER_FOR_MS: i64 = 24 * 60 * 60 * 1000;
@@ -32,8 +38,9 @@ pub(in crate::commands::agent::watch_web::actions) enum RunStatus {
 }
 
 #[derive(Default)]
-struct Activity {
-    running: usize,
+struct Tracked {
+    records: HashMap<String, Record>,
+    // Set once every running command is held for the replacing process.
     closed: bool,
 }
 
@@ -47,17 +54,22 @@ struct FinishedRun {
     status: RunStatus,
 }
 
+struct Active {
+    control: Arc<CommandControl>,
+    cwd: PathBuf,
+}
+
 struct Record {
     session_id: String,
     status: watch::Receiver<RunStatus>,
     // Milliseconds since the Unix epoch.
     finished_at: Option<i64>,
     // `None` once finished.
-    control: Option<Arc<CommandControl>>,
+    active: Option<Active>,
 }
 
 /// A command that has started and not yet finished.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::commands::agent::watch_web) struct RunningCommand {
     pub(in crate::commands::agent::watch_web) run_id: String,
@@ -75,6 +87,13 @@ pub(super) struct NewRun {
     pub(super) session_title: String,
     pub(super) message_text: String,
     pub(super) commands: Vec<String>,
+    pub(super) cwd: PathBuf,
+}
+
+pub(super) enum Cancel {
+    Accepted,
+    Untracked,
+    Restarting,
 }
 
 /// Commands running independently of the requests that started them.
@@ -83,10 +102,13 @@ pub(in crate::commands::agent::watch_web) struct CommandRuns {
     locks: KeyedMutexRegistry<(String, String, Vec<String>)>,
     // shortcut: finished runs are only dropped by a restart after a day, so this grows; add eviction
     // if its memory use becomes noticeable.
-    records: Arc<Mutex<HashMap<String, Record>>>,
-    activity: Arc<watch::Sender<Activity>>,
-    // Apart from `activity`, so that only a start or an end wakes the subscribers.
+    tracked: Arc<Mutex<Tracked>>,
+    // Wakes a pending restart.
+    changes: Arc<watch::Sender<()>>,
+    // Apart from `changes`, so that only a start or an end wakes the subscribers.
     running: Arc<watch::Sender<Vec<RunningCommand>>>,
+    // Taken over from the replaced process and not yet waited for.
+    adopted: Arc<Mutex<Vec<AdoptedRun>>>,
 }
 
 impl CommandRuns {
@@ -97,59 +119,66 @@ impl CommandRuns {
         self.locks.get_or_create(key).await.try_lock_owned().ok()
     }
 
+    fn tracked(&self) -> MutexGuard<'_, Tracked> {
+        self.tracked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Returns `None` while a restart is pending.
     pub(super) fn begin(
         &self,
         new: NewRun,
         lock: OwnedMutexGuard<()>,
     ) -> Option<(String, ActiveRun)> {
-        let mut accepted = false;
-        self.activity.send_if_modified(|activity| {
-            accepted = !activity.closed;
-            if accepted {
-                activity.running += 1;
-            }
-            accepted
-        });
-        if !accepted {
+        let mut tracked = self.tracked();
+        if tracked.closed {
             return None;
         }
         let run_id = uuid::Uuid::new_v4().to_string();
-        let (status, receiver) = watch::channel(RunStatus::Running);
-        let control = Arc::<CommandControl>::default();
-        self.records
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                run_id.clone(),
-                Record {
-                    session_id: new.session_id.clone(),
-                    status: receiver,
-                    finished_at: None,
-                    control: Some(Arc::clone(&control)),
-                },
-            );
-        self.running.send_modify(|running| {
-            running.push(RunningCommand {
-                run_id: run_id.clone(),
-                session_id: new.session_id,
-                session_title: new.session_title,
-                message_text: new.message_text,
-                commands: new.commands,
-                started_at: chrono::Utc::now().timestamp_millis(),
-                cancelling: false,
-            });
-        });
-        let run = ActiveRun {
-            activity: Arc::clone(&self.activity),
-            records: Arc::clone(&self.records),
-            running: Arc::clone(&self.running),
+        let listed = RunningCommand {
             run_id: run_id.clone(),
+            session_id: new.session_id,
+            session_title: new.session_title,
+            message_text: new.message_text,
+            commands: new.commands,
+            started_at: chrono::Utc::now().timestamp_millis(),
+            cancelling: false,
+        };
+        let run = self.track(&mut tracked, listed, new.cwd, lock);
+        Some((run_id, run))
+    }
+
+    fn track(
+        &self,
+        tracked: &mut Tracked,
+        listed: RunningCommand,
+        cwd: PathBuf,
+        lock: OwnedMutexGuard<()>,
+    ) -> ActiveRun {
+        let (status, receiver) = watch::channel(RunStatus::Running);
+        let control = Arc::new(CommandControl::notifying(Arc::clone(&self.changes)));
+        tracked.records.insert(
+            listed.run_id.clone(),
+            Record {
+                session_id: listed.session_id.clone(),
+                status: receiver,
+                finished_at: None,
+                active: Some(Active {
+                    control: Arc::clone(&control),
+                    cwd,
+                }),
+            },
+        );
+        let run = ActiveRun {
+            tracked: Arc::clone(&self.tracked),
+            changes: Arc::clone(&self.changes),
+            running: Arc::clone(&self.running),
+            run_id: listed.run_id.clone(),
             status,
             lock: Some(lock),
             control,
         };
-        Some((run_id, run))
+        self.running.send_modify(|running| running.push(listed));
+        run
     }
 
     pub(super) fn status(
@@ -157,42 +186,44 @@ impl CommandRuns {
         session_id: &str,
         run_id: &str,
     ) -> Option<watch::Receiver<RunStatus>> {
-        self.records
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.tracked()
+            .records
             .get(run_id)
             .filter(|record| record.session_id == session_id)
             .map(|record| record.status.clone())
     }
 
-    /// Returns `false` for a run that is not tracked.
-    pub(super) fn cancel(&self, session_id: &str, run_id: &str) -> bool {
-        let control = {
-            let records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(record) = records
-                .get(run_id)
-                .filter(|record| record.session_id == session_id)
-            else {
-                return false;
-            };
-            record.control.clone()
+    pub(super) fn cancel(&self, session_id: &str, run_id: &str) -> Cancel {
+        let tracked = self.tracked();
+        let Some(record) = tracked
+            .records
+            .get(run_id)
+            .filter(|record| record.session_id == session_id)
+        else {
+            return Cancel::Untracked;
         };
-        if control.is_some_and(|control| control.cancel()) {
+        let Some(active) = &record.active else {
+            return Cancel::Accepted;
+        };
+        // The replacing process would not know about the cancellation.
+        if tracked.closed {
+            return Cancel::Restarting;
+        }
+        if active.control.cancel() {
             self.running.send_if_modified(|running| {
                 let run = running.iter_mut().find(|run| run.run_id == run_id);
                 run.map(|run| run.cancelling = true).is_some()
             });
         }
-        true
+        Cancel::Accepted
     }
 
     /// Writes the results that the process replacing this one has to keep answering.
     pub(in crate::commands::agent::watch_web) fn save_finished(&self, path: &Path) {
         let oldest = chrono::Utc::now().timestamp_millis() - CARRIED_OVER_FOR_MS;
         let finished: Vec<FinishedRun> = self
+            .tracked()
             .records
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter_map(|(run_id, record)| {
                 Some(FinishedRun {
@@ -215,34 +246,16 @@ impl CommandRuns {
 
     /// Takes over the results written by [`Self::save_finished`], and removes the file.
     pub(in crate::commands::agent::watch_web) fn restore_finished(&self, path: &Path) {
-        let json = match std::fs::read(path) {
-            Ok(json) => json,
-            // The replaced binary may not have written one.
-            Err(error) if error.kind() == ErrorKind::NotFound => return,
-            Err(error) => {
-                tracing::warn!(%error, "failed to read the command results of before the restart");
-                return;
-            }
-        };
-        if let Err(error) = std::fs::remove_file(path) {
-            tracing::warn!(%error, "failed to remove the command results of before the restart");
-        }
-        let finished: Vec<FinishedRun> = match serde_json::from_slice(&json) {
-            Ok(finished) => finished,
-            Err(error) => {
-                tracing::warn!(%error, "failed to read the command results of before the restart");
-                return;
-            }
-        };
-        let mut records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
+        let finished: Vec<FinishedRun> = take_handed_over(path);
+        let mut tracked = self.tracked();
         for run in finished {
-            records.insert(
+            tracked.records.insert(
                 run.run_id,
                 Record {
                     session_id: run.session_id,
                     status: watch::channel(run.status).1,
                     finished_at: Some(run.finished_at),
-                    control: None,
+                    active: None,
                 },
             );
         }
@@ -254,28 +267,11 @@ impl CommandRuns {
     ) -> watch::Receiver<Vec<RunningCommand>> {
         self.running.subscribe()
     }
-
-    /// Waits until no command is running, then refuses new ones until [`Self::reopen`].
-    pub(in crate::commands::agent::watch_web) async fn close_when_idle(&self) {
-        let mut changes = self.activity.subscribe();
-        while !self.activity.send_if_modified(|activity| {
-            activity.closed = activity.running == 0;
-            activity.closed
-        }) {
-            // `self` owns the sender, so this cannot fail.
-            let _ = changes.changed().await;
-        }
-    }
-
-    pub(in crate::commands::agent::watch_web) fn reopen(&self) {
-        self.activity
-            .send_modify(|activity| activity.closed = false);
-    }
 }
 
 pub(super) struct ActiveRun {
-    records: Arc<Mutex<HashMap<String, Record>>>,
-    activity: Arc<watch::Sender<Activity>>,
+    tracked: Arc<Mutex<Tracked>>,
+    changes: Arc<watch::Sender<()>>,
     running: Arc<watch::Sender<Vec<RunningCommand>>>,
     run_id: String,
     status: watch::Sender<RunStatus>,
@@ -306,40 +302,68 @@ impl Drop for ActiveRun {
             }
             unfinished
         });
-        // Before `activity`, which lets a pending restart read the records.
+        // Before `changes`, which lets a pending restart read the records.
         if let Some(record) = self
-            .records
+            .tracked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .records
             .get_mut(&self.run_id)
         {
             record.finished_at = Some(chrono::Utc::now().timestamp_millis());
-            record.control = None;
+            record.active = None;
         }
         // After the status, which clients ask for once the run leaves the list.
         self.running
             .send_modify(|running| running.retain(|run| run.run_id != self.run_id));
-        self.activity.send_modify(|activity| activity.running -= 1);
+        self.changes.send_replace(());
     }
 }
 
-/// The file that hands results over a restart. `exec` keeps the process ID, which
-/// tells apart the watch-web servers of other ports.
-pub(in crate::commands::agent::watch_web) fn finished_runs_path() -> Option<PathBuf> {
-    crate::shared::dirs::armyknife_state_dir().map(|dir| {
-        dir.join(format!(
-            "watch-web-command-runs-{}.json",
-            std::process::id()
-        ))
+/// Reads a file left by the replaced process, and removes it.
+fn take_handed_over<T: DeserializeOwned>(path: &Path) -> Vec<T> {
+    let json = match std::fs::read(path) {
+        Ok(json) => json,
+        // The replaced binary may not have written one.
+        Err(error) if error.kind() == ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            tracing::warn!(%error, "failed to read the commands of before the restart");
+            return Vec::new();
+        }
+    };
+    if let Err(error) = std::fs::remove_file(path) {
+        tracing::warn!(%error, "failed to remove the commands of before the restart");
+    }
+    serde_json::from_slice(&json).unwrap_or_else(|error| {
+        tracing::warn!(%error, "failed to read the commands of before the restart");
+        Vec::new()
     })
+}
+
+/// The file that hands results over a restart.
+pub(in crate::commands::agent::watch_web) fn finished_runs_path() -> Option<PathBuf> {
+    handover_path("command-runs")
+}
+
+/// `exec` keeps the process ID, which tells apart the watch-web servers of other ports.
+fn handover_path(name: &str) -> Option<PathBuf> {
+    crate::shared::dirs::armyknife_state_dir()
+        .map(|dir| dir.join(format!("watch-web-{name}-{}.json", std::process::id())))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    use std::pin::pin;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use futures_util::FutureExt;
     use rstest::rstest;
     use serde_json::{Value, json};
 
-    use super::CommandRuns;
+    use super::super::control::Shell;
+    use super::{ActiveRun, CommandControl, CommandRuns, NewRun};
 
     fn finished_run(finished_at: i64) -> Value {
         json!({
@@ -348,6 +372,101 @@ mod tests {
             "finishedAt": finished_at,
             "status": {"status": "finished", "exitCode": 1, "succeeded": false, "timedOut": false},
         })
+    }
+
+    fn start(control: &CommandControl) {
+        control.started(Shell {
+            pid: 12345,
+            output_path: PathBuf::from("/fictional/output"),
+        });
+    }
+
+    #[rstest]
+    #[case::starting(|_: &CommandControl| {}, false)]
+    #[case::running(start, true)]
+    #[case::stopping(|control: &CommandControl| { start(control); control.cancel(); }, false)]
+    #[case::sending_the_result(|control: &CommandControl| { start(control); control.end(); }, false)]
+    #[tokio::test]
+    async fn closes_for_a_restart_only_over_a_running_shell(
+        #[case] reach: fn(&CommandControl),
+        #[case] closes: bool,
+    ) {
+        let runs = CommandRuns::default();
+        let run = begin(&runs, "printf safe").await;
+        reach(&run.control());
+
+        assert_eq!(runs.close_for_handover().now_or_never().is_some(), closes);
+    }
+
+    #[tokio::test]
+    async fn closes_once_a_starting_command_has_its_shell() {
+        let runs = CommandRuns::default();
+        let run = begin(&runs, "printf safe").await;
+        let mut closing = pin!(runs.close_for_handover());
+
+        let while_starting = (&mut closing).now_or_never().is_some();
+        start(&run.control());
+        let once_started = closing.now_or_never().is_some();
+
+        assert_eq!((while_starting, once_started), (false, true));
+    }
+
+    async fn begin(runs: &CommandRuns, command: &str) -> ActiveRun {
+        let commands = vec![command.to_string()];
+        let key = (
+            "sample-session".to_string(),
+            String::new(),
+            commands.clone(),
+        );
+        let lock = runs.try_lock(key).await.unwrap();
+        let new = NewRun {
+            session_id: "sample-session".to_string(),
+            session_title: "Sample session".to_string(),
+            message_text: String::new(),
+            commands,
+            cwd: PathBuf::from("."),
+        };
+        runs.begin(new, lock).unwrap().1
+    }
+
+    #[tokio::test]
+    async fn releases_the_held_runs_when_another_cannot_be_held() {
+        let runs = CommandRuns::default();
+        let _starting = begin(&runs, "starting").await;
+        // Many, as the runs are held in a random order.
+        let mut running = Vec::new();
+        for index in 0..32 {
+            let run = begin(&runs, &format!("running {index}")).await;
+            start(&run.control());
+            running.push(run);
+        }
+
+        let closed = runs.close_for_handover().now_or_never().is_some();
+        let controls: Vec<_> = running.iter().map(ActiveRun::control).collect();
+        let (ended, all_ended) = mpsc::channel();
+        // On a thread of its own, as `end` blocks while the run is held.
+        std::thread::spawn(move || {
+            for control in controls {
+                control.end();
+            }
+            let _ = ended.send(());
+        });
+
+        assert_eq!(
+            (closed, all_ended.recv_timeout(Duration::from_secs(5))),
+            (false, Ok(())),
+        );
+    }
+
+    #[test]
+    fn removes_a_list_left_by_a_failed_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("running.json");
+        std::fs::write(&path, "[]").unwrap();
+
+        let saved = CommandRuns::default().save_running(Some(&path));
+
+        assert_eq!((saved.is_ok(), path.exists()), (true, false));
     }
 
     #[rstest]
@@ -392,24 +511,30 @@ mod tests {
     #[rstest]
     #[case::no_file(None)]
     #[case::broken_file(Some("not JSON"))]
-    fn starts_without_results_that_cannot_be_read(#[case] content: Option<&str>) {
+    #[tokio::test]
+    async fn starts_without_runs_that_cannot_be_read(#[case] content: Option<&str>) {
         let directory = tempfile::tempdir().unwrap();
-        let received = directory.path().join("received.json");
+        let finished = directory.path().join("finished.json");
+        let running = directory.path().join("running.json");
         let handed_on = directory.path().join("handed-on.json");
         if let Some(content) = content {
-            std::fs::write(&received, content).unwrap();
+            std::fs::write(&finished, content).unwrap();
+            std::fs::write(&running, content).unwrap();
         }
 
         let runs = CommandRuns::default();
-        runs.restore_finished(&received);
+        runs.restore_finished(&finished);
+        runs.restore_running(&running).await;
         runs.save_finished(&handed_on);
 
         assert_eq!(
             (
-                received.exists(),
-                std::fs::read_to_string(&handed_on).unwrap()
+                finished.exists(),
+                running.exists(),
+                std::fs::read_to_string(&handed_on).unwrap(),
+                runs.subscribe().borrow().len(),
             ),
-            (false, "[]".to_string())
+            (false, false, "[]".to_string(), 0)
         );
     }
 }

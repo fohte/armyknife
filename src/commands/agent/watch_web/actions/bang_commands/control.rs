@@ -1,7 +1,11 @@
 use std::io;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 /// What wakes the thread that waits for a command.
 pub(super) enum Wake {
@@ -9,15 +13,29 @@ pub(super) enum Wake {
     ShellExited(io::Result<bool>),
 }
 
+/// A started shell, as a replacing process needs it to go on with the command.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Shell {
+    pub(super) pid: u32,
+    pub(super) output_path: PathBuf,
+}
+
 #[derive(Default)]
 struct State {
     cancelled: bool,
     ended: bool,
+    /// Left for a replacing process to end.
+    held: bool,
+    shell: Option<Shell>,
 }
 
 /// Cancels one command from outside the thread that runs it.
 pub(in crate::commands::agent::watch_web) struct CommandControl {
     state: Mutex<State>,
+    released: Condvar,
+    // Notified once the shell has started.
+    changes: Arc<watch::Sender<()>>,
     wakes: Sender<Wake>,
     woken: Mutex<Receiver<Wake>>,
 }
@@ -27,6 +45,8 @@ impl Default for CommandControl {
         let (wakes, woken) = mpsc::channel();
         Self {
             state: Mutex::default(),
+            released: Condvar::new(),
+            changes: Arc::default(),
             wakes,
             woken: Mutex::new(woken),
         }
@@ -34,6 +54,45 @@ impl Default for CommandControl {
 }
 
 impl CommandControl {
+    pub(super) fn notifying(changes: Arc<watch::Sender<()>>) -> Self {
+        Self {
+            changes,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn started(&self, shell: Shell) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .shell = Some(shell);
+        self.changes.send_replace(());
+    }
+
+    pub(super) fn shell(&self) -> Option<Shell> {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .shell
+            .clone()
+    }
+
+    /// Keeps the command from ending until [`Self::release`]. Returns `false` unless its shell
+    /// has started and it has neither ended nor been cancelled.
+    pub(super) fn hold(&self) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.held = state.shell.is_some() && !state.cancelled && !state.ended;
+        state.held
+    }
+
+    pub(super) fn release(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held = false;
+        self.released.notify_all();
+    }
+
     /// Returns whether this call started the cancellation: `false` once the command has ended
     /// or is already being cancelled.
     pub(super) fn cancel(&self) -> bool {
@@ -48,9 +107,15 @@ impl CommandControl {
     }
 
     /// Records that the command has ended, so that a later cancel has no effect.
-    /// Returns whether it was cancelled before that.
+    /// Returns whether it was cancelled before that. Blocks while the command is held.
     pub(super) fn end(&self) -> bool {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self
+            .released
+            .wait_while(
+                self.state.lock().unwrap_or_else(PoisonError::into_inner),
+                |state| state.held,
+            )
+            .unwrap_or_else(PoisonError::into_inner);
         state.ended = true;
         state.cancelled
     }
