@@ -389,8 +389,12 @@ it('shows the output of a running command until it ends, also while cancelling',
   click('.code-block-stop-button')
   await flush()
   seen.push(toolbar(), output())
+  act(() => {
+    container.querySelector<HTMLElement>('.command-output')?.focus()
+  })
   await finish({ status: 'cancelled' })
   seen.push(
+    document.activeElement?.closest('.syntax-code-block-toolbar') !== null,
     output(),
     sources.map(({ url, closed }) => ({ url, closed })),
   )
@@ -401,6 +405,7 @@ it('shows the output of a running command until it ends, also while cancelling',
     'first\nsecond\n',
     'shCancelling…Copy',
     'first\nsecond\n',
+    true,
     null,
     [
       {

@@ -800,3 +800,24 @@ it('shows the output in the frame, connected only while the frame is open', asyn
     [true, true],
   ])
 })
+
+it('keeps the focus in the frame when the focused output goes away', async () => {
+  render()
+  await click('.command-code')
+  await click('.command-frame-run')
+  await advance(3)
+  act(() => {
+    sources.at(-1)?.send('run-1', 'first\n')
+  })
+  await flush()
+  act(() => {
+    element('.command-output').focus()
+  })
+  await finish({ exitCode: 0, succeeded: true, timedOut: false })
+  const seen: unknown[] = [focused()]
+  await press('{Escape}')
+  await settle()
+  seen.push(frame())
+
+  expect(seen).toEqual(['Show output', null])
+})

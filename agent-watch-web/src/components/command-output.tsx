@@ -1,11 +1,17 @@
 import '#components/command-output.css'
 
-import { useLayoutEffect, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef } from 'react'
+
+import { keepFocusOnRemoval } from '#components/keep-focus-on-removal'
 
 /** What a running command has printed, kept at its end unless scrolled up. */
 export function CommandOutput({ output }: { output: string }) {
   const ref = useRef<HTMLPreElement>(null)
   const following = useRef(true)
+  const attach = useCallback((element: HTMLPreElement | null) => {
+    ref.current = element
+    return keepFocusOnRemoval(element)
+  }, [])
 
   useLayoutEffect(() => {
     const element = ref.current
@@ -16,7 +22,7 @@ export function CommandOutput({ output }: { output: string }) {
 
   return (
     <pre
-      ref={ref}
+      ref={attach}
       className="command-output"
       aria-label="Output"
       // So that it can be scrolled with the keyboard.
