@@ -47,17 +47,17 @@ function isMergeResponse(value: unknown): value is MergeResponse {
   )
 }
 
-type UseConversationPaneHeaderMergeOptions = {
+type UsePullRequestMergeOptions = {
   session: Session
   pullRequests: readonly PullRequest[]
-  onOpenMergeConfirmation: () => void
+  onOpenMergeConfirmation?: () => void
 }
 
-export function useConversationPaneHeaderMerge({
+export function usePullRequestMerge({
   session,
   pullRequests,
   onOpenMergeConfirmation,
-}: UseConversationPaneHeaderMergeOptions) {
+}: UsePullRequestMergeOptions) {
   const [mergeConfirmationOpen, setMergeConfirmationOpen] = useState(false)
   const [mergeTarget, setMergeTarget] =
     useState<PullRequestMergeOperation | null>(null)
@@ -160,7 +160,7 @@ export function useConversationPaneHeaderMerge({
     if (operation === null) return
     setRetryingActionId(null)
     setMergeTarget(operation)
-    onOpenMergeConfirmation()
+    onOpenMergeConfirmation?.()
     setMergeConfirmationOpen(true)
   }
 
@@ -263,6 +263,36 @@ export function useConversationPaneHeaderMerge({
     setRetryingActionId(null)
   }
 
+  const retryMerge = (id: number) => {
+    if (actionFeedback === null) return
+    const action = actionFeedback.actions.find(
+      (candidate) => candidate.id === id,
+    )
+    const pullRequest =
+      action === undefined
+        ? undefined
+        : pullRequests.find((candidate) =>
+            isMergeActionOf(action, mergeIdentity(candidate)),
+          )
+    const operation =
+      pullRequest === undefined ? null : mergeOperationFor(pullRequest)
+    // Retrying sends to the session that started the merge, which fails once it
+    // has ended. A stale head is confirmed again first, and sent from here.
+    if (
+      action !== undefined &&
+      operation !== null &&
+      action.sessionId !== session.id &&
+      !isStaleHeadFailure(action.error ?? '')
+    ) {
+      actionFeedback.start({
+        ...mergeActionOptionsFor(operation),
+        replacesActionId: action.id,
+      })
+      return
+    }
+    actionFeedback.retry(id)
+  }
+
   return {
     confirmMerge,
     isMerging,
@@ -282,6 +312,6 @@ export function useConversationPaneHeaderMerge({
     isMergeable,
     mergeablePullRequests,
     mergeRows,
-    retryMerge: (id: number) => actionFeedback?.retry(id),
+    retryMerge,
   }
 }

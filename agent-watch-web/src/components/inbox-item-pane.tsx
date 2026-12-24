@@ -20,10 +20,7 @@ import { useConversationPaneSession } from '#components/use-conversation-pane-se
 import { useSessionReplyComposer } from '#components/use-session-reply-composer'
 import { webUiTabId } from '#components/web-ui-tab-id'
 import type { InboxItem } from '#inbox-items'
-import {
-  findSessionPullRequest,
-  pullRequestIdentity,
-} from '#pull-request-merge-action'
+import { findItemPullRequest } from '#pull-request-merge-action'
 import { useSessionLinkTargets } from '#session-link-targets'
 import type { SessionOperation } from '#session-operations'
 import type { Session } from '#types'
@@ -156,16 +153,7 @@ export function InboxItemPane({
       : { ...found, card: found.card ?? shown?.card ?? null }
   shownRef.current = { key: item.key, content }
 
-  // An item that left the list keeps an old session, so its pull request is
-  // looked up in the current one.
-  const currentSession = sessions.find(({ id }) => id === session.id)
-  const pullRequest =
-    currentSession === undefined || item.pullRequest === undefined
-      ? undefined
-      : findSessionPullRequest(
-          currentSession,
-          pullRequestIdentity(item.pullRequest, session.repo),
-        )
+  const current = findItemPullRequest(sessions, item)
 
   const displayedError =
     attachmentError !== null && attachmentError !== ''
@@ -209,11 +197,11 @@ export function InboxItemPane({
         }}
         content={content}
         merge={
-          currentSession === undefined || pullRequest === undefined ? null : (
+          current === undefined ? null : (
             <InboxItemMerge
               key={item.key}
-              session={currentSession}
-              pullRequest={pullRequest}
+              session={current.session}
+              pullRequest={current.pullRequest}
               isMobile={isMobile}
               onMergeStart={onMergeStart}
             />

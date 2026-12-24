@@ -1,6 +1,6 @@
 import { InboxItemMergeView } from '#components/inbox-item-merge-view'
 import { PullRequestMergeConfirmation } from '#components/pull-request-merge-confirmation'
-import { useConversationPaneHeaderMerge } from '#components/use-conversation-pane-header-merge'
+import { usePullRequestMerge } from '#components/use-pull-request-merge'
 import type { PullRequest, Session } from '#types'
 
 export function InboxItemMerge({
@@ -14,10 +14,9 @@ export function InboxItemMerge({
   isMobile: boolean
   onMergeStart: () => void
 }) {
-  const merge = useConversationPaneHeaderMerge({
+  const merge = usePullRequestMerge({
     session,
     pullRequests: [pullRequest],
-    onOpenMergeConfirmation: () => undefined,
   })
   const action = merge.mergeActionFor(pullRequest)
 

@@ -10,8 +10,8 @@ import {
 } from '#inbox-item-selection'
 import type { InboxItem } from '#inbox-items'
 import {
+  findItemPullRequest,
   findMergeAction,
-  findSessionPullRequest,
   pullRequestIdentity,
 } from '#pull-request-merge-action'
 import type { useSessionHistory } from '#session-history'
@@ -74,17 +74,17 @@ export function useInboxItemPane({
   const actions = useOptionalAsyncActionFeedback()?.actions ?? []
   // The items a merge was started for from their own screen.
   const mergeStartedRef = useRef(new Set<string>())
-  const mergedFromScreen = ({ key, session, pullRequest }: InboxItem) => {
+  const mergedFromScreen = (item: InboxItem) => {
+    const { key, session, pullRequest } = item
     if (pullRequest === undefined || !mergeStartedRef.current.has(key)) {
       return false
     }
-    const identity = pullRequestIdentity(pullRequest, session.repo)
-    const current = sessions.find(({ id }) => id === session.id)
-    const latest =
-      current === undefined
-        ? undefined
-        : findSessionPullRequest(current, identity)
-    const status = findMergeAction(actions, identity, latest?.headSha)?.status
+    const latest = findItemPullRequest(sessions, item)?.pullRequest
+    const status = findMergeAction(
+      actions,
+      pullRequestIdentity(pullRequest, session.repo),
+      latest?.headSha,
+    )?.status
     return (
       status === 'merged' ||
       status === 'alreadyMerged' ||

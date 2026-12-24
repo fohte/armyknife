@@ -1,5 +1,6 @@
 import type { AsyncAction } from '#async-action-model'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
+import type { InboxItem } from '#inbox-items'
 import type { Session } from '#types'
 
 // A pull request without an owner or a repository is one of its session's
@@ -63,4 +64,21 @@ export function findMergeAction(
           action.pullRequestHeadSha === headSha),
     )
     .sort((left, right) => startedAt(right) - startedAt(left))[0]
+}
+
+// An item that left the list keeps an old session, so its pull request is looked
+// up in the current one.
+export function findItemPullRequest(
+  sessions: readonly Session[],
+  { session, pullRequest }: InboxItem,
+) {
+  const current = sessions.find(({ id }) => id === session.id)
+  if (current === undefined || pullRequest === undefined) return undefined
+  const latest = findSessionPullRequest(
+    current,
+    pullRequestIdentity(pullRequest, session.repo),
+  )
+  return latest === undefined
+    ? undefined
+    : { session: current, pullRequest: latest }
 }

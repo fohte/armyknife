@@ -1063,7 +1063,63 @@ it("opens the next item after retrying another session's failure here", async ()
   expect(screens()).toEqual({
     failed: mergeControls('Merge failedRetry', '1 of 2'),
     next: itemScreen('Check p 1', '1 of 1'),
-    operations: [mergeRequest('p'), mergeRequest('p')],
+    // Sent from the session on screen, which unlike the other one still runs.
+    operations: [mergeRequest('p'), mergeRequest('m')],
+  })
+})
+
+function answerMerge(body: unknown) {
+  respondToOperation = () => Promise.resolve(json(body))
+}
+
+it('stays on a queued merge until the pull request is merged', async () => {
+  answerMerge({ result: 'enqueued', message: 'Added to the sample queue' })
+  await render([newestMergeSession(), session('a', [1])])
+  await confirmMerge()
+  await publish([mergeSession(false), session('a', [1])])
+  const queued = readMergeControls()
+  await publish([mergeSession(false, { state: 'Merged' }), session('a', [1])])
+
+  const screens = () => ({ queued, next: readScreen() })
+  expect(screens()).toEqual({
+    queued: mergeControls('Queued', null),
+    next: itemScreen('Check a 1', '1 of 1'),
+  })
+})
+
+it('opens the next item once an already merged pull request leaves', async () => {
+  answerMerge({ result: 'alreadyMerged' })
+  await render([newestMergeSession(), session('a', [1])])
+  await confirmMerge()
+  const merged = readMergeControls()
+  await publish([mergeSession(false), session('a', [1])])
+
+  const screens = () => ({ merged, next: readScreen() })
+  expect(screens()).toEqual({
+    merged: mergeControls('✓ Already merged', '1 of 2'),
+    next: itemScreen('Check a 1', '1 of 1'),
+  })
+})
+
+it('confirms a stale head retry in another conversation showing the pull request', async () => {
+  respondToOperation = staleHead
+  await render([newestMergeSession(), otherMergingSession()])
+  await confirmMerge()
+  await press('j')
+  await click('Open conversation ↗')
+  await clickElement(
+    element('.async-action-toast-stack .async-action-controls button'),
+  )
+
+  const actual = () => ({
+    conversation: text('.conversation-pane h1'),
+    headSha: text('.pull-request-merge-head-sha'),
+    operations,
+  })
+  expect(actual()).toEqual({
+    conversation: 'Session p',
+    headSha: 'sample-head',
+    operations: [mergeRequest('m')],
   })
 })
 
