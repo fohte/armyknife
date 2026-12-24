@@ -43,6 +43,7 @@ pub(super) use self::conversation::conversation_contains_markdown_source;
 use self::conversation::{
     load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,
 };
+pub(super) use self::file_events::{sse_response, stop_on_shutdown};
 use self::items::FileAttachmentOrigin;
 pub(super) use self::items::{BackgroundTask, BackgroundTaskKind, SkillSuggestion};
 use self::items::{

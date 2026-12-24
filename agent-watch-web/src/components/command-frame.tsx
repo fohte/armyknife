@@ -9,7 +9,9 @@ import {
   type CodeBlockRun,
   describeEndedRun,
   formatRunningTime,
+  runOutput,
 } from '#components/code-block-toolbar'
+import { CommandOutput } from '#components/command-output'
 import { keepFocusOnRemoval } from '#components/keep-focus-on-removal'
 import type { CopyStatus } from '#components/use-copy-to-clipboard'
 
@@ -38,6 +40,8 @@ export function CommandFrame({
       ? state
       : null
   const result = ended === null ? null : describeEndedRun(ended)
+  const live = state.status === 'running' || state.status === 'cancelling'
+  const output = runOutput(state)
   return (
     <div
       {...props}
@@ -45,94 +49,98 @@ export function CommandFrame({
       role="group"
       aria-label="Command"
       data-ended={ended === null ? undefined : true}
+      data-live={live ? true : undefined}
     >
-      {ended === null ? (
-        <span className="command-frame-directory">
-          {cwd === null ? null : (
-            <>
-              in <span className="code-block-cwd">{cwd}</span>
-            </>
-          )}
-        </span>
-      ) : null}
-      {state.status === 'running' ? (
-        <span
-          className="command-frame-status"
-          data-status="running"
-          role="status"
-        >
-          <LoaderCircle size={13} aria-hidden="true" />
-          Running {formatRunningTime(state.elapsedSeconds)}
-        </span>
-      ) : null}
-      {state.status === 'running' ? (
-        <button
-          type="button"
-          className="command-frame-stop"
-          ref={keepFocusOnRemoval}
-          onClick={run.onStop}
-        >
-          <X size={13} aria-hidden="true" />
-          Cancel
-        </button>
-      ) : null}
-      {state.status === 'cancelling' ? (
-        <span
-          className="command-frame-status"
-          data-status="cancelling"
-          role="status"
-        >
-          <LoaderCircle size={13} aria-hidden="true" />
-          Cancelling…
-        </span>
-      ) : null}
-      {ended === null || result === null ? null : (
-        <>
+      <div className="command-frame-row">
+        {ended === null ? (
+          <span className="command-frame-directory">
+            {cwd === null ? null : (
+              <>
+                in <span className="code-block-cwd">{cwd}</span>
+              </>
+            )}
+          </span>
+        ) : null}
+        {state.status === 'running' ? (
           <span
             className="command-frame-status"
-            data-status={ended.status}
+            data-status="running"
             role="status"
           >
-            <result.Icon size={13} aria-hidden="true" />
-            {result.label}
+            <LoaderCircle size={13} aria-hidden="true" />
+            Running {formatRunningTime(state.elapsedSeconds)}
           </span>
-          {ended.onShowOutput === undefined ? null : (
-            <button type="button" onClick={ended.onShowOutput}>
-              <TextAlignStart size={13} aria-hidden="true" />
-              Show output
-            </button>
-          )}
-        </>
-      )}
-      {state.status === 'idle' || ended !== null ? (
-        <button
-          type="button"
-          className="command-frame-run"
-          ref={run.runButtonRef}
-          onClick={run.onRun}
-        >
-          <Play size={13} aria-hidden="true" />
-          <strong>{ended === null ? 'Run' : 'Run again'}</strong>
-        </button>
-      ) : null}
-      {state.status === 'counting' ? (
-        <>
-          <span className="command-frame-count" role="status">
-            Runs in {state.seconds} s
-          </span>
+        ) : null}
+        {state.status === 'running' ? (
           <button
             type="button"
-            className="command-frame-cancel"
-            ref={run.cancelButtonRef}
-            onClick={run.onCancel}
+            className="command-frame-stop"
+            ref={keepFocusOnRemoval}
+            onClick={run.onStop}
           >
             <X size={13} aria-hidden="true" />
             Cancel
           </button>
-        </>
-      ) : (
-        <CodeBlockCopyButton onCopy={onCopy} status={copyStatus} />
-      )}
+        ) : null}
+        {state.status === 'cancelling' ? (
+          <span
+            className="command-frame-status"
+            data-status="cancelling"
+            role="status"
+          >
+            <LoaderCircle size={13} aria-hidden="true" />
+            Cancelling…
+          </span>
+        ) : null}
+        {ended === null || result === null ? null : (
+          <>
+            <span
+              className="command-frame-status"
+              data-status={ended.status}
+              role="status"
+            >
+              <result.Icon size={13} aria-hidden="true" />
+              {result.label}
+            </span>
+            {ended.onShowOutput === undefined ? null : (
+              <button type="button" onClick={ended.onShowOutput}>
+                <TextAlignStart size={13} aria-hidden="true" />
+                Show output
+              </button>
+            )}
+          </>
+        )}
+        {state.status === 'idle' || ended !== null ? (
+          <button
+            type="button"
+            className="command-frame-run"
+            ref={run.runButtonRef}
+            onClick={run.onRun}
+          >
+            <Play size={13} aria-hidden="true" />
+            <strong>{ended === null ? 'Run' : 'Run again'}</strong>
+          </button>
+        ) : null}
+        {state.status === 'counting' ? (
+          <>
+            <span className="command-frame-count" role="status">
+              Runs in {state.seconds} s
+            </span>
+            <button
+              type="button"
+              className="command-frame-cancel"
+              ref={run.cancelButtonRef}
+              onClick={run.onCancel}
+            >
+              <X size={13} aria-hidden="true" />
+              Cancel
+            </button>
+          </>
+        ) : (
+          <CodeBlockCopyButton onCopy={onCopy} status={copyStatus} />
+        )}
+      </div>
+      {output === '' ? null : <CommandOutput output={output} />}
     </div>
   )
 }

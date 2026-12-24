@@ -178,3 +178,20 @@ it('follows a run started elsewhere once, and asks for its result only when it e
   seen.push(page.followed, requestsWhileRunning, page.requestCount())
   expect(seen).toEqual([execution, ['run-1'], 0, 1])
 })
+
+it('tells the latest run of commands, also after it leaves the list', () => {
+  const tracker = createCommandRunTracker()
+  const seen: unknown[] = []
+  const unsubscribe = tracker.subscribe(() => {
+    seen.push(tracker.runId(request))
+  })
+  tracker.receive([runningCommand], () => undefined)
+  tracker.receive([], () => undefined)
+  const begun = tracker.begin(request)
+  seen.push(tracker.runId(request))
+  begun('run-2')
+  unsubscribe()
+  tracker.receive([runningCommand], () => undefined)
+
+  expect(seen).toEqual(['run-1', 'run-1', undefined, 'run-2'])
+})

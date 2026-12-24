@@ -165,6 +165,16 @@ impl CommandRuns {
             .map(|record| record.status.clone())
     }
 
+    /// Where the output of a running command is collected, once it has started.
+    pub(super) fn output_path(&self, run_id: &str) -> Option<watch::Receiver<Option<PathBuf>>> {
+        self.records
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(run_id)
+            .and_then(|record| record.control.as_ref())
+            .map(|control| control.output_path())
+    }
+
     /// Returns `false` for a run that is not tracked.
     pub(super) fn cancel(&self, session_id: &str, run_id: &str) -> bool {
         let control = {

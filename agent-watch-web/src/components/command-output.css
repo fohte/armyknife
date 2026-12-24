@@ -1,0 +1,26 @@
+.command-output {
+  box-sizing: border-box;
+  max-height: 210px;
+  margin: 0;
+  overflow-y: auto;
+  padding: 10px 14px;
+  border-top: 1px solid var(--aw-bg-pressed);
+  background: #0c0c0c;
+  color: var(--aw-text-body);
+  font-family: var(--font-mono);
+  font-size: 12.25px;
+  line-height: 19px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The containers clip what is drawn outside them. */
+.command-output:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (max-width: 640px) {
+  .command-output {
+    max-height: 200px;
+  }
+}

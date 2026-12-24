@@ -1,11 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
+import type { CodeBlockRun } from '#components/code-block-toolbar'
+import { sampleCommandOutput } from '#components/command-output-fixtures.test'
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
 
 type SyntaxCodeBlockStoryArgs = {
   code: string
   language: string
   copyable?: boolean
+  run?: CodeBlockRun
 }
 
 const meta = {
@@ -64,4 +67,30 @@ export const LongLinesScrollBelowTheToolbar: Story = {
     code: `const preview = buildPreview({ retries: 3, timeoutMs: 12000, endpoint: 'https://example.invalid/api/preview', includeMetadata: true, includeDiagnostics: true, format: 'compact' })`,
     language: 'typescript',
   },
+}
+
+const runWithOutput = (status: 'running' | 'cancelling') => ({
+  state:
+    status === 'running'
+      ? { status, elapsedSeconds: 84, output: sampleCommandOutput }
+      : { status, output: sampleCommandOutput },
+  onRun: () => undefined,
+  onCancel: () => undefined,
+  onStop: () => undefined,
+})
+
+export const RunningShowsOutput: Story = {
+  name: 'The output opens under the code while the command runs',
+  args: { code: 'bun run test', run: runWithOutput('running') },
+}
+
+export const IPhoneRunningShowsOutput: Story = {
+  ...RunningShowsOutput,
+  parameters: { viewport: { defaultViewport: 'mobile1' } },
+  name: 'The output opens under the code on a phone',
+}
+
+export const CancellingKeepsOutput: Story = {
+  name: 'The output stays under the code while the command is cancelled',
+  args: { code: 'bun run test', run: runWithOutput('cancelling') },
 }

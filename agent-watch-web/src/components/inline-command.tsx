@@ -87,6 +87,7 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
         else triggerRef.current?.focus()
       },
       onShowOutput: close,
+      showsOutput: open,
     })
 
   const show = () => {

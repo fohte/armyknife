@@ -1,7 +1,10 @@
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
+
+use tokio::sync::watch;
 
 /// What wakes the thread that waits for a command.
 pub(super) enum Wake {
@@ -20,6 +23,7 @@ pub(in crate::commands::agent::watch_web) struct CommandControl {
     state: Mutex<State>,
     wakes: Sender<Wake>,
     woken: Mutex<Receiver<Wake>>,
+    output_path: watch::Sender<Option<PathBuf>>,
 }
 
 impl Default for CommandControl {
@@ -29,11 +33,21 @@ impl Default for CommandControl {
             state: Mutex::default(),
             wakes,
             woken: Mutex::new(woken),
+            output_path: watch::Sender::default(),
         }
     }
 }
 
 impl CommandControl {
+    /// Tells the readers where the output of the command is collected.
+    pub(super) fn publish_output(&self, path: &Path) {
+        self.output_path.send_replace(Some(path.to_path_buf()));
+    }
+
+    pub(super) fn output_path(&self) -> watch::Receiver<Option<PathBuf>> {
+        self.output_path.subscribe()
+    }
+
     /// Returns whether this call started the cancellation: `false` once the command has ended
     /// or is already being cancelled.
     pub(super) fn cancel(&self) -> bool {

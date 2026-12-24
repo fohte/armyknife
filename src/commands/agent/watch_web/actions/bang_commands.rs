@@ -17,12 +17,14 @@ use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
 mod candidates;
 mod control;
+mod output;
 mod process;
 mod runs;
 mod stop;
 mod transcript;
 
 pub(in crate::commands::agent::watch_web) use control::CommandControl;
+pub(super) use output::output_events;
 pub(super) use process::execute_command;
 pub(in crate::commands::agent::watch_web) use runs::{
     CommandRuns, RunningCommand, finished_runs_path,

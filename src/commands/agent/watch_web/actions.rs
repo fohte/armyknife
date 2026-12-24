@@ -181,6 +181,10 @@ fn router_with_state(state: ActionState) -> Router {
             post(bang_commands::execute),
         )
         .route(
+            "/sessions/{id}/commands/output/events",
+            get(bang_commands::output_events),
+        )
+        .route(
             "/sessions/{id}/commands/runs/{runId}",
             get(bang_commands::run_status),
         )
