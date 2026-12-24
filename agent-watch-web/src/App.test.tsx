@@ -589,10 +589,11 @@ it('shows the cached conversation after switching to the Board and back', async 
     return Promise.resolve(jsonResponse({}))
   })
   vi.stubGlobal('fetch', fetcher)
+  selectFromUrl('session-a')
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [session('session-a', 'Sample session')],
+    sessions: [session('session-a', 'Sample session', 'later')],
   })
   await act(async () => {
     for (let index = 0; index < 12; index += 1) await Promise.resolve()
@@ -702,7 +703,7 @@ it('keeps the reply draft while moving between a full-width conversation and the
     fullWidth,
     inbox: readDesktopScreen(),
     draft: container.querySelector<HTMLTextAreaElement>(
-      '.conversation-composer textarea',
+      '.inbox-item-pane .conversation-composer textarea',
     )?.value,
   })
   expect(snapshot()).toEqual({
@@ -715,7 +716,7 @@ it('keeps the reply draft while moving between a full-width conversation and the
     inbox: {
       activeView: 'Inbox',
       inboxList: true,
-      conversationTitle: 'First session',
+      conversationTitle: null,
       shadedRows: [],
     },
     draft: 'Retry the sample job',
@@ -804,15 +805,17 @@ it('returns to the Inbox list from the new-session screen', async () => {
   const snapshot = () => ({
     form: container.querySelector('.new-session-view') !== null,
     screen: readDesktopScreen(),
+    item: readItemTitle(),
   })
   expect(snapshot()).toEqual({
     form: false,
     screen: {
       activeView: 'Inbox',
       inboxList: true,
-      conversationTitle: 'First session',
+      conversationTitle: null,
       shadedRows: [],
     },
+    item: 'First session',
   })
 })
 
@@ -845,11 +848,19 @@ it('opens the session info and the Later menu over a full-width conversation', a
 })
 
 it.each([
-  { where: 'a full-width conversation', showList: false, handled: true },
-  { where: 'the Inbox list', showList: true, handled: false },
+  {
+    where: 'a full-width conversation',
+    showList: false,
+    shown: 'First session',
+  },
+  {
+    where: 'the Inbox list',
+    showList: true,
+    shown: 'Worker project session',
+  },
 ])(
-  'lets E close a session the Inbox filter leaves out on $where: $handled',
-  async ({ showList, handled }) => {
+  'lets E close only the session shown on $where, with the Inbox filtered to another project',
+  async ({ showList, shown }) => {
     renderApp()
     publishSessions({
       revision: 1,
@@ -882,15 +893,16 @@ it.each([
     })
 
     const snapshot = () => ({
-      title: readConversationTitle(),
+      title: readConversationTitle() ?? readItemTitle(),
       prevented: events.map((event) => event.defaultPrevented),
-      confirming:
-        document.querySelector('.session-close-confirmation') !== null,
+      confirming: document.querySelector(
+        '.session-close-confirmation-session strong',
+      )?.textContent,
     })
     expect(snapshot()).toEqual({
-      title: 'First session',
-      prevented: [handled],
-      confirming: handled,
+      title: shown,
+      prevented: [true],
+      confirming: shown,
     })
   },
 )
@@ -921,6 +933,7 @@ it('returns to the Inbox list when the full-width session leaves the list', () =
     whileLoading,
     loaded,
     closed: readDesktopScreen(),
+    item: readItemTitle(),
   })
   expect(snapshot()).toEqual({
     whileLoading: false,
@@ -933,9 +946,10 @@ it('returns to the Inbox list when the full-width session leaves the list', () =
     closed: {
       activeView: 'Inbox',
       inboxList: true,
-      conversationTitle: 'Second session',
+      conversationTitle: null,
       shadedRows: [],
     },
+    item: 'Second session',
   })
 })
 
@@ -1314,6 +1328,16 @@ function readConversationTitle() {
   return container.querySelector('.conversation-pane h1')?.textContent ?? null
 }
 
+function readItemTitle() {
+  return container.querySelector('.inbox-item-pane h2')?.textContent ?? null
+}
+
+// A URL selects the session, and the conversation of a Later one stands beside
+// the Inbox list.
+function selectFromUrl(id: string) {
+  window.history.replaceState(null, '', `/?session=${id}`)
+}
+
 function readSessionTitles() {
   return Array.from(
     container.querySelectorAll<HTMLElement>(
@@ -1376,7 +1400,7 @@ it('moves through the items of the sessions with j, k, and a click', () => {
       container.querySelectorAll('[aria-current="true"] .inbox-item-title'),
       (element) => element.textContent,
     ),
-    conversation: readConversationTitle(),
+    item: readItemTitle(),
   })
   const press = (key: string) => {
     act(() => {
@@ -1405,15 +1429,12 @@ it('moves through the items of the sessions with j, k, and a click', () => {
 
   const staging = {
     items: ['Check the staging page'],
-    conversation: 'First session',
+    item: 'Check the staging page',
   }
-  const worker = {
-    items: ['Rename the worker'],
-    conversation: 'Second session',
-  }
+  const worker = { items: ['Rename the worker'], item: 'Rename the worker' }
   const releaseNote = {
     items: ['Read the release note'],
-    conversation: 'First session',
+    item: 'Read the release note',
   }
   expect(sequence()).toEqual([
     staging,
@@ -1452,11 +1473,11 @@ it('selects the remaining item of the session when the selected one is answered'
 
   const snapshot = () => ({
     selected: readSelectedTitle(),
-    conversation: readConversationTitle(),
+    item: readItemTitle(),
   })
   expect(snapshot()).toEqual({
     selected: 'Read the release note',
-    conversation: 'First session',
+    item: 'Read the release note',
   })
 })
 
@@ -1512,7 +1533,7 @@ it('selects nothing when the Inbox has no listed row', () => {
 })
 
 it.each(['in_progress', 'waiting'] as const)(
-  'keeps the conversation open when its session turns %s and leaves the list',
+  'keeps the item on screen when its session turns %s and leaves the list',
   (category) => {
     renderApp()
     publishSessions({
@@ -1533,15 +1554,15 @@ it.each(['in_progress', 'waiting'] as const)(
       ],
     })
     const listed = readSessionTitles()
-    const afterUpdate = readConversationTitle()
+    const afterUpdate = readItemTitle()
     act(() => {
-      dispatchKey(window, 'j')
+      dispatchKey(window, 'k')
     })
 
     const snapshot = () => ({
       listed,
       afterUpdate,
-      afterMove: readConversationTitle(),
+      afterMove: readItemTitle(),
     })
     expect(snapshot()).toEqual({
       listed: ['First session'],
@@ -1552,7 +1573,7 @@ it.each(['in_progress', 'waiting'] as const)(
 )
 
 it.each(['j', 'k'])(
-  'keeps the conversation open on %s when the Inbox has no listed row',
+  'keeps the item on screen on %s when the Inbox has no listed row',
   (key) => {
     renderApp()
     publishSessions({
@@ -1569,9 +1590,9 @@ it.each(['j', 'k'])(
 
     const snapshot = () => ({
       listed: readSessionTitles(),
-      conversation: readConversationTitle(),
+      item: readItemTitle(),
     })
-    expect(snapshot()).toEqual({ listed: [], conversation: 'First session' })
+    expect(snapshot()).toEqual({ listed: [], item: 'First session' })
   },
 )
 
@@ -2333,7 +2354,7 @@ it('restores the Board from its URL and browser history', async () => {
     initialView: 'Board',
     inboxUrl: '?session=session-a',
     restoredView: 'Board',
-    restoredUrl: '?session=session-a&view=board',
+    restoredUrl: '?view=board',
   })
 })
 
@@ -4013,12 +4034,13 @@ it('restores the desktop navigation width after keyboard resizing', () => {
 })
 
 it('keeps the crit tab available on mobile without changing the desktop layout', () => {
+  selectFromUrl('session-review')
   renderApp()
   publishSessions({
     revision: 1,
     sessions: [
       {
-        ...session('session-review', 'Review the retry policy'),
+        ...session('session-review', 'Review the retry policy', 'later'),
         kind: 'Review',
         isWaitingForCritReview: true,
         critUrl: 'http://127.0.0.1:5000/review/sample',
@@ -4064,18 +4086,19 @@ it('keeps the crit tab available on mobile without changing the desktop layout',
 })
 
 it('updates the crit frame when keyboard navigation selects another review', () => {
+  selectFromUrl('session-review-first')
   renderApp()
   publishSessions({
     revision: 1,
     sessions: [
       {
-        ...session('session-review-first', 'First review'),
+        ...session('session-review-first', 'First review', 'later'),
         kind: 'Review',
         isWaitingForCritReview: true,
         critUrl: 'https://example.test/review/first',
       },
       {
-        ...session('session-review-second', 'Second review'),
+        ...session('session-review-second', 'Second review', 'later'),
         kind: 'Review',
         isWaitingForCritReview: true,
         critUrl: 'https://example.test/review/second',
@@ -4116,10 +4139,11 @@ it('updates the crit frame when keyboard navigation selects another review', () 
 it('keeps the Inbox open while the session info is shown', () => {
   container.style.width = '1000px'
   container.style.height = '900px'
+  selectFromUrl('session-review')
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [session('session-review', 'Review the retry policy')],
+    sessions: [session('session-review', 'Review the retry policy', 'later')],
   })
   act(() => {
     container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
@@ -4176,6 +4200,7 @@ it.each([
 ])('$name by ⌘.', ({ wide, fullScreen, before, after }) => {
   wideViewportMatches = wide
   window.localStorage.setItem('agent-watch:session-info-pinned', 'true')
+  selectFromUrl('session-review')
   renderApp()
   if (fullScreen) {
     // Stands in for the full screen web UI, which the shortcut looks for.
@@ -4187,7 +4212,7 @@ it.each([
   }
   publishSessions({
     revision: 1,
-    sessions: [session('session-review', 'Review the retry policy')],
+    sessions: [session('session-review', 'Review the retry policy', 'later')],
   })
   act(() => {
     container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
@@ -4209,10 +4234,11 @@ it.each([
 })
 
 it('closes the session info when the view switches to the Board', () => {
+  selectFromUrl('session-review')
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [session('session-review', 'Review the retry policy')],
+    sessions: [session('session-review', 'Review the retry policy', 'later')],
   })
   act(() => {
     container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
@@ -4242,17 +4268,18 @@ it('closes the session info when the view switches to the Board', () => {
 })
 
 it('opens the session info by keyboard after moving with j', () => {
+  selectFromUrl('session-review')
   renderApp()
   publishSessions({
     revision: 1,
     sessions: [
       {
-        ...session('session-review', 'Review the retry policy'),
+        ...session('session-review', 'Review the retry policy', 'later'),
         kind: 'Review',
         isWaitingForCritReview: true,
         critUrl: 'https://example.test/review',
       },
-      session('session-next', 'Next session'),
+      session('session-next', 'Next session', 'later'),
     ],
   })
   act(() => {
@@ -5661,7 +5688,7 @@ it('opens the session when its launch ID appears in the feed', async () => {
   const snapshot = () => ({
     launchedSession,
     returnedToPreviousSession: {
-      selectedTitle: readConversationTitle(),
+      selectedTitle: readItemTitle(),
       url: window.location.search,
     },
   })
@@ -5995,7 +6022,7 @@ it.each([
       await flushAsyncState()
     })
     const selectionSnapshot = () => ({
-      selectedTitle: readConversationTitle(),
+      selectedTitle: readConversationTitle() ?? readItemTitle(),
       selectedId: new URLSearchParams(window.location.search).get('session'),
     })
     expect(selectionSnapshot()).toEqual({
@@ -7187,11 +7214,12 @@ it('requires a new review when the worktree changes during discard confirmation'
     return Promise.resolve(new Response(null, { status: 204 }))
   })
   vi.stubGlobal('fetch', fetchMock)
+  selectFromUrl('session-sample-discard')
   renderApp()
   publishSessions({
     revision: 1,
     sessions: [
-      session('session-sample-discard', 'Review sample changes'),
+      session('session-sample-discard', 'Review sample changes', 'later'),
       session(
         'child-session',
         'Living child session',
@@ -7204,7 +7232,6 @@ it('requires a new review when the worktree changes during discard confirmation'
     ],
   })
   act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
     dispatchKey(window, 'e')
   })
   await act(async () => {
@@ -7757,10 +7784,8 @@ it('asks how to handle living children before closing a Done session', async () 
   })
 
   clickButton('.done-toggle')
+  clickButton('.done-section [data-session-row]')
   act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.done-section [data-session-row]')
-      ?.click()
     dispatchKey(window, 'e')
   })
 
@@ -7996,6 +8021,8 @@ it('keeps the Done close shortcut inactive while Activity is open', async () => 
   }
   act(() => {
     firstRow.click()
+  })
+  act(() => {
     dispatchKey(window, 'e')
   })
   await act(async () => {
@@ -8159,9 +8186,7 @@ it('offers a guarded close action for a non-Done desktop session', async () => {
     revision: 1,
     sessions: [session('session-review', 'Review a request', 'needs_action')],
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  clickButton('.repository-nav .nav-row-button:has([title="Review a request"])')
   await act(async () => {
     await flushAsyncState()
   })
@@ -9714,6 +9739,8 @@ it('accepts a new Later preset after the previous request settles', async () => 
     revision: 1,
     sessions: [session('session-a', 'First session')],
   })
+  // A full-width conversation stays open after its session moves to Later.
+  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
 
   await act(async () => {
     dispatchKey(window, 'l')
@@ -10054,9 +10081,7 @@ it('adds a session to Starred from the selected session header', async () => {
     revision: 1,
     sessions: [session('session-a', 'First session')],
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
 
   const todayButton = container.querySelector<HTMLButtonElement>(
     '.conversation-today-toggle[aria-label="Add to Starred"]',
@@ -10088,9 +10113,7 @@ it('keeps the Starred action in the selected session header', () => {
     revision: 1,
     sessions: [{ ...session('session-a', 'First session'), isToday: true }],
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
 
   expect(
     container
@@ -10115,9 +10138,7 @@ it('reports a Starred update failure', async () => {
     revision: 1,
     sessions: [session('session-a', 'First session')],
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
 
   const starredButton = container.querySelector<HTMLButtonElement>(
     '.conversation-today-toggle[aria-label="Add to Starred"]',
@@ -11897,8 +11918,13 @@ it('selects the first session when the ID in the URL has no record', async () =>
   publishSessions(currentSessions())
   await settleReferencedSession()
 
-  expect(readOpenConversation()).toEqual({
-    title: 'Current session',
+  const getActual = () => ({
+    ...readOpenConversation(),
+    item: readItemTitle(),
+  })
+  expect(getActual()).toEqual({
+    title: undefined,
+    item: 'Current session',
     ended: null,
     listedTitles: ['Current session'],
     url: '?session=session-a',
@@ -12001,8 +12027,13 @@ it('stays on a session chosen while a clicked closed session is looked up', asyn
   answerLookup()
   await settleReferencedSession()
 
-  expect(readOpenConversation()).toEqual({
-    title: 'Other session',
+  const getActual = () => ({
+    ...readOpenConversation(),
+    item: readItemTitle(),
+  })
+  expect(getActual()).toEqual({
+    title: undefined,
+    item: 'Other session',
     ended: null,
     listedTitles: ['Current session', 'Other session'],
     url: '?session=session-b',

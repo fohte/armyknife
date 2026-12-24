@@ -362,49 +362,49 @@ it('opens the command session when output is requested from another view', async
   )
 })
 
-function ReplacedConversationHarness({
-  onOpen,
-}: {
-  onOpen: (id: string) => void
-}) {
+function ReplacedConversationHarness() {
   const feedback = useOptionalAsyncActionFeedback()
+  const [openedId, setOpenedId] = useState<string | null>(null)
   usePendingMergeRetryNavigation({
     isMobile: false,
     view: 'inbox',
     selectedId: session.id,
-    conversationOpen: false,
+    conversationOpen: openedId !== null,
     newSessionMode: null,
-    conversationReplaced: true,
+    conversationReplaced: openedId === null,
     sessions: [session],
-    openSessionInInbox: onOpen,
+    openSessionInInbox: setOpenedId,
   })
 
   return (
-    <button
-      type="button"
-      onClick={() => {
-        const actionId = feedback?.start({
-          kind: 'command',
-          sessionId: session.id,
-          sessionTitle: session.title,
-          command: "printf 'sample output'",
-          run: () => Promise.resolve({ status: 'commandFailed', exitCode: 1 }),
-        })
-        if (actionId !== undefined) feedback?.requestCommandOutput(actionId)
-      }}
-    >
-      Show command output
-    </button>
+    <>
+      <output data-testid="opened">{openedId}</output>
+      <button
+        type="button"
+        onClick={() => {
+          const actionId = feedback?.start({
+            kind: 'command',
+            sessionId: session.id,
+            sessionTitle: session.title,
+            command: "printf 'sample output'",
+            run: () =>
+              Promise.resolve({ status: 'commandFailed', exitCode: 1 }),
+          })
+          if (actionId !== undefined) feedback?.requestCommandOutput(actionId)
+        }}
+      >
+        Show command output
+      </button>
+    </>
   )
 }
 
 it('opens the conversation for command output while something else stands beside the list', async () => {
-  const onOpen = vi.fn<(id: string) => void>()
   act(() => {
     root?.render(
       <AsyncActionFeedbackProvider>
         <SessionOperationProvider>
-          <ReplacedConversationHarness onOpen={onOpen} />
+          <ReplacedConversationHarness />
         </SessionOperationProvider>
       </AsyncActionFeedbackProvider>,
     )
@@ -414,5 +414,7 @@ it('opens the conversation for command output while something else stands beside
     await Promise.resolve()
   })
 
-  expect(onOpen.mock.calls).toEqual([[session.id]])
+  expect(container.querySelector('[data-testid="opened"]')?.textContent).toBe(
+    session.id,
+  )
 })
