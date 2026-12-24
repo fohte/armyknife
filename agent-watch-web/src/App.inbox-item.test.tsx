@@ -666,6 +666,61 @@ it.each([
   },
 )
 
+it('keeps the edits of a draft after leaving its conversation', async () => {
+  vi.stubGlobal('fetch', ((input, init) => {
+    const { pathname } = new URL(
+      input instanceof Request ? input.url : input,
+      'http://localhost',
+    )
+    if (pathname.endsWith('/review-documents')) {
+      return Promise.resolve(
+        json([
+          {
+            id: 'sample-draft',
+            kind: 'pr_draft',
+            target: {
+              repository: 'example/service',
+              branch: 'feature/sample',
+            },
+            canSave: true,
+            canFinish: true,
+          },
+        ]),
+      )
+    }
+    if (pathname.endsWith('/review-documents/sample-draft')) {
+      return Promise.resolve(
+        json({
+          id: 'sample-draft',
+          revision: 'sample-revision',
+          frontmatter: { title: 'Original title' },
+          body: 'Sample body.',
+        }),
+      )
+    }
+    return fetchMock(input, init)
+  }) satisfies typeof fetch)
+  const titleBox = () =>
+    vi.waitFor(async () => {
+      await settle()
+      const textarea = container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )
+      if (textarea === null) throw new Error('Draft title not found')
+      return textarea
+    })
+  await render([reviewSession(true)])
+  await click('Open drafts →')
+  const title = await titleBox()
+  await act(async () => {
+    await userEvent.fill(title, 'My title')
+  })
+  await clickElement(element('.view-switch-button'))
+  await click('Open drafts →')
+
+  expect((await titleBox()).value).toEqual('My title')
+})
+
 it('keeps a reply draft while moving between items', async () => {
   await render([session('a', [1]), session('b', [1])])
   await fillReply('Retry the sample job')

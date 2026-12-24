@@ -1210,12 +1210,6 @@ it('keeps the refusal of an action that finished while away', async () => {
 it('does not let a read started before a save finished overwrite it', async () => {
   const save = deferredResponse()
   const staleRead = deferredResponse()
-  const savedDocument = {
-    ...baseDocument,
-    revision: 'fixture-revision-c',
-    frontmatter: { ...baseDocument.frontmatter, title: 'My title' },
-    body: 'My draft body.',
-  }
   let documentRequests = 0
   vi.stubGlobal(
     'fetch',
@@ -1225,9 +1219,11 @@ it('does not let a read started before a save finished overwrite it', async () =
       if (documentRequests === 1) {
         return Promise.resolve(Response.json(baseDocument))
       }
+      // The read after the last return stays pending, so that only the read
+      // started before the save could replace the saved content.
       return documentRequests === 2
         ? staleRead.promise
-        : Promise.resolve(Response.json(savedDocument))
+        : new Promise<Response>(() => undefined)
     }),
   )
   await showSession('fixture-session')
@@ -1237,12 +1233,13 @@ it('does not let a read started before a save finished overwrite it', async () =
   await showSession(null)
   await showSession('fixture-session')
   await waitForState(() => documentRequests === 2)
+  await showSession(null)
   await respond(
     save,
     Response.json({ success: true, revision: 'fixture-revision-c' }),
   )
-  await waitForState(() => documentRequests === 3)
   await respond(staleRead, Response.json(baseDocument))
+  await showSession('fixture-session')
 
   const snapshot = () => ({
     ...draftSnapshot(),
