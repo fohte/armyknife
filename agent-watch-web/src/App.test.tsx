@@ -1054,13 +1054,11 @@ it.each<{
     name: 'unfolds Later when a session with a Merge row is opened from Nav',
     before: sessionWithPullRequest('later'),
     act: () => {
-      act(() => {
-        container
-          .querySelector<HTMLButtonElement>(
-            '.repository-nav .nav-row-button:has([title="Wait for the merge"])',
-          )
-          ?.click()
-      })
+      clickButton(
+        '.repository-nav .nav-row-button:has([title="Wait for the merge"])',
+      )
+      // A desktop shows the conversation without the Inbox list.
+      clickButton('.view-switch-button')
     },
     after: sessionWithPullRequest('later'),
     expected: [
