@@ -15,10 +15,14 @@
 }
 
 .waiting-targets-band-row {
+  /* The toggle reaches this far into the band's inline padding. */
+  --waiting-targets-band-toggle-outset: 8px;
+
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 0;
+  padding: 7px var(--waiting-targets-band-toggle-outset) 7px 0;
+  margin-right: calc(-1 * var(--waiting-targets-band-toggle-outset));
 }
 
 .waiting-targets-band-copy {
@@ -94,7 +98,7 @@
   flex: none;
   padding: 0;
   border: 0;
-  margin: -8px -8px -8px 0;
+  margin: -8px calc(-1 * var(--waiting-targets-band-toggle-outset)) -8px 0;
   background: transparent;
   color: var(--aw-text-muted);
   font-family: inherit;
@@ -146,7 +150,9 @@
 }
 
 .waiting-targets-band.is-mobile .waiting-targets-band-row {
-  padding: 8px 0;
+  --waiting-targets-band-toggle-outset: 12px;
+
+  padding-block: 8px;
 }
 
 .waiting-targets-band.is-mobile .waiting-targets-band-next {
@@ -163,7 +169,6 @@
   .waiting-targets-band-toggle[data-slot='button'] {
   width: 44px;
   height: 44px;
-  margin-right: -12px;
 }
 
 .waiting-targets-band.is-mobile .waiting-targets-band-list {
