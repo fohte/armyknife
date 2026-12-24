@@ -11,6 +11,7 @@ import {
   AgentUsageProvider,
   useAgentUsageContext,
 } from '#components/agent-usage-context'
+import { ReviewDocumentStoreProvider } from '#components/review-document-store'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import {
   createSessionElapsedStore,
@@ -52,9 +53,11 @@ export function App() {
       <AsyncActionFeedbackProvider>
         <SessionOperationProvider>
           <SessionConversationCacheProvider>
-            <AgentUsageProvider>
-              <AppContent />
-            </AgentUsageProvider>
+            <ReviewDocumentStoreProvider>
+              <AgentUsageProvider>
+                <AppContent />
+              </AgentUsageProvider>
+            </ReviewDocumentStoreProvider>
           </SessionConversationCacheProvider>
         </SessionOperationProvider>
       </AsyncActionFeedbackProvider>
