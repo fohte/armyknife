@@ -418,6 +418,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
               sessionId={session.id}
               activeTool={activeTool}
               backgroundTasks={backgroundTasks}
+              restartPending={session.restartWhenIdle === true}
               isMobile={isMobile}
               {...(onReviewInCrit === undefined ? {} : { onReviewInCrit })}
               {...(onOpenDrafts === undefined ? {} : { onOpenDrafts })}

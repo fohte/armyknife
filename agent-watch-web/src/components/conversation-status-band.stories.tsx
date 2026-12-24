@@ -294,3 +294,85 @@ export const IdleSessionsHaveNoBand: Story = {
   name: 'The idle session has no status band',
   args: { state: null },
 }
+
+const runningWork = [
+  ...backgroundTasks,
+  {
+    id: 'fixture-subagent',
+    description: 'Survey the sample retry rules',
+    elapsedSeconds: 150,
+    kind: 'subagent' as const,
+  },
+]
+
+export const ThePendingRestartCountsTheWorkOfTheTurn: Story = {
+  name: 'A pending restart counts the background tasks and subagent of the turn',
+  args: {
+    state: state('working', null),
+    activeTool: { tool: 'exec', target: 'cargo test --package fictional' },
+    backgroundTasks: runningWork,
+    restartPending: true,
+  },
+}
+
+export const ThePhoneCountsTheWorkOfTheTurn: Story = {
+  name: 'The phone band drops the elapsed time to fit the counts of the turn',
+  args: {
+    ...ThePendingRestartCountsTheWorkOfTheTurn.args,
+    isMobile: true,
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: '390px' }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
+export const ThePendingRestartListsTheWorkOfTheTurn: Story = {
+  name: 'The opened counts list the command, background tasks, and subagent',
+  args: {
+    ...ThePendingRestartCountsTheWorkOfTheTurn.args,
+    defaultExpanded: true,
+  },
+}
+
+export const ThePhoneListsTheWorkOfTheTurn: Story = {
+  name: 'The opened phone counts list the command, background tasks, and subagent',
+  args: {
+    ...ThePendingRestartListsTheWorkOfTheTurn.args,
+    isMobile: true,
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: '390px' }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
+export const ThePendingRestartCountsTheWorkBetweenTurns: Story = {
+  name: 'Between turns, the background task count takes the place of the label',
+  args: {
+    state: state('background-tasks', null),
+    backgroundTasks: runningWork,
+    restartPending: true,
+  },
+}
+
+export const ThePhoneCountsTheWorkBetweenTurns: Story = {
+  name: 'The phone band counts background tasks and a subagent between turns',
+  args: {
+    ...ThePendingRestartCountsTheWorkBetweenTurns.args,
+    isMobile: true,
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: '390px' }}>
+        <Story />
+      </div>
+    ),
+  ],
+}

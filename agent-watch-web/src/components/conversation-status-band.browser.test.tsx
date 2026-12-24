@@ -1184,3 +1184,267 @@ it.each([
     )
   },
 )
+
+const runningWork = [
+  ...backgroundTasks,
+  {
+    id: 'fixture-subagent',
+    description: 'Survey the sample retry rules',
+    elapsedSeconds: 150,
+    kind: 'subagent' as const,
+  },
+]
+const subagentOnly = runningWork.slice(2)
+const command = 'Bash  cargo test'
+
+function renderRunningWork({
+  kind,
+  ...props
+}: Pick<
+  Parameters<typeof ConversationStatusBand>[0],
+  'backgroundTasks' | 'restartPending' | 'isMobile'
+> & { kind: 'working' | 'background-tasks' | 'compacting' }) {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{ kind, detail: null }}
+        elapsedSeconds={92}
+        activeTool={{ tool: 'exec', target: 'cargo test' }}
+        {...props}
+      />,
+    )
+  })
+}
+
+const firstLine = () =>
+  Array.from(
+    container.querySelectorAll('.conversation-status-band-row > :not(button)'),
+    (element) => element.textContent,
+  )
+
+it.each([
+  {
+    name: 'background tasks and a subagent during a turn',
+    props: {
+      kind: 'working' as const,
+      backgroundTasks: runningWork,
+      restartPending: true,
+    },
+    expected: [
+      '',
+      'Working · 1m 32s',
+      '·',
+      'Background tasks (2)·Subagents (1)',
+      '▸',
+    ],
+  },
+  {
+    name: 'a subagent during a turn on a phone',
+    props: {
+      kind: 'working' as const,
+      backgroundTasks: subagentOnly,
+      restartPending: true,
+      isMobile: true,
+    },
+    expected: ['', 'Working', '·', 'Subagents (1)', '▸'],
+  },
+  {
+    name: 'nothing else during a turn on a phone',
+    props: {
+      kind: 'working' as const,
+      backgroundTasks: [],
+      restartPending: true,
+      isMobile: true,
+    },
+    expected: ['', 'Working · 1m 32s', '·', command, '▸'],
+  },
+  {
+    name: 'background tasks and a subagent between turns',
+    props: {
+      kind: 'background-tasks' as const,
+      backgroundTasks: runningWork,
+      restartPending: true,
+    },
+    expected: ['', 'Background tasks (2)', '·', 'Subagents (1)', '▸'],
+  },
+  {
+    name: 'only background tasks between turns',
+    props: {
+      kind: 'background-tasks' as const,
+      backgroundTasks,
+      restartPending: true,
+    },
+    expected: [
+      '',
+      'Background tasks (2)',
+      '·',
+      'Rebuild the sample index · 2m 8s',
+      '▸',
+    ],
+  },
+  {
+    name: 'only a subagent between turns',
+    props: {
+      kind: 'background-tasks' as const,
+      backgroundTasks: subagentOnly,
+      restartPending: true,
+    },
+    expected: [
+      '',
+      'Background tasks (1)',
+      '·',
+      'Survey the sample retry rules · 2m 30s',
+      '▸',
+    ],
+  },
+  {
+    name: 'running work without a pending restart',
+    props: {
+      kind: 'working' as const,
+      backgroundTasks: runningWork,
+      restartPending: false,
+    },
+    expected: ['', 'Working · 1m 32s', '·', command, '▸'],
+  },
+  {
+    name: 'running work while the conversation is summarized',
+    props: {
+      kind: 'compacting' as const,
+      backgroundTasks: runningWork,
+      restartPending: true,
+    },
+    expected: ['', 'Compacting…', '·', '古い会話を要約しています', '▸'],
+  },
+])('writes the first line for $name', ({ props, expected }) => {
+  renderRunningWork(props)
+
+  expect(firstLine()).toEqual(expected)
+})
+
+it.each([
+  {
+    name: 'during a turn',
+    kind: 'working' as const,
+    expected: [
+      command,
+      'Background tasks (2)',
+      'Rebuild the sample index·2m 8s',
+      'Check the sample bundle·1m 2s',
+      'Subagents (1)',
+      'Survey the sample retry rules·2m 30s',
+    ],
+  },
+  {
+    name: 'between turns',
+    kind: 'background-tasks' as const,
+    expected: [
+      'Background tasks (2)',
+      'Rebuild the sample index·2m 8s',
+      'Check the sample bundle·1m 2s',
+      'Subagents (1)',
+      'Survey the sample retry rules·2m 30s',
+    ],
+  },
+])('opens the counted work $name', async ({ kind, expected }) => {
+  renderRunningWork({
+    kind,
+    backgroundTasks: runningWork,
+    restartPending: true,
+  })
+
+  await userEvent.click(page.getByRole('button'))
+
+  expect(
+    Array.from(
+      container.querySelectorAll(
+        '[aria-label="Full status details"] :is(p, li)',
+      ),
+      (element) => element.textContent,
+    ),
+  ).toEqual(expected)
+})
+
+async function openLinkedTaskList() {
+  renderRunningWork({
+    kind: 'background-tasks',
+    backgroundTasks: [
+      {
+        id: 'fixture-linked-task',
+        description: 'https://example.com/a check',
+        elapsedSeconds: 1,
+        kind: 'background_task',
+      },
+      ...subagentOnly,
+    ],
+    restartPending: true,
+  })
+
+  await userEvent.click(page.getByRole('button'))
+}
+
+it('keeps the links of the counted work between turns', async () => {
+  await openLinkedTaskList()
+
+  expect(
+    Array.from(
+      container.querySelectorAll('[aria-label="Full status details"] a'),
+      (link) => link.getAttribute('href'),
+    ),
+  ).toEqual(['https://example.com/a'])
+})
+
+function linkPlacementInTaskRow() {
+  const row = container.querySelector('[aria-label="Full status details"] li')
+  const name = row?.querySelector('span')
+  const link = name?.querySelector('a')
+  if (!row || !name || !link) return null
+  const linkLeft = link.getBoundingClientRect().left
+  return {
+    roomForOutline: linkLeft - name.getBoundingClientRect().left,
+    offsetInRow: linkLeft - row.getBoundingClientRect().left,
+  }
+}
+
+it('leaves room for the focus outline of a link without moving its text', async () => {
+  await openLinkedTaskList()
+
+  expect(linkPlacementInTaskRow()).toEqual({
+    roomForOutline: 4,
+    offsetInRow: 0,
+  })
+})
+
+it.each([
+  {
+    name: 'with counts',
+    restartPending: true,
+    expected: ['rgb(2, 2, 2)', 'rgb(2, 2, 2)'],
+  },
+  {
+    name: 'without counts',
+    restartPending: false,
+    expected: ['rgb(1, 1, 1)'],
+  },
+])(
+  'colors the dots of the first line $name',
+  ({ restartPending, expected }) => {
+    // The design tokens are not loaded here, so two distinct values stand in.
+    container.style.setProperty('--aw-text-muted', 'rgb(1, 1, 1)')
+    container.style.setProperty('--aw-text-disabled', 'rgb(2, 2, 2)')
+    renderRunningWork({
+      kind: 'working',
+      backgroundTasks: runningWork,
+      restartPending,
+    })
+
+    expect(
+      Array.from(
+        container.querySelectorAll(
+          '.conversation-status-band-separator, .conversation-status-band-counts > [aria-hidden]',
+        ),
+        (dot) => getComputedStyle(dot).color,
+      ),
+    ).toEqual(expected)
+  },
+)
