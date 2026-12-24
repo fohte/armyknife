@@ -1046,7 +1046,7 @@ it("shows a merge pressed in another session's conversation, and stays on it", a
   expect(screens()).toEqual({
     merging: mergeControls('Merging…', '1 of 2'),
     merged: mergeControls('✓ Merged', '1 of 2'),
-    left: mergeControls('✓ Merged', null, null),
+    left: mergeControls('✓ Merged', null),
     operations: [mergeRequest('p')],
   })
 })
@@ -1186,7 +1186,12 @@ it.each([
   {
     name: 'the conversation',
     open: () => click('Open conversation ↗'),
-    leave: () => clickRow('item'),
+    // A desktop shows the conversation without the Inbox list, and the switch
+    // may return to the item it was opened from.
+    leave: async () => {
+      await clickElement(element('.view-switch-button'))
+      await press('j')
+    },
     retriedScreen: conversationScreen('Session m'),
   },
 ])(
