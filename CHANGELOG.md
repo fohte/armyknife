@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1224](https://github.com/fohte/armyknife/compare/v0.1.1223...v0.1.1224) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** remove working and waiting sessions from the Inbox ([#3057](https://github.com/fohte/armyknife/issues/3057)) ([6b8f52f](https://github.com/fohte/armyknife/commit/6b8f52fe828603f2d240e4186f166c90a3180dfc))
+
 ## [0.1.1223](https://github.com/fohte/armyknife/compare/v0.1.1222...v0.1.1223) (2026-12-24)
 
 
