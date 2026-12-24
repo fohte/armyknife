@@ -5,6 +5,7 @@ import { page } from 'vitest/browser'
 
 import { AsyncActionFeedbackProvider } from '#async-action-feedback'
 import { replaceDraftBody } from '#components/replace-draft-body.test'
+import { ReviewDocumentStoreProvider } from '#components/review-document-store'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { SessionViewTabs } from '#components/session-view-tabs'
 import { useConversationPanels } from '#components/use-conversation-panels'
@@ -55,16 +56,18 @@ let root: Root | null = null
 let restoreClipboard: (() => void) | null = null
 
 function ConflictHarness({
+  sessionId = session.id,
   isMobile = false,
   sessionInfoOpen = false,
   onCloseSessionInfo = () => undefined,
 }: {
+  sessionId?: string
   isMobile?: boolean
   sessionInfoOpen?: boolean
   onCloseSessionInfo?: () => void
 }) {
   const panel = useConversationPanels({
-    session,
+    session: { ...session, id: sessionId },
     reviewDocumentSummaries: { status: 'ready', summaries: [summary] },
     backgroundTasks: [],
     isMobile,
@@ -117,6 +120,61 @@ async function renderPanel(
   })
   await act(async () => {
     await page.getByRole('tab', { name: 'PR draft' }).click()
+  })
+}
+
+// Shows one session's pane at a time as the app does. `null` stands for a screen
+// without a pane, such as an Inbox item or the Board.
+async function showSession(sessionId: string | null) {
+  act(() => {
+    root?.render(
+      <ReviewDocumentStoreProvider>
+        {sessionId === null ? null : (
+          <ConflictHarness key={sessionId} sessionId={sessionId} />
+        )}
+      </ReviewDocumentStoreProvider>,
+    )
+  })
+  if (sessionId === null) return
+  await act(async () => {
+    await page.getByRole('tab', { name: 'PR draft' }).click()
+  })
+}
+
+function draftSnapshot() {
+  return {
+    title: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
+    )?.value,
+    body: container.querySelector('.review-document-body')?.textContent,
+  }
+}
+
+function deferredResponse() {
+  let resolve: (response: Response) => void = () => undefined
+  const promise = new Promise<Response>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+async function respond(
+  deferred: ReturnType<typeof deferredResponse>,
+  response: Response,
+) {
+  await act(async () => {
+    deferred.resolve(response)
+    await new Promise((resolve) => window.setTimeout(resolve, 10))
+  })
+}
+
+async function waitForTitle(title: string) {
+  await waitForState(() => draftSnapshot().title === title)
+}
+
+async function clickButton(name: string) {
+  await act(async () => {
+    await page.getByRole('button', { name, exact: true }).click()
   })
 }
 
@@ -1045,6 +1103,203 @@ it('keeps a loaded comparison visible when a focus refresh fails', async () => {
     refreshError:
       'Could not refresh the latest draft. Showing the last successfully loaded version: The latest draft request failed.',
     actions: ['Use latest and re-edit', 'Keep my version'],
+  })
+})
+
+it("keeps each session's draft edits while other screens are shown", async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => Promise.resolve(Response.json(baseDocument))),
+  )
+  await showSession('fixture-session')
+  await waitForTitle('Original title')
+  await editDraft('My title', 'My draft body.')
+  await showSession(null)
+  await showSession('other-session')
+  await waitForTitle('Original title')
+  const other = draftSnapshot()
+  await showSession('fixture-session')
+
+  const snapshot = () => ({ other, returned: draftSnapshot() })
+  expect(snapshot()).toEqual({
+    other: { title: 'Original title', body: 'Original draft body.' },
+    returned: { title: 'My title', body: 'My draft body.' },
+  })
+})
+
+it.each([
+  {
+    name: 'keeps unsaved edits and shows the rewrite band',
+    edited: true,
+    expected: {
+      title: 'My title',
+      body: 'My draft body.',
+      band: 'Updated by the agent at <time> · your edits are keptCompare',
+    },
+  },
+  {
+    name: 'shows the latest draft without unsaved edits',
+    edited: false,
+    expected: { title: 'Agent title', body: 'Latest draft body.', band: '' },
+  },
+])(
+  '$name when the agent rewrote the draft while away',
+  async ({ edited, expected }) => {
+    let served = baseDocument
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(() => Promise.resolve(Response.json(served))),
+    )
+    await showSession('fixture-session')
+    await waitForTitle('Original title')
+    if (edited) await editDraft('My title', 'My draft body.')
+    await showSession(null)
+    served = latestDocument
+    await showSession('fixture-session')
+    const band = () =>
+      normalizeBannerText(
+        container.querySelector('.review-document-conflict-band')
+          ?.textContent ?? '',
+      )
+    await waitForState(
+      () =>
+        draftSnapshot().title === expected.title && band() === expected.band,
+    )
+
+    const snapshot = () => ({ ...draftSnapshot(), band: band() })
+    expect(snapshot()).toEqual(expected)
+  },
+)
+
+it('keeps the refusal of an action that finished while away', async () => {
+  const action = deferredResponse()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((_input, init) =>
+      init?.method === 'POST'
+        ? action.promise
+        : Promise.resolve(Response.json(baseDocument)),
+    ),
+  )
+  await showSession('fixture-session')
+  await waitForTitle('Original title')
+  await editDraft('My title', 'My draft body.')
+  await clickButton('Create PR')
+  await showSession(null)
+  await respond(
+    action,
+    Response.json(
+      { code: 'review_editor_unsaved', error: 'The editor has unsaved input.' },
+      { status: 409 },
+    ),
+  )
+  await showSession('fixture-session')
+
+  const snapshot = () => ({
+    ...draftSnapshot(),
+    refusal: container.querySelector('.review-document-editor-unsaved strong')
+      ?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    title: 'My title',
+    body: 'My draft body.',
+    refusal: 'Did not create PR · the editor in tmux has unsaved input',
+  })
+})
+
+it('does not let a read started before a save finished overwrite it', async () => {
+  const save = deferredResponse()
+  const staleRead = deferredResponse()
+  const savedDocument = {
+    ...baseDocument,
+    revision: 'fixture-revision-c',
+    frontmatter: { ...baseDocument.frontmatter, title: 'My title' },
+    body: 'My draft body.',
+  }
+  let documentRequests = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((_input, init) => {
+      if (init?.method === 'POST') return save.promise
+      documentRequests += 1
+      if (documentRequests === 1) {
+        return Promise.resolve(Response.json(baseDocument))
+      }
+      return documentRequests === 2
+        ? staleRead.promise
+        : Promise.resolve(Response.json(savedDocument))
+    }),
+  )
+  await showSession('fixture-session')
+  await waitForTitle('Original title')
+  await editDraft('My title', 'My draft body.')
+  await clickButton('Save')
+  await showSession(null)
+  await showSession('fixture-session')
+  await waitForState(() => documentRequests === 2)
+  await respond(
+    save,
+    Response.json({ success: true, revision: 'fixture-revision-c' }),
+  )
+  await waitForState(() => documentRequests === 3)
+  await respond(staleRead, Response.json(baseDocument))
+
+  const snapshot = () => ({
+    ...draftSnapshot(),
+    status: container
+      .querySelector('.review-document-panel')
+      ?.getAttribute('data-status'),
+  })
+  expect(snapshot()).toEqual({
+    title: 'My title',
+    body: 'My draft body.',
+    status: 'saved',
+  })
+})
+
+it('loads the latest draft when a conflict arrives after returning', async () => {
+  const action = deferredResponse()
+  let documentRequests = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((_input, init) => {
+      if (init?.method === 'POST') return action.promise
+      documentRequests += 1
+      return Promise.resolve(
+        Response.json(documentRequests === 1 ? baseDocument : latestDocument),
+      )
+    }),
+  )
+  await showSession('fixture-session')
+  await waitForTitle('Original title')
+  await editDraft('My title', 'My draft body.')
+  await clickButton('Create PR')
+  await showSession(null)
+  await showSession('fixture-session')
+  await waitForState(() => documentRequests === 2)
+  await respond(
+    action,
+    Response.json(
+      {
+        code: 'review_document_changed',
+        error: 'The draft changed after it was opened.',
+      },
+      { status: 409 },
+    ),
+  )
+  await waitForState(() => documentRequests === 3)
+  await clickButton('Compare')
+
+  const snapshot = () => ({
+    documentRequests,
+    rows: Array.from(
+      container.querySelectorAll('.review-document-conflict-row header strong'),
+      (field) => field.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    documentRequests: 3,
+    rows: ['title', 'unchanged', 'Body'],
   })
 })
 
