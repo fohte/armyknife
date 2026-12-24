@@ -107,8 +107,8 @@ impl SessionEnrichmentCache {
                     requested_session_ids
                 } else {
                     let mut session_ids = linked_session_ids;
-                    // Link changes name their sessions, so an unlinked task only serves to
-                    // retry the sessions that nothing else refreshes.
+                    // Link changes name their sessions, so an unlinked task cannot change trusted
+                    // links. Untrusted ones are retried here because tq events disable the TTL.
                     if !event_task_ids.is_subset(&linked_task_ids) {
                         session_ids.extend(unreliable_session_ids);
                     }
@@ -1341,6 +1341,31 @@ mod tests {
         assert_eq!(
             refetched_sessions(cache_factory, "session-a", cached, event).await,
             expected.map(session_set),
+        );
+    }
+
+    #[rstest]
+    #[case::task(TqChangeResource::Task)]
+    #[case::github(TqChangeResource::Github)]
+    #[tokio::test]
+    async fn only_agent_session_reports_are_skipped_for_restating_reliable_links(
+        #[case] resource: TqChangeResource,
+        cache_factory: CacheFactory,
+    ) {
+        let event = TqChangeEvent {
+            resource,
+            id: None,
+            origin: None,
+            task_ids: Some(vec!["task-session-a".to_string()]),
+            provider_session_ids: Some(vec![TqProviderSessionId {
+                provider: TqSessionProvider::ClaudeCode,
+                session_id: "session-a".to_string(),
+            }]),
+        };
+
+        assert_eq!(
+            refetched_sessions(cache_factory, "session-a", CachedLinks::Reliable, event).await,
+            Some(session_set(&["session-a"])),
         );
     }
 
