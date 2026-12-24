@@ -286,7 +286,9 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
             reason={closeFailureReason(closeAction)}
             isMobile={isMobile}
             onRetry={
-              closeAction.retryable === false
+              closeAction.retryable === false ||
+              // A retry would resend the confirmation of changes that are now stale.
+              closeAction.status === 'deleteChanged'
                 ? undefined
                 : () => feedback?.retry(closeAction.id)
             }

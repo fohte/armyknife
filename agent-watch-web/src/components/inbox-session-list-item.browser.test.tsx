@@ -334,12 +334,14 @@ it.each<{
   kind: 'close' | 'discard'
   outcome: AsyncActionOutcome
   failure: string
+  buttons: string[]
 }>([
   {
     name: 'the error of a close without checks',
     kind: 'close',
     outcome: { status: 'closeFailed', error: 'The server did not respond' },
     failure: 'Close failed · The server did not respond',
+    buttons: ['Retry'],
   },
   {
     name: 'the message of a blocked discard',
@@ -350,13 +352,25 @@ it.each<{
       message: 'A process is still running',
     },
     failure: 'Close failed · A process is still running',
+    buttons: ['Retry'],
   },
-])('gives $name as the reason', async ({ kind, outcome, failure }) => {
+  {
+    name: 'no retry for a discard whose confirmed changes are stale',
+    kind: 'discard',
+    outcome: {
+      status: 'deleteChanged',
+      error: 'changed',
+      message: 'The changes were modified',
+    },
+    failure: 'Close failed · The changes were modified',
+    buttons: [],
+  },
+])('gives $name', async ({ kind, outcome, failure, buttons }) => {
   await renderItemRow(kind, () => Promise.resolve(outcome))
 
   expect(closeSnapshot()).toEqual({
     closing: undefined,
     failure,
-    buttons: ['Retry'],
+    buttons,
   })
 })
