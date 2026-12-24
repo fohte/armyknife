@@ -25,25 +25,18 @@ pub(super) fn classify(record: &Value, raw_text: &str) -> MessageKind {
     } else {
         EventKind::System
     };
-    let default_text = subtype.replace('_', " ");
     let text = match subtype {
         "compact_boundary" => "Context compacted".to_owned(),
         "resume" | "session_resume" => "Session resumed".to_owned(),
         "model_change" | "model_changed" => "Model changed".to_owned(),
-        "away_summary" => record
-            .get("content")
-            .and_then(Value::as_str)
-            .filter(|content| !content.trim().is_empty())
-            .or_else(|| (!raw_text.trim().is_empty()).then_some(raw_text))
-            .map(|content| format!("recap: {}", one_line(content)))
-            .unwrap_or_else(|| default_text.clone()),
+        "away_summary" if !raw_text.trim().is_empty() => format!("recap: {}", one_line(raw_text)),
         "turn_duration" => turn_duration_text(record),
         "stop_hook_summary" => hook_errors.map_or_else(
             || "Stop hook summary: continuation was prevented".to_owned(),
             |errors| stop_hook_error_text(errors),
         ),
         _ if !raw_text.trim().is_empty() => one_line(raw_text),
-        _ => default_text.clone(),
+        _ => subtype.replace('_', " "),
     };
     MessageKind::Event {
         kind,
