@@ -86,6 +86,7 @@ export function useInboxBesidePane({
         onPrevious={itemPane.onPrevious}
         onNext={itemPane.onNext}
         onBack={itemPane.onBack}
+        onMergeStart={itemPane.onMergeStart}
         notice={mobileUpdateNotice}
         refreshKey={sessionRefreshRevisions.get(id) ?? 0}
         titleRef={itemTitleRef}

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 
+import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import {
   anchorRowsWithOpenItem,
   inboxItemNeighbours,
@@ -8,6 +9,11 @@ import {
   resolveInboxPane,
 } from '#inbox-item-selection'
 import type { InboxItem } from '#inbox-items'
+import {
+  findMergeAction,
+  findSessionPullRequest,
+  pullRequestIdentity,
+} from '#pull-request-merge-action'
 import type { useSessionHistory } from '#session-history'
 import type { SessionNavigationRow } from '#session-navigation'
 import { useSessionOperations } from '#session-operation-context'
@@ -23,6 +29,7 @@ export type InboxItemPaneState =
       onPrevious: (() => void) | undefined
       onNext: (() => void) | undefined
       advanced: boolean
+      onMergeStart: () => void
       // Set on a phone, where the item is a screen of its own.
       onBack?: (() => void) | undefined
     }
@@ -64,6 +71,27 @@ export function useInboxItemPane({
 }) {
   const { succeededCounts } = useSessionOperations()
   const openRef = useRef<OpenInboxItem | null>(null)
+  const actions = useOptionalAsyncActionFeedback()?.actions ?? []
+  // The items a merge was started for from their own screen.
+  const mergeStartedRef = useRef(new Set<string>())
+  const mergedFromScreen = ({ key, session, pullRequest }: InboxItem) => {
+    if (pullRequest === undefined || !mergeStartedRef.current.has(key)) {
+      return false
+    }
+    const identity = pullRequestIdentity(pullRequest, session.repo)
+    const current = sessions.find(({ id }) => id === session.id)
+    const latest =
+      current === undefined
+        ? undefined
+        : findSessionPullRequest(current, identity)
+    const status = findMergeAction(actions, identity, latest?.headSha)?.status
+    return (
+      status === 'merged' ||
+      status === 'alreadyMerged' ||
+      // A merge queue merges it later.
+      (status === 'queued' && latest?.state === 'Merged')
+    )
+  }
   const decision: InboxPaneDecision | null = active
     ? resolveInboxPane({
         items,
@@ -72,6 +100,8 @@ export function useInboxItemPane({
         selectedId,
         selectedRow,
         open: openRef.current,
+        openMerged:
+          openRef.current !== null && mergedFromScreen(openRef.current.item),
         succeededCount: (sessionId) => succeededCounts.get(sessionId) ?? 0,
         picksFirst: phoneBack === undefined,
       })
@@ -145,6 +175,9 @@ export function useInboxItemPane({
               open(next)
             },
       advanced: decision.advanced,
+      onMergeStart: () => {
+        mergeStartedRef.current.add(item.key)
+      },
       onBack: phoneBack,
     }
     listSelection = decision.listed

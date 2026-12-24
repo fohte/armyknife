@@ -15,7 +15,8 @@ type PullRequestMergeButtonProps = {
   pullRequestNumber: number
   pullRequestRepo?: string
   isMobile: boolean
-  placement: 'band' | 'row'
+  // `item` is the row's button where an Inbox item leads with it.
+  placement: 'band' | 'row' | 'item'
   unavailableReason?: string
   title?: string
   canRetry?: boolean
@@ -43,7 +44,9 @@ export function PullRequestMergeButton({
   onMerge,
   onRetry,
 }: PullRequestMergeButtonProps) {
-  const className = `pr-merge-entry is-${placement}${placement === 'row' ? ' session-pr-row-state' : ''}${isMobile ? ' is-mobile' : ''}`
+  const inRow = placement !== 'band'
+  const itemClass = placement === 'item' ? ' is-item' : ''
+  const className = `pr-merge-entry is-${inRow ? 'row' : 'band'}${itemClass}${inRow ? ' session-pr-row-state' : ''}${isMobile ? ' is-mobile' : ''}`
   if (status === 'unavailable') {
     return (
       <span className={`${className} is-unavailable`}>{unavailableReason}</span>
@@ -52,7 +55,7 @@ export function PullRequestMergeButton({
   if (status === 'merged' || status === 'alreadyMerged') {
     return (
       <span className={`${className} is-${status}`} role="status">
-        {placement === 'row' ? '✓ ' : ''}
+        {inRow ? '✓ ' : ''}
         {statusLabels[status]}
       </span>
     )
@@ -67,28 +70,26 @@ export function PullRequestMergeButton({
 
   const ariaRepo = pullRequestRepo === undefined ? '' : ` in ${pullRequestRepo}`
   const disabled = status === 'merging' || status === 'queued'
-  const bandActionClass =
-    placement === 'band'
-      ? ` merge-band-action ${
-          status === 'ready'
-            ? 'is-ready'
-            : status === 'mergeFailed'
-              ? 'is-failed'
-              : 'is-pending'
-        }`
-      : ''
+  const bandActionClass = inRow
+    ? ''
+    : ` merge-band-action ${
+        status === 'ready'
+          ? 'is-ready'
+          : status === 'mergeFailed'
+            ? 'is-failed'
+            : 'is-pending'
+      }`
 
   const button = (
     <Button
       className={`${className} is-${status}${bandActionClass}`}
       title={title}
       type="button"
-      variant={
-        status === 'mergeFailed' || placement === 'row'
-          ? 'outline'
-          : 'secondary'
-      }
+      variant={status === 'mergeFailed' || inRow ? 'outline' : 'secondary'}
       disabled={disabled}
+      aria-haspopup={
+        placement === 'item' && status === 'ready' ? 'dialog' : undefined
+      }
       aria-label={
         status === 'ready'
           ? `Merge PR #${String(pullRequestNumber)}${ariaRepo}`
@@ -113,17 +114,17 @@ export function PullRequestMergeButton({
     </Button>
   )
 
-  if (status === 'mergeFailed' && placement === 'row') {
+  if (status === 'mergeFailed' && inRow) {
     return (
       <span
-        className={`pr-merge-entry-row-group${isMobile ? ' is-mobile' : ''}`}
+        className={`pr-merge-entry-row-group${itemClass}${isMobile ? ' is-mobile' : ''}`}
       >
         <span
           className="pr-merge-entry-failure-label session-pr-row-state"
           role="status"
         >
           <AlertCircle aria-hidden="true" size={12} strokeWidth={2.5} />
-          Failed
+          {statusLabels.mergeFailed}
         </span>
         {button}
       </span>

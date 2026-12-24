@@ -1,6 +1,15 @@
 import { useEffect } from 'react'
 
-import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
+import {
+  type AsyncAction,
+  useOptionalAsyncActionFeedback,
+} from '#async-action-feedback'
+import type { InboxItem } from '#inbox-items'
+import {
+  findSessionPullRequest,
+  isMergeActionOf,
+  pullRequestIdentity,
+} from '#pull-request-merge-action'
 import type { Session } from '#types'
 
 type PendingMergeRetryNavigationOptions = {
@@ -11,6 +20,8 @@ type PendingMergeRetryNavigationOptions = {
   newSessionMode: 'form' | 'palette' | null
   // Whether something else stands where the conversation would be.
   conversationReplaced?: boolean
+  // The Inbox item on screen, which can confirm the merge of its own PR.
+  shownItem?: InboxItem | null
   sessions: readonly Session[]
   openSessionInInbox: (id: string) => void
 }
@@ -52,6 +63,7 @@ export function usePendingMergeRetryNavigation({
   conversationOpen,
   newSessionMode,
   conversationReplaced = false,
+  shownItem = null,
   sessions,
   openSessionInInbox,
 }: PendingMergeRetryNavigationOptions) {
@@ -80,13 +92,42 @@ export function usePendingMergeRetryNavigation({
     newSessionMode,
     conversationReplaced,
   }
+  // Whether the screen already shows something that can confirm the retry.
+  const isConfirmableHere = (action: AsyncAction) => {
+    if (isConversationVisibleFor(action.sessionId, visibility)) return true
+    const holds = (sessionId: string) =>
+      sessions.some(
+        (session) =>
+          session.id === sessionId &&
+          findSessionPullRequest(session, {
+            number: action.pullRequestNumber ?? 0,
+            owner: action.pullRequestOwner,
+            repo: action.pullRequestRepo,
+          }) !== undefined,
+      )
+    if (
+      selectedId !== null &&
+      isConversationVisibleFor(selectedId, visibility) &&
+      holds(selectedId)
+    ) {
+      return true
+    }
+    return (
+      shownItem?.pullRequest !== undefined &&
+      isMergeActionOf(
+        action,
+        pullRequestIdentity(shownItem.pullRequest, shownItem.session.repo),
+      ) &&
+      holds(shownItem.session.id)
+    )
+  }
 
   useEffect(() => {
     if (
       activeRetryAction !== undefined &&
       (activeRetryAction.status === 'mergeFailed' ||
         activeRetryAction.status === 'merging') &&
-      isConversationVisibleFor(activeRetryAction.sessionId, visibility)
+      isConfirmableHere(activeRetryAction)
     ) {
       return
     }
@@ -97,7 +138,7 @@ export function usePendingMergeRetryNavigation({
     if (
       pendingAction === undefined ||
       !sessions.some((session) => session.id === pendingAction.sessionId) ||
-      isConversationVisibleFor(pendingAction.sessionId, visibility)
+      isConfirmableHere(pendingAction)
     ) {
       return
     }
@@ -108,6 +149,7 @@ export function usePendingMergeRetryNavigation({
     actionFeedback,
     activeRetryAction,
     activeRetryActionId,
+    isConfirmableHere,
     openSessionInInbox,
     pendingAction,
     sessions,

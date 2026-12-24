@@ -365,6 +365,8 @@ function AppContent() {
     conversationOpen,
     newSessionMode,
     conversationReplaced: !conversationBesideList,
+    shownItem:
+      inboxItemPane.pane?.type === 'item' ? inboxItemPane.pane.item : null,
     sessions: sessionsWithElapsedTime,
     openSessionInInbox: openSessionFromNavigation,
   })

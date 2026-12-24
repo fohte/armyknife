@@ -148,7 +148,10 @@ function reviewSession(document: boolean): Session {
 }
 
 // A session in Later until done, whose pull request may be ready to merge.
-function mergeSession(readyToMerge = true): Session {
+function mergeSession(
+  readyToMerge = true,
+  overrides: Partial<NonNullable<Session['pullRequests']>[number]> = {},
+): Session {
   return {
     ...session('m', [], 'later'),
     untilDone: { waiting: true, targets: [] },
@@ -159,9 +162,12 @@ function mergeSession(readyToMerge = true): Session {
         owner: 'example',
         repo: 'service',
         title: 'Limit the retries',
+        headSha: 'sample-head',
+        ciState: 'Successful',
         ...(readyToMerge
           ? { readyToMergeSince: '2020-01-01T00:00:00.000Z' }
           : {}),
+        ...overrides,
       },
     ],
   }
@@ -849,6 +855,295 @@ it('opens the conversation from the Later row of a session with a pull request t
   expect(readSides()).toEqual(expectedMerge)
 })
 
+const mergeTitle = 'PR #12 Limit the retries'
+
+const mergeRequest = (sessionId: string, expectedHeadSha = 'sample-head') => ({
+  path: `/api/sessions/${sessionId}/pull-requests/12/merge`,
+  body: { owner: 'example', repo: 'service', expectedHeadSha },
+})
+
+// Listed above the other items, as the newest wait.
+function newestMergeSession(headSha = 'sample-head') {
+  return mergeSession(true, {
+    headSha,
+    readyToMergeSince: '2021-01-01T00:00:00.000Z',
+  })
+}
+
+// Another session with the same pull request, whose conversation can merge it.
+function otherMergingSession(): Session {
+  return {
+    ...session('p', [1]),
+    pullRequests: mergeSession(false).pullRequests ?? [],
+  }
+}
+
+function readMergeControls() {
+  return {
+    ...readScreen(),
+    checks: text('.inbox-item-merge-checks'),
+    merge: text('.inbox-item-merge > :last-child'),
+  }
+}
+
+function mergeControls(
+  merge: string | null,
+  position: string | null,
+  checks: string | null = 'CI passed · No conflicts',
+) {
+  return { ...itemScreen(mergeTitle, position), checks, merge }
+}
+
+async function userClick(selector: string) {
+  await act(async () => {
+    await userEvent.click(element(selector))
+  })
+  await settle()
+}
+
+async function confirmMerge(selector = '.inbox-item-merge button') {
+  await userClick(selector)
+  await userClick('.confirm-dialog-confirm')
+}
+
+// Holds the merge request until the returned function is called.
+function deferMerge() {
+  let resolveRequest: (response: Response) => void = () => undefined
+  respondToOperation = () =>
+    new Promise((resolve) => {
+      resolveRequest = resolve
+    })
+  return async () => {
+    resolveRequest(json({ result: 'merged' }))
+    await settle()
+  }
+}
+
+function staleHead() {
+  return Promise.resolve(
+    new Response(
+      JSON.stringify({ error: 'PR #12 head changed since confirmation.' }),
+      { status: 409 },
+    ),
+  )
+}
+
+// Merges from the conversation of `otherMergingSession`, then returns to the
+// merge item.
+async function mergeFromOtherConversation() {
+  await press('j')
+  await click('Open conversation ↗')
+  await confirmMerge('.merge-band-action')
+  await clickElement(element('.view-switch-button'))
+  await press('k')
+}
+
+it('merges from the item and opens the next one once it leaves', async () => {
+  const succeed = deferMerge()
+  await render([newestMergeSession(), session('a', [1])])
+  const ready = {
+    ...readMergeControls(),
+    links: Array.from(
+      container.querySelectorAll('.inbox-item-pane-links > *'),
+      (link) => ({
+        label: link.textContent,
+        href: link.getAttribute('href'),
+      }),
+    ),
+  }
+  await userClick('.inbox-item-merge button')
+  await press('j')
+  const confirming = {
+    ...readScreen(),
+    dialog: text('.pull-request-merge-confirm h2'),
+  }
+  await userClick('.confirm-dialog-confirm')
+  const merging = readMergeControls()
+  await succeed()
+  const merged = readMergeControls()
+  await publish([mergeSession(false), session('a', [1])])
+
+  const screens = () => ({
+    ready,
+    confirming,
+    merging,
+    merged,
+    next: {
+      ...readScreen(),
+      titleFocused: document.activeElement === element('.inbox-item-pane h2'),
+    },
+    operations,
+  })
+  expect(screens()).toEqual({
+    ready: {
+      ...mergeControls('Merge', '1 of 2'),
+      links: [
+        {
+          label: 'Open PR ↗',
+          href: 'https://github.com/example/service/pull/12',
+        },
+        { label: 'Open conversation ↗', href: null },
+      ],
+    },
+    confirming: {
+      ...itemScreen(mergeTitle, '1 of 2'),
+      dialog: 'Merge this pull request?',
+    },
+    merging: mergeControls('Merging…', '1 of 2'),
+    merged: mergeControls('✓ Merged', '1 of 2'),
+    next: { ...itemScreen('Check a 1', '1 of 1'), titleFocused: true },
+    operations: [mergeRequest('m')],
+  })
+})
+
+it('retries a failed merge from the item', async () => {
+  respondToOperation = failure
+  await render([mergeSession()])
+  await confirmMerge()
+  const failed = {
+    ...readMergeControls(),
+    reason: element('.inbox-item-merge button').title,
+  }
+  const succeed = deferMerge()
+  await userClick('.inbox-item-merge button')
+  const retrying = readMergeControls()
+  await succeed()
+
+  const screens = () => ({
+    failed,
+    retrying,
+    merged: readMergeControls(),
+    operations,
+  })
+  expect(screens()).toEqual({
+    failed: {
+      ...mergeControls('Merge failedRetry', '1 of 1'),
+      reason: 'Sample failure',
+    },
+    retrying: mergeControls('Merging…', '1 of 1'),
+    merged: mergeControls('✓ Merged', '1 of 1'),
+    operations: [mergeRequest('m'), mergeRequest('m')],
+  })
+})
+
+it("shows a merge pressed in another session's conversation, and stays on it", async () => {
+  const succeed = deferMerge()
+  await render([newestMergeSession(), otherMergingSession()])
+  await mergeFromOtherConversation()
+  const merging = readMergeControls()
+  await succeed()
+  const merged = readMergeControls()
+  await publish([mergeSession(false), otherMergingSession()])
+
+  const screens = () => ({
+    merging,
+    merged,
+    left: readMergeControls(),
+    operations,
+  })
+  expect(screens()).toEqual({
+    merging: mergeControls('Merging…', '1 of 2'),
+    merged: mergeControls('✓ Merged', '1 of 2'),
+    left: mergeControls('✓ Merged', null, null),
+    operations: [mergeRequest('p')],
+  })
+})
+
+it("opens the next item after retrying another session's failure here", async () => {
+  respondToOperation = failure
+  await render([newestMergeSession(), otherMergingSession()])
+  await mergeFromOtherConversation()
+  const failed = readMergeControls()
+  const succeed = deferMerge()
+  await userClick('.inbox-item-merge button')
+  await succeed()
+  await publish([mergeSession(false), otherMergingSession()])
+
+  const screens = () => ({ failed, next: readScreen(), operations })
+  expect(screens()).toEqual({
+    failed: mergeControls('Merge failedRetry', '1 of 2'),
+    next: itemScreen('Check p 1', '1 of 1'),
+    operations: [mergeRequest('p'), mergeRequest('p')],
+  })
+})
+
+it.each([
+  {
+    name: 'of this item',
+    headSha: 'sample-head',
+    retry: async () => {
+      await confirmMerge()
+      await userClick('.inbox-item-merge button')
+    },
+    firstSession: 'm',
+  },
+  {
+    name: "started in another session's conversation",
+    headSha: 'sample-head',
+    retry: async () => {
+      await mergeFromOtherConversation()
+      await userClick('.inbox-item-merge button')
+    },
+    firstSession: 'p',
+  },
+  {
+    name: 'from its notification after the head moved',
+    headSha: 'next-head',
+    retry: async () => {
+      await confirmMerge()
+      await publish([newestMergeSession('next-head'), otherMergingSession()])
+      await clickElement(
+        element('.async-action-toast-stack .async-action-controls button'),
+      )
+    },
+    firstSession: 'm',
+  },
+])(
+  'confirms the retry of a stale head failure $name in place',
+  async ({ headSha, retry, firstSession }) => {
+    respondToOperation = staleHead
+    await render([newestMergeSession(), otherMergingSession()])
+    await retry()
+
+    const actual = () => ({
+      ...readScreen(),
+      headSha: text('.pull-request-merge-head-sha'),
+      operations,
+    })
+    expect(actual()).toEqual({
+      ...itemScreen(mergeTitle, '1 of 2'),
+      headSha,
+      operations: [mergeRequest(firstSession)],
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'merged elsewhere',
+    after: () => mergeSession(false, { state: 'Merged' }),
+    merge: '✓ Merged',
+  },
+  {
+    name: 'now in conflict',
+    after: () => mergeSession(false, { mergeable: 'CONFLICTING' }),
+    merge: 'Conflicting with base branch',
+  },
+  {
+    name: 'no longer of its session',
+    after: () => ({ ...mergeSession(false), pullRequests: [] }),
+    merge: null,
+  },
+])(
+  'offers no merge for a kept item whose pull request is $name',
+  async ({ after, merge }) => {
+    await render([mergeSession()])
+    await publish([after()])
+
+    expect(readMergeControls()).toEqual(mergeControls(merge, null, null))
+  },
+)
+
 describe('on a phone', () => {
   beforeEach(() => {
     vi.stubGlobal('matchMedia', nativeMatchMedia)
@@ -988,6 +1283,21 @@ describe('on a phone', () => {
     expect(screens()).toEqual({
       advanced: phoneItem('b', '1 of 1'),
       last: { screen: 'inbox', item: null },
+    })
+  })
+
+  it('returns to the list after merging the last item', async () => {
+    respondToOperation = () => Promise.resolve(json({ result: 'merged' }))
+    await render([mergeSession()])
+    await clickRow('item')
+    await confirmMerge()
+    const merged = readShell()
+    await publish([mergeSession(false)])
+
+    const screens = () => ({ merged, left: readShell() })
+    expect(screens()).toEqual({
+      merged: { screen: 'item', item: mergeTitle },
+      left: { screen: 'inbox', item: null },
     })
   })
 

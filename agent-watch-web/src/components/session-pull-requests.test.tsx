@@ -364,7 +364,7 @@ it.each([
     status: 'mergeFailed' as const,
     expected: {
       ciLabel: 'CI passed',
-      states: ['Failed', 'Retry'],
+      states: ['Merge failed', 'Retry'],
       buttons: [{ label: 'Retry merging PR #43', disabled: false }],
       retried: [43],
     },

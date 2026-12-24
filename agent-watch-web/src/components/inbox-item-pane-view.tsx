@@ -16,6 +16,7 @@ import { MarkdownCommandContextProvider } from '#components/markdown-command-con
 import { MarkdownMessage } from '#components/markdown-message'
 import { ReferenceWriter } from '#components/markdown-reference-links'
 import type { PendingPermissionActions } from '#components/permission-card'
+import { pullRequestUrl } from '#components/session-pull-request-list'
 import {
   keepFieldFocused,
   useRevealedField,
@@ -45,6 +46,8 @@ export type InboxItemPaneViewProps = {
   onOpenConversation: () => void
   onOpenReview: (tabId: 'crit' | 'review-document') => void
   content: InboxItemContent
+  // What merges the pull request of a `Merge` item.
+  merge?: ReactNode
   loading?: boolean
   cardProps: Pick<
     RowProps,
@@ -78,6 +81,7 @@ export function InboxItemPaneView({
   onOpenConversation,
   onOpenReview,
   content,
+  merge,
   loading = false,
   cardProps,
   pendingPermissionActions = {},
@@ -86,7 +90,7 @@ export function InboxItemPaneView({
   fileDropActive = false,
   dragHandlers = {},
 }: InboxItemPaneViewProps) {
-  const { session, waiting } = item
+  const { session, waiting, pullRequest } = item
   const title = inboxItemTitle(item)
   const repository = session.repo.trim()
   const isError = waiting.kind === 'Error'
@@ -256,10 +260,23 @@ export function InboxItemPaneView({
               })}
             </div>
           )}
+          {merge}
           {loading ? (
             <p className="conversation-status">Loading conversation…</p>
           ) : null}
-          <div className="inbox-item-pane-links">
+          <div
+            className={`inbox-item-pane-links${waiting.kind === 'Merge' ? ' is-merge' : ''}`}
+          >
+            {pullRequest === undefined ? null : (
+              <a
+                className="inbox-item-pane-link"
+                href={pullRequestUrl(pullRequest, session.repo)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open PR <span aria-hidden="true">↗</span>
+              </a>
+            )}
             <Button
               type="button"
               variant="plain"
