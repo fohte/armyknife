@@ -371,6 +371,12 @@ pub(super) async fn session_views<S: SessionSource>(
                 is_waiting_for_crit_review,
                 web_uis,
                 later_until: state.and_then(|state| state.later_until),
+                agent_wait: session
+                    .agent_status
+                    .as_ref()
+                    .filter(|_| agent_is_waiting)
+                    .and_then(|status| status.wait.as_ref())
+                    .and_then(AgentWaitView::new),
                 until_done_needs_action: until_done_state.needs_action,
                 until_done: SessionUntilDoneView::new(
                     state,

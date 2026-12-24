@@ -9,7 +9,9 @@ use indoc::formatdoc;
 
 use super::super::bg;
 use super::super::store;
-use super::super::types::{AgentStatus, Session, SessionStatus, WaitTarget};
+use super::super::types::{
+    AgentStatus, AgentWait, ObservedTarget, Session, SessionStatus, WaitTarget,
+};
 use super::super::wait::{LiveSource, Lookup, Progress, StateSource, is_over};
 
 /// What a check found out about one session.
@@ -72,12 +74,12 @@ pub(super) async fn check_waits(
         .iter()
         .filter_map(|session| {
             let status = waiting_status(session)?;
-            Some((session, status, &status.wait.as_ref()?.targets))
+            Some((session, status, status.wait.as_ref()?))
         })
         .collect::<Vec<_>>();
     let mut queries = Vec::new();
     let mut tasks = Vec::new();
-    for target in waiting.iter().flat_map(|(_, _, targets)| targets.iter()) {
+    for target in waiting.iter().flat_map(|(_, _, wait)| &wait.targets) {
         if let Some(query) = target.github_query() {
             if !queries.contains(&query) {
                 queries.push(query);
@@ -91,8 +93,9 @@ pub(super) async fn check_waits(
     let lookup = Lookup::fetch(source, &queries, &tasks).await;
 
     let mut checked = HashMap::new();
-    for (session, status, targets) in waiting {
+    for (session, status, wait) in waiting {
         let id = session.session_id.as_str();
+        let targets = &wait.targets;
         let progress = targets
             .iter()
             .map(|target| lookup.progress(target, status.set_at, &session.created_pr_urls))
@@ -109,7 +112,28 @@ pub(super) async fn check_waits(
                     .collect(),
             )
         };
+        let mut last = wait.observed.clone();
+        last.resize_with(targets.len(), ObservedTarget::default);
+        let observed = targets
+            .iter()
+            .zip(&progress)
+            .zip(&last)
+            .map(|((target, progress), last)| lookup.observe(target, *progress, last))
+            .collect::<Vec<_>>();
         let outcome = if !is_over(&progress) {
+            if !dry_run
+                && observed != last
+                && let Err(error) = update_wait(sessions_dir, id, status, |wait| {
+                    wait.observed = observed;
+                    Ok(())
+                })
+            {
+                tracing::warn!(
+                    event = "agent.sweep.wait_observation_save_failed",
+                    session = %id,
+                    error = %format!("{error:#}"),
+                );
+            }
             pending()
         } else if dry_run {
             tracing::info!(event = "agent.sweep.dry_run_resume_settled_wait", session = %id);
@@ -117,7 +141,13 @@ pub(super) async fn check_waits(
             Checked::Notified
         } else {
             let message = settled_message(targets, &progress, &status.note);
-            match notify(sessions_dir, id, status, || save_message(id, &message)) {
+            let notified = update_wait(sessions_dir, id, status, |wait| {
+                save_message(id, &message)?;
+                wait.observed = observed;
+                wait.notified = true;
+                Ok(())
+            });
+            match notified {
                 Ok(true) => {
                     tracing::info!(event = "agent.sweep.settled_wait_notified", session = %id);
                     Checked::Notified
@@ -138,29 +168,31 @@ pub(super) async fn check_waits(
     checked
 }
 
-/// Saves the message and marks the wait as notified, unless the session's status
+/// Applies `update` to the session's wait and saves it, unless the session's status
 /// is no longer the one that was checked.
-fn notify(
+fn update_wait(
     sessions_dir: &Path,
     session_id: &str,
     checked_status: &AgentStatus,
-    save_message: impl FnOnce() -> Result<()>,
+    update: impl FnOnce(&mut AgentWait) -> Result<()>,
 ) -> Result<bool> {
     let lock = store::lock_session_for_update(sessions_dir, session_id)?;
     let Some(mut session) = lock.load()? else {
         return Ok(false);
     };
-    if waiting_status(&session) != Some(checked_status) {
+    if waiting_status(&session).map(AgentStatus::without_observed)
+        != Some(checked_status.without_observed())
+    {
         return Ok(false);
     }
-    save_message()?;
-    if let Some(wait) = session
+    let Some(wait) = session
         .agent_status
         .as_mut()
         .and_then(|status| status.wait.as_mut())
-    {
-        wait.notified = true;
-    }
+    else {
+        return Ok(false);
+    };
+    update(wait)?;
     lock.save(&session)?;
     Ok(true)
 }
@@ -197,9 +229,8 @@ mod tests {
     use rstest::rstest;
     use tempfile::TempDir;
 
-    use super::super::super::types::AgentWait;
     use super::super::super::wait::testing::{
-        FakeSource, changes_requested_pull_request, merge_target, pull_request, query,
+        FakeSource, changes_requested_pull_request, merge_target, observed, pull_request, query,
     };
     use super::*;
     use crate::infra::github::IssueOrPrState;
@@ -213,9 +244,18 @@ mod tests {
             set_at: None,
             wait: Some(AgentWait {
                 targets: targets.iter().copied().map(merge_target).collect(),
+                observed: Vec::new(),
                 notified,
             }),
         }
+    }
+
+    /// `status` with targets observed to be `progress` far.
+    fn with_observed(mut status: AgentStatus, progress: &[Progress]) -> AgentStatus {
+        if let Some(wait) = status.wait.as_mut() {
+            wait.observed = progress.iter().copied().map(observed).collect();
+        }
+        status
     }
 
     fn session(status: SessionStatus, agent_status: AgentStatus) -> Session {
@@ -328,6 +368,7 @@ mod tests {
     #[rstest]
     #[case::all_merged(
         &[1],
+        &[Progress::Merged],
         indoc! {"
             <armyknife-wait-settled>
             Your wait is over: example-org/sample#1 merged.
@@ -337,6 +378,7 @@ mod tests {
     )]
     #[case::one_cannot_settle(
         &[2, 3],
+        &[Progress::Pending, Progress::ClosedWithoutMerging],
         indoc! {"
             <armyknife-wait-settled>
             Your wait is over: example-org/sample#2 still pending, example-org/sample#3 closed without merging.
@@ -345,7 +387,11 @@ mod tests {
             </armyknife-wait-settled>"}
     )]
     #[tokio::test]
-    async fn saves_a_message_once_the_wait_is_over(#[case] targets: &[u64], #[case] message: &str) {
+    async fn saves_a_message_once_the_wait_is_over(
+        #[case] targets: &[u64],
+        #[case] progress: &[Progress],
+        #[case] message: &str,
+    ) {
         let waiting = session(SessionStatus::Paused, status(targets, false));
 
         assert_eq!(
@@ -353,7 +399,7 @@ mod tests {
             Run {
                 checked: outcome(Checked::Notified),
                 messages: vec![message.to_string()],
-                status: Some(status(targets, true)),
+                status: Some(with_observed(status(targets, true), progress)),
             },
         );
     }
@@ -369,6 +415,7 @@ mod tests {
             set_at: Some(DateTime::UNIX_EPOCH - TimeDelta::seconds(1)),
             wait: Some(AgentWait {
                 targets: vec![approval(2), approval(4)],
+                observed: Vec::new(),
                 notified,
             }),
             ..status(&[], notified)
@@ -386,7 +433,10 @@ mod tests {
             Run {
                 checked: outcome(Checked::Notified),
                 messages: vec![message.to_string()],
-                status: Some(waits(true)),
+                status: Some(with_observed(
+                    waits(true),
+                    &[Progress::Pending, Progress::ChangesRequested],
+                )),
             },
         );
     }
@@ -424,7 +474,9 @@ mod tests {
             Run {
                 checked: outcome(Checked::Notified),
                 messages: vec![message.to_string()],
-                status: merge_waiting(4, Some(-1), true).agent_status,
+                status: merge_waiting(4, Some(-1), true).agent_status.map(|status| {
+                    with_observed(status, &[Progress::Pending, Progress::ChangesRequested])
+                }),
             },
         );
     }
@@ -443,7 +495,10 @@ mod tests {
             Run {
                 checked: outcome(Checked::Pending(urls.to_vec())),
                 messages: Vec::new(),
-                status: waiting.agent_status.clone(),
+                status: waiting
+                    .agent_status
+                    .clone()
+                    .map(|status| with_observed(status, &[Progress::Pending; 2])),
             },
         );
     }
@@ -452,14 +507,16 @@ mod tests {
     #[case::pending(
         &[1, 2],
         false,
-        outcome(Checked::Pending(vec![URL_2.to_string()]))
+        outcome(Checked::Pending(vec![URL_2.to_string()])),
+        &[Progress::Merged, Progress::Pending]
     )]
-    #[case::dry_run(&[1], true, outcome(Checked::Notified))]
+    #[case::dry_run(&[1], true, outcome(Checked::Notified), &[])]
     #[tokio::test]
     async fn leaves_the_session_alone(
         #[case] targets: &[u64],
         #[case] dry_run: bool,
         #[case] checked: HashMap<String, Checked>,
+        #[case] progress: &[Progress],
     ) {
         let waiting = session(SessionStatus::Stopped, status(targets, false));
 
@@ -468,7 +525,7 @@ mod tests {
             Run {
                 checked,
                 messages: Vec::new(),
-                status: Some(status(targets, false)),
+                status: Some(with_observed(status(targets, false), progress)),
             },
         );
     }
@@ -504,6 +561,88 @@ mod tests {
                 messages: Vec::new(),
                 status: Some(status(&[1], false)),
             },
+        );
+    }
+
+    #[tokio::test]
+    async fn notifies_despite_observations_saved_during_the_check() {
+        let seen = session(SessionStatus::Stopped, status(&[1], false));
+        let stored = session(
+            SessionStatus::Stopped,
+            with_observed(status(&[1], false), &[Progress::Pending]),
+        );
+        let message = indoc! {"
+            <armyknife-wait-settled>
+            Your wait is over: example-org/sample#1 merged.
+            Your note: waiting for the sample
+            Continue the work you were waiting to do.
+            </armyknife-wait-settled>"};
+
+        assert_eq!(
+            run(&seen, &stored, false).await,
+            Run {
+                checked: outcome(Checked::Notified),
+                messages: vec![message.to_string()],
+                status: Some(with_observed(status(&[1], true), &[Progress::Merged])),
+            },
+        );
+    }
+
+    /// `#9` cannot be looked up, so what was last learned of it stays.
+    #[rstest]
+    #[case::nothing_learned_yet(status(&[9], false))]
+    #[case::unchanged(with_observed(status(&[2], false), &[Progress::Pending]))]
+    #[case::unreachable(with_observed(status(&[9], false), &[Progress::Pending]))]
+    #[tokio::test]
+    async fn leaves_the_record_unwritten_when_nothing_new_is_learned(
+        #[case] agent_status: AgentStatus,
+    ) {
+        let dir = TempDir::new().expect("temporary directory should be created");
+        let waiting = session(SessionStatus::Stopped, agent_status);
+        store::save_session_to(dir.path(), &waiting).expect("session should be saved");
+        let revision =
+            || store::session_store_revision_from(dir.path()).expect("store revision should load");
+        let before = revision();
+
+        check_waits(
+            dir.path(),
+            std::slice::from_ref(&waiting),
+            false,
+            &source(),
+            |_, _| Ok(()),
+        )
+        .await;
+
+        assert_eq!(revision(), before);
+    }
+
+    #[tokio::test]
+    async fn saving_observations_keeps_the_time_of_the_last_update() {
+        let dir = TempDir::new().expect("temporary directory should be created");
+        let waiting = Session {
+            updated_at: DateTime::UNIX_EPOCH,
+            ..session(SessionStatus::Stopped, status(&[2], false))
+        };
+        store::save_session_to(dir.path(), &waiting).expect("session should be saved");
+
+        check_waits(
+            dir.path(),
+            std::slice::from_ref(&waiting),
+            false,
+            &source(),
+            |_, _| Ok(()),
+        )
+        .await;
+
+        let stored = store::load_session_from(dir.path(), "fixture")
+            .expect("session should load")
+            .expect("session should exist");
+        assert_eq!(
+            (stored.updated_at, stored.agent_status),
+            (
+                DateTime::UNIX_EPOCH,
+                Some(with_observed(status(&[2], false), &[Progress::Pending])),
+            ),
         );
     }
 

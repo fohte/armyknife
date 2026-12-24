@@ -21,7 +21,7 @@ mod checklist;
 mod task_query;
 
 pub use blockers::{TqGithubBlocker, TqGithubBlockerRef, TqTaskBlocker};
-pub use checklist::{TqChecklist, TqChecklistItem, TqGithubLink};
+pub use checklist::{TqChecklist, TqChecklistItem, TqGithubLink, TqTaskState};
 
 const PROJECT_LIST_ARGS: &[&str] = &["project", "list", "--context", "all", "--status", "all"];
 const SESSION_ARCHIVE_ARGS: &[&str] = &["session", "archive"];

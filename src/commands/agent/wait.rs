@@ -4,10 +4,11 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 
-use super::types::WaitTarget;
+use super::types::{ObservedTarget, WaitTarget};
 use crate::infra::github::{GitHubClient, IssueOrPrProgress, IssueOrPrState, PrNumberQuery};
-use crate::infra::tq::TqClient;
+use crate::infra::tq::{TqClient, TqTaskState};
 
 /// Where the states of waited-on targets come from.
 pub(super) trait StateSource {
@@ -17,8 +18,8 @@ pub(super) trait StateSource {
         queries: &[PrNumberQuery],
     ) -> Result<HashMap<PrNumberQuery, Option<IssueOrPrProgress>>>;
 
-    /// The status of a tq task, or `None` when there is no such task.
-    async fn tq_task_status(&self, number: u64) -> Result<Option<String>>;
+    /// A tq task, or `None` when there is no such task.
+    async fn tq_task(&self, number: u64) -> Result<Option<TqTaskState>>;
 }
 
 pub(super) struct LiveSource;
@@ -33,15 +34,17 @@ impl StateSource for LiveSource {
             .await
     }
 
-    async fn tq_task_status(&self, number: u64) -> Result<Option<String>> {
+    async fn tq_task(&self, number: u64) -> Result<Option<TqTaskState>> {
         let client = TqClient::detect().context("`tq` is not installed")?;
-        Ok(client.task_status(number).await?)
+        Ok(client.task_state(number).await?)
     }
 }
 
 /// How far one target is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Progress {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Progress {
+    #[default]
     Pending,
     /// Its state could not be fetched.
     Unknown,
@@ -95,7 +98,7 @@ pub(super) fn is_over(progress: &[Progress]) -> bool {
 #[derive(Default)]
 pub(super) struct Lookup {
     pub(super) github: HashMap<PrNumberQuery, Option<IssueOrPrProgress>>,
-    pub(super) tasks: HashMap<u64, Option<String>>,
+    pub(super) tasks: HashMap<u64, Option<TqTaskState>>,
 }
 
 impl Lookup {
@@ -115,9 +118,9 @@ impl Lookup {
             }
         }
         for &number in tasks {
-            match source.tq_task_status(number).await {
-                Ok(status) => {
-                    lookup.tasks.insert(number, status);
+            match source.tq_task(number).await {
+                Ok(task) => {
+                    lookup.tasks.insert(number, task);
                 }
                 Err(error) => tracing::warn!(
                     event = "agent.wait.tq_lookup_failed",
@@ -144,7 +147,7 @@ impl Lookup {
             return match self.tasks.get(number) {
                 None => Progress::Unknown,
                 Some(None) => Progress::NotFound,
-                Some(Some(status)) if status == "completed" => Progress::Completed,
+                Some(Some(task)) if task.status == "completed" => Progress::Completed,
                 Some(Some(_)) => Progress::Pending,
             };
         }
@@ -171,6 +174,40 @@ impl Lookup {
                 Progress::ChangesRequested
             }
             _ => Progress::Pending,
+        }
+    }
+
+    /// What to keep of `target`, which is `progress` far. `last` stands for whatever the
+    /// lookup says nothing about.
+    pub(super) fn observe(
+        &self,
+        target: &WaitTarget,
+        progress: Progress,
+        last: &ObservedTarget,
+    ) -> ObservedTarget {
+        if progress == Progress::Unknown {
+            return last.clone();
+        }
+        let found = match target {
+            WaitTarget::TqTask { number } => self
+                .tasks
+                .get(number)
+                .and_then(Option::as_ref)
+                .map(|task| (task.title.clone(), Some(task.id.clone()))),
+            _ => target
+                .github_query()
+                .and_then(|query| self.github.get(&query))
+                .and_then(Option::as_ref)
+                .map(|item| (item.title.clone(), None)),
+        };
+        let (title, task_id) = found.map_or_else(
+            || (last.title.clone(), last.task_id.clone()),
+            |(title, task_id)| (Some(title), task_id),
+        );
+        ObservedTarget {
+            progress,
+            title,
+            task_id,
         }
     }
 }
@@ -205,12 +242,29 @@ pub(super) mod testing {
                 .collect())
         }
 
-        async fn tq_task_status(&self, number: u64) -> Result<Option<String>> {
+        async fn tq_task(&self, number: u64) -> Result<Option<TqTaskState>> {
             self.0
                 .tasks
                 .get(&number)
                 .cloned()
                 .context("synthetic lookup failure")
+        }
+    }
+
+    pub(in super::super) fn tq_task(number: u64, status: &str) -> Option<TqTaskState> {
+        Some(TqTaskState {
+            id: format!("sample-task-{number}"),
+            title: "Sample task".to_string(),
+            status: status.to_string(),
+        })
+    }
+
+    /// What is kept of a `pull_request` of this module that is `progress` far.
+    pub(in super::super) fn observed(progress: Progress) -> ObservedTarget {
+        ObservedTarget {
+            progress,
+            title: Some("Sample change".to_string()),
+            task_id: None,
         }
     }
 
@@ -279,7 +333,7 @@ mod tests {
 
     use super::testing::{
         approved_pull_request, changes_requested_pull_request, issue, merge_target, pull_request,
-        query,
+        query, tq_task,
     };
     use super::*;
 
@@ -472,7 +526,7 @@ mod tests {
     fn judges_a_tq_task(#[case] status: Option<Option<&str>>, #[case] expected: Progress) {
         let lookup = Lookup {
             tasks: status
-                .map(|status| (1, status.map(str::to_string)))
+                .map(|status| (1, status.and_then(|status| tq_task(1, status))))
                 .into_iter()
                 .collect(),
             ..Lookup::default()

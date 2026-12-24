@@ -593,6 +593,7 @@ mod tests {
             set_at: None,
             wait: registered_a_wait.then(|| crate::commands::agent::types::AgentWait {
                 targets: vec![crate::commands::agent::types::WaitTarget::TqTask { number: 1 }],
+                observed: Vec::new(),
                 notified: false,
             }),
         });
