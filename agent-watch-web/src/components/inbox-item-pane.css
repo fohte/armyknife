@@ -167,6 +167,10 @@
   margin: 12px auto;
 }
 
+.inbox-item-pane:not([data-mobile='true']) > .conversation-restart-pending {
+  margin-block: 12px;
+}
+
 /* A phone reuses the conversation's styles and only sets what differs. */
 .inbox-phone-item {
   display: contents;
