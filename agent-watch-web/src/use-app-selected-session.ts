@@ -92,9 +92,8 @@ export function useAppSelectedSession({
     navigate,
   })
 
-  // The Inbox has no row for a looked-up session or an ended one, nor, on a
-  // desktop, for one that does not wait on the user, so loading
-  // such a URL opens the conversation itself.
+  // A URL whose session has ended, or has no row in the Inbox, opens the
+  // conversation itself.
   const [urlSelection, setUrlSelection] = useState(selectedId)
   const opensFromUrl =
     lookup?.status === 'found' ||
