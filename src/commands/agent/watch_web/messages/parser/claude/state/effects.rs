@@ -419,6 +419,10 @@ mod tests {
         r#"{"type":"system","subtype":"away_summary","content":"The fictional task finished."}"#,
         vec![event(EventKind::System, "recap: The fictional task finished.")],
     )]
+    #[case::content_wins_over_the_message(
+        r#"{"type":"system","subtype":"informational","content":"Fictional content body.","message":{"content":"Fictional message body."}}"#,
+        vec![event(EventKind::System, "Fictional content body.")],
+    )]
     #[case::blank_content_falls_back_to_the_message(
         r#"{"type":"system","subtype":"informational","content":"  ","message":{"content":"Fictional message body."}}"#,
         vec![event(EventKind::System, "Fictional message body.")],
