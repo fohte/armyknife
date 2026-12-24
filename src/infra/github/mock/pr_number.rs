@@ -9,7 +9,7 @@ impl GitHubMockServer {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .and(body_string_contains("pullRequest(number:"))
-            .and(body_string_contains("statusCheckRollup { state }"))
+            .and(body_string_contains("statusCheckRollup { state "))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "repo0": {
@@ -73,7 +73,7 @@ impl GitHubMockServer {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .and(body_string_contains("pullRequest(number:"))
-            .and(body_string_contains("statusCheckRollup { state }"))
+            .and(body_string_contains("statusCheckRollup { state "))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": { "repo0": pull_request_data },
                 "errors": errors,

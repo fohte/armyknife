@@ -7,6 +7,7 @@ mod client;
 pub(crate) mod error;
 mod event_streams;
 mod issue_or_pr;
+mod merge_readiness;
 #[cfg(test)]
 pub(crate) mod mock;
 pub(crate) mod post_attempt;
