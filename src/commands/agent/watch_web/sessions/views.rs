@@ -7,7 +7,7 @@ pub(super) struct SessionViewDetails {
     pub(super) task_metadata: SessionTaskMetadata,
     pub(super) pull_requests: HashMap<String, Vec<SessionPullRequestInfo>>,
     pub(super) question_previews: HashMap<String, String>,
-    /// `None` leaves `waitingItems` out of the views.
+    /// `None` leaves `waitingItems` and `readyToMergeSince` out of the views.
     pub(super) permission_requests: Option<HashMap<String, store::PermissionRequestData>>,
 }
 
@@ -53,6 +53,18 @@ pub(super) async fn session_views<S: SessionSource>(
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     let vibe_modes = session_vibe_modes(snapshot, response_sessions, repo_by_id).await?;
+    // Only the session list carries what awaits the user.
+    let ready_to_merge = permission_requests
+        .as_ref()
+        .map(|_| {
+            ready_to_merge_sessions(
+                response_sessions,
+                &vibe_modes,
+                &snapshot.closed_session_ids,
+                &pull_requests,
+            )
+        })
+        .unwrap_or_default();
     let now = source.now();
     let agent_response_timestamps = &snapshot.agent_response_timestamps;
     let session_revisions = &snapshot.session_revisions;
@@ -120,7 +132,19 @@ pub(super) async fn session_views<S: SessionSource>(
                 .map(session_pull_request_view);
             let session_pull_requests = session_pull_request_infos
                 .iter()
-                .map(session_pull_request_view)
+                .map(|info| {
+                    let id = normalized_pull_request_key(
+                        &info.owner,
+                        &info.repo,
+                        info.progress.pull_request.number,
+                    );
+                    SessionPullRequestView {
+                        ready_to_merge_since: info.progress.ready_to_merge_since.filter(|_| {
+                            ready_to_merge.get(&id) == Some(&session.session_id.as_str())
+                        }),
+                        ..session_pull_request_view(info)
+                    }
+                })
                 .collect::<Vec<_>>();
 
             let turn = turn_kinds.get(session.session_id.as_str()).copied();
