@@ -1365,13 +1365,26 @@ it.each([
   ).toEqual(expected)
 })
 
+function linkedTaskPlacement() {
+  const row = container.querySelector('[aria-label="Full status details"] li')
+  const name = row?.querySelector('span')
+  const link = name?.querySelector('a')
+  if (!row || !name || !link) return null
+  const linkLeft = link.getBoundingClientRect().left
+  return {
+    href: link.getAttribute('href'),
+    roomForOutline: linkLeft - name.getBoundingClientRect().left,
+    offsetInRow: linkLeft - row.getBoundingClientRect().left,
+  }
+}
+
 it('keeps the links of the counted work between turns', async () => {
   renderRunningWork({
     kind: 'background-tasks',
     backgroundTasks: [
       {
         id: 'fixture-linked-task',
-        description: 'Check https://example.com/a',
+        description: 'https://example.com/a check',
         elapsedSeconds: 1,
         kind: 'background_task',
       },
@@ -1382,12 +1395,11 @@ it('keeps the links of the counted work between turns', async () => {
 
   await userEvent.click(page.getByRole('button'))
 
-  expect(
-    Array.from(
-      container.querySelectorAll('[aria-label="Full status details"] a'),
-      (link) => link.getAttribute('href'),
-    ),
-  ).toEqual(['https://example.com/a'])
+  expect(linkedTaskPlacement()).toEqual({
+    href: 'https://example.com/a',
+    roomForOutline: 4,
+    offsetInRow: 0,
+  })
 })
 
 it.each([
