@@ -107,6 +107,11 @@
   text-overflow: ellipsis;
 }
 
+/* A Markdown line break would split the one-line row. */
+.conversation-status-band-inline-detail br {
+  display: none;
+}
+
 .conversation-status-band--compact .markdown-message.markdown-title a {
   position: relative;
   z-index: 1;

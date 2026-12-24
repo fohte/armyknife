@@ -709,21 +709,108 @@ it.each([
   expect(snapshot()).toEqual({ detail, links: 0 })
 })
 
-it('links a proposal in the text as one of the session of the band', async () => {
-  const proposal = {
-    reference: 'fixture-session/proposal-4',
-    title: 'Choose the sample limit',
-    state: 'waiting',
-    options: [],
-  }
+it.each([
+  {
+    name: 'waiting',
+    state: { kind: 'waiting', detail: 'Check https://example.com/a' } as const,
+    backgroundTasks: [],
+  },
+  {
+    name: 'background tasks',
+    state: { kind: 'background-tasks', detail: null } as const,
+    backgroundTasks: [
+      {
+        id: 'fixture-task-one',
+        description: 'Check https://example.com/a',
+        elapsedSeconds: 1,
+        kind: 'background_task' as const,
+      },
+    ],
+  },
+])(
+  'keeps a link in the full $name text pressable',
+  async ({ state, backgroundTasks }) => {
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationStatusBand
+          state={state}
+          elapsedSeconds={0}
+          activeTool={undefined}
+          backgroundTasks={backgroundTasks}
+          defaultExpanded
+        />,
+      )
+    })
+    const link = container.querySelector('.conversation-status-band-expanded a')
+    if (link === null) throw new Error('The full text has no link')
+    // Keeps the click from opening a page.
+    link.addEventListener('click', (event) => {
+      event.preventDefault()
+    })
+    await act(async () => userEvent.click(link))
+
+    const snapshot = () => ({
+      href: link.getAttribute('href'),
+      expanded: container
+        .querySelector('.conversation-status-band-toggle')
+        ?.getAttribute('aria-expanded'),
+    })
+    expect(snapshot()).toEqual({
+      href: 'https://example.com/a',
+      expanded: 'true',
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'a proposal of the session of the band',
+    detail: 'Waiting for proposal-4',
+    answer: {
+      cards: {
+        found: [
+          {
+            reference: 'fixture-session/proposal-4',
+            title: 'Choose the sample limit',
+            state: 'waiting',
+            options: [],
+          },
+        ],
+        failed: [],
+      },
+    },
+    link: {
+      href: '?session=fixture-session&message=proposal-4',
+      text: 'proposal-4Choose the sample limit',
+    },
+  },
+  {
+    name: 'a GitHub pull request',
+    detail: 'Waiting for example/service#12',
+    answer: {
+      github: {
+        found: [
+          {
+            reference: 'example/service#12',
+            title: 'Bundle the sample retries',
+            kind: 'pull_request',
+            state: 'open',
+          },
+        ],
+        failed: [],
+      },
+    },
+    link: {
+      href: 'https://github.com/example/service/issues/12',
+      text: 'example/service#12Bundle the sample retries',
+    },
+  },
+])('links $name named in the text', async ({ detail, answer, link }) => {
   vi.stubGlobal(
     'fetch',
     vi.fn<typeof fetch>(() =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({ cards: { found: [proposal], failed: [] } }),
-        ),
-      ),
+      Promise.resolve(new Response(JSON.stringify(answer))),
     ),
   )
   root = createRoot(container)
@@ -732,7 +819,7 @@ it('links a proposal in the text as one of the session of the band', async () =>
       <ReferencedItemsContext.Provider value={createReferencedItemStores()}>
         <MarkdownSessionLinksProvider sessions={[]}>
           <ConversationStatusBand
-            state={{ kind: 'waiting', detail: 'Waiting for proposal-4' }}
+            state={{ kind: 'waiting', detail }}
             elapsedSeconds={0}
             sessionId="fixture-session"
             activeTool={undefined}
@@ -748,16 +835,37 @@ it('links a proposal in the text as one of the session of the band', async () =>
   })
 
   const links = () =>
-    Array.from(container.querySelectorAll('a'), (link) => ({
-      href: link.getAttribute('href'),
-      text: link.textContent,
+    Array.from(container.querySelectorAll('a'), (anchor) => ({
+      href: anchor.getAttribute('href'),
+      text: anchor.textContent,
     }))
-  expect(links()).toEqual([
-    {
-      href: '?session=fixture-session&message=proposal-4',
-      text: 'proposal-4Choose the sample limit',
-    },
-  ])
+  expect(links()).toEqual([link])
+})
+
+it('keeps the row on one line when the text has line breaks', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{
+          kind: 'waiting',
+          detail: 'first<br>second  \nthird\\\nfourth',
+        }}
+        elapsedSeconds={0}
+        activeTool={undefined}
+        backgroundTasks={[]}
+        isMobile
+      />,
+    )
+  })
+
+  const rowHeight = () =>
+    Math.round(
+      container
+        .querySelector('.conversation-status-band-row')
+        ?.getBoundingClientRect().height ?? 0,
+    )
+  expect(rowHeight()).toBe(43)
 })
 
 it('links the next waited target and lists all of them when opened', async () => {
