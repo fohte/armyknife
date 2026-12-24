@@ -440,13 +440,13 @@ it('cancels a command that another page started', async () => {
 it.each([
   {
     name: 'a non-zero exit',
-    result: { exitCode: 1, succeeded: false, timedOut: false },
+    result: { exitCode: 1, succeeded: false },
     expected: '! echo first, exit 1',
   },
   {
-    name: 'a timeout',
-    result: { exitCode: 124, succeeded: false, timedOut: true },
-    expected: '! echo first, timed out',
+    name: 'exit code 124',
+    result: { exitCode: 124, succeeded: false },
+    expected: '! echo first, exit 124',
   },
   {
     name: 'a cancelled run',
@@ -725,7 +725,6 @@ it('keeps the width of a command in every state', () => {
     { status: 'running', elapsedSeconds: 1 },
     { status: 'succeeded' },
     { status: 'failed', exitCode: 1 },
-    { status: 'timedOut' },
     { status: 'cancelled' },
   ]
   mount(

@@ -74,6 +74,19 @@ export const IPhoneRunning: Story = {
   name: 'The iPhone toolbar shows the elapsed time and Cancel while the command runs',
 }
 
+export const RunningOverAnHour: Story = {
+  name: 'The toolbar shows hours once the command has run for over an hour',
+  args: {
+    run: run({ status: 'running', elapsedSeconds: 3734 }),
+  },
+}
+
+export const IPhoneRunningOverAnHour: Story = {
+  ...RunningOverAnHour,
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+  name: 'The iPhone toolbar shows hours once the command has run for over an hour',
+}
+
 export const Cancelling: Story = {
   name: 'The toolbar shows that the command is being cancelled',
   args: { run: run({ status: 'cancelling' }) },
@@ -126,17 +139,4 @@ export const IPhoneFailed: Story = {
   ...Failed,
   ...phone,
   name: 'The iPhone toolbar shows the exit code of a failed run',
-}
-
-export const TimedOut: Story = {
-  name: 'The toolbar shows that a run timed out',
-  args: {
-    run: run({ status: 'timedOut', onShowOutput: () => undefined }),
-  },
-}
-
-export const IPhoneTimedOut: Story = {
-  ...TimedOut,
-  ...phone,
-  name: 'The iPhone toolbar shows that a run timed out',
 }

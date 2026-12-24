@@ -97,9 +97,6 @@
   font-size: 11px;
   overflow-wrap: anywhere;
 }
-.async-action-command-timeout {
-  color: var(--aw-color-error);
-}
 .async-action-error {
   color: var(--aw-color-error) !important;
 }

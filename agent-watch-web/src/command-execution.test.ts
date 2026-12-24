@@ -12,10 +12,10 @@ afterEach(() => {
 type Reply = 'offline' | { status: number; body: unknown }
 
 const running: Reply = { status: 200, body: { status: 'running' } }
-const execution = { exitCode: 124, succeeded: false, timedOut: true }
+const execution = { exitCode: 124, succeeded: false }
 const finished: Reply = {
   status: 200,
-  body: { status: 'finished', ...execution },
+  body: { status: 'finished', ...execution, timedOut: false },
 }
 
 function offline(count: number) {

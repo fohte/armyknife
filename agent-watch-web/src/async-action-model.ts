@@ -13,7 +13,6 @@ export type AsyncActionStatus =
   | 'cancelledCommand'
   | 'ranCommand'
   | 'commandFailed'
-  | 'commandTimedOut'
   | 'merging'
   | 'merged'
   | 'alreadyMerged'
@@ -141,7 +140,7 @@ export type AsyncActionOutcome =
   | { status: 'draftConflict'; message: string }
   | { status: 'editorUnsaved' }
   | {
-      status: 'ranCommand' | 'commandTimedOut' | 'cancelledCommand'
+      status: 'ranCommand' | 'cancelledCommand'
       commandOutputIndex?: number
     }
   | {
@@ -252,7 +251,6 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
     status === 'resumeRetryFailed' ||
     status === 'undeliveredMessageActionFailed' ||
     status === 'commandFailed' ||
-    status === 'commandTimedOut' ||
     status === 'reviewDocumentActionFailed' ||
     status === 'prConflict' ||
     status === 'draftConflict' ||
@@ -268,7 +266,7 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
 }
 
 export function hasShowOutputButton(status: AsyncActionStatus) {
-  return status === 'commandFailed' || status === 'commandTimedOut'
+  return status === 'commandFailed'
 }
 
 export function isAsyncActionRunningStatus(status: AsyncActionStatus) {

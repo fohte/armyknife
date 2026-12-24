@@ -9,7 +9,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const execution = { exitCode: 0, succeeded: true, timedOut: false }
+const execution = { exitCode: 0, succeeded: true }
 
 const request = {
   sessionId: 'sample-session',

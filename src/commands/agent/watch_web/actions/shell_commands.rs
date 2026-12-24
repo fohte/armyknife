@@ -31,7 +31,7 @@ pub(super) async fn list(
         let script = format!(r#"printf '\n{PATH_MARKER}%s\n' "$PATH""#);
         let control = Default::default();
         let result =
-            runtime.execute_command(Path::new("/"), &script, SHELL_PATH_TIMEOUT, &control)?;
+            runtime.execute_command(Path::new("/"), &script, Some(SHELL_PATH_TIMEOUT), &control)?;
         let path = result
             .output
             .lines()

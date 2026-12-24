@@ -77,15 +77,9 @@ function finishedOutcome(
 ): AsyncActionOutcome {
   const output = outputIndex === null ? {} : { commandOutputIndex: outputIndex }
   if ('cancelled' in response) return { status: 'cancelledCommand', ...output }
-  return response.timedOut
-    ? { status: 'commandTimedOut', ...output }
-    : response.succeeded
-      ? { status: 'ranCommand', ...output }
-      : {
-          status: 'commandFailed',
-          exitCode: response.exitCode,
-          ...output,
-        }
+  return response.succeeded
+    ? { status: 'ranCommand', ...output }
+    : { status: 'commandFailed', exitCode: response.exitCode, ...output }
 }
 
 const failedOutcome = (error: Error): AsyncActionOutcome => ({

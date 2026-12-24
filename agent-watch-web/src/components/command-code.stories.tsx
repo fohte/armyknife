@@ -73,17 +73,6 @@ export const IPhoneFailed: Story = {
   name: 'A command that failed on an iPhone ends with a cross',
 }
 
-export const TimedOut: Story = {
-  name: 'A command that timed out ends with a cross',
-  args: { state: { status: 'timedOut' } },
-}
-
-export const IPhoneTimedOut: Story = {
-  ...TimedOut,
-  ...phone,
-  name: 'A command that timed out on an iPhone ends with a cross',
-}
-
 export const Cancelled: Story = {
   name: 'A cancelled command ends with a struck circle',
   args: { state: { status: 'cancelled' } },
