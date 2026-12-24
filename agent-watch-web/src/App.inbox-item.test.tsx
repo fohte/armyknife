@@ -40,6 +40,9 @@ let root: Root
 let revision = 0
 // How the server answers an operation; a test replaces it to delay or fail one.
 let respondToOperation: () => Promise<Response>
+// What the next conversation read returns.
+let cardSeqs: readonly number[]
+let replyText: string
 
 // Each to-do is one item, and its title names its session.
 function session(
@@ -79,8 +82,8 @@ function json(body: unknown) {
 
 function conversation(sessionId: string) {
   return {
-    messages: [],
-    pendingDescendantCards: [1, 2].map((seq) => ({
+    messages: [{ type: 'assistant', text: replyText }],
+    pendingDescendantCards: cardSeqs.map((seq) => ({
       sessionId,
       sessionTitle: `Session ${sessionId}`,
       own: true,
@@ -97,7 +100,7 @@ function conversation(sessionId: string) {
     })),
     backgroundTasks: [],
     start: 0,
-    total: 0,
+    total: 1,
     hasUnansweredProposal: false,
     activeQuestionIndex: null,
   }
@@ -215,6 +218,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock)
   respondToOperation = () =>
     Promise.resolve(new Response(null, { status: 204 }))
+  cardSeqs = [1, 2]
+  replyText = 'First reply'
   window.history.replaceState(null, '', '/')
   window.localStorage.clear()
   container = document.createElement('div')
@@ -349,4 +354,18 @@ it('leaves the information column shortcut alone while an item is shown', async 
   })
 
   expect(event.defaultPrevented).toBe(false)
+})
+
+it('keeps an answered card on screen while its item is still listed', async () => {
+  await render([session('a', [1])])
+  cardSeqs = []
+  replyText = 'Second reply'
+  await publish([session('a', [1])])
+
+  const labels = Array.from(
+    container.querySelectorAll('button'),
+    (button) => button.textContent,
+  )
+  expect(labels.filter((label) => label === 'Mark done')).toEqual(['Mark done'])
+  expect(text('.inbox-item-pane-reply p')).toBe('Second reply')
 })

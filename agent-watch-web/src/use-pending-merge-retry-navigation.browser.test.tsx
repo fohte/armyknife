@@ -361,3 +361,58 @@ it('opens the command session when output is requested from another view', async
     `inbox:${otherSession.id}:true`,
   )
 })
+
+function ReplacedConversationHarness({
+  onOpen,
+}: {
+  onOpen: (id: string) => void
+}) {
+  const feedback = useOptionalAsyncActionFeedback()
+  usePendingMergeRetryNavigation({
+    isMobile: false,
+    view: 'inbox',
+    selectedId: session.id,
+    conversationOpen: false,
+    newSessionMode: null,
+    conversationReplaced: true,
+    sessions: [session],
+    openSessionInInbox: onOpen,
+  })
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        const actionId = feedback?.start({
+          kind: 'command',
+          sessionId: session.id,
+          sessionTitle: session.title,
+          command: "printf 'sample output'",
+          run: () => Promise.resolve({ status: 'commandFailed', exitCode: 1 }),
+        })
+        if (actionId !== undefined) feedback?.requestCommandOutput(actionId)
+      }}
+    >
+      Show command output
+    </button>
+  )
+}
+
+it('opens the conversation for command output while something else stands beside the list', async () => {
+  const onOpen = vi.fn<(id: string) => void>()
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <SessionOperationProvider>
+          <ReplacedConversationHarness onOpen={onOpen} />
+        </SessionOperationProvider>
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+  await act(async () => {
+    requireElement(container.querySelector('button')).click()
+    await Promise.resolve()
+  })
+
+  expect(onOpen.mock.calls).toEqual([[session.id]])
+})
