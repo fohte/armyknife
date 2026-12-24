@@ -275,6 +275,11 @@ it.each<{ name: string; overrides: Partial<AsyncAction>; expected: string[] }>([
     },
     expected: ['First', 'Command failedsession has ended · 10:05'],
   },
+  {
+    name: 'keeps the line of a cancelled command whose result is not delivered',
+    overrides: { status: 'cancelledCommand', undelivered: true },
+    expected: ['First', 'Cancelled command · 10:05'],
+  },
 ])('$name', ({ overrides, expected }) => {
   const createdAt = new Date(2034, 2, 19, 10, 5).getTime()
 

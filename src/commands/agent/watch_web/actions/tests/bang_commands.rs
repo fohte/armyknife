@@ -1115,7 +1115,10 @@ async fn command_of_an_ended_session_can_be_cancelled(action_context: ActionCont
         (response, status, message_calls(&action_context)),
         (
             (StatusCode::OK, json!({})),
-            (StatusCode::OK, json!({"status": "cancelled"})),
+            (
+                StatusCode::OK,
+                json!({"status": "cancelled", "undelivered": true}),
+            ),
             0,
         ),
     );

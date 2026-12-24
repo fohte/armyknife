@@ -106,9 +106,10 @@ export function ConversationTimeline({
         action.sessionId === sessionId &&
         action.kind !== 'until_done' &&
         // The result of a command reaches the conversation as a message, which
-        // takes the place of the line, unless the record has an error.
+        // takes the place of the line, unless there is no result to deliver.
         (action.kind !== 'command' ||
           action.error !== undefined ||
+          action.undelivered === true ||
           isAsyncActionRunningStatus(action.status)),
     )
     .toSorted(

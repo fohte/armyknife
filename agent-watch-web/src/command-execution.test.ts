@@ -83,6 +83,15 @@ it.each<{
     retryCount: 0,
   },
   {
+    name: 'reports a cancelled run whose result is not delivered',
+    replies: [
+      { status: 200, body: { status: 'cancelled', undelivered: true } },
+    ],
+    result: { execution: { cancelled: true, undelivered: true } },
+    requestCount: 1,
+    retryCount: 0,
+  },
+  {
     name: 'reports why the run failed',
     replies: [
       { status: 200, body: { status: 'failed', error: 'session has ended' } },

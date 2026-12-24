@@ -94,6 +94,8 @@ export type AsyncAction = {
   reviewDocumentAction?: string
   result?: AsyncActionResult
   commandOutputIndex?: number
+  // The session does not receive the result of the command.
+  undelivered?: boolean
   exitCode?: number
   pullRequestNumber?: number
   pullRequestOwner?: string
@@ -151,6 +153,7 @@ export type AsyncActionOutcome =
   | {
       status: 'ranCommand' | 'cancelledCommand'
       commandOutputIndex?: number
+      undelivered?: boolean
     }
   | {
       status: 'commandFailed'

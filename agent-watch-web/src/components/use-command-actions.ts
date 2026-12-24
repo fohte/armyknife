@@ -78,7 +78,10 @@ function finishedOutcome(
   outputIndex: number | null = null,
 ): AsyncActionOutcome {
   const output = outputIndex === null ? {} : { commandOutputIndex: outputIndex }
-  if ('cancelled' in response) return { status: 'cancelledCommand', ...output }
+  if ('cancelled' in response) {
+    const delivery = response.undelivered === true ? { undelivered: true } : {}
+    return { status: 'cancelledCommand', ...delivery, ...output }
+  }
   return response.succeeded
     ? { status: 'ranCommand', ...output }
     : { status: 'commandFailed', exitCode: response.exitCode, ...output }

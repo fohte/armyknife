@@ -300,7 +300,7 @@ async fn deliver(
     if session.status == SessionStatus::Ended {
         // Cancelling is how a command of an ended session is stopped, so it is not a failure.
         if cancelled {
-            return Ok(RunStatus::Cancelled);
+            return Ok(RunStatus::Cancelled { undelivered: true });
         }
         return Err(ApiError::conflict("session has ended"));
     }
@@ -321,7 +321,7 @@ async fn deliver(
     .await?;
 
     if cancelled {
-        return Ok(RunStatus::Cancelled);
+        return Ok(RunStatus::Cancelled { undelivered: false });
     }
     Ok(RunStatus::Finished {
         exit_code: result.exit_code,

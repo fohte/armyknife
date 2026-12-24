@@ -37,7 +37,11 @@ pub(in crate::commands::agent::watch_web::actions) enum RunStatus {
     Failed {
         error: String,
     },
-    Cancelled,
+    Cancelled {
+        /// Set when the session does not receive the result.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        undelivered: bool,
+    },
 }
 
 #[derive(Default)]
