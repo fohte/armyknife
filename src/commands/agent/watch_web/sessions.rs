@@ -5001,6 +5001,54 @@ mod tests {
     }
 
     #[rstest]
+    #[tokio::test]
+    async fn sessions_route_omits_the_wait_of_a_session_that_runs_again(
+        mut source: TestSessionSource,
+    ) {
+        source.sessions[0].status = SessionStatus::Running;
+        source.sessions[0].agent_status = Some(AgentStatus {
+            kind: "external_wait".to_string(),
+            note: "waiting for an external build".to_string(),
+            set_at: None,
+            wait: Some(AgentWait {
+                targets: vec![WaitTarget::TqTask { number: 2 }],
+                observed: Vec::new(),
+                notified: true,
+            }),
+        });
+        source.agent_statuses.insert(
+            "external_wait".to_string(),
+            AgentStatusConfig {
+                state: AgentStatusState::Waiting,
+            },
+        );
+        source.web_states[0].later_until = None;
+
+        let expected = expected_response(
+            "in_progress",
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: None,
+                category_when_not_later: "in_progress",
+                is_paused: false,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
     #[case::without_targets(None, None)]
     #[case::with_targets_already_notified(
         Some(AgentWait {

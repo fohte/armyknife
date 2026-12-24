@@ -169,7 +169,6 @@ mod tests {
         );
     }
 
-    /// Records can lack what was observed, which leaves only the reference to show.
     #[rstest]
     #[case::unobserved_issue(
         WaitTarget::Issue {

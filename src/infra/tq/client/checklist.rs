@@ -277,29 +277,23 @@ mod tests {
     use super::*;
 
     #[rstest]
-    #[case::found(Ok("completed"), Ok(Some("completed")))]
+    #[case::found(Ok(sample_task()), Ok(Some(sample_task())))]
     #[case::no_such_task(Err("Error: Task not found (HTTP 404)"), Ok(None))]
     #[case::other_failure(
         Err("Error: Unauthorized (HTTP 401)"),
         Err("tq task get 1 failed: command exited with non-zero status")
     )]
     fn tells_a_missing_task_from_a_failed_lookup(
-        #[case] output: std::result::Result<&str, &str>,
-        #[case] expected: std::result::Result<Option<&str>, &str>,
+        #[case] output: std::result::Result<TqTaskState, &str>,
+        #[case] expected: std::result::Result<Option<TqTaskState>, &str>,
     ) {
-        let output = output
-            .map(|status| TqTaskState {
-                id: "sample-task-id".to_string(),
-                title: "Sample task".to_string(),
-                status: status.to_string(),
-            })
-            .map_err(|stderr| {
-                TqError::command_failed(
-                    &build_task_get_args("1"),
-                    "command exited with non-zero status",
-                    Some(stderr.to_string()),
-                )
-            });
+        let output = output.map_err(|stderr| {
+            TqError::command_failed(
+                &build_task_get_args("1"),
+                "command exited with non-zero status",
+                Some(stderr.to_string()),
+            )
+        });
 
         let actual = found_task(output).map_err(|error| {
             error
@@ -310,12 +304,15 @@ mod tests {
                 .unwrap_or_default()
         });
 
-        assert_eq!(
-            actual.map(|task| task.map(|task| task.status)),
-            expected
-                .map(|status| status.map(str::to_string))
-                .map_err(str::to_string),
-        );
+        assert_eq!(actual, expected.map_err(str::to_string));
+    }
+
+    fn sample_task() -> TqTaskState {
+        TqTaskState {
+            id: "sample-task-id".to_string(),
+            title: "Sample task".to_string(),
+            status: "completed".to_string(),
+        }
     }
 
     #[rstest]

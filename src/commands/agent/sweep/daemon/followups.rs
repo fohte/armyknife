@@ -455,7 +455,8 @@ mod tests {
     use super::*;
     use crate::commands::agent::test_support::deferred_stop_delegate;
     use crate::commands::agent::types::AgentWait;
-    use crate::commands::agent::wait::testing::merge_target;
+    use crate::commands::agent::wait::Progress;
+    use crate::commands::agent::wait::testing::{merge_target, observed};
     use crate::shared::human_in_the_loop::LockGuard;
 
     pub(super) const SESSION_ID: &str = "fixture-delegate";
@@ -528,6 +529,17 @@ mod tests {
         }
     }
 
+    fn with_observed_target(mut session: Session) -> Session {
+        if let Some(wait) = session
+            .agent_status
+            .as_mut()
+            .and_then(|status| status.wait.as_mut())
+        {
+            wait.observed = vec![observed(Progress::Pending)];
+        }
+        session
+    }
+
     /// Takes the passes that are scheduled for any time.
     fn scheduled(followups: &mut Followups) -> Vec<Pass> {
         let far_future = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
@@ -564,6 +576,7 @@ mod tests {
         with_status(SessionStatus::Paused),
         vec![Pass::MergedClose, Pass::Redelivery]
     )]
+    #[case::wait_target_observed(Some(waiting()), with_observed_target(waiting()), vec![])]
     #[case::ended(Some(stopped()), with_status(SessionStatus::Ended), vec![Pass::Tmpdir])]
     #[case::link_added(
         Some(stopped()),
