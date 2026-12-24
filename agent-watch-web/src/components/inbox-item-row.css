@@ -140,8 +140,8 @@
   min-height: 0;
 }
 
-/* The selection also covers the close failure below the button. The iPhone
-   shows none. */
+/* Cover the close failure below the button too, except on the iPhone, which
+   shows no selection. */
 .session-list-item:has(
   > .session-row.is-selected > .inbox-item-row:not(.is-mobile)
 ) {
