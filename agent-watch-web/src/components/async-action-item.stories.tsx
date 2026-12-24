@@ -1104,10 +1104,14 @@ export const RunCommandIsCancellingInConversation: Story = {
 }
 
 export const RunCommandCancelledInConversation: Story = {
-  name: 'The conversation shows the cancelled command.',
+  name: 'The conversation keeps a cancelled command whose result is not delivered.',
   args: {
     form: 'line',
-    action: { ...commandAction, status: 'cancelledCommand' },
+    action: {
+      ...commandAction,
+      status: 'cancelledCommand',
+      undelivered: true,
+    },
     time: '12:03',
   },
 }
@@ -1149,20 +1153,16 @@ export const RunCommandIsRunningInConversation: Story = {
   args: { form: 'line', action: commandAction, time: '12:03' },
 }
 
-export const RunCommandSucceededInConversation: Story = {
-  name: 'The conversation marks the command as successful.',
-  args: {
-    form: 'line',
-    action: { ...commandAction, status: 'ranCommand' },
-    time: '12:03',
-  },
-}
-
 export const RunCommandFailedInConversation: Story = {
-  name: 'The conversation shows the failed command result.',
+  name: 'The conversation keeps a failed command that has no result.',
   args: {
     form: 'line',
-    action: { ...commandAction, status: 'commandFailed', exitCode: 1 },
+    action: {
+      ...commandAction,
+      status: 'commandFailed',
+      error: 'session has ended',
+      retryable: false,
+    },
     time: '12:03',
   },
 }

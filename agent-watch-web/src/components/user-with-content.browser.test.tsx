@@ -348,6 +348,38 @@ it.each([
   expect(actual()).toEqual(expected)
 })
 
+it.each<{
+  name: string
+  message: Parameters<typeof render>[0]
+  expected: { hasSender: boolean; image: boolean }
+}>([
+  {
+    name: 'from another session',
+    message: { type: 'user', text: scriptResult, from: 'Example session' },
+    expected: { hasSender: true, image: false },
+  },
+  {
+    name: 'with an image',
+    message: {
+      type: 'user_with_content',
+      content: [
+        { type: 'text', text: scriptResult },
+        { type: 'image', source: imageSource, available: true },
+      ],
+    },
+    expected: { hasSender: true, image: true },
+  },
+])('keeps the bubble of a command result $name', ({ message, expected }) => {
+  render(message)
+
+  const actual = () => ({
+    frame: container.querySelector('.command-result') !== null,
+    hasSender: container.querySelector('.chat-from') !== null,
+    image: container.querySelector('img') !== null,
+  })
+  expect(actual()).toEqual({ frame: false, ...expected })
+})
+
 it('shows the local send time above a user message', () => {
   const timestamp = '2026-06-01T12:00:00Z'
   const localTime = formatMessageTime(timestamp, now) ?? 'invalid timestamp'

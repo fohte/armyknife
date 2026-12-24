@@ -110,7 +110,7 @@ it.each([
     },
   },
   {
-    name: 'an empty stdout',
+    name: 'an empty stdout with a non-empty stderr',
     text: message(
       'timed out after 30 seconds',
       '$ make',

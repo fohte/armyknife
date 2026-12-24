@@ -96,7 +96,7 @@
   overflow-wrap: anywhere;
 }
 
-/* The containers clip what is drawn outside them. */
+/* Keeps the focus ring inside the frame. */
 .command-result-output:focus-visible {
   outline-offset: -2px;
 }
