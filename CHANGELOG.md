@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1246](https://github.com/fohte/armyknife/compare/v0.1.1245...v0.1.1246) (2026-12-24)
+
+
+### Features
+
+* **watch-web:** show weekly quota for idle accounts ([#3123](https://github.com/fohte/armyknife/issues/3123)) ([5254d69](https://github.com/fohte/armyknife/commit/5254d69dfb1b7289d7bcb67ea64ec53496475703))
+
 ## [0.1.1245](https://github.com/fohte/armyknife/compare/v0.1.1244...v0.1.1245) (2026-12-24)
 
 
