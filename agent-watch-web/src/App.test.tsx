@@ -1310,6 +1310,40 @@ it('moves through the items of the sessions with j, k, and a click', () => {
   ])
 })
 
+it('selects the remaining item of the session when the selected one is answered', () => {
+  const todo = (title: string, hour: string) => ({
+    kind: 'Todo',
+    title,
+    since: `2020-01-01T${hour}:00:00.000Z`,
+  })
+  const releaseNote = todo('Read the release note', '10')
+  const publish = (revision: number, waitingItems: (typeof releaseNote)[]) => {
+    publishSessions({
+      revision,
+      sessions: [{ ...session('session-a', 'First session'), waitingItems }],
+    })
+  }
+  renderApp()
+  publish(1, [releaseNote, todo('Check the staging page', '12')])
+  act(() => {
+    container
+      .querySelectorAll<HTMLButtonElement>('[data-session-row]')
+      .item(1)
+      .click()
+  })
+
+  publish(2, [releaseNote])
+
+  const snapshot = () => ({
+    selected: readSelectedTitle(),
+    conversation: readConversationTitle(),
+  })
+  expect(snapshot()).toEqual({
+    selected: 'Read the release note',
+    conversation: 'First session',
+  })
+})
+
 it('counts every item in the header and the navigation while a filter is on', () => {
   renderApp()
   publishSessions({

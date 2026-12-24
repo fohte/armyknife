@@ -754,46 +754,70 @@ it('keeps project headings inside wait groups when Inbox uses project sort', () 
   ])
 })
 
-it('notes why a failed wait is back in the Inbox', () => {
-  const failedTarget: UntilDoneTarget = {
-    id: 'https://example.test/org/service/pull/6820',
-    kind: 'github_pull_request',
-    reference: 'https://example.test/org/service/pull/6820',
-    title: 'Handle a retry limit',
-    url: 'https://example.test/org/service/pull/6820',
+it.each<{
+  name: string
+  outcome: 'failed' | 'resumed'
+  state: UntilDoneTarget['state']
+  note: string
+  isFailed: boolean
+}>([
+  {
+    name: 'failed',
+    outcome: 'failed',
     state: 'failed',
-  }
-  const failedSession: Session = {
-    ...waitingSession('sample-failed-wait', 'Review the failed change'),
-    category: 'needs_action',
-    waitingItems: [{ kind: 'Question', since }],
-    untilDoneNeedsAction: true,
-    untilDoneResult: {
-      outcome: 'failed',
-      taskId: 'fixture-wait-task',
-      targets: [failedTarget],
-      occurredAt: '2030-05-02T10:00:00.000Z',
-      reason: 'The pull request closed before merging.',
-    },
-  }
-
-  renderInbox({ sessions: [failedSession] })
-
-  const snapshot = () => {
-    const note = container.querySelector('.inbox-item-note')
-    return {
-      titles: rowTitles(),
-      note: note?.textContent,
-      isFailed: note?.classList.contains('is-failed'),
-    }
-  }
-
-  expect(snapshot()).toEqual({
-    titles: ['Review the failed change'],
     note: 'PR #6820 was closed without merging · Wait failed',
     isFailed: true,
-  })
-})
+  },
+  {
+    name: 'finished',
+    outcome: 'resumed',
+    state: 'resolved',
+    note: 'PR #6820 was merged',
+    isFailed: false,
+  },
+])(
+  'notes why a $name wait is back in the Inbox',
+  ({ outcome, state, note, isFailed }) => {
+    const target: UntilDoneTarget = {
+      id: 'https://example.test/org/service/pull/6820',
+      kind: 'github_pull_request',
+      reference: 'https://example.test/org/service/pull/6820',
+      title: 'Handle a retry limit',
+      url: 'https://example.test/org/service/pull/6820',
+      state,
+    }
+    const returnedSession: Session = {
+      ...waitingSession('sample-ended-wait', 'Review the change'),
+      category: 'needs_action',
+      waitingItems: [{ kind: 'Question', since }],
+      untilDoneNeedsAction: true,
+      untilDoneResult: {
+        outcome,
+        taskId: 'fixture-wait-task',
+        targets: [target],
+        occurredAt: '2030-05-02T10:00:00.000Z',
+        reason: 'The pull request closed before merging.',
+      },
+    }
+
+    renderInbox({ sessions: [returnedSession] })
+
+    const snapshot = () => {
+      const line = container.querySelector('.inbox-item-note')
+      return {
+        titles: rowTitles(),
+        note: line?.textContent,
+        isFailed: line?.classList.contains('is-failed'),
+      }
+    }
+
+    expect(snapshot()).toEqual({
+      titles: ['Review the change'],
+      note,
+      isFailed,
+    })
+  },
+)
 
 it('keeps Inbox categories and groups their sessions by project when selected', () => {
   renderInbox()
