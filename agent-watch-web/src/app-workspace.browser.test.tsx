@@ -16,7 +16,6 @@ import { useAppSessionClose } from '#use-app-session-close'
 import { useLaterSessionActions } from '#use-later-session-actions'
 
 const titleReadsBySessionId = new Map<string, number>()
-const emptySessions: readonly Session[] = []
 const emptySessionRefreshRevisions = new Map<string, number>()
 const laterSubmissionInFlight = { current: false }
 const noop = () => undefined
@@ -80,6 +79,7 @@ function makeSession(id: string, title: string): Session {
     ancestorSessionIds: [],
     pullRequest: null,
     workType: 'development',
+    waitingItems: [{ kind: 'Question', since: '2030-01-01T10:00:00.000Z' }],
   }
   Object.defineProperty(session, 'title', {
     configurable: true,
@@ -161,7 +161,6 @@ function WorkspaceProbe({
     mobileNavOpen: false,
     sessions,
     inboxSessions: sessions,
-    todaySessions: emptySessions,
     sessionRefreshRevisions: emptySessionRefreshRevisions,
     sessionsReceivedAt: 0,
     loaded: true,
@@ -178,7 +177,7 @@ function WorkspaceProbe({
     projects: [],
     focusedProjectName: null,
     hideQuietProjects: false,
-    needsActionCount: sessions.length,
+    inboxItemCount: sessions.length,
     composerFocusRequest: null,
     laterSession,
     waitPaletteOpen: false,
@@ -218,7 +217,6 @@ function WorkspaceProbe({
     openNewSession: noop,
     closeNewSession: noop,
     openConversation: noop,
-    openTodaySession: noop,
     openSessionInInbox: noop,
     closeDoneSessions: (closedSessions) => {
       void closeDoneSessions(closedSessions)
@@ -460,7 +458,7 @@ it('keeps unchanged inbox rows from AppWorkspace from rendering on feed updates'
       unchangedTitleReadsBeforeFeedUpdate,
     changedRowRendered: (titleReadsBySessionId.get(updatedSession.id) ?? 0) > 0,
     renderedSessionTitles: Array.from(
-      container.querySelectorAll<HTMLElement>('.session-title'),
+      container.querySelectorAll<HTMLElement>('.inbox-item-title'),
       (element) => element.textContent,
     ),
   })

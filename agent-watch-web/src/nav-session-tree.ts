@@ -186,7 +186,7 @@ function countNeedsAction(node: NavNode): number {
   )
 }
 
-function repositoryName(repository: string) {
+export function repositoryName(repository: string) {
   return repository.slice(repository.lastIndexOf('/') + 1)
 }
 

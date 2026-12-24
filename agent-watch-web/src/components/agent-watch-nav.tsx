@@ -18,7 +18,7 @@ type AgentWatchNavProps = {
   // `none` is an open conversation, or a new one.
   activeView: View | 'none'
   paletteShortcut: CommandPaletteShortcut
-  needsActionCount: number
+  inboxItemCount: number
   onViewChange: (view: View) => void
   sessions: readonly Session[]
   openSession?: Session | undefined
@@ -36,7 +36,7 @@ type AgentWatchNavProps = {
 export function AgentWatchNav({
   activeView,
   paletteShortcut,
-  needsActionCount,
+  inboxItemCount,
   onViewChange,
   sessions,
   openSession,
@@ -104,7 +104,7 @@ export function AgentWatchNav({
         >
           <Inbox aria-hidden="true" />
           <span>Inbox</span>
-          <span className="view-switch-count">{needsActionCount}</span>
+          <span className="view-switch-count">{inboxItemCount}</span>
         </Button>
         <Button
           type="button"

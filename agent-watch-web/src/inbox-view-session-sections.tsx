@@ -1,6 +1,8 @@
 import { Button } from '@fohte/ui/button'
 
+import { InboxItemList } from '#components/inbox-item-list'
 import { InboxSessionList } from '#components/inbox-session-list'
+import type { InboxItemGroup } from '#inbox-items'
 import { InboxLaterContent } from '#inbox-later-content'
 import { nextReturnLabel } from '#inbox-view-utils'
 import type { Session } from '#types'
@@ -8,9 +10,9 @@ import type { Session } from '#types'
 type InboxViewSessionSectionsProps = {
   error: string | null
   loaded: boolean
-  sessionCount: number
-  filteredSessionCount: number
-  needsAction: readonly Session[]
+  rowCount: number
+  filteredRowCount: number
+  itemGroups: readonly InboxItemGroup[]
   later: readonly Session[]
   laterExpanded: boolean
   onToggleLater: () => void
@@ -34,9 +36,9 @@ type InboxViewSessionSectionsProps = {
 export function renderInboxViewSessionSections({
   error,
   loaded,
-  sessionCount,
-  filteredSessionCount,
-  needsAction,
+  rowCount,
+  filteredRowCount,
+  itemGroups,
   later,
   laterExpanded,
   onToggleLater,
@@ -68,33 +70,23 @@ export function renderInboxViewSessionSections({
           Loading sessions…
         </p>
       ) : null}
-      {loaded && sessionCount === 0 ? (
+      {loaded && rowCount === 0 ? (
         <p className="load-message">No sessions to show.</p>
       ) : null}
-      {loaded && sessionCount > 0 && filteredSessionCount === 0 ? (
+      {loaded && rowCount > 0 && filteredRowCount === 0 ? (
         <p className="load-message">No sessions match these filters.</p>
       ) : null}
-      <section
-        className="session-section needs-action-section"
-        aria-label="Needs action"
-      >
-        <h2 className="section-heading">
-          <span>Needs action</span>
-          <span className="section-count">{needsAction.length}</span>
-        </h2>
-        {needsAction.length > 0 ? (
-          <InboxSessionList
-            sessions={needsAction}
-            selectedId={selectedId}
-            onSelect={onSelect}
-            isMobile={isMobile}
-            groupByProject={groupByProject}
-            onLater={onLater}
-            onCloseSession={onCloseSession}
-            onOpenActions={onOpenActions}
-          />
-        ) : null}
-      </section>
+      <InboxItemList
+        groups={itemGroups}
+        selectedId={selectedId}
+        selectedGroupId={selectedGroupId}
+        onSelect={onSelect}
+        isMobile={isMobile}
+        groupByProject={groupByProject}
+        onLater={onLater}
+        onCloseSession={onCloseSession}
+        onOpenActions={onOpenActions}
+      />
       <Button
         type="button"
         variant="plain"

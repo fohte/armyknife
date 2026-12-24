@@ -14,7 +14,7 @@ export function isListedInInbox(session: Session): boolean {
   return INBOX_CATEGORY_ORDER.includes(session.category)
 }
 
-const DEFAULT_INBOX_SORT: InboxSort = 'priority'
+const DEFAULT_INBOX_SORT: InboxSort = 'updated'
 const INBOX_SORT_STORAGE_KEY = 'agent-watch-web:inbox-sort'
 
 type InboxSortRead = {

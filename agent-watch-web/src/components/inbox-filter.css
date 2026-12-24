@@ -324,16 +324,13 @@
 .inbox-filter-option-label[data-tone='approve'],
 .inbox-filter-option-label[data-tone='plan'],
 .inbox-filter-option-label[data-tone='proposal'],
-.inbox-filter-option-label[data-tone='review'] {
+.inbox-filter-option-label[data-tone='review'],
+.inbox-filter-option-label[data-tone='to-do'] {
   color: var(--aw-color-warning);
 }
 
 .inbox-filter-option-label[data-tone='error'] {
   color: var(--aw-color-error);
-}
-
-.inbox-filter-option-label[data-tone='stopped'] {
-  color: var(--aw-text-muted);
 }
 
 .inbox-filter-option-count {

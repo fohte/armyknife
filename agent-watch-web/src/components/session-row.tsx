@@ -3,6 +3,7 @@ import '#components/session-row.css'
 
 import { memo } from 'react'
 
+import { formatSessionAge } from '#components/format-session-age'
 import { BranchLabel, RepositoryLabel } from '#components/repository-label'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { SessionStatus } from '#components/session-status'
@@ -62,15 +63,6 @@ type SessionRowProps = {
   metaSuffix?: string
 }
 
-function formatElapsedTime(totalSeconds: number) {
-  if (totalSeconds < 60) return `${String(totalSeconds)}s`
-  const minutes = Math.floor(totalSeconds / 60)
-  if (minutes < 60) return `${String(minutes)}m`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${String(hours)}h`
-  return `${String(Math.floor(hours / 24))}d`
-}
-
 export function SessionAge({
   elapsedSeconds,
   sessionId,
@@ -81,7 +73,7 @@ export function SessionAge({
   const startedAt = useSessionElapsedStartedAt(sessionId)
   if (startedAt === null) {
     return (
-      <span className="session-age">{formatElapsedTime(elapsedSeconds)}</span>
+      <span className="session-age">{formatSessionAge(elapsedSeconds)}</span>
     )
   }
   return (
@@ -99,7 +91,7 @@ function LiveSessionAge({
   const elapsedOffsetSeconds = useLiveElapsedOffsetSeconds(startedAt)
   return (
     <span className="session-age">
-      {formatElapsedTime(elapsedSeconds + elapsedOffsetSeconds)}
+      {formatSessionAge(elapsedSeconds + elapsedOffsetSeconds)}
     </span>
   )
 }
@@ -160,7 +152,6 @@ export const SessionRow = memo(function SessionRow({
     )
       ? untilDoneResultPreview(untilDoneResult)
       : null
-  const showUntilDoneResult = untilDonePreview !== null
   const todoLaterPreview =
     (session.todoLaterCount ?? 0) > 0 && !isMobile
       ? ['To-do · later', session.todoLaterTitle]
@@ -196,9 +187,6 @@ export const SessionRow = memo(function SessionRow({
     <div
       className={`session-row-content density-${density}${isMobile ? ' is-mobile' : ''}${showStatus ? '' : ' without-status'}`}
       data-session-row-content=""
-      data-until-done-outcome={
-        showUntilDoneResult ? session.untilDoneResult?.outcome : undefined
-      }
     >
       {showStatus ? <SessionStatus session={session} /> : null}
       <span className="session-content">

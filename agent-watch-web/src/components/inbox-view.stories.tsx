@@ -1,7 +1,20 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
 import { InboxView } from '#components/inbox-view'
-import type { Session } from '#types'
+import { listInboxItems } from '#inbox-items'
+import type { Session, WaitingItem } from '#types'
+
+function waiting(
+  kind: WaitingItem['kind'],
+  secondsAgo: number,
+  item: Partial<WaitingItem> = {},
+): WaitingItem {
+  return {
+    kind,
+    since: new Date(Date.now() - secondsAgo * 1_000).toISOString(),
+    ...item,
+  }
+}
 
 function sampleSession(
   id: string,
@@ -86,6 +99,13 @@ const sessions: Session[] = [
     ancestorSessionIds: [],
     parent: null,
     pullRequest: null,
+    isToday: true,
+    waitingItems: [
+      waiting('Question', 8, {
+        title: 'Should retries stop after three attempts?',
+      }),
+      waiting('Todo', 180, { seq: 1, title: 'Try a retry on staging' }),
+    ],
   },
   ...Array.from({ length: 5 }, (_, index) =>
     sampleSession(
@@ -93,13 +113,27 @@ const sessions: Session[] = [
       'needs_action',
       `Review the delivery check ${String(index + 1)}`,
       {
-        kind:
-          (['Review', 'Error', 'Plan', 'Approve', 'Question'] as const)[
-            index
-          ] ?? 'Question',
         preview: 'The latest update needs your attention.',
         elapsedSeconds: 120 + index * 60,
         unread: index < 3,
+        waitingItems: [
+          [
+            waiting('Review', 120, {
+              document: {
+                id: 'sample-document',
+                kind: 'review_replies',
+                target: { title: 'Add a check before delivery' },
+              },
+            }),
+            waiting('Error', 240, { title: 'Tests exited with code 101' }),
+            waiting('Plan', 300, { title: 'Plan for a staged rollout' }),
+            waiting('Approve', 360, { tool: 'Bash' }),
+            waiting('Proposal', 720, {
+              seq: 2,
+              title: 'Where to send the alerts',
+            }),
+          ][index] ?? waiting('Question', 60),
+        ],
       },
     ),
   ),
@@ -168,6 +202,7 @@ const meta = {
   args: {
     sessions,
     selectedId: 'sample-question',
+    selectedGroupId: listInboxItems(sessions)[0]?.key ?? null,
     loaded: true,
     error: null,
     connectionError: null,
@@ -176,10 +211,6 @@ const meta = {
     laterExpanded: false,
     onToggleLater: () => undefined,
     onToggleToday: () => undefined,
-    todaySessions: sessions.filter(
-      (session) => session.id === 'sample-question',
-    ),
-    onSelectToday: () => undefined,
     isMobile: false,
     doneExpanded: false,
     onToggleDone: () => undefined,
@@ -209,7 +240,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const InboxHasSessionsAcrossStatuses: Story = {
-  name: 'The inbox lists sessions that need action above the Later and Done rows',
+  name: 'The inbox lists one row per waiting item above the Later and Done rows',
 }
 
 export const InboxHasNoFilters: Story = {
@@ -227,7 +258,6 @@ export const InboxExcludesFoldedTodoSessionsFromCloseAll: Story = {
   args: {
     doneExpanded: true,
     selectedId: null,
-    todaySessions: [],
     sessions: [
       sampleSession('sample-todo-done', 'done', 'Choose a notification sound', {
         todoLaterCount: 1,
@@ -305,7 +335,6 @@ export const InboxHasOnlyWorkingAndWaitingSessions: Story = {
   name: 'The inbox shows an empty state when every session is working or waiting',
   args: {
     selectedId: null,
-    todaySessions: [],
     sessions: [
       sampleSession('sample-working', 'in_progress', 'Add request metrics'),
       sampleSession('sample-waiting', 'waiting', 'Wait for the review', {
@@ -335,10 +364,6 @@ export const InboxFitsAnIPhone: Story = {
     isMobile: true,
     selectedId: null,
     laterExpanded: false,
-    todaySessions: sessions.filter(
-      (session) =>
-        session.id === 'sample-question' || session.id === 'sample-done',
-    ),
   },
   decorators: [
     (Story) => (
@@ -389,7 +414,6 @@ export const IPhoneInboxHasNoLaterSessions: Story = {
     sessions: [],
     selectedId: null,
     laterExpanded: false,
-    todaySessions: [],
   },
   decorators: [
     (Story) => (
@@ -460,7 +484,6 @@ export const LaterGroupsShowTheirWaitingTargets: Story = {
     sessions: laterGroupSessions,
     selectedId: null,
     laterExpanded: true,
-    todaySessions: [],
   },
 }
 
@@ -471,7 +494,6 @@ export const IPhoneLaterGroupsShowTheirWaitingTargets: Story = {
     sessions: laterGroupSessions,
     selectedId: null,
     laterExpanded: true,
-    todaySessions: [],
   },
   decorators: [iPhoneViewportDecorator],
 }
@@ -495,7 +517,6 @@ export const MultiTargetSessionAppearsInEachDesktopGroup: Story = {
     sessions: [multiTargetLaterSession],
     selectedId: null,
     laterExpanded: true,
-    todaySessions: [],
   },
 }
 
@@ -506,7 +527,6 @@ export const MultiTargetSessionAppearsInEachIPhoneGroup: Story = {
     sessions: [multiTargetLaterSession],
     selectedId: null,
     laterExpanded: true,
-    todaySessions: [],
   },
   decorators: [iPhoneViewportDecorator],
 }
@@ -521,6 +541,9 @@ const failedWaitSession = sampleSession(
   'needs_action',
   'Review the failed upload change',
   {
+    waitingItems: [
+      waiting('Question', 90, { title: 'Should the upload change be redone?' }),
+    ],
     untilDoneNeedsAction: true,
     untilDoneResult: {
       outcome: 'failed',
@@ -533,21 +556,19 @@ const failedWaitSession = sampleSession(
 )
 
 export const InboxShowsAFailedWait: Story = {
-  name: 'The inbox marks a failed wait in red under Needs action',
+  name: 'The inbox explains a failed wait in red on the item of its session',
   args: {
     sessions: [failedWaitSession],
     selectedId: null,
-    todaySessions: [],
   },
 }
 
 export const IPhoneInboxShowsAFailedWait: Story = {
-  name: 'The iPhone inbox marks a failed wait in red under Needs action',
+  name: 'The iPhone inbox explains a failed wait in red on the item',
   args: {
     isMobile: true,
     sessions: [failedWaitSession],
     selectedId: null,
-    todaySessions: [],
   },
   decorators: [iPhoneViewportDecorator],
 }
@@ -574,4 +595,19 @@ export const IPhoneInboxShowsCompletedSessions: Story = {
       </div>
     ),
   ],
+}
+
+export const InboxGroupsItemsByProject: Story = {
+  name: 'The project sort puts a project heading over its items',
+  args: { sort: 'project' },
+}
+
+export const InboxHasOnlyLaterAndDoneSessions: Story = {
+  name: 'The inbox shows only Later and Done when nothing waits for an answer',
+  args: {
+    selectedId: null,
+    sessions: sessions.filter(
+      (session) => session.category === 'later' || session.category === 'done',
+    ),
+  },
 }

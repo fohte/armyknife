@@ -218,7 +218,12 @@ fn append_numbered_pull_requests(
     }
 }
 
-fn normalized_pull_request_key(owner: &str, repo: &str, number: u64) -> (String, String, u64) {
+/// GitHub ignores the case of owners and repositories.
+pub(in crate::commands::agent::watch_web) fn normalized_pull_request_key(
+    owner: &str,
+    repo: &str,
+    number: u64,
+) -> (String, String, u64) {
     (
         owner.to_ascii_lowercase(),
         repo.to_ascii_lowercase(),
@@ -226,7 +231,7 @@ fn normalized_pull_request_key(owner: &str, repo: &str, number: u64) -> (String,
     )
 }
 
-fn pull_request_key_identity(
+pub(super) fn pull_request_key_identity(
     key: &PullRequestKey,
     progress: Option<&PrProgressInfo>,
 ) -> Option<(String, String, u64)> {
@@ -398,7 +403,7 @@ fn branch_query(context: &SessionPrContext) -> BranchPrQuery {
     }
 }
 
-fn submitted_pr_queries_for_sessions(sessions: &[Session]) -> Vec<PrNumberQuery> {
+pub(super) fn submitted_pr_queries_for_sessions(sessions: &[Session]) -> Vec<PrNumberQuery> {
     let mut queries = Vec::new();
     let mut seen = HashSet::new();
     for session in sessions {

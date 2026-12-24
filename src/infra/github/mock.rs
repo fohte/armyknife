@@ -502,7 +502,7 @@ impl GitHubMockServer {
             .and(path("/graphql"))
             .and(body_string_contains("number title state url mergedAt"));
         if require_ci {
-            mock = mock.and(body_string_contains("statusCheckRollup { state }"));
+            mock = mock.and(body_string_contains("statusCheckRollup { state "));
         }
         mock.respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "data": {

@@ -5,11 +5,14 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { InboxView } from '#components/inbox-view'
+import { listInboxItems } from '#inbox-items'
 import { type InboxSort, readInboxSort, writeInboxSort } from '#inbox-sort'
-import type { Session, UntilDoneTarget } from '#types'
+import type { Session, UntilDoneTarget, WaitingItem } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
+
+const since = '2030-05-02T10:00:00.000Z'
 
 const sessions: Session[] = [
   {
@@ -27,6 +30,7 @@ const sessions: Session[] = [
     parent: null,
     ancestorSessionIds: [],
     pullRequest: null,
+    waitingItems: [{ kind: 'Question', since }],
   },
   {
     id: 'sample-later',
@@ -91,6 +95,7 @@ const sessions: Session[] = [
     parent: null,
     ancestorSessionIds: [],
     pullRequest: null,
+    waitingItems: [{ kind: 'Error', since }],
   },
 ]
 
@@ -118,8 +123,6 @@ function InboxHarness({
       laterExpanded
       onToggleLater={() => undefined}
       onToggleToday={() => undefined}
-      todaySessions={[]}
-      onSelectToday={() => undefined}
       isMobile={false}
       doneExpanded
       onToggleDone={() => undefined}
@@ -188,20 +191,27 @@ function laterSessionWithWait(
   }
 }
 
+function groupHeadings() {
+  return Array.from(
+    container.querySelectorAll('.inbox-item-group-heading'),
+    (heading) => heading.textContent,
+  )
+}
+
+// The titles of the item rows and of the Later and Done session rows.
+function rowTitles() {
+  return Array.from(
+    container.querySelectorAll('.inbox-item-title, .session-title'),
+    (title) => title.textContent,
+  )
+}
+
 function sectionSnapshot() {
   return {
-    headings: Array.from(container.querySelectorAll('.section-heading')).map(
-      (heading) =>
-        Array.from(heading.children)
-          .filter((child) => !child.matches('button'))
-          .map((child) => child.textContent)
-          .join(''),
-    ),
+    headings: groupHeadings(),
     laterCount: container.querySelector('.later-section-count')?.textContent,
     doneCount: container.querySelector('.done-section-count')?.textContent,
-    visibleSessionIds: Array.from(
-      container.querySelectorAll('.session-title'),
-    ).map((title) => title.textContent),
+    visibleTitles: rowTitles(),
     resultCount: container.querySelector('.inbox-filter-result-count')
       ?.textContent,
   }
@@ -217,9 +227,7 @@ function connectionSnapshot() {
 
 function foldedTodoCategorySnapshot() {
   return {
-    needsActionCount: container.querySelector(
-      '.needs-action-section .section-count',
-    )?.textContent,
+    headings: groupHeadings(),
     laterRow: container.querySelector('.later-collapsed-row')?.textContent,
     laterTitles: Array.from(
       container.querySelectorAll('.later-session-list .session-title'),
@@ -260,10 +268,7 @@ function collapsedRowsSnapshot() {
     closeAllDisabled: container.querySelector<HTMLButtonElement>(
       '.done-collapsed-row .inbox-close-all',
     )?.disabled,
-    sessionTitles: Array.from(
-      container.querySelectorAll('.session-title'),
-      (title) => title.textContent,
-    ),
+    visibleTitles: rowTitles(),
   }
 }
 
@@ -271,12 +276,8 @@ function appliedFilterSnapshot() {
   return {
     dialogOpen: container.querySelector('[role="dialog"]') !== null,
     chips: container.querySelector('.inbox-filter-chips')?.textContent,
-    needsActionCount: container.querySelector(
-      '.needs-action-section .section-count',
-    )?.textContent,
-    visibleTitles: Array.from(container.querySelectorAll('.session-title')).map(
-      (title) => title.textContent,
-    ),
+    headings: groupHeadings(),
+    visibleTitles: rowTitles(),
   }
 }
 
@@ -300,9 +301,7 @@ function submitFilterQuery(query: string) {
 function chipSnapshot() {
   return {
     chips: container.querySelector('.inbox-filter-chips')?.textContent,
-    visibleTitles: Array.from(container.querySelectorAll('.session-title')).map(
-      (title) => title.textContent,
-    ),
+    visibleTitles: rowTitles(),
   }
 }
 
@@ -357,10 +356,10 @@ it('filters each inbox section and updates the visible counts', () => {
   renderInbox({ filterQuery: 'project:web-app' })
 
   expect(sectionSnapshot()).toEqual({
-    headings: ['Needs action1'],
+    headings: ['Others1'],
     laterCount: '1',
     doneCount: '1',
-    visibleSessionIds: [
+    visibleTitles: [
       'Check the retry policy',
       'Review the changes',
       'Document request limits',
@@ -381,10 +380,10 @@ it.each([
     })
 
     expect(sectionSnapshot()).toEqual({
-      headings: ['Needs action2'],
+      headings: ['Others2'],
       laterCount: '1',
       doneCount: '1',
-      visibleSessionIds: [
+      visibleTitles: [
         'Check the retry policy',
         'Inspect worker output',
         'Review the changes',
@@ -433,7 +432,7 @@ it.each([
       later: { text: 'Later1Next activity ▸', expanded: 'false' },
       done: { text: 'Done1▸', expanded: 'false' },
       closeAllDisabled: false,
-      sessionTitles: ['Check the retry policy', 'Inspect worker output'],
+      visibleTitles: ['Check the retry policy', 'Inspect worker output'],
     })
   },
 )
@@ -445,7 +444,7 @@ it('marks the opened Later and Done rows', () => {
     later: { text: 'Later1Next activity ▾', expanded: 'true' },
     done: { text: 'Done1▾', expanded: 'true' },
     closeAllDisabled: false,
-    sessionTitles: [
+    visibleTitles: [
       'Check the retry policy',
       'Inspect worker output',
       'Review the changes',
@@ -461,7 +460,7 @@ it('shows no return time or chevron on an empty Later row', () => {
     later: { text: 'Later0', expanded: 'false' },
     done: { text: 'Done0▸', expanded: 'false' },
     closeAllDisabled: true,
-    sessionTitles: [],
+    visibleTitles: [],
   })
 })
 
@@ -755,52 +754,76 @@ it('keeps project headings inside wait groups when Inbox uses project sort', () 
   ])
 })
 
-it('returns a failed wait to Needs action with its result preview', () => {
-  const failedTarget: UntilDoneTarget = {
-    id: 'https://example.test/org/service/pull/6820',
-    kind: 'github_pull_request',
-    reference: 'https://example.test/org/service/pull/6820',
-    title: 'Handle a retry limit',
-    url: 'https://example.test/org/service/pull/6820',
-    state: 'failed',
-  }
-  const failedSession: Session = {
-    ...waitingSession('sample-failed-wait', 'Review the failed change'),
-    category: 'needs_action',
-    untilDoneNeedsAction: true,
-    untilDoneResult: {
-      outcome: 'failed',
-      taskId: 'fixture-wait-task',
-      targets: [failedTarget],
-      occurredAt: '2030-05-02T10:00:00.000Z',
-      reason: 'The pull request closed before merging.',
-    },
-  }
-
-  renderInbox({ sessions: [failedSession] })
-
-  const snapshot = () => ({
-    title: container.querySelector('.needs-action-section .session-title')
-      ?.textContent,
-    preview: container.querySelector('.needs-action-section .session-preview')
-      ?.textContent,
-    outcome: container
-      .querySelector('.needs-action-section [data-until-done-outcome]')
-      ?.getAttribute('data-until-done-outcome'),
-  })
-
-  expect(snapshot()).toEqual({
-    title: 'Review the failed change',
-    preview: '! PR #6820 was closed without merging · Wait failed',
+it.each<{
+  name: string
+  outcome: 'failed' | 'resumed'
+  state: UntilDoneTarget['state']
+  note: string
+  isFailed: boolean
+}>([
+  {
+    name: 'failed',
     outcome: 'failed',
-  })
-})
+    state: 'failed',
+    note: 'PR #6820 was closed without merging · Wait failed',
+    isFailed: true,
+  },
+  {
+    name: 'finished',
+    outcome: 'resumed',
+    state: 'resolved',
+    note: 'PR #6820 was merged',
+    isFailed: false,
+  },
+])(
+  'notes why a $name wait is back in the Inbox',
+  ({ outcome, state, note, isFailed }) => {
+    const target: UntilDoneTarget = {
+      id: 'https://example.test/org/service/pull/6820',
+      kind: 'github_pull_request',
+      reference: 'https://example.test/org/service/pull/6820',
+      title: 'Handle a retry limit',
+      url: 'https://example.test/org/service/pull/6820',
+      state,
+    }
+    const returnedSession: Session = {
+      ...waitingSession('sample-ended-wait', 'Review the change'),
+      category: 'needs_action',
+      waitingItems: [{ kind: 'Question', since }],
+      untilDoneNeedsAction: true,
+      untilDoneResult: {
+        outcome,
+        taskId: 'fixture-wait-task',
+        targets: [target],
+        occurredAt: '2030-05-02T10:00:00.000Z',
+        reason: 'The pull request closed before merging.',
+      },
+    }
+
+    renderInbox({ sessions: [returnedSession] })
+
+    const snapshot = () => {
+      const line = container.querySelector('.inbox-item-note')
+      return {
+        titles: rowTitles(),
+        note: line?.textContent,
+        isFailed: line?.classList.contains('is-failed'),
+      }
+    }
+
+    expect(snapshot()).toEqual({
+      titles: ['Review the change'],
+      note,
+      isFailed,
+    })
+  },
+)
 
 it('keeps Inbox categories and groups their sessions by project when selected', () => {
   renderInbox()
 
   const trigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Sort Priority"]',
+    '[aria-label="Sort Updated"]',
   )
   if (trigger === null) throw new Error('Expected sort trigger')
   act(() => {
@@ -815,26 +838,20 @@ it('keeps Inbox categories and groups their sessions by project when selected', 
   })
 
   const projectSortSnapshot = () => ({
-    headings: Array.from(container.querySelectorAll('.section-heading')).map(
-      (heading) =>
-        Array.from(heading.children)
-          .filter((child) => !child.matches('button'))
-          .map((child) => child.textContent)
-          .join(''),
-    ),
+    headings: groupHeadings(),
     projectHeadings: Array.from(
       container.querySelectorAll('.inbox-project-heading'),
       (heading) => heading.textContent,
     ),
     categorySessionCounts: [
-      container.querySelectorAll('.needs-action-section .session-row').length,
+      container.querySelectorAll('.inbox-item-group .session-row').length,
       container.querySelectorAll('.done-section .session-row').length,
       container.querySelectorAll('.later-session-list .session-row').length,
     ],
     savedSort: localStorage.getItem('agent-watch-web:inbox-sort'),
   })
   expect(projectSortSnapshot()).toEqual({
-    headings: ['Needs action2'],
+    headings: ['Others2'],
     projectHeadings: ['web-app', 'worker', 'web-app', 'web-app'],
     categorySessionCounts: [2, 1, 1],
     savedSort: 'project',
@@ -845,31 +862,31 @@ it('saves and restores the selected sort from the iPhone sheet', () => {
   renderInbox({ isMobile: true })
 
   const initialTrigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Sort Priority"]',
+    '[aria-label="Sort Updated"]',
   )
   if (initialTrigger === null) throw new Error('Expected sort trigger')
   act(() => {
     initialTrigger.click()
   })
 
-  const updatedOption = Array.from(
+  const priorityOption = Array.from(
     container.querySelectorAll<HTMLButtonElement>(
       '.inbox-sort-sheet [role="menuitemradio"]',
     ),
-  ).find((option) => option.textContent.includes('Updated'))
-  if (updatedOption === undefined) throw new Error('Expected Updated option')
+  ).find((option) => option.textContent.includes('Priority'))
+  if (priorityOption === undefined) throw new Error('Expected Priority option')
   const openedDialog = container.querySelector(
     '[role="dialog"][aria-label="Sort"]',
   )
   act(() => {
-    updatedOption.click()
+    priorityOption.click()
   })
 
   const afterSelection = {
     dialogOpen:
       container.querySelector('[role="dialog"][aria-label="Sort"]') !== null,
     triggerLabel: container
-      .querySelector<HTMLButtonElement>('[aria-label="Sort Updated"]')
+      .querySelector<HTMLButtonElement>('[aria-label="Sort Priority"]')
       ?.getAttribute('aria-label'),
     savedSort: localStorage.getItem('agent-watch-web:inbox-sort'),
   }
@@ -879,7 +896,7 @@ it('saves and restores the selected sort from the iPhone sheet', () => {
   renderInbox({ isMobile: true })
 
   const restoredTrigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Sort Updated"]',
+    '[aria-label="Sort Priority"]',
   )
   if (restoredTrigger === null)
     throw new Error('Expected restored sort trigger')
@@ -909,11 +926,11 @@ it('saves and restores the selected sort from the iPhone sheet', () => {
     openedDialog: true,
     afterSelection: {
       dialogOpen: false,
-      triggerLabel: 'Sort Updated',
-      savedSort: 'updated',
+      triggerLabel: 'Sort Priority',
+      savedSort: 'priority',
     },
-    restoredSort: 'Sort Updated',
-    restoredSelectedOption: 'UpdatedNewest first',
+    restoredSort: 'Sort Priority',
+    restoredSelectedOption: 'Prioritytq priority, then newest',
     closedByCancel: true,
   })
 })
@@ -959,7 +976,7 @@ it('shows folded to-dos in their session categories without adding counts', () =
   })
 
   expect(foldedTodoCategorySnapshot()).toEqual({
-    needsActionCount: '2',
+    headings: ['Others2'],
     laterRow: 'Later3Next activity ▾',
     laterTitles: [
       'Review the changes',
@@ -1022,17 +1039,176 @@ it('labels a folded to-do in the desktop session preview', () => {
   ).toEqual(['To-do · later · Check the alert sound'])
 })
 
-it('labels the Starred session strip for assistive technology', () => {
-  renderInbox({ isMobile: true })
+// One starred session with two items, one other session with an item, and
+// sessions without anything to answer.
+function sessionsWithItems(): Session[] {
+  const needsAction = (
+    id: string,
+    title: string,
+    waitingItems: WaitingItem[],
+  ): Session => ({
+    ...waitingSession(id, title),
+    category: 'needs_action',
+    waitingItems,
+  })
+  return [
+    needsAction('sample-other', 'Rename the worker', [
+      { kind: 'Question', since: '2030-05-02T11:30:00.000Z' },
+    ]),
+    {
+      ...needsAction('sample-starred', 'Rework the retry policy', [
+        {
+          kind: 'Todo',
+          title: 'Check the staging page',
+          since: '2030-05-02T10:00:00.000Z',
+          seq: 4,
+        },
+        {
+          kind: 'Approve',
+          tool: 'Bash',
+          since: '2030-05-02T11:59:30.000Z',
+          requestId: 'sample-request',
+        },
+      ]),
+      isToday: true,
+    },
+    needsAction('sample-stopped', 'Look into the timeout', [
+      { kind: 'Stopped', since: '2030-05-02T11:00:00.000Z' },
+    ]),
+    { ...waitingSession('sample-no-items'), category: 'needs_action' },
+  ]
+}
 
-  const snapshot = () => {
-    const strip = container.querySelector('.mobile-today-strip')
-    return {
-      role: strip?.getAttribute('role'),
-      label: strip?.getAttribute('aria-label'),
-    }
+it.each([
+  ['desktop', false],
+  ['phone', true],
+] as const)(
+  'lists one row per waiting item under Starred and Others in the %s Inbox',
+  (_layout, isMobile) => {
+    vi.useFakeTimers({ now: new Date('2030-05-02T12:00:00.000Z') })
+    renderInbox({ sessions: sessionsWithItems(), isMobile })
+
+    const snapshot = () =>
+      Array.from(container.querySelectorAll('.inbox-item-group'), (group) => ({
+        label: group.getAttribute('aria-label'),
+        heading: group.querySelector('h2')?.textContent,
+        rows: Array.from(group.querySelectorAll('.inbox-item-row'), (row) =>
+          ['kind', 'title', 'origin', 'age'].map(
+            (part) => row.querySelector(`.inbox-item-${part}`)?.textContent,
+          ),
+        ),
+      }))
+    expect(snapshot()).toEqual([
+      {
+        label: 'Starred',
+        heading: 'Starred2',
+        rows: [
+          [
+            'Approve',
+            'Bash の実行',
+            'Rework the retry policy · service',
+            '30s',
+          ],
+          [
+            'To-do',
+            'Check the staging page',
+            'Rework the retry policy · service',
+            '2h',
+          ],
+        ],
+      },
+      {
+        label: 'Others',
+        heading: 'Others1',
+        rows: [
+          [
+            'Question',
+            'Rename the worker',
+            'Rename the worker · service',
+            '30m',
+          ],
+        ],
+      },
+    ])
+  },
+)
+
+it('selects one item of a session, and none without its key', () => {
+  const listed = sessionsWithItems()
+  const selectedTitles = (selectedGroupId: string | null) => {
+    renderInbox({
+      sessions: listed,
+      selectedId: 'sample-starred',
+      selectedGroupId,
+    })
+    const titles = Array.from(
+      container.querySelectorAll('[aria-current="true"] .inbox-item-title'),
+      (title) => title.textContent,
+    )
+    act(() => root?.unmount())
+    root = null
+    return titles
   }
-  expect(snapshot()).toEqual({ role: 'group', label: 'Starred sessions' })
+  const keys = listInboxItems(listed).map(({ key }) => key)
+
+  // The keys are those of the other session, the to-do, and the approval.
+  expect([null, ...keys].map(selectedTitles)).toEqual([
+    [],
+    [],
+    ['Check the staging page'],
+    ['Bash の実行'],
+  ])
+})
+
+it('selects a clicked row by its session and item key', () => {
+  const listed = sessionsWithItems()
+  const onSelect = vi.fn()
+  renderInbox({ sessions: listed, onSelect })
+
+  act(() => {
+    for (const row of container.querySelectorAll<HTMLButtonElement>(
+      '.inbox-item-group [data-session-row]',
+    )) {
+      row.click()
+    }
+  })
+
+  const [otherKey, todoKey, approveKey] = listInboxItems(listed).map(
+    ({ key }) => key,
+  )
+  expect(onSelect.mock.calls).toEqual([
+    ['sample-starred', approveKey],
+    ['sample-starred', todoKey],
+    ['sample-other', otherKey],
+  ])
+})
+
+it('counts every item in the title and the matching ones by the filter', () => {
+  renderInbox({ sessions: sessionsWithItems(), filterQuery: 'kind:to-do' })
+
+  const snapshot = () => ({
+    inboxTitle: container.querySelector('#inbox-title')?.textContent,
+    ...sectionSnapshot(),
+  })
+  expect(snapshot()).toEqual({
+    inboxTitle: 'Inbox 3',
+    headings: ['Starred1'],
+    laterCount: '0',
+    doneCount: '0',
+    visibleTitles: ['Check the staging page'],
+    resultCount: '1 of 3',
+  })
+})
+
+it('shows only the Inbox shortcuts in the footer', () => {
+  renderInbox()
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.inbox-footer > span'),
+      (shortcut) => shortcut.textContent,
+    ),
+  ).toEqual(['j k Move', 'E Close', '⇧B Board'])
 })
 
 it.each([
@@ -1354,7 +1530,7 @@ it('applies the query when the dialog form is submitted', () => {
   expect(appliedFilterSnapshot()).toEqual({
     dialogOpen: false,
     chips: 'Project worker×',
-    needsActionCount: '1',
+    headings: ['Others1'],
     visibleTitles: ['Inspect worker output'],
   })
 })
@@ -1448,7 +1624,7 @@ it('shows swipe actions and runs Later or Close without opening the session', ()
   const onCloseSession = vi.fn()
   renderInbox({ isMobile: true, onSelect, onLater, onCloseSession })
   const row = container.querySelector<HTMLButtonElement>(
-    '.needs-action-section [data-session-row]',
+    '.inbox-item-group [data-session-row]',
   )
   if (row === null) throw new Error('Expected the sample inbox row')
   const pointer = (type: string, x: number) =>
@@ -1578,7 +1754,7 @@ it('keeps swipe actions visible when vertical scrolling starts on a swiped row',
     onSelect,
   })
   const row = container.querySelector<HTMLButtonElement>(
-    '.needs-action-section [data-session-row]',
+    '.inbox-item-group [data-session-row]',
   )
   if (row === null) throw new Error('Expected the sample inbox row')
   const dispatchPointer = (type: string, x: number, y: number) =>
@@ -1630,7 +1806,7 @@ it('opens the mobile row actions sheet after a long press', () => {
   const onCloseSession = vi.fn()
   renderInbox({ isMobile: true, onLater, onCloseSession })
   const row = container.querySelector<HTMLButtonElement>(
-    '.needs-action-section [data-session-row]',
+    '.inbox-item-group [data-session-row]',
   )
   if (row === null) throw new Error('Expected the sample inbox row')
   vi.useFakeTimers()
@@ -1691,7 +1867,7 @@ it('runs Later and dismisses the row actions sheet after a long press', () => {
   const onLater = vi.fn()
   renderInbox({ isMobile: true, onLater })
   const row = container.querySelector<HTMLButtonElement>(
-    '.needs-action-section [data-session-row]',
+    '.inbox-item-group [data-session-row]',
   )
   if (row === null) throw new Error('Expected the sample inbox row')
   vi.useFakeTimers()
@@ -1731,7 +1907,7 @@ it('runs Later and dismisses the row actions sheet after a long press', () => {
 it('cancels a long press when another pointer touches the row', () => {
   renderInbox({ isMobile: true, onLater: () => undefined })
   const row = container.querySelector<HTMLButtonElement>(
-    '.needs-action-section [data-session-row]',
+    '.inbox-item-group [data-session-row]',
   )
   if (row === null) throw new Error('Expected the sample inbox row')
   vi.useFakeTimers()

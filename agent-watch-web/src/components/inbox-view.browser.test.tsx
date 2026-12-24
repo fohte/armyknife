@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { InboxView } from '#components/inbox-view'
+import { sessionInboxItems } from '#inbox-items'
 import type { Session, UntilDoneTarget } from '#types'
 
 let container: HTMLDivElement
@@ -25,8 +26,6 @@ const baseInboxProps = {
   laterExpanded: false,
   onToggleLater: () => undefined,
   onToggleToday: () => undefined,
-  todaySessions: [],
-  onSelectToday: () => undefined,
   isMobile: false,
   doneExpanded: false,
   onToggleDone: () => undefined,
@@ -52,6 +51,7 @@ afterEach(() => {
 })
 
 it('wraps the keyboard shortcuts in a narrow Inbox footer', () => {
+  container.style.width = '160px'
   const footer = container.querySelector<HTMLElement>('.inbox-footer')
   if (footer === null) throw new Error('Inbox shortcut footer was not rendered')
 
@@ -128,18 +128,66 @@ it('insets the iPhone Later group without horizontal overflow at 390 pixels', ()
       group.getBoundingClientRect().left -
         scrollArea.getBoundingClientRect().left,
     ),
-    widthMatchesTwelvePixelInsets:
+    widthMatchesInsets:
       Math.abs(
-        group.getBoundingClientRect().width - (scrollArea.clientWidth - 24),
+        group.getBoundingClientRect().width - (scrollArea.clientWidth - 20),
       ) <= 1,
+    marginTop: getComputedStyle(group).marginTop,
+    marginBottom: getComputedStyle(group).marginBottom,
     overflowsHorizontally: scrollArea.scrollWidth > scrollArea.clientWidth,
   })
 
   expect(snapshot()).toEqual({
-    inset: 12,
-    widthMatchesTwelvePixelInsets: true,
+    inset: 10,
+    widthMatchesInsets: true,
+    marginTop: '8px',
+    marginBottom: '8px',
     overflowsHorizontally: false,
   })
+})
+
+it.each<{ name: string; category: Session['category']; topBorder: string }>([
+  {
+    name: 'leaves the line above Later to the last item row',
+    category: 'needs_action',
+    topBorder: '0px',
+  },
+  {
+    name: 'draws the line above Later when there are no items',
+    category: 'later',
+    topBorder: '1px',
+  },
+])('$name on the iPhone', ({ category, topBorder }) => {
+  const session: Session = {
+    id: 'fixture-line-session',
+    category,
+    isPaused: false,
+    kind: null,
+    title: 'Revisit the fictional retry policy',
+    preview: null,
+    elapsedSeconds: 60,
+    unread: false,
+    task: null,
+    repo: 'fixture-org/repo',
+    project: 'fixture project',
+    parent: null,
+    ancestorSessionIds: [],
+    pullRequest: null,
+    waitingItems: [{ kind: 'Question', since: '2026-06-01T12:00:00Z' }],
+  }
+  act(() => {
+    root?.render(
+      <div className="agent-watch-shell" data-layout="mobile">
+        <InboxView {...baseInboxProps} sessions={[session]} isMobile />
+      </div>,
+    )
+  })
+
+  const laterTopBorder = () => {
+    const row = container.querySelector('.later-collapsed-row')
+    return row === null ? null : getComputedStyle(row).borderTopWidth
+  }
+  expect(laterTopBorder()).toBe(topBorder)
 })
 
 it('draws the folded rows as designed inside the iPhone shell', () => {
@@ -211,7 +259,7 @@ it('uses the regular selected and hover backgrounds for failed wait rows', async
     isPaused: false,
     kind: 'Question',
     title: 'Resolve the fictional pull request failure',
-    preview: 'Continue after the checks finish.',
+    preview: null,
     elapsedSeconds: 60,
     unread: false,
     task: null,
@@ -220,6 +268,7 @@ it('uses the regular selected and hover backgrounds for failed wait rows', async
     parent: null,
     ancestorSessionIds: [],
     pullRequest: null,
+    waitingItems: [{ kind: 'Question', since: '2026-06-01T12:00:00Z' }],
     untilDoneNeedsAction: true,
     untilDoneResult: {
       outcome: 'failed',
@@ -244,13 +293,16 @@ it('uses the regular selected and hover backgrounds for failed wait rows', async
     title: 'Review the fictional retry policy',
     untilDoneNeedsAction: false,
   }
-  const renderRows = (selectedId: string | null) => {
+  const renderRows = (selected: Session | null) => {
+    const selectedItem =
+      selected === null ? undefined : sessionInboxItems(selected)[0]
     act(() => {
       root?.render(
         <InboxView
           {...baseInboxProps}
           sessions={[failedSession, regularSession]}
-          selectedId={selectedId}
+          selectedId={selected?.id ?? null}
+          selectedGroupId={selectedItem?.key ?? null}
         />,
       )
     })
@@ -258,21 +310,21 @@ it('uses the regular selected and hover backgrounds for failed wait rows', async
   const rowForTitle = (title: string) => {
     const row = Array.from(
       container.querySelectorAll<HTMLElement>(
-        '.needs-action-section [data-session-row]',
+        '.inbox-item-group [data-session-row]',
       ),
     ).find(
       (candidate) =>
-        candidate.querySelector('.session-title')?.textContent === title,
+        candidate.querySelector('.inbox-item-title')?.textContent === title,
     )
     if (row === undefined) throw new Error(`The ${title} row was not rendered`)
     return row
   }
 
-  renderRows(failedSession.id)
+  renderRows(failedSession)
   const selectedFailedBackground = getComputedStyle(
     rowForTitle(failedSession.title),
   ).backgroundColor
-  renderRows(regularSession.id)
+  renderRows(regularSession)
   const selectedRegularBackground = getComputedStyle(
     rowForTitle(regularSession.title),
   ).backgroundColor

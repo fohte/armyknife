@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use super::interrupted::interrupted_session_ids;
 use super::session_enrichment::{
     SessionEnrichmentCache, SessionPullRequestInfo, SessionTaskMetadata,
+    normalized_pull_request_key,
 };
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::proposal::ProposalBody;
@@ -37,10 +38,12 @@ use crate::shared::config::{self, AgentConfig};
 
 mod category;
 mod question_preview;
+mod ready_to_merge;
 use self::category::{
     SessionCategory, SessionKind, TodoLaterCategoryContext, categories_for_with_todo_later,
     categories_with_blockers, kind_for_with_todo,
 };
+use self::ready_to_merge::ready_to_merge_sessions;
 mod blocker_summary;
 use self::blocker_summary::{
     SessionBlockerSummary, summarize_target_blockers, summarize_task_blockers,
@@ -130,6 +133,9 @@ struct SessionPullRequestView {
     is_current_branch: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     closed_at: Option<DateTime<Utc>>,
+    /// Set in the session list only, under one session per pull request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ready_to_merge_since: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -195,6 +201,7 @@ fn session_pull_request_view(pull_request: &SessionPullRequestInfo) -> SessionPu
         ci_state: pull_request.progress.ci_state,
         is_current_branch: pull_request.from_cwd_branch,
         closed_at: pull_request.progress.closed_at,
+        ready_to_merge_since: None,
     }
 }
 
@@ -953,6 +960,7 @@ mod tests {
                 head_sha: None,
                 mergeable: None,
                 closed_at: Some(Utc.timestamp_opt(1_000, 0).unwrap()),
+                ready_to_merge_since: None,
             },
             from_cwd_branch: false,
         });
@@ -1554,6 +1562,7 @@ mod tests {
                             head_sha: Some("fixture-head".to_string()),
                             mergeable: Some(crate::infra::github::PrMergeableState::Conflicting),
                             closed_at: None,
+                            ready_to_merge_since: None,
                         },
                         from_cwd_branch: true,
                     },
@@ -1572,6 +1581,7 @@ mod tests {
                             head_sha: Some("submitted-head".to_string()),
                             mergeable: None,
                             closed_at: None,
+                            ready_to_merge_since: None,
                         },
                         from_cwd_branch: false,
                     },
@@ -2051,6 +2061,33 @@ mod tests {
             object.remove("token");
         }
         (status, response)
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn only_the_session_list_tells_since_when_a_pull_request_is_ready_to_merge(
+        mut source: TestSessionSource,
+    ) {
+        let (_, mut expected) = sessions_response(source.clone()).await;
+        let pull_requests = expected["sessions"][0]["pullRequests"].clone();
+        expected["sessions"][0]["pullRequests"][1]["readyToMergeSince"] =
+            serde_json::json!("1970-01-01T00:16:40Z");
+        if let Some(infos) = source.pull_requests.get_mut("child-session") {
+            infos[1].progress.ready_to_merge_since = Utc.timestamp_opt(1_000, 0).single();
+        }
+
+        let referenced = referenced::lookup(&source, &["child-session".to_string()], true)
+            .await
+            .expect("references should load");
+        let referenced = serde_json::to_value(referenced).expect("views should serialize");
+
+        assert_eq!(
+            (
+                sessions_response(source).await,
+                referenced[0]["pullRequests"].clone(),
+            ),
+            ((StatusCode::OK, expected), pull_requests),
+        );
     }
 
     #[rstest]
@@ -2631,6 +2668,7 @@ mod tests {
                     head_sha: None,
                     mergeable: None,
                     closed_at: None,
+                    ready_to_merge_since: None,
                 },
                 from_cwd_branch: false,
             }],

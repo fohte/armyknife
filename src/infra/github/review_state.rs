@@ -49,22 +49,22 @@ enum ProgressNode {
 }
 
 #[derive(Deserialize)]
-struct Reviews {
-    nodes: Vec<Review>,
+pub(super) struct Reviews {
+    pub(super) nodes: Vec<Review>,
 }
 
 #[derive(Deserialize)]
-struct Review {
-    state: String,
+pub(super) struct Review {
+    pub(super) state: String,
     #[serde(rename = "submittedAt")]
-    submitted_at: Option<DateTime<Utc>>,
-    author: Option<Author>,
+    pub(super) submitted_at: Option<DateTime<Utc>>,
+    pub(super) author: Option<Author>,
 }
 
 #[derive(Deserialize)]
-struct Author {
+pub(super) struct Author {
     #[serde(rename = "__typename")]
-    typename: String,
+    pub(super) typename: String,
 }
 
 fn is_approved(review_decision: Option<&str>, reviews: &[Review]) -> bool {

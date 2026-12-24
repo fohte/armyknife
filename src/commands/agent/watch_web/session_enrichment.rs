@@ -15,10 +15,12 @@ use crate::infra::tq::TqGithubLink;
 mod approvals;
 mod cache;
 mod cache_refresh;
+mod open_pull_requests;
 mod task_metadata_fetch;
 mod task_metadata_wait;
 mod task_projects;
 mod task_pull_requests;
+pub(super) use task_pull_requests::normalized_pull_request_key;
 mod tq_events;
 use super::blockers::SessionBlockerView;
 #[cfg(test)]
@@ -663,6 +665,7 @@ mod tests {
             head_sha: Some("sample-head".to_string()),
             mergeable: None,
             closed_at: None,
+            ready_to_merge_since: None,
         }
     }
 
