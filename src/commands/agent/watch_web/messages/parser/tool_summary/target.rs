@@ -31,8 +31,10 @@ pub(super) fn codex_target(name: &str, detail: Option<&Value>) -> Option<String>
         .and_then(|detail| detail.get("type"))
         .and_then(Value::as_str)
     {
+        // An MCP tool may share a name with a Codex tool, but its arguments are readable.
         Some("McpToolCall" | "mcpToolCall") => {
-            operation_target(name, detail.and_then(|detail| detail.get("arguments")))
+            let arguments = detail.and_then(|detail| detail.get("arguments"));
+            known_target(name, arguments).or_else(|| input_preview(arguments?))
         }
         Some("CommandExecution" | "commandExecution" | "FileChange" | "fileChange") => {
             known_target(name, detail)
@@ -255,6 +257,11 @@ mod tests {
         "fixture_tool",
         json!({"type": "McpToolCall", "id": "a", "status": "completed", "arguments": {"limit": 1}, "result": "hidden"}),
         Some(r#"{"limit":1}"#)
+    )]
+    #[case::mcp_tool_named_like_a_codex_tool(
+        "send_message",
+        json!({"type": "McpToolCall", "id": "a", "arguments": {"text": "Hello"}}),
+        Some(r#"{"text":"Hello"}"#)
     )]
     #[case::mcp_empty_arguments(
         "fixture_tool",
