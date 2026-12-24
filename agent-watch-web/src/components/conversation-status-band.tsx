@@ -105,8 +105,8 @@ export function ConversationStatusBand({
   const isDraftReview = state.kind === 'draft-review'
   const isWarning =
     isReview || state.kind === 'question' || state.kind === 'permission'
-  // A pending restart waits for all running work, so several items are counted.
-  // Between turns, the first count takes the place of the label.
+  // A pending restart waits for all running work, so count it by kind.
+  // Between turns, a single kind keeps the usual line, which names the task.
   const runningWork =
     restartPending &&
     (state.kind === 'working' || state.kind === 'background-tasks')

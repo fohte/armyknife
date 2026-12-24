@@ -190,7 +190,6 @@ export type RunningWorkGroup = {
   tasks: readonly BackgroundTask[]
 }
 
-// Kinds with nothing running are left out.
 export function groupRunningWork(
   backgroundTasks: readonly BackgroundTask[],
 ): RunningWorkGroup[] {
