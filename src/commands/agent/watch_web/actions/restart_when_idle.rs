@@ -221,7 +221,7 @@ mod tests {
 
         include_restart_blocking_status_in(&mut session, &tasks_root);
 
-        assert_eq!(should_restart_when_idle(&session, true), false);
+        assert!(!should_restart_when_idle(&session, true));
     }
 
     #[rstest]
