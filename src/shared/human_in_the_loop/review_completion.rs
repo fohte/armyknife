@@ -142,6 +142,7 @@ mod tests {
     use super::*;
     use crate::shared::human_in_the_loop::editor::{self, ReviewEditorChild};
     use crate::shared::human_in_the_loop::{LockGuard, create_fifo_at_path, signal_fifo_with_byte};
+    use crate::shared::testing::fork_exiting_child;
 
     #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
     struct WatchWebReviewSchema {
@@ -171,47 +172,6 @@ mod tests {
         ready_file: PathBuf,
     }
 
-    struct WaitingReviewEditor {
-        started_at: Instant,
-    }
-
-    impl ReviewEditorChild for WaitingReviewEditor {
-        fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
-            if self.started_at.elapsed() >= Duration::from_secs(10) {
-                use std::os::unix::process::ExitStatusExt;
-                Ok(Some(ExitStatus::from_raw(1 << 8)))
-            } else {
-                Ok(None)
-            }
-        }
-
-        fn terminate_and_wait(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    struct TimedFakeReviewEditor {
-        started_at: Instant,
-        timeout: Duration,
-        termination_count: Arc<AtomicUsize>,
-    }
-
-    impl ReviewEditorChild for TimedFakeReviewEditor {
-        fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
-            if self.started_at.elapsed() >= self.timeout {
-                use std::os::unix::process::ExitStatusExt;
-                Ok(Some(ExitStatus::from_raw(1 << 8)))
-            } else {
-                Ok(None)
-            }
-        }
-
-        fn terminate_and_wait(&mut self) -> std::io::Result<()> {
-            self.termination_count.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }
-    }
-
     impl ReviewEditorRunner for WaitingReviewEditorRunner {
         fn run(
             &self,
@@ -228,9 +188,7 @@ mod tests {
             let mut finish_reader = open_fifo_reader(finish_fifo_path)?;
             std::fs::write(&self.ready_file, "ready")?;
             editor::wait_for_editor_or_finish_request(
-                &mut WaitingReviewEditor {
-                    started_at: Instant::now(),
-                },
+                &mut FakeReviewEditor::new(Arc::default()),
                 &mut finish_reader,
                 document_path,
             )
@@ -371,18 +329,50 @@ mod tests {
         }
     }
 
+    /// An editor that runs until a finish request terminates it. It fails on its own after a
+    /// while, so that a lost request fails the test instead of hanging it.
     struct FakeReviewEditor {
+        pid: u32,
         termination_count: Arc<AtomicUsize>,
     }
 
+    impl FakeReviewEditor {
+        fn new(termination_count: Arc<AtomicUsize>) -> Self {
+            Self {
+                pid: fork_exiting_child(10_000),
+                termination_count,
+            }
+        }
+
+        fn reap(&self) -> std::io::Result<()> {
+            let pid = libc::pid_t::try_from(self.pid).map_err(std::io::Error::other)?;
+            // SAFETY: a null status is allowed.
+            if unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) } == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        }
+    }
+
     impl ReviewEditorChild for FakeReviewEditor {
-        fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-            Ok(None)
+        fn id(&self) -> u32 {
+            self.pid
+        }
+
+        fn wait(&mut self) -> std::io::Result<ExitStatus> {
+            use std::os::unix::process::ExitStatusExt;
+            self.reap()?;
+            Ok(ExitStatus::from_raw(1 << 8))
         }
 
         fn terminate_and_wait(&mut self) -> std::io::Result<()> {
             self.termination_count.fetch_add(1, Ordering::SeqCst);
-            Ok(())
+            let pid = libc::pid_t::try_from(self.pid).map_err(std::io::Error::other)?;
+            // SAFETY: the pid is our unreaped child.
+            if unsafe { libc::kill(pid, libc::SIGKILL) } == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            self.reap()
         }
     }
 
@@ -426,9 +416,7 @@ mod tests {
                 )
             })?;
             let mut finish_reader = open_fifo_reader(finish_fifo_path)?;
-            let mut child = FakeReviewEditor {
-                termination_count: self.termination_count.clone(),
-            };
+            let mut child = FakeReviewEditor::new(self.termination_count.clone());
             std::fs::write(document_path, &self.saved_document)?;
             signal_fifo_with_byte(finish_fifo_path, self.finish_signal);
             editor::wait_for_editor_or_finish_request(&mut child, &mut finish_reader, document_path)
@@ -458,11 +446,7 @@ mod tests {
             self.ready_sender
                 .send(())
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
-            let mut child = TimedFakeReviewEditor {
-                started_at: Instant::now(),
-                timeout: Duration::from_secs(10),
-                termination_count: self.termination_count.clone(),
-            };
+            let mut child = FakeReviewEditor::new(self.termination_count.clone());
             editor::wait_for_editor_or_finish_request_with(
                 &mut child,
                 &mut finish_reader,

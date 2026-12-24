@@ -1,11 +1,13 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus};
 
 use indoc::formatdoc;
 
+use crate::infra::process::{FdWake, wait_for_exit_or_readable_fd};
 use crate::shared::config::Terminal;
 
 use super::editor_unsaved::record_editor_address_command;
@@ -58,13 +60,19 @@ pub(crate) enum ReviewEditorOutcome {
 }
 
 pub(super) trait ReviewEditorChild {
-    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>>;
+    fn id(&self) -> u32;
+    /// Blocks until the editor exits, then reaps it.
+    fn wait(&mut self) -> std::io::Result<ExitStatus>;
     fn terminate_and_wait(&mut self) -> std::io::Result<()>;
 }
 
 impl ReviewEditorChild for Child {
-    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
-        Child::try_wait(self)
+    fn id(&self) -> u32 {
+        Child::id(self)
+    }
+
+    fn wait(&mut self) -> std::io::Result<ExitStatus> {
+        Child::wait(self)
     }
 
     fn terminate_and_wait(&mut self) -> std::io::Result<()> {
@@ -111,6 +119,9 @@ pub(super) fn wait_for_editor_or_finish_request_with(
     mut has_unsaved_input: impl FnMut(&Path) -> bool,
 ) -> super::Result<ReviewEditorOutcome> {
     loop {
+        let wake =
+            wait_for_exit_or_readable_fd(&[child.id()], finish_fifo_reader.as_raw_fd(), None);
+        // Read even after an exit, which hides a finish request that arrived with it.
         if let Some(signal) = super::try_read_fifo_byte(finish_fifo_reader)? {
             if has_unsaved_input(document_path) {
                 if let Err(error) = super::try_signal_fifo_with_byte(
@@ -124,12 +135,10 @@ pub(super) fn wait_for_editor_or_finish_request_with(
             child.terminate_and_wait()?;
             return Ok(ReviewEditorOutcome::FinishRequested(signal));
         }
-        if let Some(status) = child.try_wait()? {
-            return Ok(ReviewEditorOutcome::Exited(status));
+        if wake == FdWake::Exited {
+            // `try_wait` can still report a running child right after its exit event.
+            return Ok(ReviewEditorOutcome::Exited(child.wait()?));
         }
-        // This polls FIFO readability and child status; kqueue or poll(2) can watch the FIFO.
-        // ast-grep-ignore: no-polling-timer
-        std::thread::sleep(super::FIFO_POLL_INTERVAL);
     }
 }
 
@@ -483,22 +492,30 @@ fn create_ghostty_wrapper_script(
 
 #[cfg(test)]
 mod tests {
-    use std::process::ExitStatus;
+    use std::io::Read;
+    use std::process::{ChildStdin, ExitStatus, Stdio};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
+    use tempfile::TempDir;
 
     use super::*;
+    use crate::shared::testing::wait_until_zombie;
 
     struct WaitingChild {
         terminations: Arc<AtomicUsize>,
     }
 
     impl ReviewEditorChild for WaitingChild {
-        fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
-            Ok(None)
+        fn id(&self) -> u32 {
+            // A process that outlives the wait.
+            std::process::id()
+        }
+
+        fn wait(&mut self) -> std::io::Result<ExitStatus> {
+            Err(std::io::Error::other("the editor never exits"))
         }
 
         fn terminate_and_wait(&mut self) -> std::io::Result<()> {
@@ -586,5 +603,141 @@ mod tests {
             ),
             (b'2', true, ReviewEditorOutcome::FinishRequested(signal), 1,),
         );
+    }
+
+    #[test]
+    #[ignore = "spawned as a review editor by the tests below"]
+    fn editor_worker() {
+        // A test that never sends the exit code then fails instead of hanging.
+        let _deadline = super::super::TestWorkerDeadline::new(Duration::from_secs(30));
+        let mut code = [0_u8];
+        std::io::stdin()
+            .read_exact(&mut code)
+            .expect("exit code should be sent");
+        std::process::exit(i32::from(code[0]));
+    }
+
+    /// A review whose editor is a real child process that runs until it is sent its exit code.
+    struct Review {
+        editor: Child,
+        stdin: Option<ChildStdin>,
+        _directory: TempDir,
+        document_path: std::path::PathBuf,
+        finish_reader: std::fs::File,
+        ack_reader: std::fs::File,
+    }
+
+    fn exit_editor(stdin: &mut Option<ChildStdin>, code: u8) {
+        stdin
+            .take()
+            .expect("editor should still be running")
+            .write_all(&[code])
+            .expect("exit code should be sent");
+    }
+
+    #[fixture]
+    fn review() -> Review {
+        let directory = tempfile::tempdir().expect("review directory should be created");
+        let document_path = directory.path().join("review.md");
+        let open = |path: std::path::PathBuf| {
+            super::super::create_fifo_at_path(&path).expect("FIFO should be created");
+            super::super::open_fifo_reader(&path).expect("FIFO should be opened")
+        };
+        let finish_reader = open(super::super::finish_request_fifo_path(&document_path));
+        let ack_reader = open(super::super::finish_ack_fifo_path(&document_path));
+        let mut command = crate::infra::process::new_command(
+            std::env::current_exe().expect("test executable path"),
+        );
+        command
+            .args([
+                "--exact",
+                "shared::human_in_the_loop::editor::tests::editor_worker",
+                "--ignored",
+                "--nocapture",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut editor = crate::infra::process::spawn(command).expect("editor should spawn");
+        let stdin = editor.stdin.take();
+        Review {
+            editor,
+            stdin,
+            _directory: directory,
+            document_path,
+            finish_reader,
+            ack_reader,
+        }
+    }
+
+    fn exited(code: u8) -> ReviewEditorOutcome {
+        use std::os::unix::process::ExitStatusExt;
+        ReviewEditorOutcome::Exited(ExitStatus::from_raw(i32::from(code) << 8))
+    }
+
+    #[rstest]
+    #[case::success(0)]
+    #[case::failure(3)]
+    fn returns_the_exit_status_of_an_editor_that_exits_by_itself(
+        mut review: Review,
+        #[case] code: u8,
+    ) {
+        exit_editor(&mut review.stdin, code);
+
+        let outcome = wait_for_editor_or_finish_request_with(
+            &mut review.editor,
+            &mut review.finish_reader,
+            &review.document_path,
+            |_| false,
+        )
+        .expect("editor exit should be reported");
+
+        assert_eq!(outcome, exited(code));
+    }
+
+    #[rstest]
+    fn waits_for_the_editor_to_exit_after_rejecting_a_finish_request(mut review: Review) {
+        super::super::signal_fifo_with_byte(
+            &super::super::finish_request_fifo_path(&review.document_path),
+            b'0',
+        );
+
+        let outcome = wait_for_editor_or_finish_request_with(
+            &mut review.editor,
+            &mut review.finish_reader,
+            &review.document_path,
+            |_| {
+                exit_editor(&mut review.stdin, 3);
+                true
+            },
+        )
+        .expect("editor exit should be reported");
+        let ack = super::super::review_finish::wait_for_finish_ack(
+            &mut review.ack_reader,
+            Duration::ZERO,
+        )
+        .expect("unsaved request should be acknowledged");
+
+        assert_eq!((outcome, ack), (exited(3), b'2'));
+    }
+
+    #[rstest]
+    fn prefers_a_finish_request_that_arrives_with_the_editor_exit(mut review: Review) {
+        exit_editor(&mut review.stdin, 0);
+        wait_until_zombie(review.editor.id());
+        super::super::signal_fifo_with_byte(
+            &super::super::finish_request_fifo_path(&review.document_path),
+            b'0',
+        );
+
+        let outcome = wait_for_editor_or_finish_request_with(
+            &mut review.editor,
+            &mut review.finish_reader,
+            &review.document_path,
+            |_| false,
+        )
+        .expect("finish request should be accepted");
+
+        assert_eq!(outcome, ReviewEditorOutcome::FinishRequested(b'0'));
     }
 }

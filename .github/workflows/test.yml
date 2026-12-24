@@ -246,9 +246,9 @@ jobs:
         run: cargo build --release --target aarch64-apple-darwin
 
       # `unit-test-run` is Linux-only, so it never compiles the libproc process snapshot, nor
-      # waits for a command's shell through kqueue.
-      - name: Run macOS process snapshot and command handover tests
-        run: cargo test --lib -- infra::process::snapshot command_handover
+      # waits for a command's shell or a review through kqueue.
+      - name: Run macOS process and review tests
+        run: cargo test --lib -- infra::process::snapshot infra::process::exit_wait command_handover human_in_the_loop
 
       - name: Run macOS upgrade E2E
         env:
