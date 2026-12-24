@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::fs::File;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -21,7 +22,7 @@ use super::runs::{CommandRuns, RunningCommand};
 use crate::commands::agent::watch_web::messages::{sse_response, stop_on_shutdown};
 use crate::shared::output_tail::read_file_tail;
 
-// The least time between two updates of one command.
+// The least time between two reads, and so between two updates, of one command.
 const SEND_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Serialize)]
@@ -122,8 +123,14 @@ async fn follow_run(
     let Some(path) = path else { return };
     // Held open, so that the end of the output can be read after the command has removed the
     // file. A command that has already removed it has nothing left to show while running.
-    let Ok(mut file) = File::open(&path) else {
-        return;
+    let mut file = match File::open(&path) {
+        Ok(file) => file,
+        Err(error) => {
+            if error.kind() != ErrorKind::NotFound {
+                tracing::warn!(%error, "failed to open command output");
+            }
+            return;
+        }
     };
     let (changed, mut changes) = mpsc::channel(1);
     // Only the file: its parent is the shared temporary directory.
@@ -162,13 +169,13 @@ async fn follow_run(
             if updates.send(update).await.is_err() {
                 return;
             }
-            // A one-off delay spaces the updates out; no state is checked during it.
-            // ast-grep-ignore: no-polling-timer
-            tokio::time::sleep(SEND_INTERVAL).await;
         }
         if last {
             return;
         }
+        // Bounds the reads, also while the tail stays the same. No state is checked during it.
+        // ast-grep-ignore: no-polling-timer
+        tokio::time::sleep(SEND_INTERVAL).await;
         tokio::select! {
             Some(()) = changes.recv() => {}
             () = &mut ended => last = true,
