@@ -24,11 +24,12 @@ pub(in crate::commands::agent::watch_web::actions) fn execute_command(
 
 fn run_to_completion(mut process: Command, timeout: Duration) -> Result<CommandResult> {
     // Removed when dropped, and readable only by the owner.
-    // shortcut: the file grows with all the output until the command ends; cap it if commands
-    // that print gigabytes fill the disk.
+    // shortcut: the file grows with all the output until the command ends, or without limit if
+    // watch-web stops first; cap it if commands that print gigabytes fill the disk.
     let output_file = tempfile::Builder::new()
         .prefix("armyknife-watch-web-command-")
-        // Keeps stdout and stderr, which share the file, from overwriting each other.
+        // A command that reopens its output (`> /dev/stderr`) gets a separate offset; appending
+        // keeps later writes from overwriting that. On Linux such a `>` also empties the file.
         .append(true)
         .tempfile()
         .context("failed to create command output file")?;
