@@ -62,6 +62,8 @@ export type InboxItemPaneViewProps = {
   >
   pendingPermissionActions?: PendingPermissionActions
   titleRef?: Ref<HTMLHeadingElement>
+  // Stands above the reply box and its divider.
+  restartBand?: ReactNode
   // The reply box, or what takes its place.
   footer: ReactNode
   fileDropActive?: boolean
@@ -86,6 +88,7 @@ export function InboxItemPaneView({
   cardProps,
   pendingPermissionActions = {},
   titleRef,
+  restartBand,
   footer,
   fileDropActive = false,
   dragHandlers = {},
@@ -289,6 +292,7 @@ export function InboxItemPaneView({
           {isError ? null : latestReply}
         </div>
       </div>
+      {restartBand}
       <div className="inbox-item-pane-footer">{footer}</div>
     </section>
   )

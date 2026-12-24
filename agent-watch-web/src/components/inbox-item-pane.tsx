@@ -97,9 +97,12 @@ export function InboxItemPane({
     onOptimisticSessionOperation,
     errorScope: item.key,
   })
+  const lifecycle = sessionLifecycleOptions(session, actions ?? null)
+  // A pending restart shows a band too, but its session still runs.
+  const isRunning = !lifecycle.isEnded && lifecycle.startup === undefined
   const { lifecycleBand, onLifecycleAction, openInTerminal } =
     useConversationLifecycleBand({
-      ...sessionLifecycleOptions(session, actions ?? null),
+      ...lifecycle,
       sessionRefreshKey: refreshKey,
       isResuming: false,
       isMobile,
@@ -222,9 +225,10 @@ export function InboxItemPane({
         {...(titleRef === undefined ? {} : { titleRef })}
         fileDropActive={isFileDragActive}
         dragHandlers={dragHandlers}
+        restartBand={isRunning ? lifecycleBand : null}
         footer={
           <>
-            {lifecycleBand ?? (
+            {isRunning ? (
               <>
                 {storageAvailable ? null : (
                   <p className="conversation-error" role="status">
@@ -240,6 +244,8 @@ export function InboxItemPane({
                   messageMovesAvailable={false}
                 />
               </>
+            ) : (
+              lifecycleBand
             )}
             {displayedError === null || displayedError === '' ? null : (
               <p className="conversation-error" role="alert">

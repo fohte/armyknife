@@ -2,7 +2,7 @@ import '#components/conversation-status-band.css'
 
 import { Button } from '@fohte/ui/button'
 import { Hourglass } from 'lucide-react'
-import { useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 
 import {
   BackgroundTaskElapsedTime,
@@ -14,6 +14,8 @@ import {
   groupRunningWork,
 } from '#components/conversation-status-band-state'
 import { formatElapsedTime } from '#components/format-elapsed-time'
+import { MarkdownMessage } from '#components/markdown-message'
+import { ReferenceWriter } from '#components/markdown-reference-links'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { WaitingTargetsBand } from '#components/waiting-targets-band'
 import type { BackgroundTask, ToolOperation } from '#types'
@@ -90,6 +92,7 @@ export function ConversationStatusBand({
 }: ConversationStatusBandProps) {
   const [isExpanded, setIsExpanded] = useState(defaultExpanded)
   const detailsId = useId()
+  const labelId = useId()
   if (state === null) return null
   if (state.targets !== undefined) {
     return (
@@ -129,10 +132,24 @@ export function ConversationStatusBand({
     ) : (
       statusLabels[state.kind]
     )
+  // Only these bands show prose whose references should be links. A command
+  // parsed as Markdown would lose characters such as `**`.
+  const hasLinks =
+    state.kind === 'waiting' ||
+    state.kind === 'question' ||
+    state.kind === 'background-tasks'
+  const linkReferences = (text: string) =>
+    hasLinks ? <MarkdownMessage asTitle="link">{text}</MarkdownMessage> : text
+  const backgroundTaskDetail = (task: BackgroundTask) => (
+    <BackgroundTaskDetail
+      description={linkReferences(task.description)}
+      elapsedSeconds={task.elapsedSeconds}
+    />
+  )
   const backgroundTask = backgroundTasks[0]
   const backgroundTaskDetails = backgroundTasks.map((task) => ({
     key: `task-${task.id}`,
-    content: <BackgroundTaskDetail task={task} />,
+    content: backgroundTaskDetail(task),
   }))
   const toolName = (tool: string) =>
     tool.toLowerCase() === 'exec' ? 'Bash' : tool
@@ -143,15 +160,15 @@ export function ConversationStatusBand({
         ? toolName(activeTool.tool)
         : `${toolName(activeTool.tool)}  ${activeTool.target}`
   const detail =
-    state.kind === 'working' && activeToolDetail !== null ? (
-      activeToolDetail
-    ) : state.kind === 'compacting' ? (
-      '古い会話を要約しています'
-    ) : state.kind === 'background-tasks' && backgroundTask !== undefined ? (
-      <BackgroundTaskDetail task={backgroundTask} />
-    ) : (
-      state.detail
-    )
+    state.kind === 'working' && activeToolDetail !== null
+      ? activeToolDetail
+      : state.kind === 'compacting'
+        ? '古い会話を要約しています'
+        : state.kind === 'background-tasks' && backgroundTask !== undefined
+          ? backgroundTaskDetail(backgroundTask)
+          : state.detail === null || state.detail === ''
+            ? state.detail
+            : linkReferences(state.detail)
   const inlineDetail =
     state.kind === 'waiting' && detail == null && backgroundTasks.length > 0
       ? `Background tasks (${String(backgroundTasks.length)})`
@@ -208,31 +225,36 @@ export function ConversationStatusBand({
             : [{ key: 'state-detail', content: detail }]),
           ...backgroundTaskDetails,
         ]
-  const statusToggle = (
-    <Button
-      className="conversation-status-band-toggle"
-      type="button"
-      variant="plain"
-      aria-expanded={isCardReturn ? undefined : isExpanded}
-      aria-controls={isCardReturn ? undefined : detailsId}
-      onClick={
-        isCardReturn
-          ? () => onReturnToCard?.()
-          : () => {
-              setIsExpanded((expanded) => !expanded)
-            }
-      }
-    >
+  // The button holds no content, so that the links in the text are not inside it.
+  const statusRow = (
+    <div className="conversation-status-band-row">
+      <Button
+        className="conversation-status-band-toggle"
+        type="button"
+        variant="plain"
+        aria-labelledby={labelId}
+        aria-expanded={isCardReturn ? undefined : isExpanded}
+        aria-controls={isCardReturn ? undefined : detailsId}
+        onClick={
+          isCardReturn
+            ? () => onReturnToCard?.()
+            : () => {
+                setIsExpanded((expanded) => !expanded)
+              }
+        }
+      />
       {state.kind === 'waiting' ? (
         <Hourglass
           className="conversation-status-band-hourglass"
           aria-hidden="true"
-          size={14}
+          size={isMobile ? 16 : 14}
         />
       ) : (
         <span className="conversation-status-band-dot" aria-hidden="true" />
       )}
-      <strong className="conversation-status-band-label">{title}</strong>
+      <strong className="conversation-status-band-label" id={labelId}>
+        {title}
+      </strong>
       {hasInlineDetail || showCounts ? (
         <span className="conversation-status-band-separator" aria-hidden="true">
           ·
@@ -253,52 +275,61 @@ export function ConversationStatusBand({
       <span className="conversation-status-band-chevron" aria-hidden="true">
         {isCardReturn ? '↑' : isExpanded ? '▾' : '▸'}
       </span>
-    </Button>
+    </div>
   )
 
   return (
-    <section
-      className={`conversation-status-band conversation-status-band--compact conversation-status-band--${state.kind}${isWarning ? ' is-warning' : ''}${isMobile ? ' is-mobile' : ''}`}
-      aria-label="Conversation status"
-      role="status"
-    >
-      {isCardReturn && backgroundTasks.length > 0 ? (
-        <div className="conversation-status-band-compact-main">
-          {statusToggle}
-          <BackgroundTaskDisclosure
-            tasks={backgroundTasks}
-            defaultOpen={defaultBackgroundTasksExpanded}
+    <ReferenceWriter.Provider value={sessionId ?? null}>
+      <section
+        className={`conversation-status-band conversation-status-band--compact conversation-status-band--${state.kind}${isWarning ? ' is-warning' : ''}${isMobile ? ' is-mobile' : ''}`}
+        aria-label="Conversation status"
+        role="status"
+      >
+        {isCardReturn && backgroundTasks.length > 0 ? (
+          <div className="conversation-status-band-compact-main">
+            {statusRow}
+            <BackgroundTaskDisclosure
+              tasks={backgroundTasks}
+              defaultOpen={defaultBackgroundTasksExpanded}
+            />
+          </div>
+        ) : (
+          statusRow
+        )}
+        {isExpanded && showCounts ? (
+          <RunningWorkDetails
+            id={detailsId}
+            command={state.kind === 'working' ? detail : null}
+            groups={runningWork}
+            describe={linkReferences}
           />
-        </div>
-      ) : (
-        statusToggle
-      )}
-      {isExpanded && showCounts ? (
-        <RunningWorkDetails
-          id={detailsId}
-          command={state.kind === 'working' ? detail : null}
-          groups={runningWork}
-        />
-      ) : isExpanded && !isCardReturn ? (
-        <div
-          className="conversation-status-band-expanded"
-          id={detailsId}
-          aria-label="Full status details"
-        >
-          {expandedDetails.map(({ key, content }) => (
-            <p key={key}>{content}</p>
-          ))}
-        </div>
-      ) : null}
-    </section>
+        ) : isExpanded && !isCardReturn ? (
+          <div
+            className="conversation-status-band-expanded"
+            id={detailsId}
+            aria-label="Full status details"
+          >
+            {expandedDetails.map(({ key, content }) => (
+              <p key={key}>{content}</p>
+            ))}
+          </div>
+        ) : null}
+      </section>
+    </ReferenceWriter.Provider>
   )
 }
 
-function BackgroundTaskDetail({ task }: { task: BackgroundTask }) {
+function BackgroundTaskDetail({
+  description,
+  elapsedSeconds,
+}: {
+  description: ReactNode
+  elapsedSeconds: number
+}) {
   return (
     <>
-      {task.description} ·{' '}
-      <BackgroundTaskElapsedTime elapsedSeconds={task.elapsedSeconds} />
+      {description} ·{' '}
+      <BackgroundTaskElapsedTime elapsedSeconds={elapsedSeconds} />
     </>
   )
 }

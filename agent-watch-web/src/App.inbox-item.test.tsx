@@ -1090,6 +1090,87 @@ it('does not close a session whose conversation stays after Later is folded', as
   })
 })
 
+const replyAreaLandmarks = [
+  ['.conversation-restart-pending', 'restart band'],
+  ['.inbox-item-pane-footer', 'divider'],
+  ['.conversation-ended:not(.conversation-restart-pending)', 'ended banner'],
+  ['.conversation-startup-pending', 'resuming'],
+  ['.stuck-session-band', 'stuck band'],
+  ['.conversation-status-band', 'status band'],
+  ['.conversation-composer', 'reply box'],
+] as const
+
+function readReplyArea() {
+  const selector = replyAreaLandmarks.map(([match]) => match).join(',')
+  return Array.from(
+    element('.inbox-item-pane').querySelectorAll(selector),
+    (found) =>
+      replyAreaLandmarks.find(([match]) => found.matches(match))?.[1] ?? null,
+  )
+}
+
+it.each([
+  {
+    name: 'shows the reply box under the divider',
+    restartWhenIdle: false,
+    overrides: {},
+    expected: ['divider', 'reply box'],
+  },
+  {
+    name: 'keeps the reply box below the band of a pending restart',
+    restartWhenIdle: true,
+    overrides: {},
+    expected: ['restart band', 'divider', 'reply box'],
+  },
+  {
+    name: 'replaces the reply box of an ended session',
+    restartWhenIdle: false,
+    overrides: { message: false },
+    expected: ['divider', 'ended banner'],
+  },
+  {
+    name: 'replaces the reply box of a starting session',
+    restartWhenIdle: false,
+    overrides: { startup: 'pending' },
+    expected: ['divider', 'resuming'],
+  },
+  {
+    name: 'replaces the reply box of a session that failed to start',
+    restartWhenIdle: false,
+    overrides: { startup: 'stuck' },
+    expected: ['divider', 'stuck band'],
+  },
+  {
+    name: 'leaves out the reply box of an ended session with a pending restart',
+    restartWhenIdle: true,
+    overrides: { message: false },
+    expected: ['divider', 'restart band'],
+  },
+])('$name', async ({ restartWhenIdle, overrides, expected }) => {
+  vi.stubGlobal('fetch', ((input, init) => {
+    const { pathname } = new URL(
+      input instanceof Request ? input.url : input,
+      'http://localhost',
+    )
+    return pathname.endsWith('/actions')
+      ? Promise.resolve(
+          json({
+            message: true,
+            answerQuestion: true,
+            interrupt: false,
+            openInTerminal: false,
+            rewind: false,
+            ...overrides,
+          }),
+        )
+      : fetchMock(input, init)
+  }) satisfies typeof fetch)
+  await render([{ ...session('a', [1]), restartWhenIdle }])
+  await clickRow('item')
+
+  expect(readReplyArea()).toEqual(expected)
+})
+
 it('moves to the reply box on i', async () => {
   await render([session('a', [1])])
   await press('i')

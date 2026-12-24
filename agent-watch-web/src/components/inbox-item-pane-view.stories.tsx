@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
+import { ConversationLifecycleBand } from '#components/conversation-lifecycle-band'
 import { InboxItemMergeView } from '#components/inbox-item-merge-view'
 import {
   InboxItemPaneView,
@@ -300,6 +301,36 @@ const onPhone: Story['args'] = {
   ),
 }
 
+function restartBand(isMobile: boolean) {
+  return (
+    <ConversationLifecycleBand
+      endedAt={undefined}
+      startup={undefined}
+      startupAt={undefined}
+      startKind="resumed"
+      isEnded={false}
+      restartWhenIdle
+      isResuming={false}
+      canResume={false}
+      isMobile={isMobile}
+      canOpenInTerminal
+      paneVisible={false}
+      pane={null}
+      onResume={() => undefined}
+      onCancelRestart={() => undefined}
+      onTogglePane={() => undefined}
+      onOpenInTerminal={() => undefined}
+      onRetry={() => undefined}
+      onClose={() => undefined}
+    />
+  )
+}
+
+export const RestartPending: Story = {
+  name: 'A pending restart stands above the reply box and its divider',
+  args: { ...CritReview.args, restartBand: restartBand(false) },
+}
+
 // Inside the app shell, whose button styles the phone sizes have to beat.
 const phoneDecorators: Story['decorators'] = [
   (Story) => (
@@ -353,5 +384,11 @@ export const PhoneReview: Story = {
 export const PhoneMerge: Story = {
   name: 'On a phone, a pull request to merge has a tall button and links',
   args: { ...mergeStory(true), ...onPhone },
+  decorators: phoneDecorators,
+}
+
+export const PhoneRestartPending: Story = {
+  name: 'On a phone, a pending restart spans the screen above the reply box',
+  args: { ...CritReview.args, ...onPhone, restartBand: restartBand(true) },
   decorators: phoneDecorators,
 }

@@ -35,10 +35,12 @@ export function RunningWorkDetails({
   id,
   command,
   groups,
+  describe = (text) => text,
 }: {
   id: string
   command: ReactNode
   groups: readonly RunningWorkGroup[]
+  describe?: (text: string) => ReactNode
 }) {
   return (
     <div
@@ -55,7 +57,7 @@ export function RunningWorkDetails({
           <ul>
             {tasks.map((task) => (
               <li key={task.id}>
-                <span>{task.description}</span>
+                <span>{describe(task.description)}</span>
                 <span aria-hidden="true">·</span>
                 <span>
                   <BackgroundTaskElapsedTime
