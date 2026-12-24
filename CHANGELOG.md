@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1229](https://github.com/fohte/armyknife/compare/v0.1.1228...v0.1.1229) (2026-12-24)
+
+
+### Bug Fixes
+
+* **update:** keep a update from hanging on assets ([#3071](https://github.com/fohte/armyknife/issues/3071)) ([8edfe95](https://github.com/fohte/armyknife/commit/8edfe95c028667523e8273d252516b9c45693819))
+
 ## [0.1.1228](https://github.com/fohte/armyknife/compare/v0.1.1227...v0.1.1228) (2026-12-24)
 
 
