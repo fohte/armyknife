@@ -2,13 +2,12 @@ import type { ComponentProps, ReactNode } from 'react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { ConversationPane } from '#components/conversation-pane'
-import { InboxEmptyPane } from '#components/inbox-empty-pane'
-import { InboxItemPane } from '#components/inbox-item-pane'
 import { InboxView } from '#components/inbox-view'
 import { ResizableColumns } from '#components/resizable-columns'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import type { SessionTabReference } from '#components/session-view-tabs'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
+import { useInboxBesidePane } from '#components/use-inbox-beside-pane'
 import type { SessionOperation } from '#session-operations'
 import {
   defaultExpandedSessionIds,
@@ -368,16 +367,6 @@ export function InboxConversationPanes({
       })
     })
   }, [selectedSession?.id])
-  const contentRef = useRef<HTMLDivElement>(null)
-  const itemTitleRef = useRef<HTMLHeadingElement>(null)
-  // Read while rendering, before the commit removes the previous item's content.
-  const focusWasInPane =
-    contentRef.current?.contains(document.activeElement) === true
-  useLayoutEffect(() => {
-    if (itemPane?.type === 'item' && itemPane.advanced && focusWasInPane) {
-      itemTitleRef.current?.focus()
-    }
-  })
   const closeSession = (sessionId: string) => {
     sessionConversationCache?.clearCachedConversation(sessionId)
     onCloseSession(sessionId)
@@ -386,43 +375,19 @@ export function InboxConversationPanes({
     composerFocusRequest?.sessionId === sessionId
       ? composerFocusRequest.requestId
       : null
-  let besidePane: ReactNode = null
-  if (itemPane?.type === 'empty') {
-    besidePane = (
-      <InboxEmptyPane
-        sessions={sessions}
-        onSelectSession={onOpenStarredSession ?? onSelectSession}
-      />
-    )
-  } else if (itemPane?.type === 'item') {
-    const { id } = itemPane.item.session
-    besidePane = (
-      <InboxItemPane
-        // Items of one session share its conversation and its reply box.
-        key={id}
-        item={itemPane.item}
-        sessions={sessions}
-        position={itemPane.position}
-        onPrevious={itemPane.onPrevious}
-        onNext={itemPane.onNext}
-        refreshKey={sessionRefreshRevisions.get(id) ?? 0}
-        titleRef={itemTitleRef}
-        composerFocusRequestId={composerFocusRequestIdFor(id)}
-        onComposerFocusRequestHandled={onComposerFocusRequestHandled}
-        onOpenSessionTab={(sessionId, tabId) => {
-          onOpenSessionTab?.(sessionId, tabId)
-        }}
-        onSelectSession={onSelectSession}
-        {...(onSelectMessage === undefined ? {} : { onSelectMessage })}
-        onClose={() => {
-          closeSession(id)
-        }}
-        {...(onOptimisticSessionOperation === undefined
-          ? {}
-          : { onOptimisticSessionOperation })}
-      />
-    )
-  }
+  const { besidePane, contentRef } = useInboxBesidePane({
+    itemPane,
+    sessions,
+    sessionRefreshRevisions,
+    composerFocusRequestIdFor,
+    onComposerFocusRequestHandled,
+    onOpenSessionTab,
+    onSelectSession,
+    onOpenStarredSession,
+    onSelectMessage,
+    onClose: closeSession,
+    onOptimisticSessionOperation,
+  })
   const conversationPane =
     newSessionPane ??
     besidePane ??
