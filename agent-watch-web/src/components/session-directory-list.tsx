@@ -57,8 +57,6 @@ export function SessionDirectoryList({
       className="session-directory-results"
       ref={listRef}
       role="listbox"
-      // Chrome makes a scroller without tabbable children a tab stop itself.
-      tabIndex={focusStaysInInput ? -1 : undefined}
     >
       {error !== null && !isLoading ? (
         <p className="session-directory-feedback" role="alert">
