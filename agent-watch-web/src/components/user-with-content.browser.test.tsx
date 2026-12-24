@@ -320,7 +320,6 @@ it('shows a command result as a frame whose lines open and close', async () => {
   expect(await toggledStates()).toEqual([closed, opened, closed])
 })
 
-// The result of a command run from a to-do, in a conversation that knows it.
 function renderTodoResult({
   isMobile = false,
   onSelectCard = () => {},
