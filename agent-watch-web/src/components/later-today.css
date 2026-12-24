@@ -1,28 +1,78 @@
-.later-collapsed-row {
+.later-collapsed-row,
+.done-collapsed-row {
   display: flex;
   width: 100%;
   height: 38px;
   align-items: center;
-  gap: 7px;
-  padding: 0 16px;
-  background: var(--aw-bg-surface);
-  border-bottom: 1px solid var(--aw-border-row);
-  color: var(--aw-text-primary);
-  font-size: 12px;
+  border-bottom: 1px solid var(--aw-border-row-mobile);
+  color: var(--aw-text-body);
+  font-size: 12.5px;
   font-weight: 700;
+}
+
+.later-collapsed-row,
+.done-toggle {
+  justify-content: flex-start;
+  gap: 8px;
+  background: transparent;
   text-align: left;
 }
 
-.later-section-count,
-.later-next-return {
-  color: var(--aw-text-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
+.later-collapsed-row {
+  padding: 0 18px;
 }
 
-.later-next-return {
+.done-collapsed-row {
+  padding-right: 18px;
+}
+
+.done-toggle {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  padding: 0 12px 0 18px;
+  color: inherit;
+  font-weight: inherit;
+}
+
+/* These have to outrank the 12px the shell gives every @fohte/ui Button. */
+.inbox-view button.later-collapsed-row,
+.inbox-view button.done-toggle {
+  font-size: 12.5px;
+}
+
+.inbox-view button.inbox-close-all {
+  font-size: 11.5px;
+}
+
+.later-section-count,
+.done-section-count {
+  color: var(--aw-text-muted);
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+
+.later-next-return,
+.done-chevron {
   margin-left: auto;
-  font-family: var(--font-sans);
+  color: var(--aw-text-secondary);
+  font-weight: 400;
+}
+
+.inbox-close-all {
+  height: 24px;
+  min-height: 24px;
+  flex: none;
+  padding: 0 8px;
+  border: 1px solid var(--aw-border-control);
+  color: var(--aw-text-body);
+  font-weight: 400;
+}
+
+.inbox-close-all:disabled {
+  opacity: 0.5;
 }
 
 :where(
@@ -50,50 +100,8 @@
     font-size: 12.5px;
   }
 
-  .inbox-view .inbox-close-all {
-    height: 22px;
-    min-height: 22px;
-    margin-left: auto;
-    padding: 0 7px;
-    border: 1px solid var(--aw-border-control);
-    color: var(--aw-text-body);
-    font-size: 11px;
-    font-weight: 400;
-  }
-
   .inbox-view .needs-action-section .section-heading {
     color: var(--aw-text-primary);
-  }
-
-  .inbox-view .in-progress-section .section-heading {
-    margin-top: 6px;
-  }
-
-  .inbox-view .done-section .section-heading {
-    margin-top: 4px;
-    border-top: 1px solid var(--aw-border);
-  }
-
-  .inbox-view .later-collapsed-row {
-    gap: 8px;
-    padding-right: 18px;
-    padding-left: 18px;
-    border-bottom-color: var(--aw-border);
-    color: var(--aw-text-body);
-    font-size: 12.5px;
-  }
-
-  .inbox-view .later-section-count {
-    font-size: 12.5px;
-  }
-
-  .inbox-view .later-next-return {
-    color: var(--aw-text-secondary);
-    font-size: 12.5px;
-  }
-
-  .inbox-view .show-more-button {
-    padding: 2px 18px 6px 33px;
   }
 
   .inbox-view .inbox-footer {

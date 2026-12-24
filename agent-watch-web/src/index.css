@@ -133,8 +133,7 @@ html[data-agent-watch-desktop='true']
 }
 
 .mobile-inbox-brand,
-.mobile-today-strip,
-.mobile-collapse-row {
+.mobile-today-strip {
   display: none;
 }
 
@@ -145,8 +144,7 @@ html[data-agent-watch-desktop='true']
 }
 
 .view-switch-button,
-.session-row,
-.show-more-button {
+.session-row {
   font: inherit;
 }
 
@@ -182,8 +180,7 @@ html[data-agent-watch-desktop='true']
 }
 
 .view-switch-button:hover,
-.session-row:hover,
-.show-more-button:hover {
+.session-row:hover {
   color: var(--aw-text-primary);
 }
 
@@ -260,10 +257,6 @@ html[data-agent-watch-desktop='true']
   color: var(--aw-color-warning);
 }
 
-.in-progress-section .section-heading .section-count {
-  color: var(--aw-color-working);
-}
-
 .section-count {
   color: var(--aw-text-muted);
   font-family: var(--font-mono);
@@ -297,15 +290,6 @@ html[data-agent-watch-desktop='true']
 .session-row:focus-visible {
   outline: 2px solid var(--aw-color-working);
   outline-offset: -2px;
-}
-
-.show-more-button {
-  display: block;
-  width: 100%;
-  padding: 7px 18px 7px 32px;
-  color: var(--aw-text-secondary);
-  text-align: left;
-  font-size: 12px;
 }
 
 .inbox-footer {

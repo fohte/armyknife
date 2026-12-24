@@ -9,8 +9,6 @@ let container: HTMLDivElement
 let root: Root | null = null
 const projectedByTime = new Map<number, readonly Session[]>()
 const setError = () => undefined
-const setShowAllInProgress = () => undefined
-const setShowAllWaiting = () => undefined
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -55,9 +53,7 @@ function ProjectionProbe({ nowMs }: { nowMs: number }) {
     nowMs,
     inboxFilterQuery: '',
     laterExpanded: true,
-    selectedId: null,
-    setShowAllInProgress,
-    setShowAllWaiting,
+    doneExpanded: false,
     setError,
   })
   projectedByTime.set(nowMs, projection.sessionsWithElapsedTime)

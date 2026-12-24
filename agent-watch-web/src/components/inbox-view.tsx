@@ -8,8 +8,7 @@ import { InboxSortControl } from '#components/inbox-sort-control'
 import { InboxViewDialogLayers } from '#components/inbox-view-dialog-layers'
 import { MobileNavigationActions } from '#components/mobile-navigation-actions'
 import { filterInboxSessions, parseInboxFilterQuery } from '#inbox-filter'
-import { type InboxSort, sortInboxSessions } from '#inbox-sort'
-import { sumTodoLaterCount } from '#inbox-todo-later-count'
+import { type InboxSort, isListedInInbox, sortInboxSessions } from '#inbox-sort'
 import { renderInboxViewSessionSections } from '#inbox-view-session-sections'
 import { formatMobileConnectionTime } from '#inbox-view-utils'
 import type { SavedInboxViewSummary } from '#saved-inbox-views'
@@ -29,10 +28,6 @@ type InboxViewProps = {
   error: string | null
   connectionError: string | null
   lastUpdatedAt: number
-  showAllInProgress: boolean
-  onShowMore: () => void
-  showAllWaiting: boolean
-  onShowMoreWaiting: () => void
   onSelect: (id: string, groupId?: string | null) => void
   onLater?: (id: string) => void
   onCloseSession?: (id: string) => void
@@ -44,10 +39,6 @@ type InboxViewProps = {
   todaySessions: readonly Session[]
   onSelectToday: (id: string) => void
   isMobile: boolean
-  inProgressExpanded: boolean
-  onToggleInProgress: () => void
-  waitingExpanded: boolean
-  onToggleWaiting: () => void
   doneExpanded: boolean
   onToggleDone: () => void
   onCloseDone?: (sessions: readonly Session[]) => void
@@ -80,10 +71,6 @@ export function InboxView({
   error,
   connectionError,
   lastUpdatedAt,
-  showAllInProgress,
-  onShowMore,
-  showAllWaiting,
-  onShowMoreWaiting,
   onSelect,
   onLater,
   onCloseSession,
@@ -94,10 +81,6 @@ export function InboxView({
   todaySessions,
   onSelectToday,
   isMobile,
-  inProgressExpanded,
-  onToggleInProgress,
-  waitingExpanded,
-  onToggleWaiting,
   doneExpanded,
   onToggleDone,
   onCloseDone = () => undefined,
@@ -128,7 +111,8 @@ export function InboxView({
   const filterQuery = controlledFilterQuery ?? localFilterQuery
   const filterDialogOpen = controlledFilterDialogOpen ?? localDialogOpen
   const filters = parseInboxFilterQuery(filterQuery)
-  const filteredSessions = filterInboxSessions(sessions, filters)
+  const listedSessions = sessions.filter(isListedInInbox)
+  const filteredSessions = filterInboxSessions(listedSessions, filters)
   const allNeedsActionCount = sessions.filter(
     (session) => session.category === 'needs_action',
   ).length
@@ -136,15 +120,6 @@ export function InboxView({
     filteredSessions.filter((session) => session.category === 'needs_action'),
     inboxSort,
   )
-  const inProgress = sortInboxSessions(
-    filteredSessions.filter((session) => session.category === 'in_progress'),
-    inboxSort,
-  )
-  const waiting = sortInboxSessions(
-    filteredSessions.filter((session) => session.category === 'waiting'),
-    inboxSort,
-  )
-  const todoLaterCount = sumTodoLaterCount(inProgress)
   const done = sortInboxSessions(
     filteredSessions.filter((session) => session.category === 'done'),
     inboxSort,
@@ -159,8 +134,6 @@ export function InboxView({
     filteredSessions.filter((session) => session.category === 'later'),
     inboxSort,
   )
-  const laterTodoLaterCount = sumTodoLaterCount(later)
-  const doneTodoLaterCount = sumTodoLaterCount(done)
   const setFilterQuery = useCallback(
     (query: string) => {
       if (onFilterQueryChange !== undefined) {
@@ -187,23 +160,6 @@ export function InboxView({
   }, [filterQuery, setFilterDialogOpen])
 
   useInboxFilterShortcut(filterDialogOpen, openFilterDialog)
-
-  const visibleInProgress = isMobile
-    ? inProgressExpanded
-      ? inProgress
-      : []
-    : showAllInProgress
-      ? inProgress
-      : inProgress.slice(0, 2)
-  const hiddenInProgressCount = inProgress.length - visibleInProgress.length
-  const visibleWaiting = isMobile
-    ? waitingExpanded
-      ? waiting
-      : []
-    : showAllWaiting
-      ? waiting
-      : waiting.slice(0, 2)
-  const hiddenWaitingCount = waiting.length - visibleWaiting.length
 
   return (
     <section className="inbox-view" aria-labelledby="inbox-title">
@@ -280,33 +236,16 @@ export function InboxView({
       {renderInboxViewSessionSections({
         error,
         loaded,
-        sessionCount: sessions.length,
+        sessionCount: listedSessions.length,
         filteredSessionCount: filteredSessions.length,
         needsAction,
         later,
         laterExpanded,
-        laterTodoLaterCount,
         onToggleLater,
         collapsedLaterGroupIds,
         onToggleLaterGroup,
-        waiting,
-        waitingExpanded,
-        visibleWaiting,
-        hiddenWaitingCount,
-        showAllWaiting,
-        onToggleWaiting,
-        onShowMoreWaiting,
-        inProgress,
-        inProgressExpanded,
-        visibleInProgress,
-        hiddenInProgressCount,
-        showAllInProgress,
-        onToggleInProgress,
-        onShowMore,
-        todoLaterCount,
         done,
         doneExpanded,
-        doneTodoLaterCount,
         allDone,
         onToggleDone,
         onCloseDone,

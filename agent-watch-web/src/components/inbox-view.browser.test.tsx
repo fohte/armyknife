@@ -21,10 +21,6 @@ const baseInboxProps = {
   error: null,
   connectionError: null,
   lastUpdatedAt: 0,
-  showAllInProgress: false,
-  onShowMore: () => undefined,
-  showAllWaiting: false,
-  onShowMoreWaiting: () => undefined,
   onSelect: () => undefined,
   laterExpanded: false,
   onToggleLater: () => undefined,
@@ -32,10 +28,6 @@ const baseInboxProps = {
   todaySessions: [],
   onSelectToday: () => undefined,
   isMobile: false,
-  inProgressExpanded: false,
-  onToggleInProgress: () => undefined,
-  waitingExpanded: true,
-  onToggleWaiting: () => undefined,
   doneExpanded: false,
   onToggleDone: () => undefined,
 }
@@ -147,6 +139,68 @@ it('insets the iPhone Later group without horizontal overflow at 390 pixels', ()
     inset: 12,
     widthMatchesTwelvePixelInsets: true,
     overflowsHorizontally: false,
+  })
+})
+
+it('draws the folded rows as designed inside the iPhone shell', () => {
+  const laterSession: Session = {
+    id: 'fixture-later-session',
+    category: 'later',
+    isPaused: false,
+    kind: null,
+    title: 'Revisit the fictional retry policy',
+    preview: null,
+    elapsedSeconds: 60,
+    unread: false,
+    task: null,
+    repo: 'fixture-org/repo',
+    project: 'fixture project',
+    parent: null,
+    ancestorSessionIds: [],
+    pullRequest: null,
+  }
+  const doneSession: Session = {
+    ...laterSession,
+    id: 'fixture-done-session',
+    category: 'done',
+  }
+  act(() => {
+    root?.render(
+      <div className="agent-watch-shell" data-layout="mobile">
+        <InboxView
+          {...baseInboxProps}
+          sessions={[laterSession, doneSession]}
+          laterExpanded
+          doneExpanded
+          isMobile
+        />
+      </div>,
+    )
+  })
+
+  const styleOf = (selector: string) => {
+    const element = container.querySelector(selector)
+    if (element === null) throw new Error(`${selector} was not rendered`)
+    return getComputedStyle(element)
+  }
+  const snapshot = () => ({
+    laterFontSize: styleOf('.later-collapsed-row').fontSize,
+    doneFontSize: styleOf('.done-toggle').fontSize,
+    doneColor: styleOf('.done-toggle').color,
+    closeAllFontSize: styleOf('.inbox-close-all').fontSize,
+    firstLaterRowTopBorder: styleOf('.later-session-list > .session-list-item')
+      .borderTopWidth,
+    firstDoneRowTopBorder: styleOf('.done-section .session-list-item')
+      .borderTopWidth,
+  })
+
+  expect(snapshot()).toEqual({
+    laterFontSize: '12.5px',
+    doneFontSize: '12.5px',
+    doneColor: 'rgb(212, 212, 216)',
+    closeAllFontSize: '11.5px',
+    firstLaterRowTopBorder: '0px',
+    firstDoneRowTopBorder: '0px',
   })
 })
 

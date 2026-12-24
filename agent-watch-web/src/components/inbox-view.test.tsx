@@ -100,12 +100,6 @@ function InboxHarness({
   props: Partial<ComponentProps<typeof InboxView>>
 }) {
   const [sortState, setSortState] = useState(() => readInboxSort())
-  const [showAllWaiting, setShowAllWaiting] = useState(
-    props.showAllWaiting ?? false,
-  )
-  const [waitingExpanded, setWaitingExpanded] = useState(
-    props.waitingExpanded ?? true,
-  )
   const handleSortChange = (sort: InboxSort) => {
     const storageAvailable = writeInboxSort(undefined, sort)
     setSortState({ sort, storageAvailable })
@@ -120,8 +114,6 @@ function InboxHarness({
       error={null}
       connectionError={null}
       lastUpdatedAt={new Date(2026, 0, 1, 22, 0).getTime()}
-      showAllInProgress
-      onShowMore={() => undefined}
       onSelect={() => undefined}
       laterExpanded
       onToggleLater={() => undefined}
@@ -129,20 +121,10 @@ function InboxHarness({
       todaySessions={[]}
       onSelectToday={() => undefined}
       isMobile={false}
-      inProgressExpanded
-      onToggleInProgress={() => undefined}
       doneExpanded
       onToggleDone={() => undefined}
       onCloseDone={() => undefined}
       {...props}
-      showAllWaiting={showAllWaiting}
-      onShowMoreWaiting={() => {
-        setShowAllWaiting(true)
-      }}
-      waitingExpanded={waitingExpanded}
-      onToggleWaiting={() => {
-        setWaitingExpanded((expanded) => !expanded)
-      }}
       sort={props.sort ?? sortState.sort}
       sortStorageAvailable={
         props.sortStorageAvailable ?? sortState.storageAvailable
@@ -216,6 +198,7 @@ function sectionSnapshot() {
           .join(''),
     ),
     laterCount: container.querySelector('.later-section-count')?.textContent,
+    doneCount: container.querySelector('.done-section-count')?.textContent,
     visibleSessionIds: Array.from(
       container.querySelectorAll('.session-title'),
     ).map((title) => title.textContent),
@@ -237,24 +220,12 @@ function foldedTodoCategorySnapshot() {
     needsActionCount: container.querySelector(
       '.needs-action-section .section-count',
     )?.textContent,
-    inProgressTitles: Array.from(
-      container.querySelectorAll('.in-progress-section .session-title'),
-      (title) => title.textContent,
-    ),
-    inProgressTodoLaterCount: container.querySelector(
-      '.mobile-in-progress-row .mobile-todo-later-count',
-    )?.textContent,
-    laterCount: container.querySelector('.later-section-count')?.textContent,
-    laterTodoLaterCount: container.querySelector(
-      '.later-collapsed-row .mobile-todo-later-count',
-    )?.textContent,
+    laterRow: container.querySelector('.later-collapsed-row')?.textContent,
     laterTitles: Array.from(
       container.querySelectorAll('.later-session-list .session-title'),
       (title) => title.textContent,
     ),
-    doneTodoLaterCount: container.querySelector(
-      '.mobile-done-row .mobile-todo-later-count',
-    )?.textContent,
+    doneRow: container.querySelector('.done-toggle')?.textContent,
     doneTitles: Array.from(
       container.querySelectorAll('.done-section .session-title'),
       (title) => title.textContent,
@@ -270,20 +241,29 @@ function doneCloseAllSnapshot() {
       (title) => title.textContent,
     ),
     closeAllDisabled: container.querySelector<HTMLButtonElement>(
-      '.done-section .inbox-close-all',
+      '.done-collapsed-row .inbox-close-all',
     )?.disabled,
   }
 }
 
-function doneRowSnapshot() {
+function collapsedRowsSnapshot() {
+  const row = (selector: string) => {
+    const element = container.querySelector(selector)
+    return {
+      text: element?.textContent,
+      expanded: element?.getAttribute('aria-expanded'),
+    }
+  }
   return {
-    text: container.querySelector('.mobile-done-toggle')?.textContent,
-    expanded: container
-      .querySelector('.mobile-done-toggle')
-      ?.getAttribute('aria-expanded'),
-    chevronHidden: container
-      .querySelector('.mobile-done-row .mobile-collapse-chevron')
-      ?.getAttribute('aria-hidden'),
+    later: row('.later-collapsed-row'),
+    done: row('.done-toggle'),
+    closeAllDisabled: container.querySelector<HTMLButtonElement>(
+      '.done-collapsed-row .inbox-close-all',
+    )?.disabled,
+    sessionTitles: Array.from(
+      container.querySelectorAll('.session-title'),
+      (title) => title.textContent,
+    ),
   }
 }
 
@@ -377,38 +357,111 @@ it('filters each inbox section and updates the visible counts', () => {
   renderInbox({ filterQuery: 'project:web-app' })
 
   expect(sectionSnapshot()).toEqual({
-    headings: ['Needs action1', 'In progress1', 'Done1'],
+    headings: ['Needs action1'],
     laterCount: '1',
+    doneCount: '1',
     visibleSessionIds: [
       'Check the retry policy',
       'Review the changes',
-      'Add request metrics',
       'Document request limits',
     ],
     resultCount: '1 of 2',
   })
 })
 
-it('shows waiting sessions in their own inbox section with the status note', () => {
-  renderInbox({ sessions: [waitingSession('sample-waiting')] })
+it.each([
+  ['desktop', false],
+  ['phone', true],
+] as const)(
+  'leaves working and waiting sessions out of the %s Inbox',
+  (_layout, isMobile) => {
+    renderInbox({
+      sessions: [...sessions, waitingSession('sample-waiting')],
+      isMobile,
+    })
 
-  const snapshot = () => ({
-    heading: container.querySelector('.waiting-section .section-heading')
-      ?.textContent,
-    title: container.querySelector('.waiting-section .session-title')
-      ?.textContent,
-    reason: container.querySelector('.waiting-section .session-preview')
-      ?.textContent,
-    statusLabel: container
-      .querySelector('.waiting-section .session-row-status')
-      ?.getAttribute('aria-label'),
+    expect(sectionSnapshot()).toEqual({
+      headings: ['Needs action2'],
+      laterCount: '1',
+      doneCount: '1',
+      visibleSessionIds: [
+        'Check the retry policy',
+        'Inspect worker output',
+        'Review the changes',
+        'Document request limits',
+      ],
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'every session is working or waiting',
+    listed: [],
+    filterQuery: '',
+    expected: 'No sessions to show.',
+  },
+  {
+    name: 'the filter matches only a waiting session',
+    listed: sessions,
+    filterQuery: 'project:pipeline',
+    expected: 'No sessions match these filters.',
+  },
+])('shows "$expected" when $name', ({ listed, filterQuery, expected }) => {
+  renderInbox({
+    sessions: [
+      ...listed,
+      { ...waitingSession('sample-waiting'), project: 'pipeline' },
+    ],
+    filterQuery,
   })
 
-  expect(snapshot()).toEqual({
-    heading: 'Waiting1',
-    title: 'Wait for the integration check',
-    reason: 'Waiting for CI to finish',
-    statusLabel: 'Waiting',
+  expect(container.querySelector('.load-message')?.textContent).toEqual(
+    expected,
+  )
+})
+
+it.each([
+  ['desktop', false],
+  ['phone', true],
+] as const)(
+  'folds Later and Done into one row each in the %s Inbox',
+  (_layout, isMobile) => {
+    renderInbox({ isMobile, laterExpanded: false, doneExpanded: false })
+
+    expect(collapsedRowsSnapshot()).toEqual({
+      later: { text: 'Later1Next activity ▸', expanded: 'false' },
+      done: { text: 'Done1▸', expanded: 'false' },
+      closeAllDisabled: false,
+      sessionTitles: ['Check the retry policy', 'Inspect worker output'],
+    })
+  },
+)
+
+it('marks the opened Later and Done rows', () => {
+  renderInbox()
+
+  expect(collapsedRowsSnapshot()).toEqual({
+    later: { text: 'Later1Next activity ▾', expanded: 'true' },
+    done: { text: 'Done1▾', expanded: 'true' },
+    closeAllDisabled: false,
+    sessionTitles: [
+      'Check the retry policy',
+      'Inspect worker output',
+      'Review the changes',
+      'Document request limits',
+    ],
+  })
+})
+
+it('shows no return time or chevron on an empty Later row', () => {
+  renderInbox({ sessions: [], laterExpanded: false, doneExpanded: false })
+
+  expect(collapsedRowsSnapshot()).toEqual({
+    later: { text: 'Later0', expanded: 'false' },
+    done: { text: 'Done0▸', expanded: 'false' },
+    closeAllDisabled: true,
+    sessionTitles: [],
   })
 })
 
@@ -743,144 +796,6 @@ it('returns a failed wait to Needs action with its result preview', () => {
   })
 })
 
-it('sorts Waiting rows with the selected Inbox sort', () => {
-  renderInbox({
-    sessions: [
-      { ...waitingSession('waiting-zeta', 'Zeta waiting'), project: 'zeta' },
-      { ...waitingSession('waiting-beta', 'Beta waiting'), project: 'beta' },
-      { ...waitingSession('waiting-alpha', 'Alpha waiting'), project: 'alpha' },
-    ],
-    sort: 'project',
-    showAllWaiting: true,
-  })
-
-  expect(
-    Array.from(
-      container.querySelectorAll('.waiting-section .session-title'),
-      (title) => title.textContent,
-    ),
-  ).toEqual(['Alpha waiting', 'Beta waiting', 'Zeta waiting'])
-})
-
-it('shows the Waiting count and sessions in the iPhone inbox', () => {
-  renderInbox({
-    sessions: [waitingSession('sample-waiting-phone')],
-    isMobile: true,
-  })
-
-  const snapshot = () => ({
-    toggle: container.querySelector('.mobile-waiting-row')?.textContent,
-    expanded: container
-      .querySelector('.mobile-waiting-row')
-      ?.getAttribute('aria-expanded'),
-    title: container.querySelector('.waiting-section .session-title')
-      ?.textContent,
-    reason: container.querySelector('.waiting-section .session-preview')
-      ?.textContent,
-  })
-
-  expect(snapshot()).toEqual({
-    toggle: 'Waiting1⌄',
-    expanded: 'true',
-    title: 'Wait for the integration check',
-    reason: 'Waiting for CI to finish',
-  })
-})
-
-it('expands and collapses waiting sessions from the iPhone inbox control', () => {
-  renderInbox({
-    sessions: [
-      waitingSession('waiting-one', 'First waiting session'),
-      waitingSession('waiting-two', 'Second waiting session'),
-    ],
-    isMobile: true,
-  })
-
-  const snapshot = () => ({
-    expanded: container
-      .querySelector('.mobile-waiting-row')
-      ?.getAttribute('aria-expanded'),
-    visibleTitles: Array.from(
-      container.querySelectorAll('.waiting-section .session-title'),
-      (title) => title.textContent,
-    ),
-  })
-
-  const states = [snapshot()]
-
-  const toggle = container.querySelector<HTMLButtonElement>(
-    '.mobile-waiting-row',
-  )
-  if (toggle === null) throw new Error('Waiting toggle was not rendered')
-  act(() => {
-    toggle.click()
-  })
-
-  states.push(snapshot())
-
-  act(() => {
-    toggle.click()
-  })
-
-  states.push(snapshot())
-
-  expect(states).toEqual([
-    {
-      expanded: 'true',
-      visibleTitles: ['First waiting session', 'Second waiting session'],
-    },
-    { expanded: 'false', visibleTitles: [] },
-    {
-      expanded: 'true',
-      visibleTitles: ['First waiting session', 'Second waiting session'],
-    },
-  ])
-})
-
-it('shows more waiting sessions from the desktop show-more button', () => {
-  renderInbox({
-    sessions: [
-      waitingSession('waiting-one', 'First waiting session'),
-      waitingSession('waiting-two', 'Second waiting session'),
-      waitingSession('waiting-three', 'Third waiting session'),
-    ],
-  })
-
-  const snapshot = () => ({
-    visibleTitles: Array.from(
-      container.querySelectorAll('.waiting-section .session-title'),
-      (title) => title.textContent,
-    ),
-    showMore: container.querySelector('.show-more-button')?.textContent,
-  })
-
-  const states = [snapshot()]
-
-  const showMore =
-    container.querySelector<HTMLButtonElement>('.show-more-button')
-  if (showMore === null) throw new Error('Show more button was not rendered')
-  act(() => {
-    showMore.click()
-  })
-
-  states.push(snapshot())
-
-  expect(states).toEqual([
-    {
-      visibleTitles: ['First waiting session', 'Second waiting session'],
-      showMore: '1 more ▸',
-    },
-    {
-      visibleTitles: [
-        'First waiting session',
-        'Second waiting session',
-        'Third waiting session',
-      ],
-      showMore: undefined,
-    },
-  ])
-})
-
 it('keeps Inbox categories and groups their sessions by project when selected', () => {
   renderInbox()
 
@@ -913,16 +828,15 @@ it('keeps Inbox categories and groups their sessions by project when selected', 
     ),
     categorySessionCounts: [
       container.querySelectorAll('.needs-action-section .session-row').length,
-      container.querySelectorAll('.in-progress-section .session-row').length,
       container.querySelectorAll('.done-section .session-row').length,
       container.querySelectorAll('.later-session-list .session-row').length,
     ],
     savedSort: localStorage.getItem('agent-watch-web:inbox-sort'),
   })
   expect(projectSortSnapshot()).toEqual({
-    headings: ['Needs action2', 'In progress1', 'Done1'],
-    projectHeadings: ['web-app', 'worker', 'web-app', 'web-app', 'web-app'],
-    categorySessionCounts: [2, 1, 1, 1],
+    headings: ['Needs action2'],
+    projectHeadings: ['web-app', 'worker', 'web-app', 'web-app'],
+    categorySessionCounts: [2, 1, 1],
     savedSort: 'project',
   })
 })
@@ -1004,11 +918,7 @@ it('saves and restores the selected sort from the iPhone sheet', () => {
   })
 })
 
-it('shows folded to-dos in their session categories without adding Needs action count', () => {
-  const progressSession = sessions.at(2)
-  if (progressSession === undefined) {
-    throw new Error('Expected an in-progress session')
-  }
+it('shows folded to-dos in their session categories without adding counts', () => {
   const laterSession = sessions.at(1)
   if (laterSession === undefined) {
     throw new Error('Expected a later session')
@@ -1020,22 +930,6 @@ it('shows folded to-dos in their session categories without adding Needs action 
   renderInbox({
     sessions: [
       ...sessions,
-      {
-        ...progressSession,
-        id: 'folded-todo-session',
-        category: 'in_progress',
-        title: 'Choose a notification sound',
-        todoLaterCount: 1,
-        todoLaterTitle: 'Check the alert sound',
-      },
-      {
-        ...progressSession,
-        id: 'folded-todo-session-secondary',
-        category: 'in_progress',
-        title: 'Update the alert fallback',
-        todoLaterCount: 2,
-        todoLaterTitle: 'Check the fallback route',
-      },
       {
         ...laterSession,
         id: 'folded-later-session',
@@ -1062,27 +956,17 @@ it('shows folded to-dos in their session categories without adding Needs action 
       },
     ],
     isMobile: true,
-    inProgressExpanded: true,
-    laterExpanded: true,
-    doneExpanded: true,
   })
 
   expect(foldedTodoCategorySnapshot()).toEqual({
     needsActionCount: '2',
-    inProgressTitles: [
-      'Add request metrics',
-      'Choose a notification sound',
-      'Update the alert fallback',
-    ],
-    inProgressTodoLaterCount: '3 to-do later',
-    laterCount: '3',
-    laterTodoLaterCount: '5 to-do later',
+    laterRow: 'Later3Next activity ▾',
     laterTitles: [
       'Review the changes',
       'Review the changes',
       'Review the changes',
     ],
-    doneTodoLaterCount: '3 to-do later',
+    doneRow: 'Done3▾',
     doneTitles: [
       'Document request limits',
       'Document request limits',
@@ -1115,26 +999,24 @@ it('keeps folded-to-do sessions in Done out of Close all', () => {
 })
 
 it('labels a folded to-do in the desktop session preview', () => {
-  const progressSession = sessions.at(2)
-  if (progressSession === undefined) {
-    throw new Error('Expected an in-progress session')
+  const doneSession = sessions.at(3)
+  if (doneSession === undefined) {
+    throw new Error('Expected a done session')
   }
   renderInbox({
     sessions: [
-      ...sessions,
       {
-        ...progressSession,
+        ...doneSession,
         id: 'folded-todo-session',
         todoLaterCount: 1,
         todoLaterTitle: 'Check the alert sound',
       },
     ],
-    showAllInProgress: true,
   })
 
   expect(
     Array.from(
-      container.querySelectorAll('.in-progress-section .session-preview'),
+      container.querySelectorAll('.done-section .session-preview'),
       (preview) => preview.textContent,
     ),
   ).toEqual(['To-do · later · Check the alert sound'])
@@ -1212,18 +1094,6 @@ it('shows the connection time while the iPhone inbox is connected', () => {
   })
 })
 
-it.each([
-  ['desktop', false],
-  ['phone', true],
-] as const)('shows the Later icon in the %s Inbox', (_layout, isMobile) => {
-  renderInbox({ isMobile })
-
-  expect(
-    container.querySelector('.later-collapsed-row')?.firstElementChild
-      ?.textContent,
-  ).toEqual('◷ Later')
-})
-
 it('shows the last update time and error dot while the iPhone inbox is disconnected', () => {
   renderInbox({
     isMobile: true,
@@ -1249,78 +1119,28 @@ it('keeps a connected status when saved view storage fails', () => {
   })
 })
 
-it('shows the session count and chevron in the collapsed iPhone Done row', () => {
-  const secondDoneSession: Session = {
-    id: 'sample-done-secondary',
-    category: 'done',
-    isPaused: false,
-    kind: null,
-    title: 'Document another result',
-    preview: null,
-    elapsedSeconds: 60,
-    unread: false,
-    task: null,
-    tasks: [],
-    repo: 'sample-org/service',
-    project: 'web-app',
-    parent: null,
-    ancestorSessionIds: [],
-    pullRequest: null,
-  }
-  renderInbox({
-    isMobile: true,
-    doneExpanded: false,
-    sessions: [...sessions, secondDoneSession],
-  })
+it.each([
+  ['desktop', false],
+  ['phone', true],
+] as const)(
+  'closes the Done sessions from the folded %s Done row',
+  (_layout, isMobile) => {
+    const onCloseDone = vi.fn()
+    renderInbox({ isMobile, doneExpanded: false, onCloseDone })
 
-  expect(doneRowSnapshot()).toEqual({
-    text: 'Done2›',
-    expanded: 'false',
-    chevronHidden: 'true',
-  })
-})
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '.done-collapsed-row .inbox-close-all',
+        )
+        ?.click()
+    })
 
-it('shows the downward chevron for expanded iPhone Done rows', () => {
-  renderInbox({
-    isMobile: true,
-    doneExpanded: true,
-    sessions,
-  })
-
-  expect(doneRowSnapshot()).toEqual({
-    text: 'Done1⌄',
-    expanded: 'true',
-    chevronHidden: 'true',
-  })
-})
-
-it('closes the Done sessions from the section action', () => {
-  const onCloseDone = vi.fn()
-  renderInbox({ onCloseDone })
-
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.done-section .inbox-close-all')
-      ?.click()
-  })
-
-  expect(onCloseDone.mock.calls).toEqual([
-    [sessions.filter((s) => s.category === 'done')],
-  ])
-})
-
-it('closes the Done sessions from the mobile collapse row', () => {
-  const onCloseDone = vi.fn()
-  renderInbox({ isMobile: true, onCloseDone })
-
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.mobile-close-all')?.click()
-  })
-
-  expect(onCloseDone.mock.calls).toEqual([
-    [sessions.filter((s) => s.category === 'done')],
-  ])
-})
+    expect(onCloseDone.mock.calls).toEqual([
+      [sessions.filter((s) => s.category === 'done')],
+    ])
+  },
+)
 
 it('closes all Done sessions even when filters hide them', () => {
   const onCloseDone = vi.fn()
@@ -1328,7 +1148,7 @@ it('closes all Done sessions even when filters hide them', () => {
 
   act(() => {
     container
-      .querySelector<HTMLButtonElement>('.done-section .inbox-close-all')
+      .querySelector<HTMLButtonElement>('.done-collapsed-row .inbox-close-all')
       ?.click()
   })
 

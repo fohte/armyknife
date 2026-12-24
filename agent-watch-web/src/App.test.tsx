@@ -1198,20 +1198,87 @@ function readSessionTitles() {
   )
 }
 
-it('keeps waiting sessions from the feed visible in the Inbox', () => {
+it('selects nothing when the Inbox has no listed row', () => {
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [session('session-waiting', 'Wait for the build', 'waiting')],
+    sessions: [
+      session('session-work', 'Update the client', 'in_progress'),
+      session('session-waiting', 'Wait for the build', 'waiting'),
+      session('session-done', 'Document the change', 'done'),
+    ],
   })
 
-  expect(
-    Array.from(
-      container.querySelectorAll('.waiting-section .session-title'),
-      (title) => title.textContent,
-    ),
-  ).toEqual(['Wait for the build'])
+  const snapshot = () => ({
+    listed: readSessionTitles(),
+    conversation: readConversationTitle(),
+  })
+  expect(snapshot()).toEqual({ listed: [], conversation: null })
 })
+
+it.each(['in_progress', 'waiting'] as const)(
+  'keeps the conversation open when its session turns %s and leaves the list',
+  (category) => {
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [
+        session('session-a', 'First session'),
+        session('session-b', 'Second session'),
+      ],
+    })
+    act(() => {
+      dispatchKey(window, 'j')
+    })
+    publishSessions({
+      revision: 2,
+      sessions: [
+        session('session-a', 'First session'),
+        session('session-b', 'Second session', category),
+      ],
+    })
+    const listed = readSessionTitles()
+    const afterUpdate = readConversationTitle()
+    act(() => {
+      dispatchKey(window, 'j')
+    })
+
+    const snapshot = () => ({
+      listed,
+      afterUpdate,
+      afterMove: readConversationTitle(),
+    })
+    expect(snapshot()).toEqual({
+      listed: ['First session'],
+      afterUpdate: 'Second session',
+      afterMove: 'First session',
+    })
+  },
+)
+
+it.each(['j', 'k'])(
+  'keeps the conversation open on %s when the Inbox has no listed row',
+  (key) => {
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [session('session-a', 'First session')],
+    })
+    publishSessions({
+      revision: 2,
+      sessions: [session('session-a', 'First session', 'in_progress')],
+    })
+    act(() => {
+      dispatchKey(window, key)
+    })
+
+    const snapshot = () => ({
+      listed: readSessionTitles(),
+      conversation: readConversationTitle(),
+    })
+    expect(snapshot()).toEqual({ listed: [], conversation: 'First session' })
+  },
+)
 
 it.each([
   ['desktop', renderApp],
@@ -1289,72 +1356,6 @@ it('shades the navigation row on a phone only while the conversation is on scree
   expect(snapshot()).toEqual({
     fromInbox: [],
     fromConversation: ['First session'],
-  })
-})
-
-it('reveals a selected Waiting session beyond the Inbox row limit', () => {
-  window.history.replaceState(null, '', '/?session=session-waiting-three')
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session('session-waiting-one', 'First waiting session', 'waiting', 8),
-      session('session-waiting-two', 'Second waiting session', 'waiting', 16),
-      session('session-waiting-three', 'Third waiting session', 'waiting', 24),
-    ],
-  })
-
-  const snapshot = () => ({
-    visibleTitles: Array.from(
-      container.querySelectorAll('.waiting-section .session-title'),
-      (title) => title.textContent,
-    ),
-    selectedTitle: readSelectedTitle(),
-    showMore: container.querySelector('.show-more-button')?.textContent,
-  })
-
-  expect(snapshot()).toEqual({
-    visibleTitles: [
-      'First waiting session',
-      'Second waiting session',
-      'Third waiting session',
-    ],
-    selectedTitle: 'Third waiting session',
-    showMore: undefined,
-  })
-})
-
-it('reopens the mobile Waiting section when another session is selected', () => {
-  renderMobileApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session('session-waiting-one', 'First waiting session', 'waiting', 8),
-      session('session-waiting-two', 'Second waiting session', 'waiting', 16),
-    ],
-  })
-
-  clickButton('.mobile-waiting-row')
-  window.history.pushState(null, '', '/?session=session-waiting-two')
-  act(() => {
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  })
-
-  const snapshot = () => ({
-    expanded: container
-      .querySelector('.mobile-waiting-row')
-      ?.getAttribute('aria-expanded'),
-    selectedTitle: readSelectedTitle(),
-    visibleTitles: Array.from(
-      container.querySelectorAll('.waiting-section .session-title'),
-      (title) => title.textContent,
-    ),
-  })
-
-  expect(snapshot()).toEqual({
-    expanded: 'true',
-    selectedTitle: 'Second waiting session',
-    visibleTitles: ['First waiting session', 'Second waiting session'],
   })
 })
 
@@ -1861,144 +1862,70 @@ it('persists the selected Inbox sort and moves with the visible project order', 
   })
 })
 
-it('moves to Waiting with j and k under a non-priority Inbox sort', () => {
+it('moves j and k over listed rows only, adding Done once it is opened', () => {
   window.localStorage.setItem('agent-watch-web:inbox-sort', 'project')
   renderApp()
   publishSessions({
     revision: 1,
     sessions: [
-      session(
-        'session-needs-action',
-        'Zeta request',
-        'needs_action',
-        8,
-        'zeta',
-      ),
-      session('session-waiting-zeta', 'Zeta waiting', 'waiting', 8, 'zeta'),
-      session('session-waiting-beta', 'Beta waiting', 'waiting', 8, 'beta'),
-      session('session-waiting-alpha', 'Alpha waiting', 'waiting', 8, 'alpha'),
+      session('session-zeta', 'Zeta request', 'needs_action', 8, 'zeta'),
+      session('session-alpha', 'Alpha request', 'needs_action', 8, 'alpha'),
+      session('session-waiting', 'Waiting session', 'waiting', 8, 'beta'),
+      session('session-work', 'Working session', 'in_progress', 8, 'beta'),
+      session('session-done', 'Done session', 'done', 8, 'beta'),
     ],
   })
-
-  const needsActionRow = Array.from(
-    container.querySelectorAll<HTMLButtonElement>('[data-session-row]'),
-  ).find((row) => row.innerText.includes('Zeta request'))
-  if (needsActionRow === undefined) {
-    throw new Error('Expected the Needs action row')
+  const press = (key: string) => {
+    act(() => {
+      dispatchKey(window, key)
+    })
+    return readSelectedTitle()
   }
-  act(() => {
-    needsActionRow.click()
-  })
-  act(() => {
-    dispatchKey(window, 'j')
-  })
-  const firstWaitingTitle = readSelectedTitle()
-  act(() => {
-    dispatchKey(window, 'j')
-  })
-  const secondWaitingTitle = readSelectedTitle()
-  act(() => {
-    dispatchKey(window, 'k')
-  })
 
-  const snapshot = () => ({
-    firstWaitingTitle,
-    secondWaitingTitle,
-    previousWaitingTitle: readSelectedTitle(),
-  })
+  const folded = [press('j'), press('j'), press('k')]
+  clickButton('.done-toggle')
+  const opened = [press('j'), press('j'), press('k')]
+
+  const snapshot = () => ({ folded, opened })
   expect(snapshot()).toEqual({
-    firstWaitingTitle: 'Alpha waiting',
-    secondWaitingTitle: 'Beta waiting',
-    previousWaitingTitle: 'Alpha waiting',
+    folded: ['Zeta request', 'Zeta request', 'Alpha request'],
+    opened: ['Zeta request', 'Done session', 'Zeta request'],
   })
 })
 
-it('keeps visible In progress rows collapsed under a non-priority Inbox sort', () => {
-  window.localStorage.setItem('agent-watch-web:inbox-sort', 'project')
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session(
-        'session-progress-zeta',
-        'Zeta progress',
-        'in_progress',
-        8,
-        'zeta',
-      ),
-      session(
-        'session-progress-beta',
-        'Beta progress',
-        'in_progress',
-        8,
-        'beta',
-      ),
-      session(
-        'session-progress-alpha',
-        'Alpha progress',
-        'in_progress',
-        8,
-        'alpha',
-      ),
-    ],
-  })
+it.each([
+  ['desktop', false],
+  ['mobile', true],
+])(
+  'does not scroll the selected row when %s Done is opened',
+  (_device, mobile) => {
+    const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+    setMobileViewport(mobile)
+    window.history.replaceState(null, '', '/?session=session-selected')
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [
+        session('session-selected', 'Selected session'),
+        session('session-done', 'Done session', 'done'),
+      ],
+    })
+    scrollIntoView.mockClear()
 
-  const alphaRow = Array.from(
-    container.querySelectorAll<HTMLButtonElement>('[data-session-row]'),
-  ).find((row) => row.innerText.includes('Alpha progress'))
-  if (alphaRow === undefined) throw new Error('Expected the Alpha progress row')
-  act(() => {
-    alphaRow.click()
-  })
+    clickButton('.done-toggle')
 
-  const snapshot = () => ({
-    selectedTitle: readSelectedTitle(),
-    visibleTitles: Array.from(
-      container.querySelectorAll('.in-progress-section .session-title'),
-      (title) => title.textContent,
-    ),
-    showMore: container.querySelector('.show-more-button')?.textContent,
-  })
-  expect(snapshot()).toEqual({
-    selectedTitle: 'Alpha progress',
-    visibleTitles: ['Alpha progress', 'Beta progress'],
-    showMore: '1 more ▸',
-  })
-})
-
-it('does not scroll the selected row when Waiting is expanded', () => {
-  const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
-  window.history.replaceState(null, '', '/?session=session-selected')
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session('session-selected', 'Selected session'),
-      session('session-waiting-alpha', 'Alpha waiting', 'waiting', 8, 'alpha'),
-      session('session-waiting-beta', 'Beta waiting', 'waiting', 8, 'beta'),
-      session('session-waiting-gamma', 'Gamma waiting', 'waiting', 8, 'gamma'),
-    ],
-  })
-  scrollIntoView.mockClear()
-
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.show-more-button')?.click()
-  })
-
-  const snapshot = () => ({
-    selectedTitle: readSelectedTitle(),
-    waitingTitles: Array.from(
-      container.querySelectorAll('.waiting-section .session-title'),
-      (title) => title.textContent,
-    ),
-    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
-  })
-  expect(snapshot()).toEqual({
-    selectedTitle: 'Selected session',
-    waitingTitles: ['Alpha waiting', 'Beta waiting', 'Gamma waiting'],
-    scrollOptions: [],
-  })
-})
+    const snapshot = () => ({
+      selectedTitle: readSelectedTitle(),
+      listed: readSessionTitles(),
+      scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    })
+    expect(snapshot()).toEqual({
+      selectedTitle: 'Selected session',
+      listed: ['Selected session', 'Done session'],
+      scrollOptions: [],
+    })
+  },
+)
 
 it('scrolls the selected row when the Inbox sort changes', () => {
   const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
@@ -2007,8 +1934,14 @@ it('scrolls the selected row when the Inbox sort changes', () => {
   publishSessions({
     revision: 1,
     sessions: [
-      session('session-selected', 'Selected session', 'in_progress', 8, 'zeta'),
-      session('session-alpha', 'Alpha progress', 'in_progress', 8, 'alpha'),
+      session(
+        'session-selected',
+        'Selected session',
+        'needs_action',
+        8,
+        'zeta',
+      ),
+      session('session-alpha', 'Alpha session', 'needs_action', 8, 'alpha'),
     ],
   })
 
@@ -2074,41 +2007,6 @@ it('scrolls the selected row when the Inbox filter changes', async () => {
   expect(snapshot()).toEqual({
     selectedTitle: 'Selected session',
     scrollOptions: [{ block: 'nearest' }],
-  })
-})
-
-it('does not scroll the selected row when mobile In progress is expanded', () => {
-  const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
-  setMobileViewport(true)
-  window.history.replaceState(null, '', '/?session=session-selected')
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session('session-selected', 'Selected session'),
-      session('session-progress-alpha', 'Alpha progress', 'in_progress'),
-      session('session-progress-beta', 'Beta progress', 'in_progress'),
-    ],
-  })
-  scrollIntoView.mockClear()
-
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.mobile-in-progress-row')
-      ?.click()
-  })
-
-  const snapshot = () => ({
-    selectedTitle: readSelectedTitle(),
-    inProgressExpanded: container
-      .querySelector('.mobile-in-progress-row')
-      ?.getAttribute('aria-expanded'),
-    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
-  })
-  expect(snapshot()).toEqual({
-    selectedTitle: 'Selected session',
-    inProgressExpanded: 'true',
-    scrollOptions: [],
   })
 })
 
@@ -4400,6 +4298,35 @@ it('returns to the Inbox after submitting Later for a mobile conversation', asyn
   })
 })
 
+it('skips the folded Later sessions when selecting after a mobile Later', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementation(mockSessionActionFetch)
+  vi.stubGlobal('fetch', fetchMock)
+  renderMobileApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'Reply to the question'),
+      session('session-b', 'Wait for the build', 'later'),
+    ],
+  })
+  clickButton('.later-collapsed-row')
+  clickButton('.needs-action-section [data-session-row]')
+  await clickMobileSessionAction('Later')
+  await act(async () => {
+    await flushAsyncState()
+  })
+  clickButton('.later-menu-option:not(.later-menu-reset)')
+  await act(async () => {
+    await flushAsyncState()
+  })
+
+  expect(new URLSearchParams(window.location.search).get('session')).toEqual(
+    null,
+  )
+})
+
 it('selects the next mobile Inbox session in the active project order after Later', async () => {
   const fetchMock = vi
     .fn<typeof fetch>()
@@ -4534,7 +4461,7 @@ it('keeps the desktop Later summary hidden when empty and restores its markers',
   })
 })
 
-it('keeps Later, In progress, and Done collapsed until opened on mobile', () => {
+it('keeps Later and Done collapsed until opened on mobile', () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -4562,34 +4489,21 @@ it('keeps Later, In progress, and Done collapsed until opened on mobile', () => 
   })
   const afterLater = visibleTitles()
   act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.mobile-in-progress-row')
-      ?.click()
-  })
-  const afterInProgress = visibleTitles()
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.mobile-done-toggle')?.click()
+    container.querySelector<HTMLButtonElement>('.done-toggle')?.click()
   })
   const afterDone = visibleTitles()
 
   const snapshot = () => ({
     initiallyVisible,
     afterLater,
-    afterInProgress,
     afterDone,
   })
   expect(snapshot()).toEqual({
     initiallyVisible: ['Reply to the question'],
     afterLater: ['Reply to the question', 'Wait for the build'],
-    afterInProgress: [
-      'Reply to the question',
-      'Wait for the build',
-      'Update the client',
-    ],
     afterDone: [
       'Reply to the question',
       'Wait for the build',
-      'Update the client',
       'Document the change',
     ],
   })
@@ -6443,7 +6357,7 @@ it('closes all Done sessions from the Inbox heading and reports failures', async
 
   await act(async () => {
     container
-      .querySelector<HTMLButtonElement>('.done-section .inbox-close-all')
+      .querySelector<HTMLButtonElement>('.done-collapsed-row .inbox-close-all')
       ?.click()
     await flushAsyncState()
   })
@@ -6608,6 +6522,7 @@ it.each([
         ),
       ],
     })
+    clickButton('.done-toggle')
     act(() => {
       container
         .querySelector<HTMLButtonElement>('.done-section [data-session-row]')
@@ -6725,6 +6640,7 @@ it('shows every close check in Activity and opens the failed worktree in a termi
     revision: 1,
     sessions: [session('session-example-close', 'Example session', 'done')],
   })
+  clickButton('.done-toggle')
   act(() => {
     container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
   })
@@ -7458,11 +7374,8 @@ it('closes the selected Done session with E without confirmation', async () => {
     sessions: [session('session-done', 'Finished session', 'done')],
   })
 
-  const rows =
-    container.querySelectorAll<HTMLButtonElement>('[data-session-row]')
-  act(() => {
-    rows[0]?.click()
-  })
+  clickButton('.done-toggle')
+  clickButton('[data-session-row]')
   act(() => {
     dispatchKey(window, 'e')
   })
@@ -7498,6 +7411,7 @@ it('asks how to handle living children before closing a Done session', async () 
     ],
   })
 
+  clickButton('.done-toggle')
   act(() => {
     container
       .querySelector<HTMLButtonElement>('.done-section [data-session-row]')
@@ -7728,6 +7642,7 @@ it('keeps the Done close shortcut inactive while Activity is open', async () => 
     ],
   })
 
+  clickButton('.done-toggle')
   const firstRow = Array.from(
     container.querySelectorAll<HTMLButtonElement>('[data-session-row]'),
   ).find((row) => row.textContent.includes('First finished session'))
@@ -7972,6 +7887,7 @@ it('shows and runs Close in a Done conversation header', async () => {
     ],
   })
 
+  clickButton('.done-toggle')
   act(() => {
     container
       .querySelectorAll<HTMLButtonElement>('[data-session-row]')[0]
@@ -8097,6 +8013,7 @@ it('queues a Close action for another Done session while one is pending', async 
     })
   }
 
+  clickButton('.done-toggle')
   await selectDoneSession(0)
   await closeSelectedSession()
   await selectDoneSession(1)
@@ -9878,9 +9795,10 @@ it('skips collapsed Later sessions during keyboard navigation', () => {
     sessions: [
       session('session-a', 'Needs action session'),
       session('session-later', 'Later session', 'later'),
-      session('session-work', 'In-progress session', 'in_progress'),
+      session('session-done', 'Done session', 'done'),
     ],
   })
+  clickButton('.done-toggle')
 
   let event: KeyboardEvent | null = null
   act(() => {
@@ -9894,7 +9812,7 @@ it('skips collapsed Later sessions during keyboard navigation', () => {
   })
 
   expect(snapshot()).toEqual({
-    selectedTitle: 'In-progress session',
+    selectedTitle: 'Done session',
     defaultPrevented: true,
     laterRowsVisible: false,
   })
@@ -9921,11 +9839,10 @@ it('keeps j and k on visible sessions when a wait group is folded', () => {
       session('session-timed-later', 'Timed Later session', 'later'),
       waitingSession('session-group-first', 'First grouped session'),
       waitingSession('session-group-second', 'Second grouped session'),
-      session('session-waiting', 'Waiting session', 'waiting'),
-      session('session-in-progress', 'In-progress session', 'in_progress'),
       session('session-done', 'Done session', 'done'),
     ],
   })
+  clickButton('.done-toggle')
   clickButton('.later-collapsed-row')
   clickButton('[data-session-row].category-needs_action')
   const needsAction = readSelectedTitle()
@@ -9961,12 +9878,10 @@ it('keeps j and k on visible sessions when a wait group is folded', () => {
   })
   const afterFoldForward = readSelectedTitle()
   const afterFoldSequence = [afterFoldForward]
-  for (let index = 0; index < 3; index += 1) {
-    act(() => {
-      dispatchKey(window, 'j')
-    })
-    afterFoldSequence.push(readSelectedTitle())
-  }
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+  afterFoldSequence.push(readSelectedTitle())
 
   const snapshot = () => ({
     needsAction,
@@ -9992,12 +9907,7 @@ it('keeps j and k on visible sessions when a wait group is folded', () => {
     selectedBeforeFold: 'Second grouped session',
     selectedAfterFold: null,
     afterFoldBackward: 'Needs action session',
-    afterFoldSequence: [
-      'Timed Later session',
-      'Waiting session',
-      'In-progress session',
-      'Done session',
-    ],
+    afterFoldSequence: ['Timed Later session', 'Done session'],
     visibleTitles: ['Timed Later session'],
   })
 })
@@ -10117,9 +10027,10 @@ it('skips a mixed-state wait when its only waiting group is folded', () => {
     sessions: [
       session('session-needs-action', 'Needs action session'),
       mixedWaitSession,
-      session('session-in-progress', 'In-progress session', 'in_progress'),
+      session('session-done', 'Done session', 'done'),
     ],
   })
+  clickButton('.done-toggle')
   clickButton('.later-collapsed-row')
   clickButton('.later-group-toggle')
   clickButton('[data-session-row].category-needs_action')
@@ -10141,7 +10052,7 @@ it('skips a mixed-state wait when its only waiting group is folded', () => {
   })
 
   expect(snapshot()).toEqual({
-    selectedTitle: 'In-progress session',
+    selectedTitle: 'Done session',
     group: [
       {
         label: 'Waiting for issue #28',
@@ -10983,41 +10894,6 @@ it('does not move the hidden Inbox selection while Board is active', () => {
   })
 })
 
-it('shows additional in-progress rows when Show more is clicked', () => {
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session('session-a', 'First working session', 'in_progress'),
-      session('session-b', 'Second working session', 'in_progress'),
-      session('session-c', 'Third working session', 'in_progress'),
-    ],
-  })
-
-  const showMoreButton =
-    container.querySelector<HTMLButtonElement>('.show-more-button')
-  const expandedBeforeClick = showMoreButton?.getAttribute('aria-expanded')
-  act(() => {
-    showMoreButton?.click()
-  })
-
-  const snapshot = () => ({
-    expandedBeforeClick,
-    titlesAfterClick: readSessionTitles(),
-    showMoreAfterClick: container.querySelector('.show-more-button') !== null,
-  })
-
-  expect(snapshot()).toEqual({
-    expandedBeforeClick: 'false',
-    titlesAfterClick: [
-      'First working session',
-      'Second working session',
-      'Third working session',
-    ],
-    showMoreAfterClick: false,
-  })
-})
-
 it('selects the first remaining row when an update removes the selected one', () => {
   renderApp()
   publishSessions({
@@ -11097,7 +10973,7 @@ it('advances elapsed time for all rows with one shared timer', async () => {
     revision: 1,
     sessions: [
       session('session-a', 'First session', 'needs_action', 8),
-      session('session-b', 'Working session', 'in_progress', 30),
+      session('session-b', 'Second session', 'needs_action', 30),
     ],
   })
   await act(async () => {
@@ -11141,7 +11017,7 @@ it('advances elapsed time for all rows with one shared timer', async () => {
     revision: 2,
     sessions: [
       session('session-a', 'First session', 'needs_action', 9),
-      session('session-b', 'Working session', 'in_progress', 31),
+      session('session-b', 'Second session', 'needs_action', 31),
     ],
   })
   const afterUpdate = Array.from(
@@ -11189,7 +11065,7 @@ it('resets elapsed time only for sessions changed by a feed update', async () =>
     revision: 1,
     sessions: [
       session('session-a', 'First session', 'needs_action', 8),
-      session('session-b', 'Working session', 'in_progress', 30),
+      session('session-b', 'Second session', 'needs_action', 30),
     ],
   })
   await act(async () => {
@@ -11203,7 +11079,7 @@ it('resets elapsed time only for sessions changed by a feed update', async () =>
       revision: 2,
       sessions: [
         session('session-a', 'Updated session', 'needs_action', 20),
-        session('session-b', 'Working session', 'in_progress', 30),
+        session('session-b', 'Second session', 'needs_action', 30),
       ],
     },
     ['session-a'],
