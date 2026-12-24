@@ -632,13 +632,7 @@ it.each([
     shown: true,
   },
   { name: 'no target', targets: [], shown: false },
-  {
-    name: 'background tasks',
-    targets: [waitTarget],
-    tasks: backgroundTasks,
-    shown: true,
-  },
-])('maps a wait with $name to its band', ({ targets, tasks = [], shown }) => {
+])('maps a wait with $name to its band', ({ targets, shown }) => {
   expect(
     getConversationStatusBandState({
       session: {
@@ -649,7 +643,7 @@ it.each([
         agentWait: { targets },
       },
       messages: [],
-      backgroundTasks: tasks,
+      backgroundTasks: [],
     }),
   ).toEqual({
     kind: 'waiting',
@@ -657,3 +651,46 @@ it.each([
     ...(shown ? { targets } : {}),
   })
 })
+
+it.each([
+  {
+    name: 'targets',
+    category: 'in_progress' as const,
+    targets: [waitTarget],
+    expected: {
+      kind: 'waiting',
+      detail: 'Waiting for a sample check',
+      targets: [waitTarget],
+    },
+  },
+  {
+    name: 'no target',
+    category: 'in_progress' as const,
+    targets: [],
+    expected: { kind: 'background-tasks', detail: 'Check the sample build' },
+  },
+  {
+    name: 'targets on a Later session',
+    category: 'later' as const,
+    targets: [waitTarget],
+    expected: { kind: 'background-tasks', detail: 'Check the sample build' },
+  },
+])(
+  'maps a wait with $name and running background tasks to its band',
+  ({ category, targets, expected }) => {
+    expect(
+      getConversationStatusBandState({
+        session: {
+          ...session,
+          category,
+          activityStatus: 'working',
+          waitingForBackgroundTasks: true,
+          waitingReason: 'Waiting for a sample check',
+          agentWait: { targets },
+        },
+        messages: [],
+        backgroundTasks,
+      }),
+    ).toEqual(expected)
+  },
+)
