@@ -168,7 +168,7 @@ export function WaitingTargetsBand({
         ? Diff
         : X
   const resumes = allDone ? 'Resuming automatically' : 'Resumes automatically'
-  // The mobile head has no room for the resume note next to a task count or a progress.
+  // The mobile head has no room for the resume note next to a task count, or a progress while still waiting.
   const resumesInHead = !isMobile || (!hasTasks && (!many || allDone))
 
   return (

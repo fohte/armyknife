@@ -265,5 +265,11 @@ it('advances the elapsed time of a listed background task', async () => {
     await vi.advanceTimersByTimeAsync(1_000)
   })
 
-  expect(snapshot().tasks).toEqual(['Run the sample server · 1m 3s'])
+  expect(snapshot()).toEqual({
+    ...closed,
+    head: ['Waiting for merge·Resumes automatically·Background tasks (1)'],
+    next: [link],
+    toggle: tasksOnly,
+    tasks: ['Run the sample server · 1m 3s'],
+  })
 })
