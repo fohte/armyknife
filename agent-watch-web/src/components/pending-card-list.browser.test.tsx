@@ -319,6 +319,7 @@ const a2Later = todo(childA, 'A later', 2, true)
 const b1 = todo(childB, 'B first', 3)
 const ownFirst = todo(own, 'Own first', 4)
 const ownSecond = todo(own, 'Own second', 5)
+const ownThird = todo(own, 'Own third', 6)
 const aPutOff = todo(childA, 'A put off', 1, true)
 const aPutOffToo = todo(childA, 'A put off too', 2, true)
 const bPutOff = todo(childB, 'B put off', 3, true)
@@ -344,6 +345,13 @@ it.each([
     selected: 'A first',
     remaining: [a2Later],
     expected: undefined,
+  },
+  {
+    name: 'the following item of the same session before an earlier one',
+    cards: [ownFirst, ownSecond, ownThird],
+    selected: 'Own second',
+    remaining: [ownFirst, ownThird],
+    expected: 'Own third',
   },
   {
     name: 'an earlier item of the same session before the next session',
