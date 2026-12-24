@@ -686,6 +686,67 @@ it.each([
   },
 )
 
+function readClose() {
+  return {
+    ...readScreen(),
+    confirming:
+      document.querySelector('.session-close-confirmation-session strong')
+        ?.textContent ?? null,
+  }
+}
+
+it('closes the session of a merge item that left the folded Later', async () => {
+  await render([mergeSession()])
+  await publish([mergeSession(false)])
+  await press('e')
+
+  const expected = {
+    ...itemScreen('PR #12 Limit the retries', null),
+    confirming: 'Session m',
+  }
+  expect(readClose()).toEqual(expected)
+})
+
+it('closes the session of an item the filter left out', async () => {
+  await render([session('a', [1]), { ...session('b', [1]), project: 'worker' }])
+  await clickElement(element('.inbox-filter-open'))
+  await act(async () => {
+    await userEvent.fill(
+      element('[aria-label="Inbox filter query"]'),
+      'project:worker',
+    )
+    await userEvent.keyboard('{Enter}')
+  })
+  await settle()
+  await press('e')
+
+  const expected = {
+    ...itemScreen('Check a 1', null),
+    confirming: 'Session a',
+  }
+  expect(readClose()).toEqual(expected)
+})
+
+it('does not close a session whose conversation stays after Later is folded', async () => {
+  await render([session('a', [1]), session('l', [], 'later')])
+  await clickElement(element('.later-collapsed-row'))
+  await clickRow('session')
+  await clickElement(element('.later-collapsed-row'))
+  await press('e')
+
+  const actual = () => ({
+    ...readClose(),
+    laterExpanded: element('.later-collapsed-row').getAttribute(
+      'aria-expanded',
+    ),
+  })
+  expect(actual()).toEqual({
+    ...conversationScreen('Session l'),
+    confirming: null,
+    laterExpanded: 'false',
+  })
+})
+
 it('moves to the reply box on i', async () => {
   await render([session('a', [1])])
   await press('i')

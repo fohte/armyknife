@@ -271,6 +271,7 @@ function AppContent() {
     selectedRow: selectedInboxRow,
     selectedGroupId,
     selectedVisibleGroupId,
+    closableSessions,
     setSelectedRow: setSelectedInboxRow,
     navigate,
   })
@@ -333,7 +334,7 @@ function AppContent() {
   useAppSessionNavigationEffects({
     isMobile,
     navigableSessions: inboxSort.navigableSessions,
-    closableSessions,
+    closableSessions: inboxItemPane.keyboard.closableSessions,
     inboxSessions,
     navigationRows: inboxSort.navigationRows,
     navigationAnchorRows: inboxItemPane.keyboard.anchorRows,

@@ -38,6 +38,7 @@ export function useInboxItemPane({
   selectedRow,
   selectedGroupId,
   selectedVisibleGroupId,
+  closableSessions,
   setSelectedRow,
   navigate,
 }: {
@@ -51,6 +52,8 @@ export function useInboxItemPane({
   selectedGroupId: string | null
   // The listed row for the selection, which the list highlights.
   selectedVisibleGroupId: string | null
+  // What `E` can close while no item is shown.
+  closableSessions: readonly Session[]
   setSelectedRow: (row: SelectedRow | null) => void
   navigate: ReturnType<typeof useSessionHistory>['navigate']
 }) {
@@ -104,8 +107,8 @@ export function useInboxItemPane({
     decision === null || decision.type === 'item' ? null : decision
   // The row the list highlights, which an item that left it no longer has.
   let listSelection = { selectedId, selectedGroupId: selectedVisibleGroupId }
-  // Where `j` and `k` move from.
-  let keyboard = { selectedGroupId, anchorRows }
+  // Where `j` and `k` move from, and what `E` can close.
+  let keyboard = { selectedGroupId, anchorRows, closableSessions }
   if (decision?.type === 'empty') {
     listSelection = { selectedId: null, selectedGroupId: null }
   } else if (decision?.type === 'item') {
@@ -142,6 +145,8 @@ export function useInboxItemPane({
       anchorRows: decision.listed
         ? anchorRows
         : anchorRowsWithOpenItem(anchorRows, items, decision.open),
+      // The shown item's session, even once no row of it is listed.
+      closableSessions: [item.session],
     }
   }
 
