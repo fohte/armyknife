@@ -14,7 +14,8 @@ import {
   untilDoneTargetRepository,
 } from '#until-done-presentation'
 
-// Issues and failed targets have no presentation here.
+// Callers must not pass issues, failed targets, or changes-requested pull
+// requests.
 function waitLabel(target: UntilDoneTarget) {
   const done = target.state === 'resolved'
   if (target.kind === 'tq_task') {
@@ -60,7 +61,7 @@ function TargetLink({ target }: { target: UntilDoneTarget }) {
         label={state.label}
       />
       <span className="reference-link-identifier">{identifier}</span>
-      {/* A target that was never looked up has its reference as its title. */}
+      {/* The title of a target that was never looked up is its short identifier. */}
       {target.title === identifier ? null : ` ${target.title}`}
     </a>
   )

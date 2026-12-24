@@ -629,3 +629,52 @@ it('links the next waited target and lists all of them when opened', async () =>
     ],
   })
 })
+
+it.each([
+  {
+    name: 'pull request',
+    kind: 'github_pull_request' as const,
+    reference: 'https://github.com/example/service/pull/12',
+    identifier: 'example/service#12',
+    label: 'Waiting for merge',
+  },
+  {
+    name: 'tq task',
+    kind: 'tq_task' as const,
+    reference: '34',
+    identifier: 'tq-34',
+    label: 'Waiting for completion',
+  },
+])(
+  'names a $name that was never looked up only once',
+  ({ kind, reference, identifier, label }) => {
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationStatusBand
+          state={{
+            kind: 'waiting',
+            detail: null,
+            targets: [
+              {
+                id: 'fixture-target',
+                kind,
+                reference,
+                title: identifier,
+                url: null,
+                state: 'waiting',
+              },
+            ],
+          }}
+          elapsedSeconds={0}
+          activeTool={undefined}
+          backgroundTasks={[]}
+        />,
+      )
+    })
+
+    expect(container.textContent).toBe(
+      `${label}·Resumes automatically${identifier}`,
+    )
+  },
+)

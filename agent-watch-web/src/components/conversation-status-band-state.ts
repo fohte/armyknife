@@ -29,7 +29,8 @@ export type ConversationStatusBandState = {
   targets?: readonly UntilDoneTarget[]
 }
 
-// Any other mix of targets and tasks keeps the band that shows the agent's note.
+// Returns undefined when the targets band cannot represent the wait, so that the
+// band with the agent's note is shown instead.
 function presentableWaitTargets(
   session: Session,
   backgroundTasks: readonly BackgroundTask[],
