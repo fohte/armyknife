@@ -40,8 +40,8 @@ impl CommandRuns {
             .cloned()
     }
 
-    /// Remembers that the running `run_id` succeeded. `None` when the run cannot complete a to-do
-    /// and none of the required commands is left.
+    /// Records the success of the running `run_id` if its to-do requires that command, and reports
+    /// what is left. `None` without a to-do, or for a command not required when none is left.
     pub(in super::super) fn record_success(&self, run_id: &str) -> Option<RequiredProgress> {
         // Held from the record to the check, so that of the last two runs to end, at least one
         // sees both.

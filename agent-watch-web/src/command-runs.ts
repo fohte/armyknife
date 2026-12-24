@@ -1,4 +1,7 @@
-/** The to-do a run completes once all of `requiredCommands` have succeeded. */
+/**
+ * The to-do a run was started from. It is completed once all of
+ * `requiredCommands` have succeeded, and never when there are none.
+ */
 export type TodoTarget = {
   seq: number
   requiredCommands: string[][]

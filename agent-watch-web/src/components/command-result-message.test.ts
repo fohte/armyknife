@@ -217,7 +217,7 @@ it.each([
     state: 'still open, other commands have not succeeded yet',
   },
   { sentence: 'is still open', state: 'still open' },
-])('reads the to-do of a result which $sentence', ({ sentence, state }) => {
+])('reads the to-do from "which $sentence."', ({ sentence, state }) => {
   const text = withTodo(
     `Run from todo-3, which ${sentence}.`,
     message('exited with code 1', '$ false', block('Output', 'sample')),
