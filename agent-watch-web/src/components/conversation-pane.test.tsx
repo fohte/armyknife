@@ -893,7 +893,7 @@ async function runMessageCommand(commandButton: HTMLButtonElement) {
   vi.useRealTimers()
 }
 
-// Opens the oldest pending card.
+// Opens the first listed pending card.
 async function openPendingCards() {
   const lineReady = await waitForState(
     () => container.querySelector('.pending-cards-line') !== null,

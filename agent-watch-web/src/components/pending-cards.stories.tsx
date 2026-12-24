@@ -442,6 +442,19 @@ export const PhoneLongChildTitle: Story = {
   args: { sessions: [], cards: longChildTitleCards, isMobile: true },
 }
 
+export const LongChildHeading: Story = {
+  name: 'A long child title wraps to two lines in its list heading',
+  parameters: { isNarrow: true },
+  args: {
+    sessions: [],
+    cards: [
+      ...longChildTitleCards,
+      { ...descendantTodo, item: { ...descendantTodo.item, seq: 9 } },
+    ],
+    defaultOpen: true,
+  },
+}
+
 const manyTodos: PendingCard[] = Array.from({ length: 12 }, (_, index) => ({
   ...descendantTodo,
   item: {

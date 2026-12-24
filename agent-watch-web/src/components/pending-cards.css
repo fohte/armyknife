@@ -112,6 +112,55 @@
   font-size: 12.5px;
 }
 
+.pending-cards-group + .pending-cards-group {
+  border-top: 1px solid var(--aw-border-control);
+}
+
+.pending-cards-group-heading {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  min-height: 28px;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px var(--pending-cards-inset) 4px var(--pending-cards-indent);
+  background: #1f1f23;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+a.pending-cards-group-heading {
+  color: var(--aw-text-body);
+  text-decoration: none;
+}
+
+.pending-cards-group-title {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.pending-cards-group-arrow {
+  flex: none;
+  color: var(--aw-text-muted);
+}
+
+/* Scrolls a focused row clear of the heading stuck over it, which is at most
+   two lines high. */
+.pending-cards-group-heading
+  ~ .pending-card-row
+  .pending-card-row-trigger[data-slot='button'] {
+  scroll-margin-top: 46px;
+}
+
 .pending-card-row + .pending-card-row {
   border-top: 1px solid var(--aw-border);
 }

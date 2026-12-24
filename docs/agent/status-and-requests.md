@@ -69,7 +69,7 @@ cat <<'JSON' | a agent todo add
 JSON
 ```
 
-Set `folded` when the user should return to the task later. watch-web lists such a todo last in the pending list above the reply field, marked `later`; one added with `folded` reads `later · set by the session`. The user can complete or reject it there; resolved and withdrawn cards remain in the conversation with their final state. An agent can edit or withdraw its own pending todo with `a agent todo edit` or `a agent todo withdraw`. Withdrawal does not send a message to the session.
+Set `folded` when the user should return to the task later. watch-web lists such a todo last among its session's items in the pending list above the reply field, marked `later`; one added with `folded` reads `later · set by the session`. The user can complete or reject it there; resolved and withdrawn cards remain in the conversation with their final state. An agent can edit or withdraw its own pending todo with `a agent todo edit` or `a agent todo withdraw`. Withdrawal does not send a message to the session.
 
 ## Proposals
 

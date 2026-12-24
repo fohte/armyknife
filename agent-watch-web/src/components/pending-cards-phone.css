@@ -22,6 +22,10 @@
   display: none;
 }
 
+.pending-cards[data-mobile='true'] a.pending-cards-group-heading {
+  min-height: 44px;
+}
+
 .pending-cards[data-mobile='true'] .pending-card-row-head {
   min-height: 52px;
   font-size: 15px;
