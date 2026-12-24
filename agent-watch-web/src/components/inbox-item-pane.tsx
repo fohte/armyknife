@@ -85,6 +85,7 @@ export function InboxItemPane({
     session,
     refreshKey,
     onOptimisticSessionOperation,
+    errorScope: item.key,
   })
   const { lifecycleBand, onLifecycleAction, openInTerminal } =
     useConversationLifecycleBand({

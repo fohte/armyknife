@@ -22,6 +22,7 @@ type UseConversationPaneSessionOptions = {
   onLinkedMessageMissing?: (messageId: string, requestId: number) => void
   onOptimisticSessionOperation?:
     ((operation: SessionOperation) => void) | undefined
+  errorScope?: string
 }
 
 // The conversation of a session and what can be done to it, for every screen
@@ -32,6 +33,7 @@ export function useConversationPaneSession({
   linkedMessage = null,
   onLinkedMessageMissing,
   onOptimisticSessionOperation,
+  errorScope,
 }: UseConversationPaneSessionOptions) {
   const { pendingOperations, run, confirm } = useSessionOperations()
   const data = useConversationPaneData({
@@ -152,6 +154,7 @@ export function useConversationPaneSession({
   )
   const { error: operationError, onAction } = useConversationPaneOperation({
     sessionId: session.id,
+    errorScope,
     conversationRef,
     nextMessageCountBefore,
     dispatchConversationOperation,

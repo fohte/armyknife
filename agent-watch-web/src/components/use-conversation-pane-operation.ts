@@ -19,10 +19,14 @@ type UseConversationPaneOperationOptions = {
   refreshForOperation: (operation: SessionOperation) => Promise<void>
   clearErrors: () => void
   run: ReturnType<typeof useSessionOperations>['run']
+  // What the pane is showing, so that a failure stays with where it was sent
+  // from.
+  errorScope?: string | undefined
 }
 
 type SessionOperationError = {
   sessionId: string
+  scope: string | undefined
   identity:
     { kind: 'action'; action: string } | { kind: 'operation'; key: string }
   message: string
@@ -72,10 +76,13 @@ function clearOperationError(
 function latestOperationError(
   errors: SessionOperationError[],
   sessionId: string,
+  scope: string | undefined,
 ) {
   for (let index = errors.length - 1; index >= 0; index -= 1) {
     const current = errors[index]
-    if (current?.sessionId === sessionId) return current.message
+    if (current?.sessionId === sessionId && current.scope === scope) {
+      return current.message
+    }
   }
   return null
 }
@@ -114,11 +121,16 @@ export function useConversationPaneOperation({
   refreshForOperation,
   clearErrors,
   run,
+  errorScope,
 }: UseConversationPaneOperationOptions) {
   const [sessionOperationErrors, setSessionOperationErrors] = useState<
     SessionOperationError[]
   >([])
-  const error = latestOperationError(sessionOperationErrors, sessionId)
+  const error = latestOperationError(
+    sessionOperationErrors,
+    sessionId,
+    errorScope,
+  )
   const onAction = useCallback(
     (
       action: string,
@@ -149,6 +161,7 @@ export function useConversationPaneOperation({
         setSessionOperationErrors((current) =>
           setOperationError(current, {
             sessionId,
+            scope: errorScope,
             identity: { kind: 'action', action },
             message: operationResult.error.message,
           }),
@@ -189,6 +202,7 @@ export function useConversationPaneOperation({
             setSessionOperationErrors((current) =>
               setOperationError(current, {
                 sessionId,
+                scope: errorScope,
                 identity,
                 message: requestError.message,
               }),
@@ -202,6 +216,7 @@ export function useConversationPaneOperation({
       clearErrors,
       conversationRef,
       dispatchConversationOperation,
+      errorScope,
       nextMessageCountBefore,
       onOptimisticSessionOperation,
       refreshForOperation,
