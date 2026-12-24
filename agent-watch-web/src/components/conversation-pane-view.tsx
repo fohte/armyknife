@@ -18,8 +18,8 @@ import { ConversationTimeline } from '#components/conversation-timeline'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MessageComposer } from '#components/message-composer'
 import { PendingCards } from '#components/pending-cards'
+import { PinnableSessionInfoColumn } from '#components/pinnable-session-info-column'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
-import { SessionInfoColumn } from '#components/session-info-column'
 import { SessionInfoSheet } from '#components/session-info-sheet'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
@@ -336,14 +336,14 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         onSelect={onSessionTabChange}
         aside={
           isMobile ? null : (
-            <SessionInfoColumn
+            <PinnableSessionInfoColumn
               groups={sessionInfoDotGroups}
               open={sessionInfoOpen}
               confirming={mergeConfirmationOpen}
               onToggle={onToggleSessionInfo}
             >
               {sessionInfo}
-            </SessionInfoColumn>
+            </PinnableSessionInfoColumn>
           )
         }
       >

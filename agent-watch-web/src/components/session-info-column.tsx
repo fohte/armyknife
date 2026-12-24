@@ -4,6 +4,7 @@ import '#components/session-pull-requests.css'
 import '#components/session-row.css'
 
 import {
+  type CSSProperties,
   type ReactNode,
   useEffect,
   useLayoutEffect,
@@ -12,13 +13,18 @@ import {
 } from 'react'
 
 import type { SessionInfoDotGroup } from '#components/session-info-dot-groups'
+import { SessionInfoEdge } from '#components/session-info-edge'
+import type { SessionInfoLayout } from '#session-info-layout'
 
 // The desktop session info: a column of dots that lays the full column over the
-// conversation while the pointer or the focus is in it.
+// conversation while the pointer or the focus is in it, or, when pinned, the
+// full column beside the conversation.
 export function SessionInfoColumn({
   groups,
   open,
   confirming = false,
+  layout,
+  edgeHover,
   onToggle,
   children,
 }: {
@@ -27,6 +33,9 @@ export function SessionInfoColumn({
   open: boolean
   // A confirmation is open, which keeps a shown column in place.
   confirming?: boolean
+  layout: SessionInfoLayout
+  // Stands for the pointer resting on the left line.
+  edgeHover?: boolean
   onToggle: () => void
   children: ReactNode
 }) {
@@ -34,19 +43,28 @@ export function SessionInfoColumn({
   const overlayRef = useRef<HTMLDivElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const pointerInsideRef = useRef(false)
-  // Set by ⌘. and Escape, so a pointer left resting here does not reopen it.
+  // Set on closing or unpinning, so a pointer left resting here does not reopen
+  // the column.
   const dismissedRef = useRef(false)
   const [hovered, setHovered] = useState(false)
   // Keeps the column mounted for one commit after `open` turns off, so the
   // focus inside it can still be read.
-  const [pinned, setPinned] = useState(open)
+  const [lingering, setLingering] = useState(open)
   const [held, setHeld] = useState(false)
-  const nextHeld = confirming && (held || open || pinned || hovered)
+  const [dragging, setDragging] = useState(false)
+  const docked = layout.pinned && layout.wide
+  const wasDockedRef = useRef(docked)
+  // A column that was pinned stays mounted while hidden, to keep its open row.
+  const [keepMounted, setKeepMounted] = useState(docked)
+  if (docked && !keepMounted) setKeepMounted(true)
+  const nextHeld =
+    confirming && (held || docked || open || lingering || hovered)
   if (nextHeld !== held) setHeld(nextHeld)
-  const visible = open || pinned || hovered || held
+  const visible = docked || open || lingering || hovered || held || dragging
+  const mounted = visible || keepMounted
 
-  const latestRef = useRef({ open, confirming })
-  latestRef.current = { open, confirming }
+  const latestRef = useRef({ open, confirming, docked })
+  latestRef.current = { open, confirming, docked }
   const setOpen = (next: boolean) => {
     if (latestRef.current.open === next) return
     latestRef.current.open = next
@@ -119,13 +137,25 @@ export function SessionInfoColumn({
       overlay.removeEventListener('focusin', onFocusIn)
       overlay.removeEventListener('focusout', onFocusOut)
     }
-  }, [visible])
+  }, [mounted])
+
+  // Unpinning leaves only the dots, even under a resting pointer.
+  useLayoutEffect(() => {
+    if (wasDockedRef.current && !docked) {
+      dismissedRef.current = pointerInsideRef.current
+      setHovered(false)
+      if (overlayRef.current?.contains(document.activeElement) === true) {
+        setOpenRef.current(false)
+      }
+    }
+    wasDockedRef.current = docked
+  }, [docked])
 
   useLayoutEffect(() => {
     const overlay = overlayRef.current
     if (open) {
       dismissedRef.current = false
-      setPinned(true)
+      setLingering(true)
       if (overlay?.contains(document.activeElement) !== true) focusColumn()
       // A hidden column, as behind a full screen web UI, takes no focus. Left
       // open, it would show up later with neither the pointer nor the focus.
@@ -135,7 +165,7 @@ export function SessionInfoColumn({
       return
     }
     const focused = document.activeElement
-    // Still focused inside means ⌘. or Escape closed it.
+    // Still focused inside means ⌘., Escape or unpinning closed it.
     if (focused instanceof HTMLElement && overlay?.contains(focused) === true) {
       dismissedRef.current = pointerInsideRef.current
       setHovered(false)
@@ -147,7 +177,7 @@ export function SessionInfoColumn({
       }
     }
     returnFocusRef.current = null
-    setPinned(false)
+    setLingering(false)
   }, [open])
 
   // A closing confirmation drops the focus to the body.
@@ -181,6 +211,7 @@ export function SessionInfoColumn({
     // On the document, so handlers inside the column can claim Escape first.
     const onKeyDown = (event: KeyboardEvent) => {
       if (
+        latestRef.current.docked ||
         event.key !== 'Escape' ||
         event.defaultPrevented ||
         !(event.target instanceof Node) ||
@@ -220,38 +251,63 @@ export function SessionInfoColumn({
     }
   }, [])
 
+  const style: CSSProperties & { '--session-info-width': string } = {
+    '--session-info-width': `${String(layout.width)}px`,
+  }
+
   return (
-    <div ref={rootRef} className="session-info-column">
-      <button
-        type="button"
-        className="session-info-dots"
-        aria-label="Session info"
-        aria-haspopup="dialog"
-        aria-expanded={visible}
-        aria-keyshortcuts="Meta+."
-        onClick={() => {
-          setOpen(true)
-        }}
-      >
-        {groups.map((group) => (
-          <span
-            key={group.name}
-            className="session-info-dot-group"
-            role="img"
-            aria-label={`${group.name} ${String(group.dots.length)}`}
-          >
-            {group.dots.map((dot) => (
-              <span
-                key={dot.key}
-                className={`session-info-dot ${dot.className}`}
-                aria-hidden="true"
-              />
-            ))}
-          </span>
-        ))}
-      </button>
-      {visible ? (
-        <div ref={overlayRef} className="session-info-overlay">
+    <div
+      ref={rootRef}
+      className="session-info-column"
+      data-docked={docked || undefined}
+      style={style}
+    >
+      {/* The null keeps the column below in its slot, so it is not remounted. */}
+      {docked ? null : (
+        <button
+          type="button"
+          className="session-info-dots"
+          aria-label="Session info"
+          aria-haspopup="dialog"
+          aria-expanded={visible}
+          aria-keyshortcuts="Meta+."
+          onClick={() => {
+            setOpen(true)
+          }}
+        >
+          {groups.map((group) => (
+            <span
+              key={group.name}
+              className="session-info-dot-group"
+              role="img"
+              aria-label={`${group.name} ${String(group.dots.length)}`}
+            >
+              {group.dots.map((dot) => (
+                <span
+                  key={dot.key}
+                  className={`session-info-dot ${dot.className}`}
+                  aria-hidden="true"
+                />
+              ))}
+            </span>
+          ))}
+        </button>
+      )}
+      {mounted ? (
+        <div
+          ref={overlayRef}
+          className="session-info-overlay"
+          data-docked={docked || undefined}
+          hidden={!visible}
+        >
+          <SessionInfoEdge
+            docked={docked}
+            pinnable={layout.wide}
+            hover={edgeHover}
+            onPinnedChange={layout.onPinnedChange}
+            onWidthChange={layout.onWidthChange}
+            onDraggingChange={setDragging}
+          />
           {children}
         </div>
       ) : null}
