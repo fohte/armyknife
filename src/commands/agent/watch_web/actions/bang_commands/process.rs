@@ -1,14 +1,16 @@
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::io;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use tempfile::TempPath;
 
 use super::super::CommandResult;
-use super::control::{CommandControl, Wake};
+use super::control::{CommandControl, Shell, Wake};
 use super::stop::Stop;
 use crate::infra::process::wait_for_process_exit_event;
 use crate::shared::command;
@@ -27,7 +29,31 @@ pub(in crate::commands::agent::watch_web::actions) fn execute_command(
     let shell = std::env::var_os("SHELL").context("SHELL is not set")?;
     let mut process = command::new(shell);
     process.arg("-lc").arg(command_text).current_dir(cwd);
+    run_command(process, timeout, control)
+}
+
+pub(in crate::commands::agent::watch_web::actions) fn run_command(
+    process: Command,
+    timeout: Duration,
+    control: &Arc<CommandControl>,
+) -> Result<CommandResult> {
     run_to_completion(process, timeout, control, Stop::default())
+}
+
+/// Goes on with a command whose shell the replaced process started.
+pub(super) fn wait_for_adopted_shell(
+    shell: Shell,
+    timeout: Duration,
+    control: &Arc<CommandControl>,
+) -> Result<CommandResult> {
+    // Removed when dropped, like the file of a command started here.
+    let output = TempPath::from_path(shell.output_path);
+    // Signalling or reaping any other process would hit one that is not this command.
+    if !is_own_child(shell.pid) {
+        control.end();
+        bail!("the command is no longer a child of watch-web");
+    }
+    wait_for_shell(shell.pid, output, timeout, control, Stop::default())
 }
 
 fn run_to_completion(
@@ -65,9 +91,22 @@ fn run_to_completion(
         .stdout(duplicate_output()?)
         .stderr(duplicate_output()?)
         .process_group(0);
-    let mut child = process.spawn().context("failed to start login shell")?;
+    let pid = process.spawn().context("failed to start login shell")?.id();
+    let output = output_file.into_temp_path();
+    control.started(Shell {
+        pid,
+        output_path: output.to_path_buf(),
+    });
+    wait_for_shell(pid, output, timeout, control, stop)
+}
 
-    let pid = child.id();
+fn wait_for_shell(
+    pid: u32,
+    output: TempPath,
+    timeout: Duration,
+    control: &Arc<CommandControl>,
+    stop: Stop,
+) -> Result<CommandResult> {
     let wakes = control.wakes();
     let watched = Arc::clone(control);
     thread::spawn(move || {
@@ -86,21 +125,25 @@ fn run_to_completion(
         Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => Ok(false),
     };
     let cancelled = control.end();
+    // The shell can exit as the wait runs out, or while a restart holds the command.
+    let exited = match exited {
+        Ok(false) => wait_for_process_exit_event(pid, None, Some(Duration::ZERO)),
+        exited => exited,
+    };
     // Before reaping, so that the process group ID cannot have been reused.
-    terminate_process_group(&mut child);
+    terminate_process_group(pid);
     // A shell that became another user's process (`exec sudo`) survives SIGKILL.
     let unkillable = cancelled
         && !wait_for_process_exit_event(pid, None, Some(KILLED_SHELL_WAIT)).unwrap_or(true);
     let exit_code = if unkillable {
-        thread::spawn(move || child.wait());
+        thread::spawn(move || reap(pid));
         None
     } else {
-        child.wait().context("failed to stop login shell")?.code()
+        reap(pid).context("failed to stop login shell")?
     };
     let timed_out = !exited.context("failed to wait for login shell")?;
 
-    let tail = read_tail(output_file.path(), OUTPUT_TAIL_BYTES)
-        .context("failed to read command output")?;
+    let tail = read_tail(&output, OUTPUT_TAIL_BYTES).context("failed to read command output")?;
     Ok(CommandResult {
         exit_code: if timed_out {
             124
@@ -116,14 +159,40 @@ fn run_to_completion(
     })
 }
 
-fn terminate_process_group(child: &mut Child) {
-    let Ok(process_id) = libc::pid_t::try_from(child.id()) else {
-        let _ = child.kill();
+fn terminate_process_group(pid: u32) {
+    let Ok(process_id) = libc::pid_t::try_from(pid) else {
         return;
     };
     // The shell may have started child processes that are still running.
     // SAFETY: the command was started in the process group matching its PID.
     let _ = unsafe { libc::kill(-process_id, libc::SIGKILL) };
+}
+
+/// Whether `pid` is a child that has not been reaped. Leaves it as it is.
+fn is_own_child(pid: u32) -> bool {
+    // As a process group, 0 and 1 name watch-web's own group and every process.
+    if pid <= 1 {
+        return false;
+    }
+    // SAFETY: all zeroes is a valid `siginfo_t`.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let options = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+    // SAFETY: `info` outlives the call, and `WNOWAIT` does not reap.
+    unsafe { libc::waitid(libc::P_PID, pid, &mut info, options) == 0 }
+}
+
+/// Returns `None` for a shell ended by a signal.
+fn reap(pid: u32) -> io::Result<Option<i32>> {
+    let pid = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
+    let mut status = 0;
+    // SAFETY: `status` outlives the call.
+    while unsafe { libc::waitpid(pid, &mut status, 0) } == -1 {
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    Ok(ExitStatus::from_raw(status).code())
 }
 
 #[cfg(test)]
