@@ -4,7 +4,7 @@ use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
 
 use super::task_metadata_fetch::{TqRefreshPlan, task_ids_from_tq_event};
 use super::task_pull_requests::task_pull_request_keys;
-use super::{SessionEnrichmentCache, SessionTaskMetadata};
+use super::{CacheState, SessionEnrichmentCache, SessionTaskMetadata};
 
 impl SessionEnrichmentCache {
     pub(in crate::commands::agent::watch_web) async fn apply_tq_event(&self, event: &TqEvent) {
@@ -32,6 +32,9 @@ impl SessionEnrichmentCache {
                     ..
                 },
             ) => {
+                if reports_unchanged_links(&*self.tq.state.lock().await, event) {
+                    return;
+                }
                 let event_task_ids = task_ids_from_tq_event(event);
                 let blocker_task_ids = if event.resource == TqChangeResource::AgentSession {
                     HashSet::new()
@@ -53,6 +56,7 @@ impl SessionEnrichmentCache {
                     linked_task_ids,
                     linked_session_ids,
                     requested_session_ids,
+                    unreliable_session_ids,
                     cached_session_task_ids,
                     linked_pull_request_keys,
                 ) = {
@@ -64,7 +68,13 @@ impl SessionEnrichmentCache {
                     } else {
                         HashSet::new()
                     };
-                    let requested_session_ids = state.last_requested.keys().cloned().collect();
+                    let requested_session_ids =
+                        state.last_requested.keys().cloned().collect::<HashSet<_>>();
+                    let unreliable_session_ids = requested_session_ids
+                        .iter()
+                        .filter(|session_id| !has_reliable_links(&state, session_id))
+                        .cloned()
+                        .collect::<HashSet<_>>();
                     let cached_session_task_ids = event_session_ids
                         .as_ref()
                         .map(|session_ids| cached_task_ids_for_sessions(&state.value, session_ids))
@@ -73,14 +83,12 @@ impl SessionEnrichmentCache {
                         linked_task_ids,
                         linked_session_ids,
                         requested_session_ids,
+                        unreliable_session_ids,
                         cached_session_task_ids,
                         linked_pull_request_keys,
                     )
                 };
                 let mut should_notify = false;
-                let refresh_requested_session_links = event.provider_session_ids.is_none()
-                    && !event_task_ids.is_empty()
-                    && !event_task_ids.is_subset(&linked_task_ids);
                 let refresh_all_requested_sessions = event.provider_session_ids.is_none()
                     && event_task_ids.is_empty()
                     && matches!(
@@ -95,20 +103,22 @@ impl SessionEnrichmentCache {
                             .cloned(),
                     );
                     session_ids
-                } else if refresh_requested_session_links || refresh_all_requested_sessions {
+                } else if refresh_all_requested_sessions {
                     requested_session_ids
                 } else {
-                    linked_session_ids
+                    let mut session_ids = linked_session_ids;
+                    // Link changes name their sessions, so an unlinked task cannot change trusted
+                    // links. Untrusted ones are retried here because tq events disable the TTL.
+                    if !event_task_ids.is_subset(&linked_task_ids) {
+                        session_ids.extend(unreliable_session_ids);
+                    }
+                    session_ids
                 };
                 if !session_ids.is_empty() {
                     let mut plan = TqRefreshPlan::default();
                     plan.include_event(event);
-                    plan.refresh_requested_session_links = refresh_requested_session_links;
                     if event.provider_session_ids.is_some() {
                         plan.task_ids.extend(cached_session_task_ids);
-                    }
-                    if !refresh_requested_session_links {
-                        plan.task_ids.extend(linked_task_ids);
                     }
                     self.tq
                         .invalidate_keys_with_owned(session_ids, |session_ids| {
@@ -185,6 +195,44 @@ impl SessionEnrichmentCache {
             TqEvent::Change(_) => {}
         }
     }
+}
+
+fn has_reliable_links(state: &CacheState<SessionTaskMetadata, String>, session_id: &str) -> bool {
+    state.value.links.contains_key(session_id)
+        && state.attempted_at.contains_key(session_id)
+        && !state.failed_at.contains_key(session_id)
+        && !state.refreshing_keys.contains(session_id)
+}
+
+/// Agent hooks report a session on every run, mostly with the links it already has.
+fn reports_unchanged_links(
+    state: &CacheState<SessionTaskMetadata, String>,
+    event: &TqChangeEvent,
+) -> bool {
+    // An `id` marks an edit or removal, where `task_ids` can be the links from before it.
+    if event.resource != TqChangeResource::AgentSession || event.id.is_some() {
+        return false;
+    }
+    let (Some([session]), Some(task_ids)) =
+        (event.provider_session_ids.as_deref(), &event.task_ids)
+    else {
+        return false;
+    };
+    // With the TTL disabled, a failed lookup is retried only along with another refetch,
+    // so no report can be skipped while any session has one.
+    state.failed_at.is_empty()
+        && has_reliable_links(state, &session.session_id)
+        && state
+            .value
+            .links
+            .get(&session.session_id)
+            .is_some_and(|tasks| {
+                tasks
+                    .iter()
+                    .map(|task| &task.task_id)
+                    .collect::<HashSet<_>>()
+                    == task_ids.iter().collect()
+            })
 }
 
 fn cached_task_scope(
@@ -974,7 +1022,6 @@ mod tests {
         let session = prime_event_refresh_harness(&mut event_refresh_harness).await;
         let plan = TqRefreshPlan {
             refresh_session_links: true,
-            refresh_requested_session_links: true,
             session_ids: HashSet::from(["session-a".to_string()]),
             task_ids: HashSet::from(["task-b".to_string(), "task-session-a".to_string()]),
             ..TqRefreshPlan::default()
@@ -1192,120 +1239,233 @@ mod tests {
         );
     }
 
-    #[rstest]
-    #[case::task(TqChangeEvent {
-        resource: TqChangeResource::Task,
-        id: Some("task-unlinked".to_string()),
-        origin: None,
-        task_ids: Some(vec!["task-unlinked".to_string()]),
-        provider_session_ids: None,
-    })]
-    #[case::github(TqChangeEvent {
-        resource: TqChangeResource::Github,
-        id: Some("task-unlinked".to_string()),
-        origin: None,
-        task_ids: Some(vec!["task-unlinked".to_string()]),
-        provider_session_ids: None,
-    })]
-    #[case::agent_session(TqChangeEvent {
-        resource: TqChangeResource::AgentSession,
-        id: None,
-        origin: None,
-        task_ids: Some(vec!["task-unlinked".to_string()]),
-        provider_session_ids: None,
-    })]
-    #[tokio::test]
-    async fn uncached_event_refreshes_requested_session_links(
-        #[case] event: TqChangeEvent,
-        mut event_refresh_harness_with_unlinked_task: EventRefreshHarness,
-    ) {
-        let sessions = [
-            session("session-a", None),
-            session("session-b", None),
-            session("session-c", None),
-        ];
-        prime_event_refresh_harness_sessions(
-            &mut event_refresh_harness_with_unlinked_task,
-            &sessions,
-        )
-        .await;
-        let request_sets = [
-            vec![sessions[0].clone(), sessions[1].clone()],
-            vec![sessions[1].clone(), sessions[2].clone()],
-            vec![sessions[2].clone()],
-        ];
-        for request in &request_sets {
-            let _ = event_refresh_harness_with_unlinked_task
-                .cache
-                .task_metadata(request)
-                .await;
+    #[derive(Debug, Clone, Copy)]
+    enum CachedLinks {
+        Reliable,
+        Empty,
+        Missing,
+        Failed,
+        Invalidated,
+        InFlight,
+    }
+
+    /// Returns the sessions that `event` marks for a refetch when `session-a` and `session-b`
+    /// are cached, with `session_id` in the `cached` state.
+    async fn refetched_sessions(
+        cache_factory: CacheFactory,
+        session_id: &str,
+        cached: CachedLinks,
+        event: TqChangeEvent,
+    ) -> Option<HashSet<String>> {
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|_, previous, _| Box::pin(async move { Ok(previous) }));
+        let cache = cache_factory(task_fetcher, None).cache;
+        {
+            let now = tokio::time::Instant::now();
+            let session_ids = session_set(&["session-a", "session-b"]);
+            let mut state = cache.tq.state.lock().await;
+            state.value = metadata(session_ids.clone());
+            for id in session_ids {
+                state.last_requested.insert(id.clone(), now);
+                state.attempted_at.insert(id, now);
+            }
+            let session_id = session_id.to_string();
+            match cached {
+                CachedLinks::Reliable => {}
+                CachedLinks::Empty => {
+                    state.value.links.insert(session_id, Vec::new());
+                }
+                CachedLinks::Missing => {
+                    state.value.links.remove(&session_id);
+                }
+                CachedLinks::Failed => {
+                    state.failed_at.insert(session_id, now);
+                }
+                CachedLinks::Invalidated => {
+                    state.attempted_at.remove(&session_id);
+                }
+                CachedLinks::InFlight => {
+                    state.refreshing_keys.insert(session_id);
+                }
+            }
         }
 
-        event_refresh_harness_with_unlinked_task
-            .cache
-            .apply_tq_event(&TqEvent::Change(event))
-            .await;
-        let _ = event_refresh_harness_with_unlinked_task
-            .receiver
-            .changed()
-            .await;
-        let _ = event_refresh_harness_with_unlinked_task
-            .cache
-            .task_metadata(&request_sets[0])
-            .await;
-        wait_for_refresh(&mut event_refresh_harness_with_unlinked_task.receiver).await;
-        for request in &request_sets[1..] {
-            let _ = event_refresh_harness_with_unlinked_task
-                .cache
-                .task_metadata(request)
-                .await;
-        }
-        let actual_metadata = event_refresh_harness_with_unlinked_task
-            .cache
-            .task_metadata(&request_sets[2])
-            .await;
-        let mut expected_links = metadata(HashSet::from([
-            "session-a".to_string(),
-            "session-b".to_string(),
-            "session-c".to_string(),
-        ]))
-        .links;
-        expected_links
-            .entry("session-a".to_string())
-            .or_default()
-            .push(linked_task("task-unlinked"));
-        let expected = SessionTaskMetadata {
-            links: expected_links,
-            task_projects: HashMap::from([("task-session-a".to_string(), "Old name".to_string())]),
-            task_project_ids: HashMap::from([(
-                "task-session-a".to_string(),
-                "project-a".to_string(),
-            )]),
-            project_names: HashMap::from([("project-a".to_string(), "Old name".to_string())]),
-            ..SessionTaskMetadata::default()
+        cache.apply_tq_event(&TqEvent::Change(event)).await;
+
+        cache
+            .pending_tq_refresh
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|plan| plan.session_ids.clone())
+    }
+
+    fn session_set(session_ids: &[&str]) -> HashSet<String> {
+        session_ids.iter().map(|id| (*id).to_string()).collect()
+    }
+
+    #[rstest]
+    #[case::same_links(CachedLinks::Reliable, None, &["session-a"], Some(&["task-session-a"][..]), None)]
+    #[case::no_links(CachedLinks::Empty, None, &["session-a"], Some(&[][..]), None)]
+    #[case::link_added(CachedLinks::Reliable, None, &["session-a"], Some(&["task-session-a", "task-new"][..]), Some(&["session-a"][..]))]
+    #[case::link_removed(CachedLinks::Reliable, None, &["session-a"], Some(&[][..]), Some(&["session-a"][..]))]
+    #[case::route_id(CachedLinks::Reliable, Some("record-a"), &["session-a"], Some(&["task-session-a"][..]), Some(&["session-a"][..]))]
+    #[case::two_sessions(CachedLinks::Reliable, None, &["session-a", "session-b"], Some(&["task-session-a"][..]), Some(&["session-a", "session-b"][..]))]
+    #[case::no_task_ids(CachedLinks::Reliable, None, &["session-a"], None, Some(&["session-a"][..]))]
+    #[case::links_not_cached(CachedLinks::Missing, None, &["session-a"], Some(&[][..]), Some(&["session-a"][..]))]
+    #[case::fetch_failed(CachedLinks::Failed, None, &["session-a"], Some(&["task-session-a"][..]), Some(&["session-a"][..]))]
+    #[case::invalidated(CachedLinks::Invalidated, None, &["session-a"], Some(&["task-session-a"][..]), Some(&["session-a"][..]))]
+    #[case::in_flight(CachedLinks::InFlight, None, &["session-a"], Some(&["task-session-a"][..]), Some(&["session-a"][..]))]
+    #[tokio::test]
+    async fn agent_session_report_refetches_unless_it_restates_reliable_links(
+        #[case] cached: CachedLinks,
+        #[case] id: Option<&str>,
+        #[case] reported_session_ids: &[&str],
+        #[case] task_ids: Option<&[&str]>,
+        #[case] expected: Option<&[&str]>,
+        cache_factory: CacheFactory,
+    ) {
+        let event = TqChangeEvent {
+            resource: TqChangeResource::AgentSession,
+            id: id.map(str::to_string),
+            origin: None,
+            task_ids: task_ids.map(|ids| ids.iter().map(|id| (*id).to_string()).collect()),
+            provider_session_ids: Some(
+                reported_session_ids
+                    .iter()
+                    .map(|session_id| TqProviderSessionId {
+                        provider: TqSessionProvider::ClaudeCode,
+                        session_id: (*session_id).to_string(),
+                    })
+                    .collect(),
+            ),
         };
 
         assert_eq!(
-            event_refresh_output(&event_refresh_harness_with_unlinked_task, actual_metadata),
-            (
-                vec![TqRefreshPlan {
-                    refresh_session_links: true,
-                    refresh_requested_session_links: true,
-                    session_ids: HashSet::from([
-                        "session-a".to_string(),
-                        "session-b".to_string(),
-                        "session-c".to_string(),
-                    ]),
-                    task_ids: HashSet::from(["task-unlinked".to_string()]),
-                    ..TqRefreshPlan::default()
-                }],
-                vec![HashSet::from([
-                    "session-a".to_string(),
-                    "session-b".to_string(),
-                    "session-c".to_string(),
-                ])],
-                expected,
-            ),
+            refetched_sessions(cache_factory, "session-a", cached, event).await,
+            expected.map(session_set),
+        );
+    }
+
+    #[rstest]
+    #[case::task(TqChangeResource::Task)]
+    #[case::github(TqChangeResource::Github)]
+    #[tokio::test]
+    async fn only_agent_session_reports_are_skipped_for_restating_reliable_links(
+        #[case] resource: TqChangeResource,
+        cache_factory: CacheFactory,
+    ) {
+        let event = TqChangeEvent {
+            resource,
+            id: None,
+            origin: None,
+            task_ids: Some(vec!["task-session-a".to_string()]),
+            provider_session_ids: Some(vec![TqProviderSessionId {
+                provider: TqSessionProvider::ClaudeCode,
+                session_id: "session-a".to_string(),
+            }]),
+        };
+
+        assert_eq!(
+            refetched_sessions(cache_factory, "session-a", CachedLinks::Reliable, event).await,
+            Some(session_set(&["session-a"])),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn unchanged_report_retries_another_sessions_failed_lookup(cache_factory: CacheFactory) {
+        let fetched = Arc::new(Mutex::new(Vec::new()));
+        let recorded_fetches = Arc::clone(&fetched);
+        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, _, _| {
+            let mut fetches = recorded_fetches.lock().unwrap();
+            fetches.push(session_ids.clone());
+            let fails = fetches.len() == 2;
+            Box::pin(async move {
+                if fails {
+                    Err("temporary failure".to_string())
+                } else {
+                    Ok(metadata(session_ids))
+                }
+            })
+        });
+        let super::super::test_support::CacheHarness {
+            cache,
+            mut receiver,
+        } = cache_factory(task_fetcher, None);
+        let sessions = [session("session-a", None), session("session-b", None)];
+        let _ = cache.task_metadata(&sessions).await;
+        wait_for_refresh(&mut receiver).await;
+
+        let events = [
+            TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: Some("task-session-a".to_string()),
+                origin: None,
+                task_ids: None,
+                provider_session_ids: None,
+            },
+            TqChangeEvent {
+                resource: TqChangeResource::AgentSession,
+                id: None,
+                origin: None,
+                task_ids: Some(vec!["task-session-b".to_string()]),
+                provider_session_ids: Some(vec![TqProviderSessionId {
+                    provider: TqSessionProvider::ClaudeCode,
+                    session_id: "session-b".to_string(),
+                }]),
+            },
+        ];
+        for event in events {
+            cache.apply_tq_event(&TqEvent::Change(event)).await;
+            wait_for_refresh(&mut receiver).await;
+            let _ = cache.task_metadata(&sessions).await;
+            wait_for_refresh(&mut receiver).await;
+        }
+
+        assert_eq!(
+            fetched.lock().unwrap().clone(),
+            vec![
+                session_set(&["session-a", "session-b"]),
+                session_set(&["session-a"]),
+                session_set(&["session-a", "session-b"]),
+            ],
+        );
+    }
+
+    #[rstest]
+    #[case::task(TqChangeResource::Task, CachedLinks::Reliable, "task-unlinked", None)]
+    #[case::github(TqChangeResource::Github, CachedLinks::Reliable, "task-unlinked", None)]
+    #[case::agent_session(
+        TqChangeResource::AgentSession,
+        CachedLinks::Reliable,
+        "task-unlinked",
+        None
+    )]
+    #[case::links_not_cached(TqChangeResource::Task, CachedLinks::Missing, "task-unlinked", Some(&["session-b"][..]))]
+    #[case::fetch_failed(TqChangeResource::Task, CachedLinks::Failed, "task-unlinked", Some(&["session-b"][..]))]
+    #[case::invalidated(TqChangeResource::Task, CachedLinks::Invalidated, "task-unlinked", Some(&["session-b"][..]))]
+    #[case::in_flight(TqChangeResource::Task, CachedLinks::InFlight, "task-unlinked", Some(&["session-b"][..]))]
+    #[case::linked_task_skips_failed_session(TqChangeResource::Task, CachedLinks::Failed, "task-session-a", Some(&["session-a"][..]))]
+    #[tokio::test]
+    async fn event_without_session_ids_refetches_linked_and_unreliable_sessions(
+        #[case] resource: TqChangeResource,
+        #[case] cached: CachedLinks,
+        #[case] task_id: &str,
+        #[case] expected: Option<&[&str]>,
+        cache_factory: CacheFactory,
+    ) {
+        let event = TqChangeEvent {
+            resource,
+            id: None,
+            origin: None,
+            task_ids: Some(vec![task_id.to_string()]),
+            provider_session_ids: None,
+        };
+
+        assert_eq!(
+            refetched_sessions(cache_factory, "session-b", cached, event).await,
+            expected.map(session_set),
         );
     }
 
@@ -1555,7 +1715,6 @@ mod tests {
                         HashSet::from(["session-a".to_string()]),
                         TqRefreshPlan {
                             refresh_session_links: true,
-                            refresh_requested_session_links: true,
                             session_ids: HashSet::from(["session-a".to_string()]),
                             task_ids: HashSet::from(["task-session-a".to_string()]),
                             ..TqRefreshPlan::default()
@@ -1988,6 +2147,8 @@ mod tests {
             state
                 .last_requested
                 .insert("session-b".to_string(), session_b_requested_at);
+            // Only untrusted sessions are refetched, so session-a has to be one too.
+            state.attempted_at.remove("session-a");
         }
 
         cache
@@ -2049,7 +2210,6 @@ mod tests {
                         HashSet::from(["session-a".to_string(), "session-b".to_string()]),
                         TqRefreshPlan {
                             refresh_session_links: true,
-                            refresh_requested_session_links: true,
                             session_ids: HashSet::from([
                                 "session-a".to_string(),
                                 "session-b".to_string(),
@@ -2131,7 +2291,6 @@ mod tests {
                     TqRefreshPlan {
                         refresh_all: true,
                         refresh_session_links: true,
-                        refresh_requested_session_links: true,
                         session_ids: session_ids.clone(),
                         task_ids: HashSet::from(["task-unlinked".to_string()]),
                         ..TqRefreshPlan::default()

@@ -284,7 +284,7 @@ impl SessionEnrichmentCache {
                         }
                     });
                     let session_ids_to_refresh = if let Some(event_plan) = &event_plan {
-                        if event_plan.refresh_all || event_plan.refresh_requested_session_links {
+                        if event_plan.refresh_all {
                             all_requested_session_ids
                         } else {
                             event_plan.session_ids.clone()
@@ -326,7 +326,7 @@ impl SessionEnrichmentCache {
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .clone();
                         if let Some(plan) = pending_plan {
-                            if plan.refresh_all || plan.refresh_requested_session_links {
+                            if plan.refresh_all {
                                 all_requested.clone()
                             } else if plan.session_ids.is_empty() {
                                 requested.clone()
@@ -356,7 +356,6 @@ impl SessionEnrichmentCache {
                             stale_plan
                                 .session_ids
                                 .retain(|session_id| stale_keys.contains(session_id));
-                            stale_plan.refresh_requested_session_links = false;
                             if stale_plan.session_ids.is_empty() {
                                 return;
                             }
