@@ -132,6 +132,7 @@ const appTestFiles = [
   'src/components/review-document-labels.test.tsx',
   'src/components/use-review-document-labels.test.tsx',
   'src/components/review-document-panel.test.tsx',
+  'src/components/review-document-panel-container.test.tsx',
   'src/components/review-document-title-field.test.tsx',
   'src/components/review-draft-switcher.browser.test.tsx',
   'src/components/review-document-conflict.browser.test.tsx',
