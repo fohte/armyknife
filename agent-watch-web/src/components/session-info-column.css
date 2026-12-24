@@ -44,10 +44,30 @@
   right: 0;
   bottom: 0;
   box-sizing: border-box;
-  width: min(340px, 100%);
+  width: min(var(--session-info-width, 340px), 100%);
   border-left: 1px solid var(--aw-border);
   background: var(--aw-bg-nav);
   box-shadow: -16px 0 40px rgb(0 0 0 / 60%);
+}
+
+/* A pinned column becomes a flex item of the panel row in place of the 44px
+   aside, so its width can depend on the row. */
+.session-view-panel-stack-aside:has(> .session-info-column[data-docked]) {
+  display: contents;
+}
+
+.session-view-panel-stack-aside > .session-info-column[data-docked] {
+  position: relative;
+  z-index: 2;
+  width: max(280px, min(var(--session-info-width), 100% - 480px));
+  flex: none;
+}
+
+.session-info-column[data-docked] .session-info-overlay {
+  position: relative;
+  z-index: auto;
+  width: 100%;
+  box-shadow: none;
 }
 
 .session-info-overlay .session-info:focus {

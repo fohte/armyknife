@@ -31,6 +31,7 @@ import { useConversationPaneScrolling } from '#components/use-conversation-pane-
 import { useConversationPaneTimeline } from '#components/use-conversation-pane-timeline'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
 import { useMobileMessageActions } from '#components/use-mobile-message-actions'
+import { useSessionInfoLayout } from '#session-info-layout'
 import type { RewindMode } from '#types'
 
 export function ConversationPaneView(props: ConversationPaneViewProps) {
@@ -107,6 +108,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     onSelectWorkType,
   } = props
   const actionFeedback = useOptionalAsyncActionFeedback()
+  const sessionInfoLayout = useSessionInfoLayout()
   const { usage } = useAgentUsageContext()
   const [mergeBandTarget, setMergeBandTarget] = useState<HTMLDivElement | null>(
     null,
@@ -340,6 +342,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
               groups={sessionInfoDotGroups}
               open={sessionInfoOpen}
               confirming={mergeConfirmationOpen}
+              layout={sessionInfoLayout}
               onToggle={onToggleSessionInfo}
             >
               {sessionInfo}

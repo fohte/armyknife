@@ -71,6 +71,7 @@ let container: HTMLDivElement
 let root: Root | null = null
 let directoryRequestCount = 0
 let mobileViewportMatches = false
+let wideViewportMatches = false
 const nativeMatchMedia = window.matchMedia.bind(window)
 const mediaQueries = new Set<MediaQueryList>()
 const visibilityStateDescriptor = Object.getOwnPropertyDescriptor(
@@ -90,7 +91,10 @@ function matchMediaMock(media: string): MediaQueryList {
   const query = nativeMatchMedia(media)
   Object.defineProperty(query, 'matches', {
     configurable: true,
-    get: () => mobileViewportMatches,
+    get: () =>
+      media === '(min-width: 1200px)'
+        ? wideViewportMatches
+        : mobileViewportMatches,
   })
   mediaQueries.add(query)
   return query
@@ -3097,6 +3101,8 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', matchMediaMock)
   setPlatform('Linux x86_64')
   mobileViewportMatches = false
+  wideViewportMatches = false
+  window.localStorage.removeItem('agent-watch:session-info-pinned')
   directoryRequestCount = 0
   window.history.replaceState(null, '', '/')
   window.localStorage.removeItem('agent-watch-web:inbox-sort')
@@ -3806,6 +3812,36 @@ it('keeps the Inbox open while the session info is shown', () => {
     open: { inboxList: true, focused: 'session-info' },
     closed: { column: false, focusReturned: true },
   })
+})
+
+it('returns a pinned session info to the dots by ⌘.', () => {
+  wideViewportMatches = true
+  window.localStorage.setItem('agent-watch:session-info-pinned', 'true')
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-review', 'Review the retry policy')],
+  })
+  act(() => {
+    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
+  })
+  const state = () => ({
+    dots: container.querySelector('.session-info-dots') !== null,
+    shown:
+      container.querySelector('.session-info-overlay:not([hidden])') !== null,
+    saved: window.localStorage.getItem('agent-watch:session-info-pinned'),
+  })
+  const pinned = state()
+  act(() => {
+    dispatchKey(window, '.', { metaKey: true })
+  })
+
+  const snapshot = () => ({ pinned, unpinned: state() })
+  expect(snapshot()).toEqual({
+    pinned: { dots: false, shown: true, saved: 'true' },
+    unpinned: { dots: true, shown: false, saved: 'false' },
+  })
+  window.localStorage.removeItem('agent-watch:session-info-pinned')
 })
 
 it('closes the session info when the view switches to the Board', () => {
