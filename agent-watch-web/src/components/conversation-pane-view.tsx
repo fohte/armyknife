@@ -18,8 +18,8 @@ import { ConversationTimeline } from '#components/conversation-timeline'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MessageComposer } from '#components/message-composer'
 import { PendingCards } from '#components/pending-cards'
+import { PinnableSessionInfoColumn } from '#components/pinnable-session-info-column'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
-import { SessionInfoColumn } from '#components/session-info-column'
 import { SessionInfoSheet } from '#components/session-info-sheet'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
@@ -31,7 +31,6 @@ import { useConversationPaneScrolling } from '#components/use-conversation-pane-
 import { useConversationPaneTimeline } from '#components/use-conversation-pane-timeline'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
 import { useMobileMessageActions } from '#components/use-mobile-message-actions'
-import { useSessionInfoLayout } from '#session-info-layout'
 import type { RewindMode } from '#types'
 
 export function ConversationPaneView(props: ConversationPaneViewProps) {
@@ -108,7 +107,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     onSelectWorkType,
   } = props
   const actionFeedback = useOptionalAsyncActionFeedback()
-  const sessionInfoLayout = useSessionInfoLayout()
   const { usage } = useAgentUsageContext()
   const [mergeBandTarget, setMergeBandTarget] = useState<HTMLDivElement | null>(
     null,
@@ -338,15 +336,14 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         onSelect={onSessionTabChange}
         aside={
           isMobile ? null : (
-            <SessionInfoColumn
+            <PinnableSessionInfoColumn
               groups={sessionInfoDotGroups}
               open={sessionInfoOpen}
               confirming={mergeConfirmationOpen}
-              layout={sessionInfoLayout}
               onToggle={onToggleSessionInfo}
             >
               {sessionInfo}
-            </SessionInfoColumn>
+            </PinnableSessionInfoColumn>
           )
         }
       >

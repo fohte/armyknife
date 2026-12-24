@@ -63,9 +63,13 @@ function holdReadingPosition(conversation: HTMLDivElement) {
 }
 
 function write(key: string, value: string) {
-  const restores = [
-    ...document.querySelectorAll<HTMLDivElement>('.conversation-scroll'),
-  ].map(holdReadingPosition)
+  // The width of an overlaid column never rewraps the conversation.
+  const restores =
+    key === WIDTH_KEY && !isPinned()
+      ? []
+      : [
+          ...document.querySelectorAll<HTMLDivElement>('.conversation-scroll'),
+        ].map(holdReadingPosition)
   flushSync(() => {
     Result.fromThrowable(() => {
       window.localStorage.setItem(key, value)
