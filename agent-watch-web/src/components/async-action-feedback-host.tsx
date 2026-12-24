@@ -148,6 +148,7 @@ export function AsyncActionFeedbackHost({
             aria-modal="true"
             className={`async-action-activity${activityPosition === null ? '' : ' is-anchored'}`}
             role="dialog"
+            data-covers-focus-traps
             // Takes the focus of a row button that leaves.
             tabIndex={-1}
             style={

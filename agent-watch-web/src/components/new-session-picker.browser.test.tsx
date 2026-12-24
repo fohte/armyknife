@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
+import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
 import { NewSessionForm } from '#components/new-session-form'
 import { NewSessionPicker } from '#components/new-session-picker'
 import {
@@ -22,7 +23,15 @@ let container: HTMLDivElement
 let root: Root | null = null
 let currentState: NewSessionState | null = null
 
-function Harness({ isMobile }: { isMobile: boolean }) {
+const noop = () => undefined
+
+function Harness({
+  isMobile,
+  activityOpen,
+}: {
+  isMobile: boolean
+  activityOpen: boolean
+}) {
   const state = useNewSession(true)
   currentState = state
   const [mode, setMode] = useState<'closed' | 'palette' | 'form'>('closed')
@@ -57,6 +66,24 @@ function Harness({ isMobile }: { isMobile: boolean }) {
           onStart={() => undefined}
         />
       ) : null}
+      {mode === 'palette' && activityOpen ? (
+        <AsyncActionFeedbackHost
+          actions={[]}
+          activityOpen
+          cancel={noop}
+          clearFinished={noop}
+          closeActivity={noop}
+          closeWithWorktree={noop}
+          dismissToast={noop}
+          openActivity={noop}
+          openInTerminal={noop}
+          retry={noop}
+          selectedActionId={null}
+          showCommandOutput={noop}
+          toastBottomOffset={null}
+          toastIds={[]}
+        />
+      ) : null}
       <button type="button">Behind</button>
     </>
   )
@@ -74,10 +101,10 @@ function focused() {
   return element?.getAttribute('aria-label') ?? element?.textContent
 }
 
-async function openPicker({ isMobile = false } = {}) {
+async function openPicker({ isMobile = false, activityOpen = false } = {}) {
   root = createRoot(container)
   act(() => {
-    root?.render(<Harness isMobile={isMobile} />)
+    root?.render(<Harness isMobile={isMobile} activityOpen={activityOpen} />)
   })
   await act(async () => {
     await userEvent.click(requireElement('button'))
@@ -99,6 +126,15 @@ async function focusAfter(...keys: string[]) {
   return sequence
 }
 
+// Enough to make the list scroll, which Chrome can turn into a tab stop.
+const manyDirectories = [
+  ...exampleSessionDirectories,
+  ...Array.from({ length: 30 }, (_, index) => ({
+    path: `/Users/example/work/project-${String(index)}`,
+    source: 'repo' as const,
+  })),
+]
+
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
@@ -109,7 +145,7 @@ beforeEach(() => {
     vi.fn<typeof fetch>((input) => {
       const url = input instanceof Request ? input.url : input.toString()
       const body = url.includes('/api/directories')
-        ? { directories: exampleSessionDirectories }
+        ? { directories: manyDirectories }
         : url.includes('/api/model-options')
           ? exampleModelOptions
           : { skills: [] }
@@ -187,8 +223,11 @@ it.each([
       await choose()
     })
 
-    expect(container.querySelector('[role="dialog"]')).toBeNull()
-    expect(focused()).toBe('First message')
+    const outcome = () => ({
+      picker: container.querySelector('[role="dialog"]'),
+      focused: focused(),
+    })
+    expect(outcome()).toEqual({ picker: null, focused: 'First message' })
   },
 )
 
@@ -196,4 +235,14 @@ it('does not focus the input when it opens on mobile', async () => {
   await openPicker({ isMobile: true })
 
   expect(focused()).toBe('Opener')
+})
+
+it('leaves focus to the Activity dialog opened over it', async () => {
+  await openPicker({ activityOpen: true })
+
+  act(() => {
+    requireElement('.async-action-activity-close').focus()
+  })
+
+  expect(focused()).toBe('Close')
 })
