@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1244](https://github.com/fohte/armyknife/compare/v0.1.1243...v0.1.1244) (2026-12-24)
+
+
+### Bug Fixes
+
+* **watch-web:** ignore IME composition keys in New session ([#3116](https://github.com/fohte/armyknife/issues/3116)) ([8a4844a](https://github.com/fohte/armyknife/commit/8a4844aa6017cf48afaab0db8bf26282847dcd25))
+* **watch-web:** keep focus from leaving the New session dialog ([#3117](https://github.com/fohte/armyknife/issues/3117)) ([f55512c](https://github.com/fohte/armyknife/commit/f55512c7c5cfa4e4293e9505c47912621eb8c108))
+
 ## [0.1.1243](https://github.com/fohte/armyknife/compare/v0.1.1242...v0.1.1243) (2026-12-24)
 
 
