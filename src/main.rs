@@ -187,7 +187,7 @@ async fn run(command: Commands) -> Result<ExitMode> {
         Commands::Doctor(args) => armyknife::commands::doctor::run(&args)?,
         Commands::Gh(gh_cmd) => gh_cmd.run().await?,
         Commands::NameBranch(args) => args.run()?,
-        Commands::Update(args) => update::do_update(&args)?,
+        Commands::Update(args) => update::do_update(args).await?,
         Commands::UpdateGuard => update::run_update_guard(),
         Commands::Completions { shell } => {
             let mut cmd = Cli::command();

@@ -101,6 +101,7 @@ pub(super) fn download_release(
         show_download_progress,
         show_output,
         is_authenticated,
+        std::thread::sleep,
     )
 }
 
@@ -111,6 +112,7 @@ fn download_release_from_builder(
     show_download_progress: bool,
     show_output: bool,
     is_authenticated: bool,
+    mut sleep: impl FnMut(Duration),
 ) -> Result<self_update::VersionStatus> {
     let tag = format!("v{}", super::versions::validate_version(version)?);
     builder
@@ -139,7 +141,7 @@ fn download_release_from_builder(
                     duration.as_secs()
                 );
             }
-            std::thread::sleep(duration);
+            sleep(duration);
         },
         || started_at.elapsed(),
         |error| show_output && should_retry_release_asset_error(error),
@@ -242,6 +244,12 @@ mod tests {
         latest_release_version_from_builder, release_asset_retry_interval,
         resolve_github_token_with, suppress_auto_update_error, update_with_retry,
     };
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+    ))]
+    use crate::shared::update::run_blocking;
 
     #[derive(Clone, Copy)]
     enum PendingErrorCase {
@@ -346,6 +354,7 @@ mod tests {
                 false,
                 false,
                 false,
+                std::thread::sleep,
             )
         })
         .await
@@ -367,6 +376,86 @@ mod tests {
             (
                 true,
                 vec!["/repos/sample-owner/sample-repo/releases/tags/v9.8.6".to_string()],
+            ),
+        );
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+    ))]
+    // Same runtime flavor as the one `a update` runs on.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn downloads_an_asset_published_after_many_pending_responses() {
+        // Each request costs 2 of the 128 units of tokio's cooperative budget.
+        const PENDING_RESPONSES: u64 = 64;
+
+        let server = MockServer::start().await;
+        let release = |assets: serde_json::Value| {
+            ResponseTemplate::new(200).set_body_json(json!({
+                "tag_name": "v9.8.6",
+                "created_at": "2026-01-01T00:00:00Z",
+                "assets": assets,
+            }))
+        };
+        let tag_path = "/repos/sample-owner/sample-repo/releases/tags/v9.8.6";
+        Mock::given(method("GET"))
+            .and(path(tag_path))
+            .respond_with(release(json!([])))
+            .up_to_n_times(PENDING_RESPONSES)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(tag_path))
+            .respond_with(release(json!([{
+                "name": format!("sample-binary-{}", self_update::get_target()),
+                "url": format!("{}/asset", server.uri()),
+            }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/asset"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("new binary"))
+            .mount(&server)
+            .await;
+
+        let mut builder = self_update::backends::github::Update::configure();
+        builder
+            .repo_owner("sample-owner")
+            .repo_name("sample-repo")
+            .bin_name("sample-binary")
+            .current_version("9.8.5")
+            .api_base_url(server.uri());
+        let temp_dir = tempfile::tempdir().expect("temporary directory should be created");
+        let candidate = temp_dir.path().join("candidate");
+        let requested_candidate = candidate.clone();
+        let (updated, waits) = run_blocking(move || {
+            let mut waits = Vec::new();
+            let status = download_release_from_builder(
+                builder,
+                "9.8.6",
+                &requested_candidate,
+                false,
+                true,
+                true,
+                |duration| waits.push(duration),
+            )?;
+            Ok((status.is_updated(), waits))
+        })
+        .await
+        .expect("the published asset should be downloaded");
+
+        assert_eq!(
+            (
+                updated,
+                waits,
+                std::fs::read_to_string(&candidate).expect("candidate should be readable"),
+            ),
+            (
+                true,
+                vec![Duration::from_secs(10); PENDING_RESPONSES as usize],
+                "new binary".to_string(),
             ),
         );
     }
