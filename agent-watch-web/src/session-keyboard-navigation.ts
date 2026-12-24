@@ -6,6 +6,7 @@ import {
   type SessionHistoryState,
   switchView,
 } from '#session-history'
+import { unpinSessionInfo } from '#session-info-layout'
 import {
   getLaterPresetShortcut,
   getSessionShortcutAction,
@@ -99,7 +100,7 @@ export function useSessionKeyboardNavigation({
         sessionShown
       ) {
         event.preventDefault()
-        toggleSessionInfo()
+        if (!unpinSessionInfo()) toggleSessionInfo()
         return
       }
 

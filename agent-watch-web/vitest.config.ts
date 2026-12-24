@@ -158,6 +158,8 @@ const unitTestExcludedFiles = [
   'src/components/task-sessions-fixtures.test.ts',
   'src/components/title-reference-fixtures.test.tsx',
   'src/image-lightbox-state.test.ts',
+  'src/command-outputs-fixtures.test.ts',
+  'src/components/command-output-fixtures.test.ts',
   'src/components/permission-command-helpers.test.ts',
   'src/components/replace-draft-body.test.ts',
 ]

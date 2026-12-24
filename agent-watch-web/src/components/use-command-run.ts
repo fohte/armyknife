@@ -7,6 +7,7 @@ import {
   findCommandAction,
   useCommandActions,
 } from '#components/use-command-actions'
+import { useCommandOutput } from '#components/use-command-output'
 
 const COUNT_SECONDS = 3
 
@@ -17,6 +18,8 @@ type UseCommandRunOptions = {
   onCountEnd?: (cancelHadFocus: boolean) => void
   // Called before going to the message of the result.
   onShowOutput?: () => void
+  // False while there is no place to show the output of the running command.
+  showsOutput?: boolean
 }
 
 /** Counts down after Run, runs, and follows the record of the run. */
@@ -25,6 +28,7 @@ export function useCommandRun({
   context,
   onCountEnd,
   onShowOutput,
+  showsOutput = true,
 }: UseCommandRunOptions) {
   const feedback = useOptionalAsyncActionFeedback()
   const { preview, execute, reportFailure } = useCommandActions()
@@ -144,6 +148,17 @@ export function useCommandRun({
       ? (action.restartedAt ?? action.createdAt)
       : null
 
+  const output = useCommandOutput(
+    feedback?.commandRuns,
+    {
+      sessionId: context.sessionId,
+      messageText: context.messageText,
+      commands,
+    },
+    showsOutput &&
+      (runningSince !== null || action?.status === 'cancellingCommand'),
+  )
+
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     if (runningSince === null) return
@@ -162,11 +177,14 @@ export function useCommandRun({
       return {
         status: 'running',
         elapsedSeconds: Math.max(0, Math.floor((now - runningSince) / 1_000)),
+        output,
       }
     }
     if (feedback === null || action === undefined) return { status: 'idle' }
-    if (action.status === 'cancellingCommand') return { status: 'cancelling' }
-    const output =
+    if (action.status === 'cancellingCommand') {
+      return { status: 'cancelling', output }
+    }
+    const showOutput =
       action.commandOutputIndex === undefined
         ? {}
         : {
@@ -176,17 +194,17 @@ export function useCommandRun({
             },
           }
     if (action.status === 'ranCommand') {
-      return { status: 'succeeded', ...output }
+      return { status: 'succeeded', ...showOutput }
     }
     if (action.status === 'commandTimedOut') {
-      return { status: 'timedOut', ...output }
+      return { status: 'timedOut', ...showOutput }
     }
     if (action.status === 'cancelledCommand') {
-      return { status: 'cancelled', ...output }
+      return { status: 'cancelled', ...showOutput }
     }
     // A failure without an exit code is left to the toast.
     return action.status === 'commandFailed' && action.exitCode !== undefined
-      ? { status: 'failed', exitCode: action.exitCode, ...output }
+      ? { status: 'failed', exitCode: action.exitCode, ...showOutput }
       : { status: 'idle' }
   }
 

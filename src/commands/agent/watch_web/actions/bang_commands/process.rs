@@ -10,13 +10,13 @@ use anyhow::{Context, Result, bail};
 use tempfile::TempPath;
 
 use super::super::CommandResult;
+use super::OUTPUT_TAIL_BYTES;
 use super::control::{CommandControl, Shell, Wake};
 use super::stop::Stop;
 use crate::infra::process::wait_for_process_exit_event;
 use crate::shared::command;
 use crate::shared::output_tail::read_tail;
 
-const OUTPUT_TAIL_BYTES: usize = 16 * 1024;
 // How long a cancelled shell has to disappear after SIGKILL.
 const KILLED_SHELL_WAIT: Duration = Duration::from_secs(1);
 
@@ -249,6 +249,56 @@ mod tests {
         let (exit_code, output, timed_out) = run(script, timeout);
 
         assert_eq!((exit_code, output.as_str(), timed_out), expected);
+    }
+
+    #[tokio::test]
+    async fn publishes_the_output_while_the_command_runs() {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let ready = directory.path().join("ready");
+        let c_ready = CString::new(ready.as_os_str().as_bytes()).expect("path without NUL");
+        // SAFETY: `c_ready` is a NUL-terminated string that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(c_ready.as_ptr(), 0o600) }, 0);
+        let mut process = Command::new("sh");
+        process
+            .args([
+                "-c",
+                r#"echo one; echo two >&2; echo three; echo > "$ready"; sleep 30"#,
+            ])
+            .env("ready", &ready);
+        let control = Arc::<CommandControl>::default();
+        let mut output_path = control.output_path();
+        let command = thread::spawn({
+            let control = Arc::clone(&control);
+            move || run_to_completion(process, Duration::from_secs(60), &control, Stop::default())
+        });
+
+        // The script can signal before the path is published.
+        let path = tokio::time::timeout(
+            Duration::from_secs(5),
+            output_path.wait_for(Option::is_some),
+        )
+        .await
+        .expect("the path should be published")
+        .expect("the control should be alive")
+        .clone()
+        .expect("a published path");
+        // Blocks until the script has written and closed the FIFO.
+        std::fs::read_to_string(ready).expect("ready should be read");
+        let while_running = std::fs::read_to_string(path).expect("output");
+        control.cancel();
+        command
+            .join()
+            .expect("command thread should finish")
+            .expect("command should run");
+
+        assert_eq!(
+            while_running,
+            indoc! {"
+                one
+                two
+                three
+            "},
+        );
     }
 
     #[test]
