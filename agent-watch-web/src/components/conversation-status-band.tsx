@@ -8,6 +8,7 @@ import { useBackgroundTaskElapsedSeconds } from '#components/background-task-ela
 import type { ConversationStatusBandState } from '#components/conversation-status-band-state'
 import { formatElapsedTime } from '#components/format-elapsed-time'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
+import { WaitingTargetsBand } from '#components/waiting-targets-band'
 import type { BackgroundTask, ToolOperation } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
@@ -81,6 +82,15 @@ export function ConversationStatusBand({
   const [isExpanded, setIsExpanded] = useState(defaultExpanded)
   const detailsId = useId()
   if (state === null) return null
+  if (state.targets !== undefined) {
+    return (
+      <WaitingTargetsBand
+        targets={state.targets}
+        isMobile={isMobile}
+        defaultExpanded={defaultExpanded}
+      />
+    )
+  }
 
   const isReview = state.kind === 'crit-review' || state.kind === 'draft-review'
   const isDraftReview = state.kind === 'draft-review'

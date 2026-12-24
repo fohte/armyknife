@@ -8,7 +8,7 @@ import type {
   ReviewDocumentSummariesState,
   ReviewDocumentSummary,
 } from '#components/review-document-summary'
-import type { BackgroundTask, ChatItem, Session } from '#types'
+import type { BackgroundTask, ChatItem, Session, UntilDoneTarget } from '#types'
 
 const session: Session = {
   id: 'fixture-session',
@@ -605,4 +605,67 @@ it('ignores stale unanswered questions while the session waits for a Crit review
       backgroundTasks: [],
     }),
   ).toEqual({ kind: 'crit-review', detail: 'crit' })
+})
+
+const waitTarget: UntilDoneTarget = {
+  id: 'fixture-pull-request',
+  kind: 'github_pull_request',
+  reference: 'https://github.com/example/service/pull/12',
+  title: 'Bundle the sample retries',
+  url: 'https://github.com/example/service/pull/12',
+  state: 'waiting',
+  condition: 'approved',
+}
+const doneTarget: UntilDoneTarget = { ...waitTarget, state: 'resolved' }
+
+it.each([
+  { name: 'one pending target', targets: [waitTarget], shown: true },
+  {
+    name: 'a pending and a done target',
+    targets: [doneTarget, waitTarget],
+    shown: true,
+  },
+  { name: 'only done targets', targets: [doneTarget], shown: false },
+  {
+    name: 'a failed target',
+    targets: [waitTarget, { ...waitTarget, state: 'failed' as const }],
+    shown: false,
+  },
+  {
+    name: 'a target with changes requested',
+    targets: [
+      waitTarget,
+      { ...doneTarget, condition: 'changes_requested' as const },
+    ],
+    shown: false,
+  },
+  {
+    name: 'an issue',
+    targets: [waitTarget, { ...waitTarget, kind: 'github_issue' as const }],
+    shown: false,
+  },
+  {
+    name: 'background tasks',
+    targets: [waitTarget],
+    tasks: backgroundTasks,
+    shown: false,
+  },
+])('maps a wait with $name to its band', ({ targets, tasks = [], shown }) => {
+  expect(
+    getConversationStatusBandState({
+      session: {
+        ...session,
+        category: 'waiting',
+        activityStatus: 'waiting',
+        waitingReason: 'Waiting for a sample check',
+        agentWait: { targets },
+      },
+      messages: [],
+      backgroundTasks: tasks,
+    }),
+  ).toEqual({
+    kind: 'waiting',
+    detail: 'Waiting for a sample check',
+    ...(shown ? { targets } : {}),
+  })
 })
