@@ -711,6 +711,23 @@ it.each([
     icon: 'lucide lucide-x is-failed',
     states: ['tq task'],
   },
+  {
+    name: 'a failure while another target is still waited on',
+    targets: [
+      { ...settledPullRequest, state: 'failed' as const },
+      {
+        id: 'fixture-task',
+        kind: 'tq_task' as const,
+        reference: '34',
+        title: 'Read the sample retry limit',
+        url: null,
+        state: 'waiting' as const,
+      },
+    ],
+    text: 'Waiting·1 of 2 done·Resumes automaticallytq-34 Read the sample retry limit›',
+    icon: 'lucide lucide-hourglass',
+    states: ['To do'],
+  },
 ])('shows the result of $name', ({ targets, text, icon, states }) => {
   root = createRoot(container)
   act(() => {

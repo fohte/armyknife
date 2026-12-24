@@ -766,6 +766,16 @@ it.each([
     fields: { agentWait: { targets: [untilDoneTarget] } },
   },
   {
+    name: 'an agent wait on a pull request that was not found',
+    fields: {
+      agentWait: {
+        targets: [
+          { ...untilDoneTarget, state: 'failed', condition: 'not_found' },
+        ],
+      },
+    },
+  },
+  {
     name: 'open review document IDs',
     fields: { reviewDocumentIds: ['fixture-review-a', 'fixture-review-b'] },
   },

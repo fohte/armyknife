@@ -130,7 +130,7 @@ export function WaitingTargetsBand({
   const failed = allDone
     ? targets.find((target) => failure(target) !== null)
     : undefined
-  // The second line links what is still waited on, or else what failed.
+  // The second line leads with what is still waited on, or else with a failure if there is one.
   const linked = !allDone
     ? remaining
     : failed === undefined
@@ -149,7 +149,7 @@ export function WaitingTargetsBand({
         ? Diff
         : X
   const resumes = allDone ? 'Resuming automatically' : 'Resumes automatically'
-  // The mobile head has no room for both the progress and the resume note.
+  // While still waiting on several targets, the mobile head has no room for the resume note.
   const resumesInHead = !isMobile || !many || allDone
 
   return (
