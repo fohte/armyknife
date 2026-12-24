@@ -698,6 +698,31 @@ async fn run_status_reports_running_after_waiting_twenty_seconds(action_context:
 
 #[rstest]
 #[tokio::test]
+async fn restart_signal_ends_the_output_stream(mut action_context: ActionContext) {
+    let (restart, restart_shutdown) = tokio::sync::watch::channel(false);
+    action_context.restart_shutdown = Some(restart_shutdown);
+    let router = action_context.router();
+    let response = get_run(&router, "/sessions/sample-session/commands/output/events").await;
+    let status = response.status();
+    let content_type = response.headers()["content-type"].clone();
+
+    restart.send_replace(true);
+    let body = tokio::time::timeout(
+        Duration::from_secs(5),
+        to_bytes(response.into_body(), usize::MAX),
+    )
+    .await
+    .expect("the stream should end")
+    .unwrap();
+
+    assert_eq!(
+        (status, content_type.to_str().unwrap(), body.as_ref()),
+        (StatusCode::OK, "text/event-stream", b"".as_slice()),
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn restart_signal_ends_a_waiting_run_status_request(mut action_context: ActionContext) {
     let (restart, restart_shutdown) = tokio::sync::watch::channel(false);
     action_context.restart_shutdown = Some(restart_shutdown);

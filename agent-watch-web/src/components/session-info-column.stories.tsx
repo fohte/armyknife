@@ -1,3 +1,5 @@
+import '#components/session-view-panel-stack.css'
+
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { SessionInfo } from '#components/session-info'
@@ -38,6 +40,13 @@ const meta = {
       },
     ],
     open: false,
+    layout: {
+      pinned: false,
+      wide: true,
+      width: 340,
+      onPinnedChange: () => undefined,
+      onWidthChange: () => undefined,
+    },
     onToggle: () => undefined,
     children: (
       <SessionInfo
@@ -63,15 +72,11 @@ const meta = {
   decorators: [
     (Story) => (
       <div
-        style={{
-          position: 'relative',
-          display: 'flex',
-          justifyContent: 'flex-end',
-          width: 600,
-          height: 480,
-        }}
+        className="session-view-panel-stack-row"
+        style={{ width: '100%', maxWidth: 900, height: 480 }}
       >
-        <div style={{ display: 'flex', width: 44 }}>
+        <div className="session-view-panel-stack-body" />
+        <div className="session-view-panel-stack-aside">
           <Story />
         </div>
       </div>
@@ -82,6 +87,8 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+const pinnedLayout = { ...meta.args.layout, pinned: true }
+
 export const Dots: Story = {
   name: 'The column shows one dot per session info row',
 }
@@ -89,4 +96,19 @@ export const Dots: Story = {
 export const Open: Story = {
   name: 'The full column lies over the dots and the conversation',
   args: { open: true },
+}
+
+export const OpenLineHovered: Story = {
+  name: 'The line of the overlaid column offers to keep it open',
+  args: { open: true, edgeHover: true },
+}
+
+export const Pinned: Story = {
+  name: 'The pinned column sits beside the conversation without the dots',
+  args: { layout: pinnedLayout },
+}
+
+export const PinnedLineHovered: Story = {
+  name: 'The line of the pinned column offers to hide it',
+  args: { layout: pinnedLayout, edgeHover: true },
 }

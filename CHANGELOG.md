@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.1226](https://github.com/fohte/armyknife/compare/v0.1.1225...v0.1.1226) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** keep running commands across updates ([#3062](https://github.com/fohte/armyknife/issues/3062)) ([325904b](https://github.com/fohte/armyknife/commit/325904b999a186196d1c62ff497e97f4cb7effa1))
+* **agent-watch-web:** list Inbox rows per item ([#3063](https://github.com/fohte/armyknife/issues/3063)) ([ac66fff](https://github.com/fohte/armyknife/commit/ac66fffdd40d22931db4cf2c98379119494cc3fd))
+* **agent-watch-web:** refresh pull request status while a screen is open ([#3064](https://github.com/fohte/armyknife/issues/3064)) ([9364d25](https://github.com/fohte/armyknife/commit/9364d2555ef8337ba673e29b8708f1ea869a0efa))
+* **agent-watch-web:** return mergeable PRs and their times in the session list ([#3061](https://github.com/fohte/armyknife/issues/3061)) ([ee558b6](https://github.com/fohte/armyknife/commit/ee558b658c60f7bacf528e6b18e5e448d1250589))
+
 ## [0.1.1225](https://github.com/fohte/armyknife/compare/v0.1.1224...v0.1.1225) (2026-12-24)
 
 

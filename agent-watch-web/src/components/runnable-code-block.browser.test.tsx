@@ -6,6 +6,7 @@ import {
   AsyncActionFeedbackProvider,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
+import { stubOutputSources } from '#command-outputs-fixtures.test'
 import { MarkdownMessage } from '#components/markdown-message'
 import { useConversationPaneKeyboard } from '#components/use-conversation-pane-keyboard'
 
@@ -23,6 +24,7 @@ let previewResponse: () => Response
 let shellCommandResponses: Response[]
 const interrupt = vi.fn()
 let feedback: ReturnType<typeof useOptionalAsyncActionFeedback>
+let sources: ReturnType<typeof stubOutputSources>
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -39,6 +41,7 @@ beforeEach(() => {
   shellCommandResponses = []
   previewResponse = () => json({ cwd: '~/src/example' })
   interrupt.mockReset()
+  sources = stubOutputSources()
   vi.stubGlobal(
     'fetch',
     vi.fn((input: RequestInfo | URL) => {
@@ -362,4 +365,88 @@ it('reads the list of commands again after a failure, then keeps it', async () =
     'textRunCopy',
     ['/api/shell-commands', '/api/shell-commands'],
   ])
+})
+
+const output = () =>
+  container.querySelector('.command-output')?.textContent ?? null
+
+async function print(text: string) {
+  act(() => {
+    sources.at(-1)?.send('run-1', text)
+  })
+  await flush()
+}
+
+it('shows the output of a running command until it ends, also while cancelling', async () => {
+  render()
+  click('.code-block-run-button')
+  await advance(3)
+  const seen: unknown[] = [output()]
+  await print('first\n')
+  seen.push(output())
+  await print('first\nsecond\n')
+  seen.push(output())
+  click('.code-block-stop-button')
+  await flush()
+  seen.push(toolbar(), output())
+  act(() => {
+    container.querySelector<HTMLElement>('.command-output')?.focus()
+  })
+  await finish({ status: 'cancelled' })
+  seen.push(
+    document.activeElement?.closest('.syntax-code-block-toolbar') !== null,
+    output(),
+    sources.map(({ url, closed }) => ({ url, closed })),
+  )
+
+  expect(seen).toEqual([
+    null,
+    'first\n',
+    'first\nsecond\n',
+    'shCancelling…Copy',
+    'first\nsecond\n',
+    true,
+    null,
+    [
+      {
+        url: '/api/sessions/sample-session/commands/output/events',
+        closed: true,
+      },
+    ],
+  ])
+})
+
+it('follows the end of the output until it is scrolled up', async () => {
+  const lines = (count: number) =>
+    Array.from(
+      { length: count },
+      (_, index) => `line ${index.toString()}\n`,
+    ).join('')
+  render()
+  click('.code-block-run-button')
+  await advance(3)
+  await print(lines(40))
+  const frame = container.querySelector<HTMLElement>('.command-output')
+  if (frame === null) throw new Error('Expected the output')
+  const atEnd = () =>
+    frame.scrollHeight - frame.scrollTop - frame.clientHeight <= 1
+  const scrollTo = async (top: number) => {
+    const scrolled = new Promise((resolve) => {
+      frame.addEventListener('scroll', resolve, { once: true })
+    })
+    await act(async () => {
+      frame.scrollTop = top
+      await scrolled
+    })
+  }
+  frame.focus()
+  const seen: unknown[] = [document.activeElement === frame, atEnd()]
+  await scrollTo(0)
+  await print(lines(41))
+  seen.push(frame.scrollTop)
+  await scrollTo(frame.scrollHeight)
+  await print(lines(42))
+  seen.push(atEnd())
+
+  expect(seen).toEqual([true, true, 0, true])
 })

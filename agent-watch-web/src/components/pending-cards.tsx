@@ -32,7 +32,7 @@ import {
 import { useFocusedTextField } from '#mobile-layout'
 import type { PendingCard, Session, SessionActions } from '#types'
 
-const ESCAPE_OWNERS = `dialog, [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], .session-info-overlay, ${OPEN_COMMAND}`
+const ESCAPE_OWNERS = `dialog, [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], .session-info-overlay:not([data-docked]), ${OPEN_COMMAND}`
 
 type PendingCardsProps = {
   session: Session
