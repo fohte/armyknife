@@ -1,15 +1,22 @@
 //! Detects input that the review editor holds but has not written to its document.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
 
 use super::path_with_suffix;
+use super::review_finish::FINISH_ACK_TIMEOUT;
 
 const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
+// A blocked editor is queried twice before the review process can acknowledge.
+const _: () = assert!(2 * QUERY_TIMEOUT.as_millis() < FINISH_ACK_TIMEOUT.as_millis());
+
+/// The msgpack-RPC notification `nvim_input("<Esc>")`, which nvim handles even
+/// while a prompt blocks `--remote-expr`. `<CR>` would accept a dialog's default.
+const CANCEL_PROMPT: &[u8] = b"\x93\x02\xaanvim_input\x91\xa5<Esc>";
 
 /// Buffers of other types, such as a plugin's scratch buffers, can be modified
 /// without holding input that a write would keep.
@@ -32,18 +39,19 @@ pub(super) fn record_editor_address_command(document_path: &Path) -> String {
 /// Whether the review editor of `document_path` holds input that ending the
 /// review would discard. An editor that was never recorded or has already
 /// exited holds none; one that is reachable but does not answer is assumed to.
+/// An editor that times out is sent `<Esc>` and asked once more.
 pub(crate) fn editor_has_unsaved_input(document_path: &Path) -> bool {
     has_unsaved_input_with(
         document_path,
         |command| crate::infra::process::run_with_timeout(command, QUERY_TIMEOUT),
-        |address| UnixStream::connect(address).map(drop),
+        |address| UnixStream::connect(address),
     )
 }
 
-fn has_unsaved_input_with(
+fn has_unsaved_input_with<S: Write>(
     document_path: &Path,
-    run: impl FnOnce(Command) -> io::Result<Output>,
-    connect: impl FnOnce(&str) -> io::Result<()>,
+    mut run: impl FnMut(Command) -> io::Result<Output>,
+    mut connect: impl FnMut(&str) -> io::Result<S>,
 ) -> bool {
     let recorded = match fs::read_to_string(editor_address_path(document_path)) {
         Ok(recorded) => recorded,
@@ -58,21 +66,35 @@ fn has_unsaved_input_with(
     let (Some(address), Some(program)) = (lines.next(), lines.next()) else {
         return false;
     };
-    let mut command = crate::infra::process::new_command(program);
-    command.args(["--server", address, "--remote-expr", UNSAVED_BUFFER_COUNT]);
-    let failure = match run(command) {
-        Ok(output) => {
-            let answer = String::from_utf8_lossy(&output.stdout);
-            match answer.trim().parse::<u32>() {
-                Ok(count) if output.status.success() => return count > 0,
-                _ => format!(
-                    "{}, stdout {answer:?}, stderr {:?}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stderr),
-                ),
+    let mut query = || -> io::Result<u32> {
+        let mut command = crate::infra::process::new_command(program);
+        command.args(["--server", address, "--remote-expr", UNSAVED_BUFFER_COUNT]);
+        let output = run(command)?;
+        let answer = String::from_utf8_lossy(&output.stdout);
+        match answer.trim().parse::<u32>() {
+            Ok(count) if output.status.success() => Ok(count),
+            _ => Err(io::Error::other(format!(
+                "{}, stdout {answer:?}, stderr {:?}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr),
+            ))),
+        }
+    };
+    let answer = match query() {
+        // nvim does not evaluate the query while a prompt waits for a key.
+        Err(timeout) if timeout.kind() == io::ErrorKind::TimedOut => {
+            match connect(address).and_then(|mut editor| editor.write_all(CANCEL_PROMPT)) {
+                Ok(()) => query(),
+                Err(error) => Err(io::Error::other(format!(
+                    "{timeout}; failed to send <Esc>: {error}"
+                ))),
             }
         }
-        Err(error) => error.to_string(),
+        answer => answer,
+    };
+    let failure = match answer {
+        Ok(count) => return count > 0,
+        Err(error) => error,
     };
     // nvim exits with the same status when it is gone and when the evaluation
     // fails, so only the socket tells them apart.
@@ -86,7 +108,7 @@ fn has_unsaved_input_with(
         return false;
     }
     tracing::warn!(
-        failure,
+        %failure,
         "the review editor did not report its modified buffers; assuming unsaved input"
     );
     true
@@ -94,6 +116,7 @@ fn has_unsaved_input_with(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::ffi::{OsStr, OsString};
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
@@ -139,27 +162,94 @@ mod tests {
         })
     }
 
+    fn timed_out() -> io::Result<Output> {
+        Err(io::ErrorKind::TimedOut.into())
+    }
+
+    #[derive(Clone, Copy)]
+    enum Socket {
+        Listening,
+        ConnectFails(io::ErrorKind),
+        WriteFails(io::ErrorKind),
+    }
+
+    struct Connection<'a> {
+        sent: &'a RefCell<Vec<u8>>,
+        socket: Socket,
+    }
+
+    impl Write for Connection<'_> {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            if let Socket::WriteFails(kind) = self.socket {
+                return Err(kind.into());
+            }
+            self.sent.borrow_mut().extend_from_slice(buffer);
+            Ok(buffer.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Judgement {
+        unsaved: bool,
+        unused_answers: usize,
+        sent: Vec<u8>,
+    }
+
+    const NOTHING: &[u8] = b"";
+    const ESC: &[u8] = b"\x93\x02\xaanvim_input\x91\xa5<Esc>";
+
     #[rstest]
-    #[case::nothing_modified(exit_with(0, "0"), Ok(()), false)]
-    #[case::modified_buffers(exit_with(0, "2"), Ok(()), true)]
-    #[case::no_answer_in_time(Err(io::ErrorKind::TimedOut.into()), Ok(()), true)]
-    #[case::query_cannot_run(Err(io::ErrorKind::NotFound.into()), Ok(()), true)]
-    #[case::answer_is_not_a_number(exit_with(0, "E15"), Ok(()), true)]
-    #[case::evaluation_failed(exit_with(2, ""), Ok(()), true)]
-    #[case::socket_removed(exit_with(2, ""), Err(io::ErrorKind::NotFound.into()), false)]
-    #[case::nothing_listening(exit_with(2, ""), Err(io::ErrorKind::ConnectionRefused.into()), false)]
-    #[case::socket_state_unknown(exit_with(2, ""), Err(io::ErrorKind::PermissionDenied.into()), true)]
+    #[case::nothing_modified(vec![exit_with(0, "0")], Socket::Listening, false, NOTHING)]
+    #[case::modified_buffers(vec![exit_with(0, "2")], Socket::Listening, true, NOTHING)]
+    #[case::prompt_cancelled_unmodified(vec![timed_out(), exit_with(0, "0")], Socket::Listening, false, ESC)]
+    #[case::prompt_cancelled_modified(vec![timed_out(), exit_with(0, "1")], Socket::Listening, true, ESC)]
+    #[case::still_no_answer(vec![timed_out(), timed_out()], Socket::Listening, true, ESC)]
+    #[case::esc_cannot_be_sent(vec![timed_out()], Socket::WriteFails(io::ErrorKind::BrokenPipe), true, NOTHING)]
+    #[case::timed_out_and_gone(vec![timed_out()], Socket::ConnectFails(io::ErrorKind::ConnectionRefused), false, NOTHING)]
+    #[case::query_cannot_run(vec![Err(io::ErrorKind::NotFound.into())], Socket::Listening, true, NOTHING)]
+    #[case::answer_is_not_a_number(vec![exit_with(0, "E15")], Socket::Listening, true, NOTHING)]
+    #[case::evaluation_failed(vec![exit_with(2, "")], Socket::Listening, true, NOTHING)]
+    #[case::socket_removed(vec![exit_with(2, "")], Socket::ConnectFails(io::ErrorKind::NotFound), false, NOTHING)]
+    #[case::nothing_listening(vec![exit_with(2, "")], Socket::ConnectFails(io::ErrorKind::ConnectionRefused), false, NOTHING)]
+    #[case::socket_state_unknown(vec![exit_with(2, "")], Socket::ConnectFails(io::ErrorKind::PermissionDenied), true, NOTHING)]
     fn judges_unsaved_input_from_the_editor_answer(
         draft: Draft,
-        #[case] query: io::Result<Output>,
-        #[case] connection: io::Result<()>,
-        #[case] expected: bool,
+        #[case] answers: Vec<io::Result<Output>>,
+        #[case] socket: Socket,
+        #[case] unsaved: bool,
+        #[case] sent: &[u8],
     ) {
         draft.record_editor(RECORDED_EDITOR);
+        let mut answers = answers.into_iter();
+        let written = RefCell::new(Vec::new());
+
+        let judged = has_unsaved_input_with(
+            &draft.path,
+            |_| answers.next().expect("no further query should be made"),
+            |_| match socket {
+                Socket::ConnectFails(kind) => Err(kind.into()),
+                _ => Ok(Connection {
+                    sent: &written,
+                    socket,
+                }),
+            },
+        );
 
         assert_eq!(
-            has_unsaved_input_with(&draft.path, |_| query, |_| connection),
-            expected
+            Judgement {
+                unsaved: judged,
+                unused_answers: answers.len(),
+                sent: written.into_inner(),
+            },
+            Judgement {
+                unsaved,
+                unused_answers: 0,
+                sent: sent.to_vec(),
+            }
         );
     }
 
@@ -177,7 +267,7 @@ mod tests {
         assert!(!has_unsaved_input_with(
             &draft.path,
             |_| panic!("no editor should be queried"),
-            |_| panic!("no socket should be opened"),
+            |_| -> io::Result<io::Sink> { panic!("no socket should be opened") },
         ));
     }
 
@@ -189,7 +279,7 @@ mod tests {
         assert!(has_unsaved_input_with(
             &draft.path,
             |_| panic!("no editor should be queried"),
-            |_| panic!("no socket should be opened"),
+            |_| -> io::Result<io::Sink> { panic!("no socket should be opened") },
         ));
     }
 
@@ -207,7 +297,7 @@ mod tests {
                     .collect();
                 exit_with(0, "0")
             },
-            |_| Ok(()),
+            |_| Ok(io::sink()),
         );
 
         assert_eq!(
