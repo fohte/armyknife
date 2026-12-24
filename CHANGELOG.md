@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1236](https://github.com/fohte/armyknife/compare/v0.1.1235...v0.1.1236) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** allow opening a pull request from the merge band ([#3094](https://github.com/fohte/armyknife/issues/3094)) ([6a09039](https://github.com/fohte/armyknife/commit/6a09039e31cbfd9514ad871860ac4f32584fd729))
+* **agent-watch-web:** link issue and PR action results ([#3093](https://github.com/fohte/armyknife/issues/3093)) ([2a0c3af](https://github.com/fohte/armyknife/commit/2a0c3af15b4f67511a0962469ecf42f1bf961bfb))
+
 ## [0.1.1235](https://github.com/fohte/armyknife/compare/v0.1.1234...v0.1.1235) (2026-12-24)
 
 
