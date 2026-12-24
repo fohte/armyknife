@@ -1,5 +1,6 @@
 import '#components/inbox-session-list.css'
 
+import { entriesByProject } from '#entries-by-project'
 import { InboxSessionListItem } from '#inbox-session-list-item'
 import type { Session } from '#types'
 
@@ -46,21 +47,16 @@ export function InboxSessionList({
     )
   }
 
-  const projects = new Map<string, Session[]>()
-  for (const session of sessions) {
-    const projectSessions = projects.get(session.project) ?? []
-    projectSessions.push(session)
-    projects.set(session.project, projectSessions)
-  }
-
   return (
     <div className={`session-project-groups ${className}`}>
-      {Array.from(projects, ([project, projectSessions]) => (
-        <section className="session-project-group" key={project}>
-          <h3 className="inbox-project-heading">{project}</h3>
-          <ul className="session-list">{renderRows(projectSessions)}</ul>
-        </section>
-      ))}
+      {entriesByProject(sessions, (session) => session.project).map(
+        ([project, projectSessions]) => (
+          <section className="session-project-group" key={project}>
+            <h3 className="inbox-project-heading">{project}</h3>
+            <ul className="session-list">{renderRows(projectSessions)}</ul>
+          </section>
+        ),
+      )}
     </div>
   )
 }

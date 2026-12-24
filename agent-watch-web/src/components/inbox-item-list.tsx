@@ -1,19 +1,10 @@
 import '#components/inbox-item-list.css'
 import '#components/inbox-session-list.css'
 
+import { entriesByProject } from '#entries-by-project'
 import type { InboxItem, InboxItemGroup } from '#inbox-items'
 import { InboxSessionListItem } from '#inbox-session-list-item'
 import type { Session } from '#types'
-
-function runsByProject(items: readonly InboxItem[]) {
-  const projects = new Map<string, InboxItem[]>()
-  for (const item of items) {
-    const projectItems = projects.get(item.session.project) ?? []
-    projectItems.push(item)
-    projects.set(item.session.project, projectItems)
-  }
-  return Array.from(projects)
-}
 
 export function InboxItemList({
   groups,
@@ -66,12 +57,14 @@ export function InboxItemList({
             <span className="inbox-item-group-count">{items.length}</span>
           </h2>
           {groupByProject
-            ? runsByProject(items).map(([project, projectItems]) => (
-                <div key={project}>
-                  <h3 className="inbox-project-heading">{project}</h3>
-                  {renderList(projectItems)}
-                </div>
-              ))
+            ? entriesByProject(items, (item) => item.session.project).map(
+                ([project, projectItems]) => (
+                  <div key={project}>
+                    <h3 className="inbox-project-heading">{project}</h3>
+                    {renderList(projectItems)}
+                  </div>
+                ),
+              )
             : renderList(items)}
         </section>
       ))}
