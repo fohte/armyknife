@@ -1,7 +1,7 @@
 import { type RefObject, useEffect } from 'react'
 
 const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]'
+  'a[href], button, input, select, textarea, iframe, [tabindex]'
 
 // Containers of the active traps, the one activated last at the end. Only that
 // one acts, so that a dialog opened over another does not fight it for focus.
@@ -39,7 +39,9 @@ export function useFocusTrap<T extends HTMLElement>({
         container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
       ).filter(
         (element) =>
-          // Tab skips these, so they must not count as an end of the loop.
+          // Tab skips these, so they must not count as an end of the loop. A
+          // disabled button can still carry a tabindex.
+          !element.matches(':disabled') &&
           element.getAttribute('tabindex') !== '-1' &&
           element.getClientRects().length > 0,
       )
