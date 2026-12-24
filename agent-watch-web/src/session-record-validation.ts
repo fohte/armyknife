@@ -24,6 +24,8 @@ export function isSessionTask(value: unknown): value is SessionTask {
     typeof value['number'] === 'number' &&
     typeof value['title'] === 'string' &&
     (value['priority'] === null || typeof value['priority'] === 'number') &&
+    (value['priorityOrder'] === undefined ||
+      typeof value['priorityOrder'] === 'number') &&
     (value['isClosed'] === undefined ||
       typeof value['isClosed'] === 'boolean') &&
     (value['updatedAt'] === undefined ||

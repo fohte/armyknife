@@ -99,7 +99,8 @@ struct TqTaskView {
     is_closed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     updated_at: Option<chrono::DateTime<chrono::Utc>>,
-    #[serde(skip)]
+    /// The rank of `priority` in the order configured in tq.
+    #[serde(skip_serializing_if = "Option::is_none")]
     priority_order: Option<usize>,
 }
 
@@ -2362,6 +2363,7 @@ mod tests {
             "number": 17,
             "title": "task title",
             "priority": 1,
+            "priorityOrder": 0,
             "isClosed": false,
         })
     }
@@ -2890,6 +2892,7 @@ mod tests {
                     "number": 17,
                     "title": "task title",
                     "priority": 1,
+                    "priorityOrder": 0,
                     "isClosed": false,
                 },
                 "repo": "example-org/example-repo",
@@ -3056,6 +3059,7 @@ mod tests {
                             "number": 17,
                             "title": "task title",
                             "priority": 1,
+                            "priorityOrder": 0,
                             "isClosed": false,
                         },
                         "repo": "example-org/example-repo",
@@ -3132,6 +3136,7 @@ mod tests {
                             "number": 17,
                             "title": "task title",
                             "priority": 1,
+                            "priorityOrder": 0,
                             "isClosed": false,
                         },
                         "repo": "example-org/example-repo",
@@ -3330,6 +3335,7 @@ mod tests {
                     "number": 17,
                     "title": "task title",
                     "priority": 1,
+                    "priorityOrder": 0,
                     "isClosed": false
                 },
                 "tasks": [{
@@ -3337,6 +3343,7 @@ mod tests {
                     "number": 17,
                     "title": "task title",
                     "priority": 1,
+                    "priorityOrder": 0,
                     "isClosed": false
                 }],
                 "repo": "example-org/example-repo",

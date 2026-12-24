@@ -1001,6 +1001,118 @@ it('opens a Later session from Nav while Later is collapsed', () => {
   expect(readConversationTitle()).toBe('Defer a report')
 })
 
+function sessionWithPullRequest(
+  category: Session['category'],
+  readyToMergeSince: string | null = '2020-01-01T00:00:00.000Z',
+): Session {
+  return {
+    ...session('session-merge', 'Wait for the merge', category),
+    waitingItems: [],
+    untilDone: { waiting: category === 'later', targets: [] },
+    pullRequests: [
+      {
+        number: 12,
+        state: 'Open',
+        owner: 'example',
+        repo: 'service',
+        title: 'Limit the retries',
+        ...(readyToMergeSince === null ? {} : { readyToMergeSince }),
+      },
+    ],
+  }
+}
+
+function clickRow(title: string) {
+  act(() => {
+    Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[data-session-row]'),
+    )
+      .find((row) => row.textContent.includes(title))
+      ?.click()
+  })
+}
+
+const question = session('session-question', 'Reply to the question')
+
+it.each<{
+  name: string
+  before: Session
+  act: () => void
+  after: Session
+  expected: string[]
+}>([
+  {
+    name: 'keeps Later folded after a picked Merge row goes away',
+    before: sessionWithPullRequest('later'),
+    act: () => {
+      clickRow('PR #12')
+    },
+    after: sessionWithPullRequest('later', null),
+    expected: ['Reply to the question'],
+  },
+  {
+    name: 'unfolds Later when a session with a Merge row is opened from Nav',
+    before: sessionWithPullRequest('later'),
+    act: () => {
+      clickButton(
+        '.repository-nav .nav-row-button:has([title="Wait for the merge"])',
+      )
+      // A desktop shows the conversation without the Inbox list.
+      clickButton('.view-switch-button')
+    },
+    after: sessionWithPullRequest('later'),
+    expected: [
+      'Reply to the question',
+      'PR #12 Limit the retries',
+      'Wait for the merge',
+    ],
+  },
+  {
+    name: 'unfolds Later when the session of a picked Merge row moves to Later',
+    before: sessionWithPullRequest('done'),
+    act: () => {
+      clickRow('PR #12')
+    },
+    after: sessionWithPullRequest('later'),
+    expected: [
+      'Reply to the question',
+      'PR #12 Limit the retries',
+      'Wait for the merge',
+    ],
+  },
+])('$name', ({ before, act: select, after, expected }) => {
+  renderApp()
+  publishSessions({ revision: 1, sessions: [question, before] })
+  select()
+  publishSessions({ revision: 2, sessions: [question, after] })
+
+  expect(readSessionTitles()).toEqual(expected)
+})
+
+it('unfolds Later when the URL opens a session with a Merge row', () => {
+  window.history.replaceState(null, '', '/?session=session-merge')
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [sessionWithPullRequest('later')],
+  })
+
+  expect(readSessionTitles()).toEqual([
+    'PR #12 Limit the retries',
+    'Wait for the merge',
+  ])
+})
+
+it('keeps Later folded when the app selects a Merge row by itself', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [sessionWithPullRequest('later')],
+  })
+
+  expect(readSessionTitles()).toEqual(['PR #12 Limit the retries'])
+})
+
 const laterPresetTimes = {
   one_hour: { when: '16:00', deadline: '2030-03-04T16:00:00Z' },
   this_evening: { when: '19:00', deadline: '2030-03-04T19:00:00Z' },

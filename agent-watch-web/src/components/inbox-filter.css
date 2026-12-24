@@ -325,7 +325,8 @@
 .inbox-filter-option-label[data-tone='plan'],
 .inbox-filter-option-label[data-tone='proposal'],
 .inbox-filter-option-label[data-tone='review'],
-.inbox-filter-option-label[data-tone='to-do'] {
+.inbox-filter-option-label[data-tone='to-do'],
+.inbox-filter-option-label[data-tone='merge'] {
   color: var(--aw-color-warning);
 }
 

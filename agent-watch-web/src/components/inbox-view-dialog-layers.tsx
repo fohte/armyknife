@@ -59,7 +59,6 @@ export function InboxViewDialogLayers({
             onLater?.(actionSheetSession.id)
           }}
           onCloseSession={
-            actionSheetSession.category === 'done' ||
             onCloseSession === undefined
               ? undefined
               : () => {

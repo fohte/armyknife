@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from 'react'
 import { useEffect, useRef } from 'react'
 
+import { listInboxItems } from '#inbox-items'
 import type { InboxSort } from '#inbox-sort'
 import type { SessionHistoryState } from '#session-history'
 import { useSessionKeyboardNavigation } from '#session-keyboard-navigation'
@@ -19,6 +20,7 @@ type UseAppSessionNavigationEffectsOptions = {
   conversationOpen: boolean
   selectedId: string | null
   selectedGroupId: string | null
+  selectedInboxRow: { sessionId: string; groupId: string | null } | null
   setSelectedInboxRow: (
     row: {
       sessionId: string
@@ -57,6 +59,7 @@ export function useAppSessionNavigationEffects({
   conversationOpen,
   selectedId,
   selectedGroupId,
+  selectedInboxRow,
   setSelectedInboxRow,
   view,
   selectedSession,
@@ -139,11 +142,49 @@ export function useAppSessionNavigationEffects({
     view,
   ])
 
+  const shownSessionId = selectedSession?.id ?? null
+  const shownLaterId =
+    selectedSession?.category === 'later' ? selectedSession.id : null
+  const firstNavigableId = navigableSessions[0]?.id ?? null
+  const lastShown = useRef({
+    selectedId,
+    sessionId: shownSessionId,
+    laterId: null as string | null,
+    row: selectedInboxRow,
+  })
+  // Checked only as a Later session comes to be shown, so that a Merge row that
+  // goes away afterwards leaves Later folded.
   useEffect(() => {
-    if (selectedSession?.category === 'later') {
-      setLaterExpanded(true)
+    const previous = lastShown.current
+    lastShown.current = {
+      selectedId,
+      sessionId: shownSessionId,
+      laterId: shownLaterId,
+      row: selectedInboxRow,
     }
-  }, [selectedSession?.category, setLaterExpanded])
+    if (shownLaterId === null || shownLaterId === previous.laterId) return
+    // An item row sits outside the folded sections, whether the user picks it
+    // or the app selects the first row while it shows no session.
+    const pickedItemRow =
+      selectedInboxRow !== previous.row &&
+      selectedInboxRow?.sessionId === shownLaterId &&
+      listInboxItems(inboxSessions).some(
+        ({ key }) => key === selectedInboxRow.groupId,
+      )
+    const selectedByApp =
+      previous.sessionId === null &&
+      previous.selectedId !== selectedId &&
+      selectedId === firstNavigableId
+    if (!pickedItemRow && !selectedByApp) setLaterExpanded(true)
+  }, [
+    selectedId,
+    shownSessionId,
+    shownLaterId,
+    selectedInboxRow,
+    firstNavigableId,
+    inboxSessions,
+    setLaterExpanded,
+  ])
 
   useSessionKeyboardNavigation({
     isMobile,

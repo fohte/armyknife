@@ -42,6 +42,7 @@ export function useAppSelectedSession({
     selectedSession: listedSession,
     selectedGroupId,
     selectedVisibleGroupId,
+    selectedInboxRow,
     setSelectedInboxRow,
   } = useAppInboxRowSelection({ sessions, selectedId, navigationRows })
 
@@ -144,6 +145,7 @@ export function useAppSelectedSession({
     selectedSession,
     selectedGroupId,
     selectedVisibleGroupId,
+    selectedInboxRow,
     setSelectedInboxRow,
     showMobileConversation: showConversation,
     referencedSessions,

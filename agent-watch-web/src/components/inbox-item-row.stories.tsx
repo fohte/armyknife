@@ -143,3 +143,19 @@ export const IPhone: Story = {
   name: 'The iPhone row is roomier with larger text',
   args: { isMobile: true },
 }
+
+const mergeItem = item({
+  kind: 'Merge',
+  since: ago(540),
+  title: 'PR #2057 Log the result of each resend',
+})
+
+export const Merge: Story = {
+  name: 'A pull request to merge names its kind Merge',
+  args: { item: mergeItem },
+}
+
+export const IPhoneMerge: Story = {
+  name: 'The iPhone row of a pull request to merge',
+  args: { item: mergeItem, isMobile: true },
+}
