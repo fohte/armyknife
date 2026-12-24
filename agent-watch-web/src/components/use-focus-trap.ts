@@ -39,8 +39,7 @@ export function useFocusTrap<T extends HTMLElement>({
         container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
       ).filter(
         (element) =>
-          // Tab skips these, so they must not count as an end of the loop. A
-          // disabled button can still carry a tabindex.
+          // Tab skips these, so they must not count as an end of the loop.
           !element.matches(':disabled') &&
           element.getAttribute('tabindex') !== '-1' &&
           element.getClientRects().length > 0,
