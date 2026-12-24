@@ -552,8 +552,7 @@ mod tests {
         ) -> anyhow::Result<CommandResult> {
             Ok(CommandResult {
                 exit_code: 0,
-                stdout: String::new(),
-                stderr: String::new(),
+                output: String::new(),
                 timed_out: false,
             })
         }

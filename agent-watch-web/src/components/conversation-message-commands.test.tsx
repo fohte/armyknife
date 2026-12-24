@@ -15,14 +15,9 @@ Command:
 $ echo sample
 \`\`\`
 
-stdout:
+Output:
 \`\`\`text
 ! echo output
-\`\`\`
-
-stderr:
-\`\`\`text
-(empty)
 \`\`\``
 
 function countControls(markup: string) {

@@ -317,15 +317,10 @@ fn command_result_message(commands: &[String], cwd: &Path, result: &CommandResul
         .map(|command| format!("$ {command}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let stdout = if result.stdout.is_empty() {
+    let output = if result.output.is_empty() {
         "(empty)"
     } else {
-        &result.stdout
-    };
-    let stderr = if result.stderr.is_empty() {
-        "(empty)"
-    } else {
-        &result.stderr
+        &result.output
     };
     format!(
         indoc! {"
@@ -334,17 +329,13 @@ fn command_result_message(commands: &[String], cwd: &Path, result: &CommandResul
             Command:
             {}
 
-            stdout:
-            {}
-
-            stderr:
+            Output:
             {}
         "},
         status,
         cwd.display(),
         markdown_code_block(&command_lines),
-        markdown_code_block(stdout),
-        markdown_code_block(stderr),
+        markdown_code_block(output),
     )
     .trim_end_matches('\n')
     .to_string()

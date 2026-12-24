@@ -29,9 +29,9 @@ pub(super) async fn list(
     let commands = run_blocking(move || {
         // The marker separates PATH from whatever the login profile prints.
         let script = format!(r#"printf '\n{PATH_MARKER}%s\n' "$PATH""#);
-        let output = runtime.execute_command(Path::new("/"), &script, SHELL_PATH_TIMEOUT)?;
-        let path = output
-            .stdout
+        let result = runtime.execute_command(Path::new("/"), &script, SHELL_PATH_TIMEOUT)?;
+        let path = result
+            .output
             .lines()
             .rev()
             .find_map(|line| line.strip_prefix(PATH_MARKER))
@@ -39,9 +39,9 @@ pub(super) async fn list(
             .with_context(|| {
                 format!(
                     "failed to read PATH from the login shell (exit code {}, timed out: {}): {}",
-                    output.exit_code,
-                    output.timed_out,
-                    output.stderr.trim(),
+                    result.exit_code,
+                    result.timed_out,
+                    result.output.trim(),
                 )
             })?;
         Ok(command_names(path))
