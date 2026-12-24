@@ -126,11 +126,15 @@ struct CredentialFile {
     next_retry_after: Option<Value>,
     cooldowns: Option<Value>,
     quota: Option<QuotaObservation>,
+    quota_windows: Option<QuotaWindows>,
 }
 
 impl CredentialFile {
     fn into_account(self) -> CliproxyApiAccount {
-        let quota = self.quota.unwrap_or_default();
+        let quota = match self.quota_windows {
+            Some(windows) => windows.into_quota(),
+            None => self.quota.unwrap_or_default().into_quota(),
+        };
         CliproxyApiAccount {
             id: self.id,
             label: self.label,
@@ -140,11 +144,7 @@ impl CredentialFile {
             unavailable: self.unavailable,
             next_retry_after: self.next_retry_after,
             cooldowns: self.cooldowns,
-            quota: CliproxyApiQuota {
-                observed_at: quota.observed_at,
-                five_hour: quota.window("5h"),
-                seven_day: quota.window("7d"),
-            },
+            quota,
         }
     }
 }
@@ -157,6 +157,14 @@ struct QuotaObservation {
 }
 
 impl QuotaObservation {
+    fn into_quota(self) -> CliproxyApiQuota {
+        CliproxyApiQuota {
+            observed_at: self.observed_at,
+            five_hour: self.window("5h"),
+            seven_day: self.window("7d"),
+        }
+    }
+
     fn window(&self, name: &str) -> CliproxyApiQuotaWindow {
         let signal = |kind: &str| {
             self.signals.iter().find_map(|(key, value)| {
@@ -172,6 +180,51 @@ impl QuotaObservation {
             status: signal("status").map(str::to_owned),
             used_percentage,
             resets_at: signal("reset").and_then(parse_reset_time),
+        }
+    }
+}
+
+/// Quota windows the server has already resolved, as an extension of the
+/// CLIProxyAPI response. A window is `null` when it does not exist and absent
+/// when unknown.
+#[derive(Deserialize)]
+struct QuotaWindows {
+    five_hour: Option<RecordedWindow>,
+    seven_day: Option<RecordedWindow>,
+}
+
+/// Times are unix seconds and may be fractional.
+#[derive(Default, Deserialize)]
+struct RecordedWindow {
+    used_percent: Option<f64>,
+    reset_at: Option<f64>,
+    observed_at: Option<f64>,
+}
+
+impl QuotaWindows {
+    fn into_quota(self) -> CliproxyApiQuota {
+        let five_hour = self.five_hour.unwrap_or_default();
+        let seven_day = self.seven_day.unwrap_or_default();
+        CliproxyApiQuota {
+            observed_at: [five_hour.observed_at, seven_day.observed_at]
+                .into_iter()
+                .flatten()
+                .min_by(f64::total_cmp)
+                .and_then(|seconds| DateTime::from_timestamp(seconds as i64, 0)),
+            five_hour: five_hour.into_window(),
+            seven_day: seven_day.into_window(),
+        }
+    }
+}
+
+impl RecordedWindow {
+    fn into_window(self) -> CliproxyApiQuotaWindow {
+        CliproxyApiQuotaWindow {
+            status: None,
+            used_percentage: self
+                .used_percent
+                .filter(|value| (0.0..=100.0).contains(value)),
+            resets_at: self.reset_at.map(|seconds| seconds as i64),
         }
     }
 }
@@ -385,6 +438,81 @@ mod tests {
                 status: None,
                 used_percentage: expected_percentage,
                 resets_at: None,
+            },
+        );
+    }
+
+    fn window(used_percentage: Option<f64>, resets_at: Option<i64>) -> CliproxyApiQuotaWindow {
+        CliproxyApiQuotaWindow {
+            status: None,
+            used_percentage,
+            resets_at,
+        }
+    }
+
+    #[rstest]
+    #[case::both_windows_use_the_older_observation(
+        json!({
+            "five_hour": {"used_percent": 12.5, "reset_at": 1956719100.75, "observed_at": 1956000600.5},
+            "seven_day": {"used_percent": 42, "reset_at": 1956870300, "observed_at": 1956000000.25},
+            "seven_day_fable": {"used_percent": 7, "reset_at": 1956870300, "observed_at": 1}
+        }),
+        window(Some(12.5), Some(1_956_719_100)),
+        window(Some(42.0), Some(1_956_870_300)),
+        Some(1_956_000_000)
+    )]
+    #[case::nonexistent_five_hour(
+        json!({
+            "five_hour": null,
+            "seven_day": {"used_percent": 42, "reset_at": 1956870300, "observed_at": 1956000000}
+        }),
+        window(None, None),
+        window(Some(42.0), Some(1_956_870_300)),
+        Some(1_956_000_000)
+    )]
+    #[case::nonexistent_seven_day(
+        json!({
+            "five_hour": {"used_percent": 12, "reset_at": 1956719100, "observed_at": 1956000000},
+            "seven_day": null
+        }),
+        window(Some(12.0), Some(1_956_719_100)),
+        window(None, None),
+        Some(1_956_000_000)
+    )]
+    #[case::unreadable_values(
+        json!({
+            "five_hour": {"used_percent": null, "reset_at": null, "observed_at": null},
+            "seven_day": {"used_percent": 101, "reset_at": null, "observed_at": null}
+        }),
+        window(None, None),
+        window(None, None),
+        None
+    )]
+    #[case::unknown_windows(json!({}), window(None, None), window(None, None), None)]
+    fn prefers_quota_windows_over_header_signals(
+        #[case] quota_windows: serde_json::Value,
+        #[case] five_hour: CliproxyApiQuotaWindow,
+        #[case] seven_day: CliproxyApiQuotaWindow,
+        #[case] observed_at: Option<i64>,
+    ) {
+        let file: super::CredentialFile = serde_json::from_value(json!({
+            "quota": {
+                "observed_at": "2032-01-03T04:05:00Z",
+                "signals": {
+                    "Anthropic-Ratelimit-Unified-5h-Utilization": "0.99",
+                    "Anthropic-Ratelimit-Unified-7d-Utilization": "0.99"
+                }
+            },
+            "quota_windows": quota_windows
+        }))
+        .expect("fixture credential should parse");
+
+        assert_eq!(
+            file.into_account().quota,
+            CliproxyApiQuota {
+                observed_at: observed_at.and_then(|seconds| DateTime::from_timestamp(seconds, 0)),
+                five_hour,
+                seven_day,
             },
         );
     }
