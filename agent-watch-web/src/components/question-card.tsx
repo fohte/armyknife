@@ -346,8 +346,10 @@ export function QuestionCard({
             key={`${String(questionIndex)}-${question.question}`}
           >
             <h3>{questionPromptHeader(question, questionIndex)}</h3>
+            {/* The title above shows a question on one line in full. */}
             {questions.length === 1 &&
-            question.question === titleAbove ? null : (
+            question.question === titleAbove &&
+            !question.question.includes('\n') ? null : (
               <MarkdownMessage className="chat-question-text">
                 {question.question}
               </MarkdownMessage>
