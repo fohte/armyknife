@@ -43,7 +43,8 @@ export function SessionInfoColumn({
   const overlayRef = useRef<HTMLDivElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const pointerInsideRef = useRef(false)
-  // Set by ⌘. and Escape, so a pointer left resting here does not reopen it.
+  // Set on closing or unpinning, so a pointer left resting here does not reopen
+  // the column.
   const dismissedRef = useRef(false)
   const [hovered, setHovered] = useState(false)
   // Keeps the column mounted for one commit after `open` turns off, so the
@@ -164,7 +165,7 @@ export function SessionInfoColumn({
       return
     }
     const focused = document.activeElement
-    // Still focused inside means ⌘. or Escape closed it.
+    // Still focused inside means ⌘., Escape or unpinning closed it.
     if (focused instanceof HTMLElement && overlay?.contains(focused) === true) {
       dismissedRef.current = pointerInsideRef.current
       setHovered(false)

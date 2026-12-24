@@ -15,8 +15,8 @@ const MIN_CONVERSATION_WIDTH = 480
 // How far the pointer travels before a press counts as a drag.
 const DRAG_THRESHOLD = 3
 
-// The line on the left of the session info column. A press pins or unpins the
-// column, and a drag or the arrow keys resize it.
+// The line on the left of the session info column. A drag or the arrow keys
+// resize the column, and a press pins or unpins it when `pinnable`.
 export function SessionInfoEdge({
   docked,
   pinnable,

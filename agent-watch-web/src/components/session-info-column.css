@@ -59,6 +59,8 @@
 .session-view-panel-stack-aside > .session-info-column[data-docked] {
   position: relative;
   z-index: 2;
+  /* 280px and 480px are the limits the resizing in session-info-edge.tsx
+     applies. */
   width: max(280px, min(var(--session-info-width), 100% - 480px));
   flex: none;
 }
