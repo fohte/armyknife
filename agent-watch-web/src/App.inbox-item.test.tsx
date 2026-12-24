@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { App } from '#App'
-import type { Session, SessionsResponse } from '#types'
+import type { ChatItem, Session, SessionsResponse } from '#types'
 
 const capturedFeed = vi.hoisted(() => ({
   onSessions: null as
@@ -40,9 +40,23 @@ let root: Root
 let revision = 0
 // How the server answers an operation; a test replaces it to delay or fail one.
 let respondToOperation: () => Promise<Response>
+let operations: { path: string; body: unknown }[]
 // What the next conversation read returns.
 let cardSeqs: readonly number[]
+let chatMessages: readonly ChatItem[]
 let replyText: string
+
+const nativeMatchMedia = window.matchMedia.bind(window)
+
+// The test viewport is as narrow as a phone's.
+function desktopMatchMedia(media: string) {
+  const query = nativeMatchMedia(media)
+  Object.defineProperty(query, 'matches', {
+    configurable: true,
+    get: () => false,
+  })
+  return query
+}
 
 // Each to-do is one item, and its title names its session.
 function session(
@@ -74,15 +88,100 @@ function session(
   }
 }
 
+function askingSession(requestId?: string): Session {
+  return {
+    ...session('a', []),
+    kind: 'Question',
+    waitingItems: [
+      {
+        kind: 'Question',
+        since: '2020-01-01T00:00:00.000Z',
+        title: 'Which sample region?',
+        ...(requestId === undefined ? {} : { requestId }),
+      },
+    ],
+  }
+}
+
+function askedQuestion(requestId?: string): ChatItem {
+  return {
+    type: 'question',
+    ...(requestId === undefined ? {} : { requestId }),
+    questions: [
+      {
+        question: 'Which sample region?',
+        choices: [{ label: 'East' }, { label: 'West' }],
+        multi_select: false,
+        answer: null,
+      },
+    ],
+  }
+}
+
+function reviewSession(document: boolean): Session {
+  const since = '2020-01-01T00:00:00.000Z'
+  return {
+    ...session('a', []),
+    kind: 'Review',
+    ...(document
+      ? { reviewDocumentIds: ['sample-draft'] }
+      : {
+          isWaitingForCritReview: true,
+          critUrl: 'http://127.0.0.1:5000/review/sample',
+        }),
+    waitingItems: [
+      {
+        kind: 'Review',
+        since,
+        ...(document
+          ? {
+              document: {
+                id: 'sample-draft',
+                kind: 'draft' as const,
+                target: {},
+              },
+            }
+          : {}),
+      },
+    ],
+  }
+}
+
+// A session in Later until done, whose pull request may be ready to merge.
+function mergeSession(readyToMerge = true): Session {
+  return {
+    ...session('m', [], 'later'),
+    untilDone: { waiting: true, targets: [] },
+    pullRequests: [
+      {
+        number: 12,
+        state: 'Open',
+        owner: 'example',
+        repo: 'service',
+        title: 'Limit the retries',
+        ...(readyToMerge
+          ? { readyToMergeSince: '2020-01-01T00:00:00.000Z' }
+          : {}),
+      },
+    ],
+  }
+}
+
 function json(body: unknown) {
   return new Response(JSON.stringify(body), {
     headers: { 'Content-Type': 'application/json' },
   })
 }
 
+function failure() {
+  return Promise.resolve(
+    new Response(JSON.stringify({ error: 'Sample failure' }), { status: 500 }),
+  )
+}
+
 function conversation(sessionId: string) {
   return {
-    messages: [{ type: 'assistant', text: replyText }],
+    messages: [...chatMessages, { type: 'assistant', text: replyText }],
     pendingDescendantCards: cardSeqs.map((seq) => ({
       sessionId,
       sessionTitle: `Session ${sessionId}`,
@@ -100,7 +199,7 @@ function conversation(sessionId: string) {
     })),
     backgroundTasks: [],
     start: 0,
-    total: 1,
+    total: chatMessages.length + 1,
     hasUnansweredProposal: false,
     activeQuestionIndex: null,
   }
@@ -112,7 +211,16 @@ const fetchMock: typeof fetch = (input, init) => {
     'http://localhost',
   )
   const [, , , sessionId = '', resource] = url.pathname.split('/')
-  if (init?.method === 'POST') return respondToOperation()
+  if (init?.method === 'POST') {
+    operations.push({
+      path: url.pathname,
+      body:
+        typeof init.body === 'string'
+          ? (JSON.parse(init.body) as unknown)
+          : null,
+    })
+    return respondToOperation()
+  }
   if (resource === 'messages') {
     return Promise.resolve(json(conversation(sessionId)))
   }
@@ -161,6 +269,12 @@ function text(selector: string) {
   return container.querySelector(selector)?.textContent ?? null
 }
 
+function element(selector: string) {
+  const found = container.querySelector<HTMLElement>(selector)
+  if (found === null) throw new Error(`Element not found: ${selector}`)
+  return found
+}
+
 function readScreen() {
   return {
     item: text('.inbox-item-pane h2'),
@@ -185,20 +299,95 @@ function itemScreen(item: string, position: string | null) {
   }
 }
 
+function conversationScreen(conversation: string) {
+  return {
+    item: null,
+    position: null,
+    selectedRow: null,
+    empty: null,
+    conversation,
+  }
+}
+
+function readFailure() {
+  return {
+    ...readScreen(),
+    error: text('.inbox-item-pane-footer .conversation-error[role="alert"]'),
+    reply: replyBox().value,
+  }
+}
+
+function readMergeItem() {
+  return {
+    ...readScreen(),
+    kind: text('.inbox-item-pane-kind'),
+    hasCard:
+      container.querySelector(
+        '.inbox-item-pane-card, .inbox-item-pane .pending-card-body',
+      ) !== null,
+    reply: text('.inbox-item-pane-reply p'),
+    laterExpanded: element('.later-collapsed-row').getAttribute(
+      'aria-expanded',
+    ),
+  }
+}
+
+function mergeItem(position: string | null) {
+  return {
+    ...itemScreen('PR #12 Limit the retries', position),
+    kind: 'Merge',
+    hasCard: false,
+    reply: 'First reply',
+    laterExpanded: 'false',
+  }
+}
+
+// Whether each highlighted row is of an item or of a whole session.
+function selectedRows() {
+  return Array.from(
+    container.querySelectorAll('[data-session-row][aria-current="true"]'),
+    (row) =>
+      row.querySelector('.inbox-item-title') === null ? 'session' : 'item',
+  )
+}
+
+function readSides() {
+  return {
+    conversation: text('.conversation-pane h1'),
+    selected: selectedRows(),
+  }
+}
+
+async function clickElement(target: HTMLElement) {
+  act(() => {
+    target.click()
+  })
+  await settle()
+}
+
 async function click(label: string) {
   const button = Array.from(container.querySelectorAll('button')).find(
     (element) => element.textContent === label,
   )
   if (button === undefined) throw new Error(`Button not found: ${label}`)
-  act(() => {
-    button.click()
-  })
-  await settle()
+  await clickElement(button)
 }
 
-async function press(key: string) {
+async function clickRow(kind: 'item' | 'session') {
+  const row = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('[data-session-row]'),
+  ).find(
+    (candidate) =>
+      (candidate.querySelector('.inbox-item-title') === null) ===
+      (kind === 'session'),
+  )
+  if (row === undefined) throw new Error(`Row not found: ${kind}`)
+  await clickElement(row)
+}
+
+async function press(key: string, target: EventTarget = window) {
   act(() => {
-    window.dispatchEvent(
+    target.dispatchEvent(
       new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
     )
   })
@@ -213,12 +402,21 @@ function replyBox() {
   return textarea
 }
 
+async function fillReply(value: string) {
+  await act(async () => {
+    await userEvent.fill(replyBox(), value)
+  })
+}
+
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('matchMedia', desktopMatchMedia)
   respondToOperation = () =>
     Promise.resolve(new Response(null, { status: 204 }))
+  operations = []
   cardSeqs = [1, 2]
+  chatMessages = []
   replyText = 'First reply'
   window.history.replaceState(null, '', '/')
   window.localStorage.clear()
@@ -266,14 +464,54 @@ it('waits for the answer to succeed before leaving an item that already left the
   expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
 })
 
-it('keeps the item when the answer fails', async () => {
-  respondToOperation = () =>
-    Promise.resolve(new Response(null, { status: 500 }))
-  await render([session('a', [1]), session('b', [1])])
-  await click('Mark done')
-  await publish([session('a', [], 'in_progress'), session('b', [1])])
+it.each([
+  {
+    name: 'that left the list',
+    after: [session('a', [], 'in_progress'), session('b', [1])],
+    position: null,
+  },
+  {
+    name: 'still listed',
+    after: [session('a', [1]), session('b', [1])],
+    position: '1 of 2',
+  },
+])(
+  'keeps the failure and the typed reply of an item $name',
+  async ({ after, position }) => {
+    respondToOperation = failure
+    await render([session('a', [1]), session('b', [1])])
+    await fillReply('Retry the sample job')
+    await click('Mark done')
+    await publish(after)
 
-  expect(readScreen()).toEqual(itemScreen('Check a 1', null))
+    const expected = {
+      ...itemScreen('Check a 1', position),
+      error: 'Sample failure',
+      reply: 'Retry the sample job',
+    }
+    expect(readFailure()).toEqual(expected)
+  },
+)
+
+it('does not carry a failure over to another item of the session', async () => {
+  respondToOperation = failure
+  await render([session('a', [1, 2])])
+  await click('Mark done')
+  const failed = readFailure()
+  await press('j')
+
+  const expectedFailed = {
+    ...itemScreen('Check a 1', '1 of 2'),
+    error: 'Sample failure',
+    reply: '',
+  }
+  const expectedOther = {
+    ...itemScreen('Check a 2', '2 of 2'),
+    error: null,
+    reply: '',
+  }
+  expect(failed).toEqual(expectedFailed)
+  expect(readFailure()).toEqual(expectedOther)
 })
 
 it('keeps an item that left for another reason until moving on from it', async () => {
@@ -291,6 +529,43 @@ it('moves on when the session leaves the list', async () => {
   await publish([session('b', [1])])
 
   expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
+})
+
+it('moves the focus to the next title after a button of the item', async () => {
+  let succeed: () => void = () => undefined
+  respondToOperation = () =>
+    new Promise((resolve) => {
+      succeed = () => {
+        resolve(new Response(null, { status: 204 }))
+      }
+    })
+  await render([session('a', [1]), session('b', [1])])
+  const button = Array.from(container.querySelectorAll('button')).find(
+    (candidate) => candidate.textContent === 'Mark done',
+  )
+  act(() => {
+    button?.focus()
+  })
+  await click('Mark done')
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  succeed()
+  await settle()
+
+  expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
+  expect(document.activeElement).toBe(element('.inbox-item-pane h2'))
+})
+
+it('leaves the focus outside the item where it is when moving on', async () => {
+  await render([session('a', [1]), session('b', [1])])
+  await click('Mark done')
+  const outside = element('.later-collapsed-row')
+  act(() => {
+    outside.focus()
+  })
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
+  expect(document.activeElement).toBe(outside)
 })
 
 it('shows the empty screen until an item arrives', async () => {
@@ -312,26 +587,46 @@ it('opens a session without a row full width from its URL, and the first item on
   window.history.replaceState(null, '', '/?session=b')
   await render([session('a', [1]), session('b', [], 'in_progress')])
   const fromUrl = readScreen()
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.view-switch-button')?.click()
-  })
-  await settle()
+  await clickElement(element('.view-switch-button'))
 
-  expect(fromUrl).toEqual({
-    item: null,
-    position: null,
-    selectedRow: null,
-    empty: null,
-    conversation: 'Session b',
-  })
+  expect(fromUrl).toEqual(conversationScreen('Session b'))
   expect(readScreen()).toEqual(itemScreen('Check a 1', '1 of 1'))
 })
 
+it('comes back to the same item from its conversation, which alone names the message keys', async () => {
+  await render([session('a', [1]), session('b', [1])])
+  await press('j')
+  const itemHint = text('.composer-key-hint2')
+  await click('Open conversation ↗')
+  const opened = readScreen()
+  const conversationHint = text('.composer-key-hint2')
+  await clickElement(element('.view-switch-button'))
+
+  expect(itemHint).toBe(null)
+  expect(opened).toEqual(conversationScreen('Session b'))
+  expect(conversationHint).toBe('⌥↑ / ⌥↓ My messages')
+  expect(readScreen()).toEqual(itemScreen('Check b 1', '2 of 2'))
+})
+
+it.each([
+  { label: 'Review in crit →', document: false, tab: 'crit' },
+  { label: 'Open drafts →', document: true, tab: 'review-document' },
+])(
+  'opens the $tab tab of the conversation from a review',
+  async ({ label, document, tab }) => {
+    await render([reviewSession(document)])
+    await click(label)
+
+    expect(
+      text(`#session-view-tab-${tab}[aria-selected="true"]`),
+    ).not.toBeNull()
+    expect(readScreen()).toEqual(conversationScreen('Session a'))
+  },
+)
+
 it('keeps a reply draft while moving between items', async () => {
   await render([session('a', [1]), session('b', [1])])
-  await act(async () => {
-    await userEvent.fill(replyBox(), 'Retry the sample job')
-  })
+  await fillReply('Retry the sample job')
   replyBox().blur()
   await press('j')
   const other = replyBox().value
@@ -339,6 +634,63 @@ it('keeps a reply draft while moving between items', async () => {
 
   expect(other).toEqual('')
   expect(replyBox().value).toEqual('Retry the sample job')
+})
+
+it.each([
+  { key: 'e', selector: '.session-close-confirmation-session strong' },
+  { key: 'l', selector: '.later-menu-session-title' },
+])(
+  'applies $key to the session of the shown item',
+  async ({ key, selector }) => {
+    await render([session('a', [1]), session('b', [1])])
+    await press('j')
+    await press(key)
+
+    expect(document.querySelector(selector)?.textContent).toBe('Session b')
+  },
+)
+
+it('moves to the reply box on i', async () => {
+  await render([session('a', [1])])
+  await press('i')
+
+  expect(document.activeElement).toBe(replyBox())
+})
+
+it.each([
+  {
+    name: 'answers with the choice of a digit key',
+    key: '2',
+    target: () => window,
+    body: {
+      requestId: 'sample-request',
+      answers: { 'Which sample region?': 'West' },
+    },
+  },
+  {
+    name: 'skips the question on Esc',
+    key: 'Escape',
+    target: () => element('.chat-question-card button'),
+    body: { requestId: 'sample-request', skip: true },
+  },
+])('$name', async ({ key, target, body }) => {
+  cardSeqs = []
+  chatMessages = [askedQuestion('sample-request')]
+  await render([askingSession('sample-request')])
+  await press(key, target())
+
+  const expected = [{ path: '/api/sessions/a/answer', body }]
+  expect(operations).toEqual(expected)
+})
+
+it('says where to answer a question that has no request ID', async () => {
+  cardSeqs = []
+  chatMessages = [askedQuestion()]
+  await render([askingSession()])
+
+  expect(text('.inbox-item-pane .conversation-terminal-fallback span')).toBe(
+    'Answer in terminal to continue.',
+  )
 })
 
 it('leaves the information column shortcut alone while an item is shown', async () => {
@@ -368,4 +720,29 @@ it('keeps an answered card on screen while its item is still listed', async () =
   )
   expect(labels.filter((label) => label === 'Mark done')).toEqual(['Mark done'])
   expect(text('.inbox-item-pane-reply p')).toBe('Second reply')
+})
+
+it('shows a pull request to merge without a card, and keeps it once merged elsewhere', async () => {
+  await render([mergeSession()])
+  const opened = readMergeItem()
+  await clickRow('item')
+  const picked = readMergeItem()
+  await publish([mergeSession(false)])
+
+  expect(opened).toEqual(mergeItem('1 of 1'))
+  expect(picked).toEqual(mergeItem('1 of 1'))
+  expect(readMergeItem()).toEqual(mergeItem(null))
+})
+
+it('opens the conversation from the Later row of a session with a pull request to merge', async () => {
+  await render([mergeSession()])
+  await clickElement(element('.later-collapsed-row'))
+  await clickRow('session')
+  const fromLater = readSides()
+  await clickRow('item')
+
+  const expectedLater = { conversation: 'Session m', selected: ['session'] }
+  const expectedMerge = { conversation: null, selected: ['item'] }
+  expect(fromLater).toEqual(expectedLater)
+  expect(readSides()).toEqual(expectedMerge)
 })

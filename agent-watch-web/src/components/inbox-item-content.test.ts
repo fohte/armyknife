@@ -62,8 +62,13 @@ describe('findInboxItemContent', () => {
       card: { message: permission },
     },
     {
-      name: 'has no card without a request ID',
+      name: 'picks the last question for a question without a request ID',
       waiting: { kind: 'Question' },
+      card: { message: question('second-request') },
+    },
+    {
+      name: 'has no card for an approval without a request ID',
+      waiting: { kind: 'Approve' },
       card: null,
     },
   ])('$name', ({ waiting, card }) => {
@@ -74,4 +79,35 @@ describe('findInboxItemContent', () => {
       }),
     ).toEqual({ card, latestReply })
   })
+
+  it.each<{ name: string; message: ChatItem }>([
+    {
+      name: 'answered',
+      message: {
+        type: 'question',
+        questions: [
+          {
+            question: 'Which sample region?',
+            choices: [],
+            multi_select: false,
+            answer: 'East',
+          },
+        ],
+      },
+    },
+    {
+      name: 'cancelled',
+      message: { type: 'question', cancelled: true, questions: [] },
+    },
+  ])(
+    'has no card for a question without a request ID that is $name',
+    ({ message }) => {
+      expect(
+        findInboxItemContent(
+          { ...conversation, messages: [message] },
+          { kind: 'Question', since: '2020-01-01T00:00:00.000Z' },
+        ),
+      ).toEqual({ card: null, latestReply: null })
+    },
+  )
 })
