@@ -3814,9 +3814,38 @@ it('keeps the Inbox open while the session info is shown', () => {
   })
 })
 
-it('returns a pinned session info to the dots by ⌘.', () => {
-  wideViewportMatches = true
+it.each([
+  {
+    name: 'returns a pinned column to the dots',
+    wide: true,
+    fullScreen: false,
+    before: { dots: false, shown: true, saved: 'true' },
+    after: { dots: true, shown: false, saved: 'false' },
+  },
+  {
+    name: 'opens the column a narrow window keeps unpinned',
+    wide: false,
+    fullScreen: false,
+    before: { dots: true, shown: false, saved: 'true' },
+    after: { dots: true, shown: true, saved: 'true' },
+  },
+  {
+    name: 'leaves a column a full screen web UI hides pinned',
+    wide: true,
+    fullScreen: true,
+    before: { dots: false, shown: true, saved: 'true' },
+    after: { dots: false, shown: true, saved: 'true' },
+  },
+])('$name by ⌘.', ({ wide, fullScreen, before, after }) => {
+  wideViewportMatches = wide
   window.localStorage.setItem('agent-watch:session-info-pinned', 'true')
+  if (fullScreen) {
+    // Stands in for the full screen web UI, which the shortcut looks for.
+    const webUi = document.createElement('div')
+    webUi.className = 'web-ui-pane'
+    webUi.dataset['fullScreen'] = 'true'
+    container.append(webUi)
+  }
   renderApp()
   publishSessions({
     revision: 1,
@@ -3831,16 +3860,13 @@ it('returns a pinned session info to the dots by ⌘.', () => {
       container.querySelector('.session-info-overlay:not([hidden])') !== null,
     saved: window.localStorage.getItem('agent-watch:session-info-pinned'),
   })
-  const pinned = state()
+  const pressedFrom = state()
   act(() => {
     dispatchKey(window, '.', { metaKey: true })
   })
 
-  const snapshot = () => ({ pinned, unpinned: state() })
-  expect(snapshot()).toEqual({
-    pinned: { dots: false, shown: true, saved: 'true' },
-    unpinned: { dots: true, shown: false, saved: 'false' },
-  })
+  const snapshot = () => ({ before: pressedFrom, after: state() })
+  expect(snapshot()).toEqual({ before, after })
   window.localStorage.removeItem('agent-watch:session-info-pinned')
 })
 

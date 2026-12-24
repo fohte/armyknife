@@ -685,3 +685,37 @@ it('pins while the storage refuses to save', () => {
     },
   })
 })
+
+it('returns the focus when a column holding it is unpinned', () => {
+  render()
+  run(() => {
+    reply().focus()
+  })
+  shortcut()
+  pressLine()
+  pressLine()
+
+  const snapshot = () => ({ ...state(), docked: pin().docked })
+  expect(snapshot()).toEqual({ shown: false, focused: 'reply', docked: false })
+})
+
+it('keeps the column under a drag that leaves it', () => {
+  render()
+  enter()
+  const edge = element('.session-info-edge')
+  vi.spyOn(edge, 'setPointerCapture').mockImplementation(() => undefined)
+  const send = (type: string) => {
+    run(() => {
+      edge.dispatchEvent(
+        new PointerEvent(type, { pointerId: 1, clientX: 500, bubbles: true }),
+      )
+    })
+  }
+  send('pointerdown')
+  leave()
+  const dragging = state().shown
+  send('pointerup')
+
+  const snapshot = () => ({ dragging, released: state().shown })
+  expect(snapshot()).toEqual({ dragging: true, released: false })
+})

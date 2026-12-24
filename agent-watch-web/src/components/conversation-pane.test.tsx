@@ -16639,7 +16639,27 @@ it('keeps the hovered session info while its merge confirmation is open', async 
   expect(snapshot()).toEqual({ confirmation: true, column: true })
 })
 
-it('closes only the session info on Escape while the pending list is open', async () => {
+it.each([
+  {
+    name: 'closes only an overlaid session info',
+    pinned: false,
+    escaped: { column: false, pendingPanel: true },
+  },
+  {
+    name: 'closes only the pending list with a pinned session info',
+    pinned: true,
+    escaped: { column: true, pendingPanel: false },
+  },
+])('$name on Escape inside the column', async ({ pinned, escaped }) => {
+  if (pinned) {
+    const { innerWidth, innerHeight } = window
+    await page.viewport(1280, 800)
+    window.localStorage.setItem('agent-watch:session-info-pinned', 'true')
+    onTestFinished(async () => {
+      window.localStorage.removeItem('agent-watch:session-info-pinned')
+      await page.viewport(innerWidth, innerHeight)
+    })
+  }
   const pendingCard: PendingCard = {
     sessionId: session.id,
     sessionTitle: session.title,
@@ -16688,8 +16708,10 @@ it('closes only the session info on Escape while the pending list is open', asyn
 
   act(() => {
     requireElement(
-      container.querySelector<HTMLButtonElement>('.session-info-dots'),
-    ).click()
+      container.querySelector<HTMLElement>(
+        pinned ? '.session-info' : '.session-info-dots',
+      ),
+    )[pinned ? 'focus' : 'click']()
   })
   const open = state()
   dispatchKeyInAct(document.activeElement ?? document.body, 'Escape')
@@ -16697,7 +16719,7 @@ it('closes only the session info on Escape while the pending list is open', asyn
   const snapshot = () => ({ open, escaped: state() })
   expect(snapshot()).toEqual({
     open: { column: true, pendingPanel: true },
-    escaped: { column: false, pendingPanel: true },
+    escaped,
   })
 })
 
