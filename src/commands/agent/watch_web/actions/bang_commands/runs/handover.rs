@@ -14,13 +14,8 @@ use super::{ActiveRun, CommandRuns, RunningCommand, handover_path, take_handed_o
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in super::super) struct HandedOverRun {
-    run_id: String,
-    pub(in super::super) session_id: String,
-    session_title: String,
-    message_text: String,
-    pub(in super::super) commands: Vec<String>,
-    /// Milliseconds since the Unix epoch.
-    pub(in super::super) started_at: i64,
+    #[serde(flatten)]
+    pub(in super::super) listed: RunningCommand,
     pub(in super::super) cwd: PathBuf,
     #[serde(flatten)]
     pub(in super::super) shell: Shell,
@@ -79,12 +74,7 @@ impl CommandRuns {
                 .filter_map(|listed| {
                     let active = tracked.records.get(&listed.run_id)?.active.as_ref()?;
                     Some(HandedOverRun {
-                        run_id: listed.run_id.clone(),
-                        session_id: listed.session_id.clone(),
-                        session_title: listed.session_title.clone(),
-                        message_text: listed.message_text.clone(),
-                        commands: listed.commands.clone(),
-                        started_at: listed.started_at,
+                        listed: listed.clone(),
                         cwd: active.cwd.clone(),
                         shell: active.control.shell()?,
                     })
@@ -117,21 +107,13 @@ impl CommandRuns {
     /// Takes over the commands written by [`Self::save_running`], and removes the file.
     pub(in crate::commands::agent::watch_web) async fn restore_running(&self, path: &Path) {
         for handed in take_handed_over::<HandedOverRun>(path) {
+            let listed = handed.listed.clone();
             let key = (
-                handed.session_id.clone(),
-                handed.message_text.clone(),
-                handed.commands.clone(),
+                listed.session_id.clone(),
+                listed.message_text.clone(),
+                listed.commands.clone(),
             );
             let lock = self.locks.get_or_create(key).await.lock_owned().await;
-            let listed = RunningCommand {
-                run_id: handed.run_id.clone(),
-                session_id: handed.session_id.clone(),
-                session_title: handed.session_title.clone(),
-                message_text: handed.message_text.clone(),
-                commands: handed.commands.clone(),
-                started_at: handed.started_at,
-                cancelling: false,
-            };
             let run = self.track(&mut self.tracked(), listed, handed.cwd.clone(), lock);
             run.control.started(handed.shell.clone());
             self.adopted

@@ -40,7 +40,7 @@ pub(in crate::commands::agent::watch_web::actions) enum RunStatus {
 #[derive(Default)]
 struct Tracked {
     records: HashMap<String, Record>,
-    // Set while a restart is pending.
+    // Set once every running command is held for the replacing process.
     closed: bool,
 }
 
@@ -69,7 +69,7 @@ struct Record {
 }
 
 /// A command that has started and not yet finished.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::commands::agent::watch_web) struct RunningCommand {
     pub(in crate::commands::agent::watch_web) run_id: String,
@@ -354,13 +354,15 @@ fn handover_path(name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     use futures_util::FutureExt;
     use rstest::rstest;
     use serde_json::{Value, json};
 
     use super::super::control::Shell;
-    use super::{CommandControl, CommandRuns, NewRun};
+    use super::{ActiveRun, CommandControl, CommandRuns, NewRun};
 
     fn finished_run(finished_at: i64) -> Value {
         json!({
@@ -389,19 +391,68 @@ mod tests {
         #[case] closes: bool,
     ) {
         let runs = CommandRuns::default();
-        let key = ("sample-session".to_string(), String::new(), Vec::new());
+        let run = begin(&runs, "printf safe").await;
+        reach(&run.control());
+
+        assert_eq!(runs.close_for_handover().now_or_never().is_some(), closes);
+    }
+
+    async fn begin(runs: &CommandRuns, command: &str) -> ActiveRun {
+        let commands = vec![command.to_string()];
+        let key = (
+            "sample-session".to_string(),
+            String::new(),
+            commands.clone(),
+        );
         let lock = runs.try_lock(key).await.unwrap();
         let new = NewRun {
             session_id: "sample-session".to_string(),
             session_title: "Sample session".to_string(),
             message_text: String::new(),
-            commands: Vec::new(),
+            commands,
             cwd: PathBuf::from("."),
         };
-        let (_, run) = runs.begin(new, lock).unwrap();
-        reach(&run.control());
+        runs.begin(new, lock).unwrap().1
+    }
 
-        assert_eq!(runs.close_for_handover().now_or_never().is_some(), closes);
+    #[tokio::test]
+    async fn releases_the_held_runs_when_another_cannot_be_held() {
+        let runs = CommandRuns::default();
+        let _starting = begin(&runs, "starting").await;
+        // Many, as the runs are held in a random order.
+        let mut running = Vec::new();
+        for index in 0..32 {
+            let run = begin(&runs, &format!("running {index}")).await;
+            start(&run.control());
+            running.push(run);
+        }
+
+        let closed = runs.close_for_handover().now_or_never().is_some();
+        let controls: Vec<_> = running.iter().map(ActiveRun::control).collect();
+        let (ended, all_ended) = mpsc::channel();
+        // On a thread of its own, as `end` blocks while the run is held.
+        std::thread::spawn(move || {
+            for control in controls {
+                control.end();
+            }
+            let _ = ended.send(());
+        });
+
+        assert_eq!(
+            (closed, all_ended.recv_timeout(Duration::from_secs(5))),
+            (false, Ok(())),
+        );
+    }
+
+    #[test]
+    fn removes_a_list_left_by_a_failed_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("running.json");
+        std::fs::write(&path, "[]").unwrap();
+
+        let saved = CommandRuns::default().save_running(Some(&path));
+
+        assert_eq!((saved.is_ok(), path.exists()), (true, false));
     }
 
     #[rstest]

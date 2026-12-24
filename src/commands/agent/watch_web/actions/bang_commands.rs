@@ -173,7 +173,7 @@ pub(super) fn resume_adopted(state: &ActionState) {
         let state = state.clone();
         let control = run.control();
         tokio::spawn(async move {
-            let session_id = handed.session_id.clone();
+            let session_id = handed.listed.session_id.clone();
             let outcome = wait_for_adopted(state, handed, control).await;
             finish(run, &session_id, outcome);
         });
@@ -185,7 +185,7 @@ async fn wait_for_adopted(
     handed: HandedOverRun,
     control: Arc<CommandControl>,
 ) -> Result<RunStatus, ApiError> {
-    let elapsed = chrono::Utc::now().timestamp_millis() - handed.started_at;
+    let elapsed = chrono::Utc::now().timestamp_millis() - handed.listed.started_at;
     let remaining = COMMAND_TIMEOUT.saturating_sub(Duration::from_millis(
         u64::try_from(elapsed).unwrap_or_default(),
     ));
@@ -197,15 +197,16 @@ async fn wait_for_adopted(
     })
     .await?;
     let cancelled = control.end();
-    let result_message = command_result_message(&handed.commands, &handed.cwd, &result, cancelled);
+    let result_message =
+        command_result_message(&handed.listed.commands, &handed.cwd, &result, cancelled);
 
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-    let session = load_session(state.clone(), handed.session_id.clone()).await?;
+    let session = load_session(state.clone(), handed.listed.session_id.clone()).await?;
     let marker = user_marker(&session, &sessions_dir).await?;
     deliver(
         state,
-        handed.session_id,
+        handed.listed.session_id,
         sessions_dir,
         marker,
         result,

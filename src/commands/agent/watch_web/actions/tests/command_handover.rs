@@ -246,17 +246,31 @@ async fn handed_over_command_can_be_cancelled(mut action_context: ActionContext)
 }
 
 #[rstest]
+#[case::still_running(false, 124, true, "timed out after 10 minutes")]
+#[case::ended_before_the_new_process_waits_for_it(true, 3, false, "exited with code 3")]
 #[tokio::test]
-async fn handed_over_command_keeps_the_time_it_had_left(mut action_context: ActionContext) {
+async fn handed_over_command_keeps_the_time_it_had_left(
+    #[case] ends_before_serving: bool,
+    #[case] exit_code: i32,
+    #[case] timed_out: bool,
+    #[case] outcome: &str,
+    mut action_context: ActionContext,
+) {
     let gate = make_fifo(&action_context, "gate");
-    let command = "echo before; cat gate";
+    let command = "echo before; cat gate; exit 3";
     let (_, uri) = start_in_shell(&action_context, command).await;
-    let writer = open_gate(gate).await;
+    let mut writer = Some(open_gate(gate).await);
 
     let mut handed = hand_over(&action_context).await;
     let ten_minutes_ago = chrono::Utc::now().timestamp_millis() - 10 * 60 * 1000;
     handed[0]["startedAt"] = json!(ten_minutes_ago);
     take_over(&mut action_context, &handed).await;
+    if ends_before_serving {
+        writer = None;
+        let exited =
+            wait_for_process_exit_event(shell_pid(&handed), None, Some(Duration::from_secs(5)));
+        assert!(exited.unwrap());
+    }
     let status = response_parts(get_run(&action_context.router(), &uri).await).await;
     drop(writer);
 
@@ -265,11 +279,16 @@ async fn handed_over_command_keeps_the_time_it_had_left(mut action_context: Acti
         (
             (
                 StatusCode::OK,
-                json!({"status": "finished", "exitCode": 124, "succeeded": false, "timedOut": true}),
+                json!({
+                    "status": "finished",
+                    "exitCode": exit_code,
+                    "succeeded": false,
+                    "timedOut": timed_out,
+                }),
             ),
             vec![result_message(
                 &action_context,
-                "timed out after 10 minutes",
+                outcome,
                 command,
                 indoc! {"
                     before
@@ -294,6 +313,7 @@ async fn handed_over_process_that_is_not_a_child_fails_the_run(mut action_contex
         "messageText": "Run `! printf safe` now.",
         "commands": ["printf safe"],
         "startedAt": chrono::Utc::now().timestamp_millis(),
+        "cancelling": false,
         "cwd": action_context.temp_dir.path(),
         "pid": reaped.id(),
         "outputPath": output,
