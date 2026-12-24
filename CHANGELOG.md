@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1228](https://github.com/fohte/armyknife/compare/v0.1.1227...v0.1.1228) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** list mergeable PRs in the Inbox ([#3070](https://github.com/fohte/armyknife/issues/3070)) ([de4ff9e](https://github.com/fohte/armyknife/commit/de4ff9e7168c59b35caadc7abf37ddb0ead8650b))
+* **agent-watch-web:** run commands without a time limit ([#3069](https://github.com/fohte/armyknife/issues/3069)) ([66193fa](https://github.com/fohte/armyknife/commit/66193fa85bcc2645c35ff2d34386d27731f37c6f))
+
 ## [0.1.1227](https://github.com/fohte/armyknife/compare/v0.1.1226...v0.1.1227) (2026-12-24)
 
 
