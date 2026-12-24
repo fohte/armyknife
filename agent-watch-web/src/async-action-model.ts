@@ -56,6 +56,14 @@ export type AsyncActionNote = {
   text: string
 }
 
+// What a finished action did, and the GitHub issue or pull request it did it to.
+export type AsyncActionResult = {
+  did: string
+  // `owner/repo#number`
+  reference: string
+  url: string
+}
+
 export type AsyncAction = {
   id: number
   sessionId: string
@@ -84,6 +92,7 @@ export type AsyncAction = {
   engine?: SessionEngine
   repo?: string
   reviewDocumentAction?: string
+  result?: AsyncActionResult
   commandOutputIndex?: number
   exitCode?: number
   pullRequestNumber?: number
@@ -130,7 +139,7 @@ export type RecordUntilDoneActionsOptions = {
 }
 
 export type AsyncActionOutcome =
-  | { status: 'reviewDocumentActionSucceeded' }
+  | { status: 'reviewDocumentActionSucceeded'; result?: AsyncActionResult }
   | {
       status: 'reviewDocumentActionFailed'
       error: string
