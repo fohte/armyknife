@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1223](https://github.com/fohte/armyknife/compare/v0.1.1222...v0.1.1223) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** keep command output order ([#3054](https://github.com/fohte/armyknife/issues/3054)) ([23f22de](https://github.com/fohte/armyknife/commit/23f22de86927c436bdd86342fcee25432a7509d4))
+
 ## [0.1.1222](https://github.com/fohte/armyknife/compare/v0.1.1221...v0.1.1222) (2026-12-24)
 
 
