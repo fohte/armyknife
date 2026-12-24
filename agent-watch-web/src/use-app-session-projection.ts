@@ -144,17 +144,21 @@ export function useAppSessionProjection({
     () => filterInboxSessions(orderedSessions, inboxFilters),
     [inboxFilters, orderedSessions],
   )
-  const navigationAnchorRows = useMemo(() => {
-    const listed = filteredOrderedSessions.filter(isListedInInbox)
-    return [
-      ...listed
+  const listedSessions = useMemo(
+    () => filteredOrderedSessions.filter(isListedInInbox),
+    [filteredOrderedSessions],
+  )
+  const navigationAnchorRows = useMemo(
+    () => [
+      ...listedSessions
         .filter((session) => session.category !== 'later')
         .map((session) => ({ session, groupId: null })),
       ...laterSessionRowsForDisplay(
-        listed.filter((session) => session.category === 'later'),
+        listedSessions.filter((session) => session.category === 'later'),
       ),
-    ]
-  }, [filteredOrderedSessions])
+    ],
+    [listedSessions],
+  )
   const navigableRows = useMemo(
     () =>
       navigationAnchorRows.filter(({ session, groupId }) => {
@@ -205,7 +209,7 @@ export function useAppSessionProjection({
     (session) => session.category === 'needs_action',
   ).length
   const inboxSort = useInboxSort({
-    navigationSessions: filteredOrderedSessions.filter(isListedInInbox),
+    navigationSessions: listedSessions,
     navigableSessions,
     navigableRows,
   })
