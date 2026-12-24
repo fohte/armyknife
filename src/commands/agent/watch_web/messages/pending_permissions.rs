@@ -157,25 +157,19 @@ pub(super) fn collect_pending_permission_cards(
             }
             continue;
         }
-        let (matched_tool, created_at) = if session.engine == Engine::Claude
+        let created_at = if session.engine == Engine::Claude
             && let Some(data) = permission_data.as_ref()
             && data.tool_name.is_some()
             && let Some(parent_transcript_path) = session.transcript_path.as_deref()
         {
-            matching_subagent_permission_tool_use(parent_transcript_path, agent_id, data)
+            matching_subagent_permission_started_at(parent_transcript_path, agent_id, data)
         } else {
-            (false, None)
+            None
         };
-        let tool = if matched_tool {
-            permission_data
-                .as_ref()
-                .and_then(permission_request_pending_tool)
-        } else {
-            permission_data
-                .as_ref()
-                .and_then(|data| data.tool_name.clone())
-        }
-        .unwrap_or_else(|| "Permission required".to_string());
+        let tool = permission_data
+            .as_ref()
+            .and_then(permission_request_pending_tool)
+            .unwrap_or_else(|| "Permission required".to_string());
         let command = permission_data.as_ref().and_then(|data| {
             permission_request_command(data.tool_name.as_deref(), Some(&data.tool_input))
         });
@@ -223,37 +217,32 @@ fn permission_request_pending_tool(data: &PermissionRequestData) -> Option<Strin
     })
 }
 
-fn matching_subagent_permission_tool_use(
+fn matching_subagent_permission_started_at(
     parent_transcript_path: &Path,
     agent_id: &str,
     permission: &PermissionRequestData,
-) -> (bool, Option<DateTime<Utc>>) {
-    let Some(path) = subagent_reports::transcript_path_for_agent(parent_transcript_path, agent_id)
-    else {
-        return (false, None);
-    };
+) -> Option<DateTime<Utc>> {
+    let path = subagent_reports::transcript_path_for_agent(parent_transcript_path, agent_id)?;
     let reader = match open_seekable_transcript(&path) {
-        Ok(Some(reader)) => reader,
-        Ok(None) => return (false, None),
+        Ok(reader) => reader?,
         Err(error) => {
             tracing::warn!(
                 path = %path.display(),
                 %error,
                 "failed to open subagent permission transcript"
             );
-            return (false, None);
+            return None;
         }
     };
     match claude::matching_pending_tool_use(reader, permission) {
-        Ok(Some(matched)) => (true, matched.started_at),
-        Ok(None) => (false, None),
+        Ok(matched) => matched?.started_at,
         Err(error) => {
             tracing::warn!(
                 path = %path.display(),
                 %error,
                 "failed to match subagent permission transcript"
             );
-            (false, None)
+            None
         }
     }
 }

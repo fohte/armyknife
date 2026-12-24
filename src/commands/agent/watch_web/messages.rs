@@ -3452,13 +3452,12 @@ mod tests {
     }
 
     #[rstest]
-    #[case::plain(false, false, "Subagent fixture-agent: Bash(run fixture)")]
-    #[case::compressed(true, false, "Subagent fixture-agent: Bash(run fixture)")]
-    #[case::malformed_compressed(true, true, "Subagent fixture-agent: Bash")]
-    fn subagent_permission_matches_an_unresolved_tool_use_from_its_transcript(
+    #[case::plain(false, false)]
+    #[case::compressed(true, false)]
+    #[case::malformed_compressed(true, true)]
+    fn subagent_permission_card_shows_its_target_with_any_transcript(
         #[case] compressed: bool,
         #[case] malformed: bool,
-        #[case] expected_tool: &str,
     ) {
         let directory = tempfile::tempdir().unwrap();
         let transcript_suffix = if compressed { ".jsonl.zst" } else { ".jsonl" };
@@ -3523,7 +3522,7 @@ mod tests {
             .map(|conversation| conversation.messages),
             Some(vec![ChatItem::Permission {
                 request_id: Some("permission-request-subagent".to_string()),
-                tool: expected_tool.to_string(),
+                tool: "Subagent fixture-agent: Bash(run fixture)".to_string(),
                 description: "Waiting for permission approval.".to_string(),
                 command: Some("run fixture".to_string()),
             }]),

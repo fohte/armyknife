@@ -1,6 +1,7 @@
 .chat-permission-card .permission-tool {
   font-family: var(--font-mono);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .permission-actions {

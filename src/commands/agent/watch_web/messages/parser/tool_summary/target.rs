@@ -16,7 +16,13 @@ pub(in crate::commands::agent::watch_web::messages) fn operation_target(
     name: &str,
     detail: Option<&Value>,
 ) -> Option<String> {
-    known_target(name, detail).or_else(|| input_preview(detail?))
+    // The `message` of these Codex tools is encrypted, so no other part of their input is shown.
+    let readable_key = match name {
+        "send_message" | "followup_task" => "target",
+        "spawn_agent" => "task_name",
+        _ => return known_target(name, detail).or_else(|| input_preview(detail?)),
+    };
+    non_empty(detail?.get(readable_key)?).map(str::to_owned)
 }
 
 /// Codex items wrap the input in an envelope (`id`, `status`, `result`, ...) that must not be shown.
@@ -58,8 +64,6 @@ fn field_target(name: &str, input: &Value) -> Option<String> {
         "Agent" | "Task" => &["subagent_type", "description"],
         "Grep" | "Glob" => &["pattern", "path"],
         "SendMessage" => &["to", "summary", "message"],
-        "send_message" | "followup_task" => &["target", "message"],
-        "spawn_agent" => &["task_name", "message"],
         _ => &[],
     };
     let parts = tool_keys
@@ -158,19 +162,26 @@ mod tests {
     )]
     #[case::codex_send_message(
         "send_message",
-        json!({"target": "fixture-agent", "message": "Hello"}),
-        Some("fixture-agent · Hello")
+        json!({"target": "fixture-agent", "message": "gAAAAfixture"}),
+        Some("fixture-agent")
     )]
     #[case::followup_task(
         "followup_task",
-        json!({"target": "fixture-agent", "message": "Continue"}),
-        Some("fixture-agent · Continue")
+        json!({"target": "fixture-agent", "message": "gAAAAfixture"}),
+        Some("fixture-agent")
     )]
     #[case::spawn_agent(
         "spawn_agent",
-        json!({"task_name": "fixture_task", "message": "Start"}),
-        Some("fixture_task · Start")
+        json!({"task_name": "fixture_task", "message": "gAAAAfixture"}),
+        Some("fixture_task")
     )]
+    #[case::send_message_without_target("send_message", json!({"message": "gAAAAfixture"}), None)]
+    #[case::followup_task_without_target(
+        "followup_task",
+        json!({"message": "gAAAAfixture"}),
+        None
+    )]
+    #[case::spawn_agent_without_task_name("spawn_agent", json!({"message": "gAAAAfixture"}), None)]
     #[case::generic_field_order(
         "Read",
         json!({"query": "later", "file_path": "src/fixture.rs"}),
@@ -196,6 +207,16 @@ mod tests {
         json!({"command": ["echo", "fixture"]}),
         Some("echo fixture")
     )]
+    #[case::empty_command_array(
+        "shell",
+        json!({"command": []}),
+        Some(r#"{"command":[]}"#)
+    )]
+    #[case::non_string_command_element(
+        "shell",
+        json!({"command": ["echo", 1]}),
+        Some(r#"{"command":["echo",1]}"#)
+    )]
     #[case::other_input(
         "wait_agent",
         json!({"timeout_ms": 1000}),
@@ -212,6 +233,11 @@ mod tests {
             operation_target(name, Some(&input)),
             expected.map(str::to_owned)
         );
+    }
+
+    #[test]
+    fn a_tool_without_an_input_has_no_target() {
+        assert_eq!(operation_target("Fixture", None), None);
     }
 
     #[test]
