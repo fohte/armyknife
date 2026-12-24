@@ -5,8 +5,13 @@ import { page, userEvent } from 'vitest/browser'
 
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
 import { ConversationStatusBand } from '#components/conversation-status-band'
+import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { RunningTasksPanel } from '#components/running-tasks-panel'
 import { SessionElapsedStartedAtProvider } from '#components/session-elapsed-context'
+import {
+  createReferencedItemStores,
+  ReferencedItemsContext,
+} from '#referenced-items'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -284,8 +289,8 @@ it.each([
       )
     })
 
-    const toggle = container.querySelector<HTMLButtonElement>(
-      '.conversation-status-band-toggle',
+    const row = container.querySelector<HTMLElement>(
+      '.conversation-status-band-row',
     )
     const dot = container.querySelector<HTMLElement>(
       '.conversation-status-band-dot',
@@ -296,28 +301,26 @@ it.each([
     const arrow = container.querySelector<HTMLElement>(
       '.conversation-status-band-chevron',
     )
-    if (toggle === null || dot === null || label === null || arrow === null) {
+    if (row === null || dot === null || label === null || arrow === null) {
       throw new Error('The status row was not rendered')
     }
 
     const getAlignment = () => {
-      const toggleRect = toggle.getBoundingClientRect()
+      const rowRect = row.getBoundingClientRect()
       const dotRect = dot.getBoundingClientRect()
       const labelRect = label.getBoundingClientRect()
       const arrowRect = arrow.getBoundingClientRect()
-      const style = getComputedStyle(toggle)
+      const style = getComputedStyle(row)
 
       return {
         dotStartsAtContentEdge:
           Math.abs(
-            dotRect.left -
-              toggleRect.left -
-              Number.parseFloat(style.paddingLeft),
+            dotRect.left - rowRect.left - Number.parseFloat(style.paddingLeft),
           ) < 1,
         labelFollowsDot: labelRect.left >= dotRect.right,
         chevronAtContentEnd:
           Math.abs(
-            toggleRect.right -
+            rowRect.right -
               Number.parseFloat(style.paddingRight) -
               arrowRect.right,
           ) < 1,
@@ -430,9 +433,9 @@ it.each([
       '.conversation-status-band',
     )
     const snapshot = () => ({
-      statusLabel: toggle.querySelector('.conversation-status-band-label')
+      statusLabel: container.querySelector('.conversation-status-band-label')
         ?.textContent,
-      arrow: toggle.querySelector('.conversation-status-band-chevron')
+      arrow: container.querySelector('.conversation-status-band-chevron')
         ?.textContent,
       returnCalls: onReturnToCard.mock.calls,
       taskDisclosureOpen: disclosure?.open,
@@ -550,11 +553,11 @@ it.each([
     await act(async () => userEvent.click(toggle))
 
     const snapshot = () => ({
-      label: toggle.querySelector('.conversation-status-band-label')
+      label: container.querySelector('.conversation-status-band-label')
         ?.textContent,
-      detail: toggle.querySelector('.conversation-status-band-inline-detail')
+      detail: container.querySelector('.conversation-status-band-inline-detail')
         ?.textContent,
-      arrow: toggle.querySelector('.conversation-status-band-chevron')
+      arrow: container.querySelector('.conversation-status-band-chevron')
         ?.textContent,
       expanded: toggle.getAttribute('aria-expanded'),
       returnCalls: onReturnToCard.mock.calls,
@@ -568,6 +571,302 @@ it.each([
     })
   },
 )
+
+it.each([
+  {
+    name: 'waiting',
+    state: { kind: 'waiting', detail: 'Check https://example.com/a' } as const,
+    backgroundTasks: [],
+    expanded: { before: 'false', after: 'true' },
+    returnCalls: [],
+  },
+  {
+    name: 'question',
+    state: { kind: 'question', detail: 'Check https://example.com/a' } as const,
+    backgroundTasks: [],
+    expanded: { before: null, after: null },
+    returnCalls: [[]],
+  },
+  {
+    name: 'background tasks',
+    state: { kind: 'background-tasks', detail: null } as const,
+    backgroundTasks: [
+      {
+        id: 'fixture-task-one',
+        description: 'Check https://example.com/a',
+        elapsedSeconds: 1,
+        kind: 'background_task' as const,
+      },
+    ],
+    expanded: { before: 'false', after: 'true' },
+    returnCalls: [],
+  },
+])(
+  'keeps a link in the $name text apart from the row button',
+  async ({ state, backgroundTasks, expanded, returnCalls }) => {
+    const onReturnToCard = vi.fn()
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationStatusBand
+          state={state}
+          elapsedSeconds={0}
+          activeTool={undefined}
+          backgroundTasks={backgroundTasks}
+          onReturnToCard={onReturnToCard}
+        />,
+      )
+    })
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '.conversation-status-band-toggle',
+    )
+    const link = container.querySelector('a')
+    if (toggle === null || link === null) {
+      throw new Error('The status row or its link was not rendered')
+    }
+    // Keeps the click from opening a page.
+    link.addEventListener('click', (event) => {
+      event.preventDefault()
+    })
+
+    const snapshot = () => ({
+      linkInButton: toggle.contains(link),
+      expanded: toggle.getAttribute('aria-expanded'),
+      returnCalls: [...onReturnToCard.mock.calls],
+    })
+    await act(async () => userEvent.click(link))
+    const afterLink = snapshot()
+    const toggleRect = toggle.getBoundingClientRect()
+    const labelRect = container
+      .querySelector('.conversation-status-band-label')
+      ?.getBoundingClientRect()
+    if (labelRect === undefined) throw new Error('The label was not rendered')
+    // Fails unless the button, not the label, is what a press there hits.
+    await act(async () =>
+      userEvent.click(toggle, {
+        position: {
+          x: labelRect.left - toggleRect.left + 2,
+          y: labelRect.top - toggleRect.top + 2,
+        },
+      }),
+    )
+
+    const afterRow = snapshot()
+    const results = () => ({ afterLink, afterRow })
+
+    expect(results()).toEqual({
+      afterLink: {
+        linkInButton: false,
+        expanded: expanded.before,
+        returnCalls: [],
+      },
+      afterRow: {
+        linkInButton: false,
+        expanded: expanded.after,
+        returnCalls,
+      },
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'permission',
+    state: {
+      kind: 'permission',
+      detail: 'Bash  rm **/*.log https://example.com/a',
+    } as const,
+    activeTool: undefined,
+    detail: 'Bash  rm **/*.log https://example.com/a',
+  },
+  {
+    name: 'working',
+    state: { kind: 'working', detail: null } as const,
+    activeTool: {
+      tool: 'exec',
+      target: 'cat __init__.py https://example.com/a',
+    },
+    detail: 'Bash  cat __init__.py https://example.com/a',
+  },
+])('shows the $name command as written', ({ state, activeTool, detail }) => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={state}
+        elapsedSeconds={0}
+        activeTool={activeTool}
+        backgroundTasks={[]}
+      />,
+    )
+  })
+
+  const snapshot = () => ({
+    detail: container.querySelector('.conversation-status-band-inline-detail')
+      ?.textContent,
+    links: container.querySelectorAll('a').length,
+  })
+  expect(snapshot()).toEqual({ detail, links: 0 })
+})
+
+it.each([
+  {
+    name: 'waiting',
+    state: { kind: 'waiting', detail: 'Check https://example.com/a' } as const,
+    backgroundTasks: [],
+  },
+  {
+    name: 'background tasks',
+    state: { kind: 'background-tasks', detail: null } as const,
+    backgroundTasks: [
+      {
+        id: 'fixture-task-one',
+        description: 'Check https://example.com/a',
+        elapsedSeconds: 1,
+        kind: 'background_task' as const,
+      },
+    ],
+  },
+])(
+  'keeps a link in the full $name text pressable',
+  async ({ state, backgroundTasks }) => {
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationStatusBand
+          state={state}
+          elapsedSeconds={0}
+          activeTool={undefined}
+          backgroundTasks={backgroundTasks}
+          defaultExpanded
+        />,
+      )
+    })
+    const link = container.querySelector('.conversation-status-band-expanded a')
+    if (link === null) throw new Error('The full text has no link')
+    // Keeps the click from opening a page.
+    link.addEventListener('click', (event) => {
+      event.preventDefault()
+    })
+    await act(async () => userEvent.click(link))
+
+    const snapshot = () => ({
+      href: link.getAttribute('href'),
+      expanded: container
+        .querySelector('.conversation-status-band-toggle')
+        ?.getAttribute('aria-expanded'),
+    })
+    expect(snapshot()).toEqual({
+      href: 'https://example.com/a',
+      expanded: 'true',
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'a proposal of the session of the band',
+    detail: 'Waiting for proposal-4',
+    answer: {
+      cards: {
+        found: [
+          {
+            reference: 'fixture-session/proposal-4',
+            title: 'Choose the sample limit',
+            state: 'waiting',
+            options: [],
+          },
+        ],
+        failed: [],
+      },
+    },
+    link: {
+      href: '?session=fixture-session&message=proposal-4',
+      text: 'proposal-4Choose the sample limit',
+    },
+  },
+  {
+    name: 'a GitHub pull request',
+    detail: 'Waiting for example/service#12',
+    answer: {
+      github: {
+        found: [
+          {
+            reference: 'example/service#12',
+            title: 'Bundle the sample retries',
+            kind: 'pull_request',
+            state: 'open',
+          },
+        ],
+        failed: [],
+      },
+    },
+    link: {
+      href: 'https://github.com/example/service/issues/12',
+      text: 'example/service#12Bundle the sample retries',
+    },
+  },
+])('links $name named in the text', async ({ detail, answer, link }) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(JSON.stringify(answer))),
+    ),
+  )
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ReferencedItemsContext.Provider value={createReferencedItemStores()}>
+        <MarkdownSessionLinksProvider sessions={[]}>
+          <ConversationStatusBand
+            state={{ kind: 'waiting', detail }}
+            elapsedSeconds={0}
+            sessionId="fixture-session"
+            activeTool={undefined}
+            backgroundTasks={[]}
+          />
+        </MarkdownSessionLinksProvider>
+      </ReferencedItemsContext.Provider>,
+    )
+  })
+  // Lets the lookup answer and React render what it says.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  })
+
+  const links = () =>
+    Array.from(container.querySelectorAll('a'), (anchor) => ({
+      href: anchor.getAttribute('href'),
+      text: anchor.textContent,
+    }))
+  expect(links()).toEqual([link])
+})
+
+it('keeps the row on one line when the text has line breaks', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{
+          kind: 'waiting',
+          detail: 'first<br>second  \nthird\\\nfourth',
+        }}
+        elapsedSeconds={0}
+        activeTool={undefined}
+        backgroundTasks={[]}
+        isMobile
+      />,
+    )
+  })
+
+  const rowHeight = () =>
+    Math.round(
+      container
+        .querySelector('.conversation-status-band-row')
+        ?.getBoundingClientRect().height ?? 0,
+    )
+  expect(rowHeight()).toBe(43)
+})
 
 it('links the next waited target and lists all of them when opened', async () => {
   const pending = {

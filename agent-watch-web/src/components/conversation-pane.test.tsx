@@ -10342,7 +10342,7 @@ it.each([
     const snapshot = () => ({
       scrollTargets: scrollIntoView.mock.contexts,
       scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
-      arrow: toggle.querySelector('.conversation-status-band-chevron')
+      arrow: container.querySelector('.conversation-status-band-chevron')
         ?.textContent,
     })
     expect(snapshot()).toEqual({
