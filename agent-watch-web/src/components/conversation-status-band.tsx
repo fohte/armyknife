@@ -220,7 +220,7 @@ export function ConversationStatusBand({
         {hasInlineDetail ? inlineDetail : null}
       </span>
       <span className="conversation-status-band-chevron" aria-hidden="true">
-        {isCardReturn ? '↑' : isExpanded ? '▾' : '›'}
+        {isCardReturn ? '↑' : isExpanded ? '▾' : '▸'}
       </span>
     </Button>
   )
