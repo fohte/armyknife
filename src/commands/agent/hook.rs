@@ -8061,6 +8061,7 @@ mod tests {
                 set_at: None,
                 wait: Some(crate::commands::agent::types::AgentWait {
                     targets: vec![crate::commands::agent::types::WaitTarget::TqTask { number: 1 }],
+                    observed: Vec::new(),
                     notified,
                 }),
             };

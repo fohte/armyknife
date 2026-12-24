@@ -4,6 +4,7 @@ import {
   isUntilDone,
   isUntilDoneResult,
 } from '#components/conversation-pane-response'
+import { isUntilDoneTarget } from '#components/conversation-pane-response/until-done-targets'
 import {
   isPullRequest,
   isSessionTask,
@@ -90,6 +91,10 @@ export function isSession(value: unknown): value is Session {
       isUntilDoneResult(value['untilDoneResult'])) &&
     (value['untilDoneNeedsAction'] === undefined ||
       typeof value['untilDoneNeedsAction'] === 'boolean') &&
+    (value['agentWait'] === undefined ||
+      (isRecord(value['agentWait']) &&
+        Array.isArray(value['agentWait']['targets']) &&
+        value['agentWait']['targets'].every(isUntilDoneTarget))) &&
     (value['workType'] === undefined ||
       value['workType'] === null ||
       typeof value['workType'] === 'string') &&

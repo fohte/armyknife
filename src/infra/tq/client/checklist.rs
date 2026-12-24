@@ -64,9 +64,15 @@ pub struct TqGithubLink {
     pub state: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct TaskStatusOnly {
-    status: String,
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// What a wait on a task needs to know of it.
+pub struct TqTaskState {
+    /// Stable task identifier.
+    pub id: String,
+    /// Task title.
+    pub title: String,
+    /// Task status, such as completed.
+    pub status: String,
 }
 
 #[derive(Deserialize)]
@@ -139,14 +145,14 @@ impl TqClient {
         }
     }
 
-    /// The status of the task numbered `number`, or `None` when tq has no such task.
-    pub async fn task_status(&self, number: u64) -> Result<Option<String>> {
+    /// The state of the task numbered `number`, or `None` when tq has no such task.
+    pub async fn task_state(&self, number: u64) -> Result<Option<TqTaskState>> {
         let args = build_task_get_args(&number.to_string());
         let command_args = args.clone();
         let join_result =
-            tokio::task::spawn_blocking(move || run_tq_json::<TaskStatusOnly>(&command_args)).await;
+            tokio::task::spawn_blocking(move || run_tq_json::<TqTaskState>(&command_args)).await;
         match join_result {
-            Ok(result) => status_of_task(result),
+            Ok(result) => found_task(result),
             Err(error) => Err(TqError::command_failed(
                 &args,
                 format!("task panicked: {error}"),
@@ -219,9 +225,9 @@ fn run_task_details(task_id: &str) -> Result<super::TqTaskDetails> {
     run_tq_json(&build_task_get_args(task_id))
 }
 
-fn status_of_task(task: Result<TaskStatusOnly>) -> Result<Option<String>> {
+fn found_task(task: Result<TqTaskState>) -> Result<Option<TqTaskState>> {
     match task {
-        Ok(task) => Ok(Some(task.status)),
+        Ok(task) => Ok(Some(task)),
         // tq exits with the same status for every failure.
         Err(TqError::CommandFailed(failed))
             if failed
@@ -282,7 +288,9 @@ mod tests {
         #[case] expected: std::result::Result<Option<&str>, &str>,
     ) {
         let output = output
-            .map(|status| TaskStatusOnly {
+            .map(|status| TqTaskState {
+                id: "sample-task-id".to_string(),
+                title: "Sample task".to_string(),
                 status: status.to_string(),
             })
             .map_err(|stderr| {
@@ -293,7 +301,7 @@ mod tests {
                 )
             });
 
-        let actual = status_of_task(output).map_err(|error| {
+        let actual = found_task(output).map_err(|error| {
             error
                 .to_string()
                 .lines()
@@ -303,7 +311,7 @@ mod tests {
         });
 
         assert_eq!(
-            actual,
+            actual.map(|task| task.map(|task| task.status)),
             expected
                 .map(|status| status.map(str::to_string))
                 .map_err(str::to_string),

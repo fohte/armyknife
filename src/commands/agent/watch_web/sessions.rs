@@ -74,6 +74,8 @@ use self::feed::{
 use self::question_preview::question_previews;
 pub(super) use self::task_selection::primary_task_id;
 use self::until_done::{SessionUntilDoneView, UntilDoneState};
+mod agent_wait;
+use self::agent_wait::AgentWaitView;
 mod todo_summary;
 use self::todo_summary::{FoldedTodoSummary, summarize as summarize_todos};
 mod views;
@@ -258,6 +260,8 @@ pub(super) struct SessionView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     web_uis: Vec<WebUiRegistration>,
     later_until: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_wait: Option<AgentWaitView>,
     #[serde(skip_serializing_if = "is_false")]
     until_done_needs_action: bool,
     #[serde(flatten)]
@@ -927,7 +931,9 @@ fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::agent::types::{AgentStatus, MAIN_THREAD_AGENT_KEY, TmuxInfo};
+    use crate::commands::agent::types::{
+        AgentStatus, AgentWait, MAIN_THREAD_AGENT_KEY, TmuxInfo, WaitTarget,
+    };
     use crate::commands::agent::watch_web::blockers::{SessionBlockerKind, SessionBlockerState};
     use crate::infra::tq::{
         TqGithubLink, TqSubtask, TqTaskDetails, TqTaskSearchResult, TqTaskSummary,
@@ -4995,16 +5001,36 @@ mod tests {
     }
 
     #[rstest]
+    #[case::without_targets(None, None)]
+    #[case::with_targets_already_notified(
+        Some(AgentWait {
+            targets: vec![WaitTarget::TqTask { number: 2 }],
+            observed: Vec::new(),
+            notified: true,
+        }),
+        Some(serde_json::json!({
+            "targets": [{
+                "id": "2",
+                "kind": "tq_task",
+                "reference": "2",
+                "title": "tq-2",
+                "url": null,
+                "state": "waiting",
+            }],
+        }))
+    )]
     #[tokio::test]
-    async fn sessions_route_exposes_the_reason_for_a_stopped_waiting_session(
+    async fn sessions_route_exposes_what_a_stopped_waiting_session_waits_for(
         mut source: TestSessionSource,
+        #[case] wait: Option<AgentWait>,
+        #[case] agent_wait: Option<serde_json::Value>,
     ) {
         source.sessions[0].status = SessionStatus::Stopped;
         source.sessions[0].agent_status = Some(AgentStatus {
             kind: "external_wait".to_string(),
             note: "waiting for an external build".to_string(),
             set_at: None,
-            wait: None,
+            wait,
         });
         source.agent_statuses.insert(
             "external_wait".to_string(),
@@ -5037,6 +5063,9 @@ mod tests {
         expected["sessions"][0]["activityStatus"] = serde_json::json!("waiting");
         expected["sessions"][0]["waitingReason"] =
             serde_json::json!("waiting for an external build");
+        if let Some(agent_wait) = agent_wait {
+            expected["sessions"][0]["agentWait"] = agent_wait;
+        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }

@@ -353,8 +353,9 @@ impl Followups {
             link_ports,
             unheld_reviews,
             orphaned_tasks: tasks == Some(false),
+            // Saving what a check observed must not schedule another one.
             wait: listed
-                .then(|| settled_waits::waiting_status(session).cloned())
+                .then(|| settled_waits::waiting_status(session).map(AgentStatus::without_observed))
                 .flatten(),
         }
     }
@@ -519,6 +520,7 @@ mod tests {
                 set_at: None,
                 wait: Some(AgentWait {
                     targets: vec![merge_target(1)],
+                    observed: Vec::new(),
                     notified: false,
                 }),
             }),

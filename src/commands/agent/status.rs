@@ -6,7 +6,7 @@ use clap::{Args, Subcommand};
 
 use super::error::CcError;
 use super::store;
-use super::types::{AgentStatus, AgentWait};
+use super::types::AgentStatus;
 use super::wait::{LiveSource, StateSource};
 use crate::shared::config::{self, AgentConfig, AgentStatusState};
 use crate::shared::env_var::EnvVars;
@@ -98,13 +98,10 @@ async fn set(
         let created_pr_urls = store::load_session_from(&sessions_dir, &session_id)?
             .map(|session| session.created_pr_urls)
             .unwrap_or_default();
-        let (targets, notice) =
+        let (wait, notice) =
             targets::resolve(&args.until, &args.until_approved, &created_pr_urls, source).await?;
         changes_notice = notice;
-        Some(AgentWait {
-            targets,
-            notified: false,
-        })
+        Some(wait)
     } else {
         None
     };
@@ -235,11 +232,11 @@ fn ensure_single_line(note: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::agent::types::{Engine, Session, SessionStatus, WaitTarget};
-    use crate::commands::agent::wait::Lookup;
+    use crate::commands::agent::types::{AgentWait, Engine, Session, SessionStatus, WaitTarget};
     use crate::commands::agent::wait::testing::{
-        FakeSource, changes_requested_pull_request, merge_target, pull_request, query,
+        FakeSource, changes_requested_pull_request, merge_target, observed, pull_request, query,
     };
+    use crate::commands::agent::wait::{Lookup, Progress};
     use crate::infra::github::IssueOrPrState;
     use crate::shared::config::AgentStatusConfig;
     use chrono::Utc;
@@ -450,6 +447,10 @@ mod tests {
             set_at: None,
             wait: (!targets.is_empty()).then(|| AgentWait {
                 targets: targets.iter().copied().map(merge_target).collect(),
+                observed: targets
+                    .iter()
+                    .map(|_| observed(Progress::Pending))
+                    .collect(),
                 notified: false,
             }),
         })
@@ -615,6 +616,7 @@ mod tests {
                     repo: "sample".to_string(),
                     number: 3,
                 }],
+                observed: vec![observed(Progress::Pending)],
                 notified: false,
             }),
             ..status

@@ -9,7 +9,7 @@ use super::error::CcError;
 mod agent_status;
 mod session;
 mod status;
-pub use agent_status::{AgentStatus, AgentWait, WaitTarget};
+pub use agent_status::{AgentStatus, AgentWait, ObservedTarget, WaitTarget};
 pub use session::{
     ChildLaunchPermission, PersistentSkillDelivery, PersistentSkillState, Session,
     SessionPrContext, WebUiRegistration,

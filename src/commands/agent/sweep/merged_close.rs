@@ -476,6 +476,7 @@ mod tests {
         sessions[15].agent_status = Some(crate::commands::agent::types::AgentStatus {
             wait: Some(crate::commands::agent::types::AgentWait {
                 targets: vec![crate::commands::agent::types::WaitTarget::TqTask { number: 1 }],
+                observed: Vec::new(),
                 notified: true,
             }),
             ..make_agent_status("finished_for_sweep", None)

@@ -148,6 +148,8 @@ export type Session = {
   untilDone?: UntilDone
   untilDoneResult?: UntilDoneResult
   untilDoneNeedsAction?: boolean
+  // What the session waits on by itself (`a agent status set --until`), while it is stopped on it.
+  agentWait?: { targets: UntilDoneTarget[] }
   waitingItems?: WaitingItem[]
 }
 
