@@ -338,6 +338,55 @@ async fn a_branch_invalidated_before_a_refresh_is_still_looked_up_by_the_next_li
     );
 }
 
+#[rstest]
+#[case::number_key_newer(number_key(11), branch_key("feature/example"))]
+#[case::branch_key_newer(branch_key("feature/example"), number_key(11))]
+#[tokio::test]
+async fn an_unknown_mergeability_keeps_the_newest_of_differing_judgments(
+    #[case] newer: PullRequestKey,
+    #[case] older: PullRequestKey,
+) {
+    let fetcher: PullRequestFetcher = Arc::new(|_, _| {
+        Box::pin(async {
+            Ok(HashMap::from([(
+                number_key(11),
+                Some(judged("sample-head", PrMergeableState::Unknown)),
+            )]))
+        })
+    });
+    let cache = cache(EnrichmentUpdates::new(), fetcher);
+    let now = Instant::now();
+    {
+        let mut state = cache.pull_requests.state.lock().await;
+        for (key, mergeable, attempted_at) in [
+            (older, PrMergeableState::Mergeable, now),
+            (
+                newer,
+                PrMergeableState::Conflicting,
+                now + Duration::from_secs(1),
+            ),
+        ] {
+            state
+                .value
+                .insert(key.clone(), Some(judged("sample-head", mergeable)));
+            state.attempted_at.insert(key, attempted_at);
+        }
+    }
+
+    cache
+        .refresh_open_pull_requests(&[creator("session-a", &[11])])
+        .await;
+
+    let expected = Some(judged("sample-head", PrMergeableState::Conflicting));
+    assert_eq!(
+        value(&cache).await,
+        HashMap::from([
+            (number_key(11), expected.clone()),
+            (branch_key("feature/example"), expected),
+        ]),
+    );
+}
+
 #[derive(Clone, Copy)]
 enum Failure {
     Error,
