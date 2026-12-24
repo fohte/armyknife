@@ -44,6 +44,18 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+function render(shown: Session) {
+  act(() => {
+    root.render(
+      <SessionRowActionsSheet
+        session={shown}
+        onCloseSession={() => undefined}
+        onCancel={() => undefined}
+      />,
+    )
+  })
+}
+
 function style(selector: string) {
   const found = container.querySelector(selector)
   if (found === null) throw new Error(`Element not found: ${selector}`)
@@ -108,15 +120,7 @@ it.each<{
 ])(
   'heads the sheet with the state of $name',
   ({ change, state, color, radius, close }) => {
-    act(() => {
-      root.render(
-        <SessionRowActionsSheet
-          session={{ ...session, ...change }}
-          onCloseSession={() => undefined}
-          onCancel={() => undefined}
-        />,
-      )
-    })
+    render({ ...session, ...change })
 
     const sheet = () => ({
       mark: {
@@ -128,19 +132,27 @@ it.each<{
         text: container.querySelector('.session-row-status')?.textContent,
         color: style('.session-row-status > span:last-child').color,
       },
-      close: {
-        text: container.querySelector('[role="menuitem"]')?.textContent,
-        fontSize: style('[role="menuitem"]').fontSize,
-      },
-      cancelFontSize: style('.session-row-actions-cancel > button').fontSize,
-      paddingBottom: style('.session-row-actions-sheet').paddingBottom,
+      close: container.querySelector('[role="menuitem"]')?.textContent,
     })
     expect(sheet()).toEqual({
       mark: { width: '7px', radius, color },
       state: { text: state, color },
-      close: { text: close, fontSize: '15px' },
-      cancelFontSize: '13px',
-      paddingBottom: '30px',
+      close,
     })
   },
 )
+
+it('keeps its button sizes inside the shell and clears the bottom edge', () => {
+  render(session)
+
+  const sizes = () => ({
+    close: style('[role="menuitem"]').fontSize,
+    cancel: style('.session-row-actions-cancel > button').fontSize,
+    paddingBottom: style('.session-row-actions-sheet').paddingBottom,
+  })
+  expect(sizes()).toEqual({
+    close: '15px',
+    cancel: '13px',
+    paddingBottom: '30px',
+  })
+})
