@@ -54,9 +54,9 @@ export type UntilDoneTarget = {
   url: string | null
   state: 'waiting' | 'resolved' | 'failed'
   // Only for pull requests. A target without it waits for a merge.
-  // `changes_requested` is not a condition to wait for: it marks a pull request whose review
-  // ends the wait.
-  condition?: PullRequestCondition | 'changes_requested'
+  // `changes_requested` and `not_found` are not conditions to wait for: they mark a pull
+  // request whose review ends the wait, and one that does not exist.
+  condition?: PullRequestCondition | 'changes_requested' | 'not_found'
 }
 
 export type UntilDone = {

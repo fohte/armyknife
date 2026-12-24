@@ -34,6 +34,24 @@ const task: UntilDoneTarget = {
   url: null,
   state: 'waiting',
 }
+const issue: UntilDoneTarget = {
+  id: 'fixture-issue',
+  kind: 'github_issue',
+  reference: 'https://github.com/example/service/issues/5',
+  title: 'Sample retries never stop',
+  url: 'https://github.com/example/service/issues/5',
+  state: 'waiting',
+}
+const closedWithoutMerging: UntilDoneTarget = { ...merge, state: 'failed' }
+const allThreeDone: UntilDoneTarget[] = [
+  { ...merge, state: 'resolved' },
+  { ...issue, state: 'resolved' },
+  { ...task, state: 'resolved' },
+]
+const oneOfTwoFailed: UntilDoneTarget[] = [
+  { ...task, state: 'resolved' },
+  closedWithoutMerging,
+]
 const oneOfThreeDone: UntilDoneTarget[] = [
   {
     ...merge,
@@ -90,4 +108,70 @@ export const OneOfThreeTargetsIsDoneOnMobile: Story = {
 export const EveryTargetIsListedOnMobile: Story = {
   name: 'The opened mobile band lists all three targets and the resume note',
   args: { targets: oneOfThreeDone, isMobile: true, defaultExpanded: true },
+}
+
+export const AnIssueAwaitsItsClose: Story = {
+  name: 'The band waits for one issue to be closed',
+  args: { targets: [issue] },
+}
+
+export const ThePullRequestWasMerged: Story = {
+  name: 'The band says the pull request was merged',
+  args: { targets: [{ ...merge, state: 'resolved' }] },
+}
+
+export const TheIssueWasClosed: Story = {
+  name: 'The band says the issue was closed',
+  args: { targets: [{ ...issue, state: 'resolved' }] },
+}
+
+export const ChangesWereRequested: Story = {
+  name: 'The band says changes were requested',
+  args: {
+    targets: [{ ...merge, state: 'resolved', condition: 'changes_requested' }],
+  },
+}
+
+export const ThePullRequestWasClosed: Story = {
+  name: 'The band says the pull request was closed without merging',
+  args: { targets: [closedWithoutMerging] },
+}
+
+export const ThePullRequestWasNotFound: Story = {
+  name: 'The band says the pull request was not found',
+  args: {
+    targets: [
+      {
+        ...merge,
+        title: 'example/service#12',
+        state: 'failed',
+        condition: 'not_found',
+      },
+    ],
+  },
+}
+
+export const AllThreeTargetsAreDone: Story = {
+  name: 'The band says all three targets are done',
+  args: { targets: allThreeDone },
+}
+
+export const OneOfTwoTargetsFailed: Story = {
+  name: 'The band links the failed one of two settled targets',
+  args: { targets: oneOfTwoFailed },
+}
+
+export const TheFailedTargetIsListed: Story = {
+  name: 'The opened band marks the failed target in red',
+  args: { targets: oneOfTwoFailed, defaultExpanded: true },
+}
+
+export const ThePullRequestWasClosedOnMobile: Story = {
+  name: 'The mobile band says the pull request was closed without merging',
+  args: { targets: [closedWithoutMerging], isMobile: true },
+}
+
+export const AllThreeTargetsAreDoneOnMobile: Story = {
+  name: 'The mobile band says all three targets are done and it is resuming',
+  args: { targets: allThreeDone, isMobile: true },
 }

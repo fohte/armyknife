@@ -55,6 +55,8 @@ pub(crate) enum WatchWebTargetCondition {
     Merged,
     /// Never requested: reports that requested changes end the wait.
     ChangesRequested,
+    /// Never requested: reports a pull request that does not exist.
+    NotFound,
 }
 
 impl WatchWebTargetCondition {

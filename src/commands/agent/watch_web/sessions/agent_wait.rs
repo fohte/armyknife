@@ -68,7 +68,8 @@ fn target_view(target: &WaitTarget, observed: &ObservedTarget) -> WatchWebUntilD
         Progress::Approved => ("resolved", Some(WatchWebTargetCondition::Approved)),
         Progress::ChangesRequested => ("resolved", Some(WatchWebTargetCondition::ChangesRequested)),
         Progress::Closed | Progress::Completed => ("resolved", None),
-        Progress::ClosedWithoutMerging | Progress::NotFound => ("failed", condition),
+        Progress::ClosedWithoutMerging => ("failed", condition),
+        Progress::NotFound => ("failed", Some(WatchWebTargetCondition::NotFound)),
     };
     WatchWebUntilDoneTarget {
         id,
@@ -141,7 +142,7 @@ mod tests {
         merge_target(1),
         Progress::NotFound,
         "failed",
-        Some(WatchWebTargetCondition::Merged)
+        Some(WatchWebTargetCondition::NotFound)
     )]
     fn shows_how_far_a_pull_request_is(
         #[case] target: WaitTarget,
@@ -194,6 +195,15 @@ mod tests {
             task_id: Some("sample-task-id".to_string()),
         },
         ["sample-task-id", "tq_task", "2", "Sample task", "resolved"],
+        None
+    )]
+    #[case::missing_task(
+        WaitTarget::TqTask { number: 2 },
+        ObservedTarget {
+            progress: Progress::NotFound,
+            ..ObservedTarget::default()
+        },
+        ["2", "tq_task", "2", "tq-2", "failed"],
         None
     )]
     fn shows_issues_and_tasks_without_a_condition(
