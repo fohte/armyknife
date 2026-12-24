@@ -159,7 +159,7 @@ fn router_with_action_executor(
     executor: execute::ActionExecutor,
     issue_title_lookup: IssueTitleLookup,
     pull_request_number_lookup: PullRequestNumberLookup,
-    has_unsaved_input: UnsavedInputCheck,
+    unsaved_input: UnsavedInputCheck,
 ) -> Router {
     Router::new()
         .route("/sessions/{id}/review-documents", get(get_review_documents))
@@ -188,7 +188,7 @@ fn router_with_action_executor(
             post(execute::execute_review_document),
         )
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
-        .layer(Extension(has_unsaved_input))
+        .layer(Extension(unsaved_input))
         .with_state((
             Arc::new(load_session) as SessionLoader,
             Arc::new(tokio::sync::Mutex::new(())) as ReviewDocumentEditLock,
@@ -308,14 +308,14 @@ async fn finish_review_document(
         IssueTitleLookup,
         PullRequestNumberLookup,
     )>,
-    Extension(has_unsaved_input): Extension<UnsavedInputCheck>,
+    Extension(unsaved_input): Extension<UnsavedInputCheck>,
     RoutePath(session_id): RoutePath<String>,
     axum::Json(request): axum::Json<ReviewDocumentEditRequest>,
 ) -> Result<axum::Json<ReviewDocumentSaved>, save::ReviewDocumentSaveError> {
     let _edit_guard = edit_lock.lock().await;
     let finish = save::FinishReview {
         signal: b'0',
-        unsaved_input: has_unsaved_input,
+        unsaved_input,
     };
     let revision =
         save::save_document_for_session(load_session, session_id, request, Some(finish)).await?;
@@ -357,7 +357,7 @@ async fn finish_review_document_by_id(
         IssueTitleLookup,
         PullRequestNumberLookup,
     )>,
-    Extension(has_unsaved_input): Extension<UnsavedInputCheck>,
+    Extension(unsaved_input): Extension<UnsavedInputCheck>,
     RoutePath((session_id, document_id)): RoutePath<(String, String)>,
     axum::Json(request): axum::Json<ReviewDocumentEditRequest>,
 ) -> Result<axum::Json<ReviewDocumentSaved>, save::ReviewDocumentSaveError> {
@@ -369,7 +369,7 @@ async fn finish_review_document_by_id(
         request,
         Some(save::FinishReview {
             signal: b'0',
-            unsaved_input: has_unsaved_input,
+            unsaved_input,
         }),
     )
     .await

@@ -33,7 +33,7 @@ pub(crate) use exit_wait::{
 };
 pub(crate) use identity::{
     ProcessStartInfo, process_start_info, process_start_time, process_start_time_matches,
-    process_start_time_resolution, process_started_at,
+    process_start_time_resolution, process_started_after, process_started_at,
 };
 pub(crate) use signal::send_signal_to_process;
 

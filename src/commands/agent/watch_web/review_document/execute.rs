@@ -145,13 +145,13 @@ pub(super) async fn execute_review_document(
         IssueTitleLookup,
         super::pull_request_number::PullRequestNumberLookup,
     )>,
-    Extension(has_unsaved_input): Extension<UnsavedInputCheck>,
+    Extension(unsaved_input): Extension<UnsavedInputCheck>,
     RoutePath(session_id): RoutePath<String>,
     Json(request): Json<ReviewDocumentActionRequest>,
 ) -> Result<Json<ReviewDocumentActionResponse>, ReviewDocumentActionError> {
     let finish = save::FinishReview {
         signal: b'1',
-        unsaved_input: has_unsaved_input,
+        unsaved_input,
     };
     let edit_guard = edit_lock.lock().await;
     let key = (session_id.clone(), request.id.clone());

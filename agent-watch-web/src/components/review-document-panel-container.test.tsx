@@ -34,7 +34,10 @@ const summary = {
 const edited = {
   id: 'fixture-review',
   revision: 'fixture-revision',
-  frontmatter: { title: 'Fixture title' },
+  frontmatter: {
+    title: 'Fixture title',
+    steps: { 'ready-for-translation': false, submit: false },
+  },
   body: 'Body edited after the refusal',
 }
 
@@ -56,6 +59,19 @@ it.each([
     refusedButtonLabel: 'Send back',
     discardButton: 'Discard tmux input and send back',
     expected: { type: 'review_document_finish' },
+  },
+  {
+    name: 'approving for translation',
+    unresponsiveAction: 'finish' as const,
+    refusedButtonLabel: 'Approve for translation',
+    discardButton: 'Discard tmux input and approve for translation',
+    expected: {
+      type: 'review_document_finish',
+      frontmatter: {
+        title: 'Fixture title',
+        steps: { 'ready-for-translation': true, submit: false },
+      },
+    },
   },
 ])(
   'reruns $name with the current content and discards the editor input',
@@ -115,7 +131,7 @@ it.each([
         sessionId: 'fixture-session',
         id: 'fixture-review',
         revision: 'fixture-revision',
-        frontmatter: { title: 'Fixture title' },
+        frontmatter: edited.frontmatter,
         body: 'Body edited after the refusal',
         discardUnresponsiveEditor: true,
         ...expected,

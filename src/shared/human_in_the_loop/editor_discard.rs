@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 
 use crate::infra::process::ProcessStartInfo;
 
@@ -68,14 +68,10 @@ impl DiscardedEditor {
         let Some(process) = start_info(pid) else {
             return;
         };
-        // A process that started after the record was written reuses the ID.
-        let resolution =
-            TimeDelta::milliseconds(1).max(crate::infra::process::process_start_time_resolution());
-        if process
-            .started_at
-            .signed_duration_since(DateTime::<Utc>::from(recorded_at))
-            > resolution
-        {
+        if crate::infra::process::process_started_after(
+            process.started_at,
+            DateTime::<Utc>::from(recorded_at),
+        ) {
             tracing::warn!(
                 pid,
                 "the recorded editor process ID was reused; not killing it"
@@ -102,6 +98,7 @@ impl Drop for DiscardedEditor {
 
 #[cfg(test)]
 mod tests {
+    use chrono::TimeDelta;
     use indoc::indoc;
     use rstest::{fixture, rstest};
     use tempfile::TempDir;

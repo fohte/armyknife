@@ -151,7 +151,7 @@ export function ReviewDocumentActions({
       : kind === 'review_replies'
         ? 'Close the editor without approving. The session reads your edits and revises the replies.'
         : 'Close the editor without approving. The session reads your edits and revises the draft.'
-  const editorUnsavedAlert = () => {
+  const editorRefusalAlert = () => {
     if (refusedButtonLabel === undefined) return null
     const action = refusedActionPhrase(refusedButtonLabel)
     return (
@@ -191,7 +191,7 @@ export function ReviewDocumentActions({
       ) : null}
       {primaryAction === null ? (
         <>
-          {editorUnsavedAlert()}
+          {editorRefusalAlert()}
           <span aria-live="polite" className="review-document-status">
             {status === 'saving'
               ? 'Saving…'
@@ -268,7 +268,7 @@ export function ReviewDocumentActions({
               })}
             </ol>
           ) : null}
-          {editorUnsavedAlert()}
+          {editorRefusalAlert()}
           <div
             className="review-document-direct-button-row"
             data-creating={creatingIssue}

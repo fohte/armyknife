@@ -786,8 +786,10 @@ async function expectEditorRefusal({
       unresponsiveAction: refusedState?.unresponsiveAction,
       pendingAction: refusedState?.pendingAction,
     },
-    refusedButtonLabelAfterNextAction:
-      states[loadedDocument.id]?.refusedButtonLabel,
+    afterNextAction: {
+      refusedButtonLabel: states[loadedDocument.id]?.refusedButtonLabel,
+      unresponsiveAction: states[loadedDocument.id]?.unresponsiveAction,
+    },
     refreshCalls,
     lines: starts.length,
     line: {
@@ -817,7 +819,10 @@ async function expectEditorRefusal({
       unresponsiveAction: expectedUnresponsiveAction,
       pendingAction: undefined,
     },
-    refusedButtonLabelAfterNextAction: undefined,
+    afterNextAction: {
+      refusedButtonLabel: undefined,
+      unresponsiveAction: undefined,
+    },
     refreshCalls: [],
     lines: 1,
     line: {
