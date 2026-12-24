@@ -52,6 +52,9 @@ pub(super) struct CacheState<T, K> {
     pub(super) failed_retry_after: Option<Duration>,
     pub(super) generation: u64,
     pub(super) key_generations: HashMap<K, u64>,
+    /// For a refresh that runs outside the single flight.
+    // shortcut: only the pull request cache clears this; bound it if another cache gets many keys.
+    pub(super) invalidated_since_poll: HashSet<K>,
 }
 
 impl<T, K> RefreshingCache<T, K>
@@ -298,6 +301,7 @@ mod tests {
             failed_retry_after: Some(FAILED_RETRY_INTERVAL),
             generation: 0,
             key_generations: HashMap::new(),
+            invalidated_since_poll: HashSet::new(),
         };
         let expected = if is_successful {
             HashSet::from([task_id.clone()])
