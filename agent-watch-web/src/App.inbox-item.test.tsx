@@ -844,7 +844,10 @@ async function leaveForSession(title: string) {
 }
 
 // Edits the second draft, has the editor refuse `button`, and leaves its tab.
-async function refuseSecondDraft(button: string) {
+async function refuseSecondDraft(
+  button: string,
+  showItem: () => Promise<void> = () => Promise.resolve(),
+) {
   vi.stubGlobal('fetch', twoDraftFetch)
   respondToOperation = () =>
     Promise.resolve(
@@ -857,6 +860,7 @@ async function refuseSecondDraft(button: string) {
       ),
     )
   await render([twoDraftSession(), session('b', [1])])
+  await showItem()
   await click('Open drafts →')
   await draftTitleBox('Title of first-draft')
   await clickElement(element('button[aria-label="Next draft"]'))
@@ -945,18 +949,29 @@ it.each([
 
 it('opens only the conversation once the refused draft has closed', async () => {
   await refuseSecondDraft('Create PR')
+  await leaveForSession('Check b 1')
   await publish([twoDraftSession(['first-draft']), session('b', [1])])
   await openDraftFrom('.async-action-toast-stack')
-  const opened = selectedTab()
+  const readPlace = () => ({
+    conversation: text('.conversation-pane h1'),
+    tab: selectedTab(),
+  })
+  const opened = readPlace()
   await publish([
     twoDraftSession(['first-draft', 'third-draft']),
     session('b', [1]),
   ])
 
-  const actual = () => ({ opened, afterNextDraft: selectedTab() })
-  expect(actual()).toEqual({
-    opened: 'session-view-tab-conversation',
-    afterNextDraft: 'session-view-tab-conversation',
+  const places = () => ({ opened, afterNextDraft: readPlace() })
+  expect(places()).toEqual({
+    opened: {
+      conversation: 'Session a',
+      tab: 'session-view-tab-conversation',
+    },
+    afterNextDraft: {
+      conversation: 'Session a',
+      tab: 'session-view-tab-conversation',
+    },
   })
 })
 
@@ -1635,6 +1650,22 @@ describe('on a phone', () => {
   const backToInbox = () => {
     element('button[aria-label="Back to Inbox"]').click()
   }
+
+  it('shows the refused draft when it is opened over the session info', async () => {
+    await refuseSecondDraft('Create PR', () => clickRow('item'))
+    await clickElement(element('.session-heading-info-button'))
+    await openDraftFrom('.async-action-toast-stack')
+    await draftTitleBox('My title')
+
+    const actual = () => ({
+      tab: selectedTab(),
+      sessionInfo: container.querySelector('.session-info') !== null,
+    })
+    expect(actual()).toEqual({
+      tab: 'session-view-tab-review-document',
+      sessionInfo: false,
+    })
+  })
 
   it('goes back a screen at a time from a conversation opened from an item', async () => {
     await render([session('a', [1]), session('b', [1])])
