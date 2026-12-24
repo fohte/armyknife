@@ -19,3 +19,17 @@ it.each([
     ),
   ).toBe(true)
 })
+
+it.each([
+  { name: 'one output block', blocks: 'Output:\nsample' },
+  {
+    name: 'separate stdout and stderr blocks',
+    blocks: 'stdout:\nsample\n\nstderr:\n(empty)',
+  },
+])('recognizes a command result with $name', ({ blocks }) => {
+  expect(
+    isCommandResultText(
+      `Command exited with code 0 in /workspace/example.\n\nCommand:\n$ printf safe\n\n${blocks}`,
+    ),
+  ).toBe(true)
+})

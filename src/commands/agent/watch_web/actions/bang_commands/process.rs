@@ -1,24 +1,15 @@
-use std::io::ErrorKind;
-use std::process::{Child, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 
 use super::super::CommandResult;
-use crate::infra::process::{
-    DrainDeadlineCheck, OutputTail, OutputTailOptions, read_output_tail, set_nonblocking,
-};
+use crate::infra::process::wait_for_process_exit_event;
 use crate::shared::command;
+use crate::shared::output_tail::read_tail;
 
-const OUTPUT_TAIL_BYTES: usize = 8 * 1024;
-// Detached descendants may keep inherited output pipes open after cleanup.
-const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
-// shortcut: the process and its pipes are polled for as long as the command runs; wait on events
-// instead if commands that sit idle for minutes become common.
-const PROCESS_CHECK_INTERVAL: Duration = Duration::from_millis(25);
+const OUTPUT_TAIL_BYTES: usize = 16 * 1024;
 
 pub(in crate::commands::agent::watch_web::actions) fn execute_command(
     cwd: &std::path::Path,
@@ -27,245 +18,136 @@ pub(in crate::commands::agent::watch_web::actions) fn execute_command(
 ) -> Result<CommandResult> {
     let shell = std::env::var_os("SHELL").context("SHELL is not set")?;
     let mut process = command::new(shell);
-    process
-        .arg("-lc")
-        .arg(command_text)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        process.process_group(0);
-    }
-    let mut child = process.spawn().context("failed to start login shell")?;
-    let stdout = child
-        .stdout
-        .take()
-        .context("shell stdout was not captured")?;
-    let stderr = child
-        .stderr
-        .take()
-        .context("shell stderr was not captured")?;
-    if let Err(error) = set_nonblocking(&stdout).and_then(|()| set_nonblocking(&stderr)) {
-        terminate_process(&mut child);
-        let _ = child.wait();
-        return Err(error).context("failed to make output pipe nonblocking");
-    }
+    process.arg("-lc").arg(command_text).current_dir(cwd);
+    run_to_completion(process, timeout)
+}
 
-    let stop_reading = Arc::new(AtomicBool::new(false));
-    let output_tail_options = OutputTailOptions {
-        max_bytes: OUTPUT_TAIL_BYTES,
-        poll_interval: PROCESS_CHECK_INTERVAL,
-        drain_timeout: OUTPUT_DRAIN_TIMEOUT,
-        drain_deadline_check: DrainDeadlineCheck::AfterRead,
-        retry_interrupted: false,
+fn run_to_completion(mut process: Command, timeout: Duration) -> Result<CommandResult> {
+    // Removed when dropped, and readable only by the owner.
+    // shortcut: the file grows with all the output until the command ends, or without limit if
+    // watch-web stops first; cap it if commands that print gigabytes fill the disk.
+    let output_file = tempfile::Builder::new()
+        .prefix("armyknife-watch-web-command-")
+        // A command that reopens its output (`> /dev/stderr`) gets a separate offset; appending
+        // keeps later writes from overwriting that. On Linux such a `>` also empties the file.
+        .append(true)
+        .tempfile()
+        .context("failed to create command output file")?;
+    let duplicate_output = || {
+        output_file
+            .as_file()
+            .try_clone()
+            .context("failed to open command output file")
     };
-    let stdout_stop_reading = Arc::clone(&stop_reading);
-    let stderr_stop_reading = Arc::clone(&stop_reading);
-    let stdout_reader = thread::spawn(move || {
-        read_output_tail(stdout, stdout_stop_reading, output_tail_options).map(format_output_tail)
-    });
-    let stderr_reader = thread::spawn(move || {
-        read_output_tail(stderr, stderr_stop_reading, output_tail_options).map(format_output_tail)
-    });
-    let (status, timed_out) = wait_for_process(&mut child, timeout)?;
-    stop_reading.store(true, Ordering::Release);
-    let stdout = stdout_reader
-        .join()
-        .map_err(|_| anyhow::anyhow!("stdout reader panicked"))??;
-    let stderr = stderr_reader
-        .join()
-        .map_err(|_| anyhow::anyhow!("stderr reader panicked"))??;
+    process
+        .stdin(Stdio::null())
+        .stdout(duplicate_output()?)
+        .stderr(duplicate_output()?)
+        .process_group(0);
+    let mut child = process.spawn().context("failed to start login shell")?;
 
+    let exited = wait_for_process_exit_event(child.id(), None, Some(timeout));
+    // Before reaping, so that the process group ID cannot have been reused.
+    terminate_process_group(&mut child);
+    let status = child.wait().context("failed to stop login shell")?;
+    let timed_out = !exited.context("failed to wait for login shell")?;
+
+    let tail = read_tail(output_file.path(), OUTPUT_TAIL_BYTES)
+        .context("failed to read command output")?;
     Ok(CommandResult {
         exit_code: if timed_out {
             124
         } else {
             status.code().unwrap_or(1)
         },
-        stdout,
-        stderr,
+        output: if tail.truncated {
+            format!("[earlier output omitted]\n{}", tail.text)
+        } else {
+            tail.text
+        },
         timed_out,
     })
 }
 
-fn wait_for_process(
-    child: &mut Child,
-    timeout: Duration,
-) -> Result<(std::process::ExitStatus, bool)> {
-    #[cfg(unix)]
-    {
-        let process_id = match libc::pid_t::try_from(child.id()) {
-            Ok(process_id) => process_id,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error).context("child PID is out of range");
-            }
-        };
-        let started = Instant::now();
-        wait_for_completion(
-            timeout,
-            || started.elapsed(),
-            || child_has_exited_without_reaping(process_id).map_err(Into::into),
-            || {
-                terminate_process(child);
-                child.wait().context("failed to stop login shell")
-            },
-        )
-    }
-    #[cfg(not(unix))]
-    {
-        let mut observed_status = None;
-        let started = Instant::now();
-        wait_for_completion(
-            timeout,
-            || started.elapsed(),
-            || {
-                observed_status = child.try_wait().context("failed to wait for login shell")?;
-                Ok(observed_status.is_some())
-            },
-            || {
-                if let Some(status) = observed_status {
-                    Ok(status)
-                } else {
-                    terminate_process(child);
-                    child.wait().context("failed to stop timed out login shell")
-                }
-            },
-        )
-    }
-}
-
-fn wait_for_completion<T>(
-    timeout: Duration,
-    mut elapsed: impl FnMut() -> Duration,
-    mut has_exited: impl FnMut() -> Result<bool>,
-    stop: impl FnOnce() -> Result<T>,
-) -> Result<(T, bool)> {
-    loop {
-        match has_exited() {
-            Ok(true) => return stop().map(|status| (status, false)),
-            Ok(false) => {}
-            Err(error) => {
-                let _ = stop();
-                return Err(error);
-            }
-        }
-        if elapsed() >= timeout {
-            return stop().map(|status| (status, true));
-        }
-        // This polls child status through try_wait; a child-exit notification and deadline timer can wake it.
-        // ast-grep-ignore: no-polling-timer
-        thread::sleep(PROCESS_CHECK_INTERVAL);
-    }
-}
-
-#[cfg(unix)]
-fn child_has_exited_without_reaping(pid: libc::pid_t) -> std::io::Result<bool> {
-    // WNOWAIT keeps the process-group ID from being reused before cleanup.
-    // SAFETY: the structure is initialized by waitid before si_pid is read.
-    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-    // SAFETY: pid is the direct child and info is a writable siginfo_t.
-    let result = unsafe {
-        libc::waitid(
-            libc::P_PID,
-            pid as libc::id_t,
-            &mut info,
-            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-        )
-    };
-    if result == -1 {
-        let error = std::io::Error::last_os_error();
-        if error.kind() == ErrorKind::Interrupted {
-            return Ok(false);
-        }
-        return Err(error);
-    }
-    // SAFETY: waitid initialized siginfo_t on success.
-    Ok(unsafe { info.si_pid() } != 0)
-}
-
-fn terminate_process(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        let Ok(process_id) = libc::pid_t::try_from(child.id()) else {
-            let _ = child.kill();
-            return;
-        };
-        let process_group = -process_id;
-        // The shell may have started child processes that still hold output pipes open.
-        // SAFETY: the command was started in the process group matching its PID.
-        let _ = unsafe { libc::kill(process_group, libc::SIGKILL) };
-    }
-    #[cfg(not(unix))]
-    {
+fn terminate_process_group(child: &mut Child) {
+    let Ok(process_id) = libc::pid_t::try_from(child.id()) else {
         let _ = child.kill();
-    }
-}
-
-fn format_output_tail(tail: OutputTail) -> String {
-    let output = String::from_utf8_lossy(&tail.bytes).into_owned();
-    if tail.truncated {
-        format!("[earlier output omitted]\n{output}")
-    } else {
-        output
-    }
+        return;
+    };
+    // The shell may have started child processes that are still running.
+    // SAFETY: the command was started in the process group matching its PID.
+    let _ = unsafe { libc::kill(-process_id, libc::SIGKILL) };
 }
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
     use std::time::Duration;
 
+    use indoc::indoc;
     use rstest::rstest;
 
-    use super::{format_output_tail, wait_for_completion};
-    use crate::infra::process::OutputTail;
+    use super::{CommandResult, run_to_completion};
+    use crate::infra::process::wait_for_process_exit;
 
-    #[rstest]
-    #[case::within_limit(b"plain output", false, "plain output")]
-    #[case::truncated(b"second", true, "[earlier output omitted]\nsecond")]
-    fn formats_output_with_the_existing_truncation_marker(
-        #[case] bytes: &[u8],
-        #[case] truncated: bool,
-        #[case] expected: &str,
-    ) {
-        assert_eq!(
-            format_output_tail(OutputTail {
-                bytes: bytes.to_vec(),
-                truncated,
-            }),
-            expected,
-        );
+    // These tests spawn a real `sh`: the behavior under test is what the OS does with the
+    // process, its group, and its output file. No login shell, so that no profile adds output.
+    fn run(script: &str, timeout: Duration) -> (i32, String, bool) {
+        let mut process = Command::new("sh");
+        process.args(["-c", script]);
+        let CommandResult {
+            exit_code,
+            output,
+            timed_out,
+        } = run_to_completion(process, timeout).expect("command should run");
+        (exit_code, output, timed_out)
     }
 
     #[rstest]
-    #[case::finished_past_thirty_seconds(&[31], 2, false)]
-    #[case::still_running_at_the_deadline(&[599, 600], usize::MAX, true)]
-    fn stops_after_completion_or_deadline(
-        #[case] elapsed_seconds: &[u64],
-        #[case] exits_on_check: usize,
-        #[case] expected_timed_out: bool,
+    #[case::interleaved_streams(
+        "echo one; echo two >&2; echo three; echo four >&2; exit 3",
+        Duration::from_secs(10),
+        (3, indoc! {"
+            one
+            two
+            three
+            four
+        "}, false),
+    )]
+    #[case::no_output("true", Duration::from_secs(10), (0, "", false))]
+    #[case::timed_out("echo started; sleep 30", Duration::from_secs(2), (124, "started\n", true))]
+    fn returns_exit_code_and_output_in_written_order(
+        #[case] script: &str,
+        #[case] timeout: Duration,
+        #[case] expected: (i32, &str, bool),
     ) {
-        let mut elapsed = elapsed_seconds.iter().copied().map(Duration::from_secs);
-        let mut checks = 0;
-        let mut stopped = false;
-        let result = wait_for_completion(
-            Duration::from_secs(600),
-            || elapsed.next().unwrap(),
-            || {
-                checks += 1;
-                Ok(checks == exits_on_check)
-            },
-            || {
-                stopped = true;
-                Ok(23)
-            },
-        )
-        .unwrap();
+        let (exit_code, output, timed_out) = run(script, timeout);
 
-        assert_eq!((result, stopped), ((23, expected_timed_out), true));
+        assert_eq!((exit_code, output.as_str(), timed_out), expected);
+    }
+
+    #[test]
+    fn keeps_only_the_end_of_long_output() {
+        let result = run("printf x; printf '%016384d' 0", Duration::from_secs(10));
+
+        assert_eq!(
+            result,
+            (
+                0,
+                format!("[earlier output omitted]\n{}", "0".repeat(16 * 1024)),
+                false,
+            ),
+        );
+    }
+
+    #[test]
+    fn stops_processes_left_in_the_group_when_the_command_exits() {
+        let (_, output, _) = run("sleep 30 & printf %s \"$!\"", Duration::from_secs(10));
+        let background_pid = output.parse().expect("the shell should print the PID");
+
+        assert!(wait_for_process_exit(
+            background_pid,
+            Duration::from_secs(5)
+        ));
     }
 }

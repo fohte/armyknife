@@ -19,11 +19,10 @@ fn add_file(path: &Path, mode: u32) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
-async fn list_shell_commands(context: &ActionContext, stdout: String) -> serde_json::Value {
+async fn list_shell_commands(context: &ActionContext, output: String) -> serde_json::Value {
     context.set_command_result(CommandResult {
         exit_code: 0,
-        stdout,
-        stderr: "profile error\n".to_string(),
+        output,
         timed_out: false,
     });
     let request = Request::builder()
@@ -61,6 +60,7 @@ async fn lists_executables_on_the_login_shell_path(action_context: ActionContext
         format!(
             indoc! {"
                 profile output
+                profile error
 
                 __armyknife_path__{}
             "},
@@ -80,21 +80,23 @@ async fn lists_executables_on_the_login_shell_path(action_context: ActionContext
 }
 
 #[rstest]
-#[case::no_marker("profile output")]
+#[case::no_marker("profile error")]
 #[case::empty_path("__armyknife_path__")]
 #[tokio::test]
 async fn reports_an_error_when_path_is_unavailable(
-    #[case] stdout: &str,
+    #[case] output: &str,
     action_context: ActionContext,
 ) {
-    let body = list_shell_commands(&action_context, stdout.to_string()).await;
+    let body = list_shell_commands(&action_context, output.to_string()).await;
 
     assert_eq!(
         body,
         json!({
             "status": StatusCode::BAD_GATEWAY.as_u16(),
             "body": {
-                "error": "failed to read PATH from the login shell (exit code 0, timed out: false): profile error",
+                "error": format!(
+                    "failed to read PATH from the login shell (exit code 0, timed out: false): {output}",
+                ),
             },
             "calls": [{"kind": "execute-command", "cwd": "/", "command": PATH_SCRIPT, "timeoutSeconds": 30}],
         }),

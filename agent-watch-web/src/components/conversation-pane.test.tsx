@@ -5839,12 +5839,7 @@ Command:
 $ printf safe
 \`\`\`
 
-stdout:
-\`\`\`text
-(empty)
-\`\`\`
-
-stderr:
+Output:
 \`\`\`text
 (empty)
 \`\`\``,
@@ -6051,12 +6046,7 @@ Command:
 $ printf 'sample output'
 \`\`\`
 
-stdout:
-\`\`\`text
-(empty)
-\`\`\`
-
-stderr:
+Output:
 \`\`\`text
 (empty)
 \`\`\``,

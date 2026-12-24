@@ -207,12 +207,7 @@ Command:
 $ printf 'sample output'
 \`\`\`
 
-stdout:
-\`\`\`text
-(empty)
-\`\`\`
-
-stderr:
+Output:
 \`\`\`text
 (empty)
 \`\`\``,
@@ -236,12 +231,7 @@ Command:
 $ printf sample
 \`\`\`
 
-stdout:
-\`\`\`text
-(empty)
-\`\`\`
-
-stderr:
+Output:
 \`\`\`text
 (empty)
 \`\`\``,
