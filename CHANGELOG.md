@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1232](https://github.com/fohte/armyknife/compare/v0.1.1231...v0.1.1232) (2026-12-24)
+
+
+### Bug Fixes
+
+* **human-in-the-loop:** cancel editor prompts to check for unsaved input ([#3078](https://github.com/fohte/armyknife/issues/3078)) ([b73384b](https://github.com/fohte/armyknife/commit/b73384b4de9cc39c12aa2c2c43e07713f577ef95))
+
 ## [0.1.1231](https://github.com/fohte/armyknife/compare/v0.1.1230...v0.1.1231) (2026-12-24)
 
 
