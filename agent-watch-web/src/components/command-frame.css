@@ -105,7 +105,7 @@
 }
 
 .command-frame .command-output {
-  max-height: 150px;
+  max-height: 151px;
   border-top-color: var(--aw-border-control);
   user-select: text;
   -webkit-user-select: text;

@@ -1,6 +1,6 @@
 .command-output {
   box-sizing: border-box;
-  max-height: 210px;
+  max-height: 211px;
   margin: 0;
   overflow-y: auto;
   padding: 10px 14px;
@@ -21,6 +21,6 @@
 
 @media (max-width: 640px) {
   .command-output {
-    max-height: 200px;
+    max-height: 201px;
   }
 }
