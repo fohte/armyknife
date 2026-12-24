@@ -92,6 +92,14 @@ export function createCommandRunTracker() {
           followed.add(runId)
           runIds.set(key, runId)
           for (const check of waiting) check()
+        } else if (!runIds.has(key)) {
+          // The start was refused, so a listed run of the same commands is
+          // the one shown.
+          const run = listed.find((candidate) => startKey(candidate) === key)
+          if (run !== undefined) {
+            runIds.set(key, run.runId)
+            for (const check of waiting) check()
+          }
         }
         followNewRuns()
       }
@@ -113,7 +121,7 @@ export function createCommandRunTracker() {
     runId(start: CommandStart) {
       return runIds.get(startKey(start))
     },
-    // Calls `listener` when a list arrives or a started run gets its ID. `begin`
+    // Calls `listener` when a list arrives or a start ends with a run. `begin`
     // forgets the previous run without calling it.
     subscribe(listener: () => void) {
       waiting.add(listener)

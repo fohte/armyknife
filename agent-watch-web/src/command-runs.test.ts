@@ -195,3 +195,35 @@ it('tells the latest run of commands, also after it leaves the list', () => {
 
   expect(seen).toEqual(['run-1', 'run-1', undefined, 'run-2'])
 })
+
+it.each([
+  {
+    name: 'was listed before it',
+    before: [[runningCommand]],
+    after: [],
+    // Told as soon as the start is refused.
+    expected: ['run-1', 'run-1'],
+  },
+  {
+    name: 'was listed during it, and has ended',
+    before: [],
+    after: [[runningCommand], []],
+    expected: ['run-1'],
+  },
+])(
+  'tells the run that $name when a start is refused',
+  ({ before, after, expected }) => {
+    const tracker = createCommandRunTracker()
+    for (const runs of before) tracker.receive(runs, () => undefined)
+    const begun = tracker.begin(request)
+    for (const runs of after) tracker.receive(runs, () => undefined)
+    const seen: unknown[] = []
+    tracker.subscribe(() => {
+      seen.push(tracker.runId(request))
+    })
+    begun(null)
+    seen.push(tracker.runId(request))
+
+    expect(seen).toEqual(expected)
+  },
+)
