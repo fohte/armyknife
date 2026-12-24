@@ -90,7 +90,7 @@ export const LongTargetWithoutSpacesWraps: Story = {
       type: 'permission',
       requestId: 'permission-request-long-target-example',
       tool: `mcp__sample__run({"value":"${'sample'.repeat(30)}"})`,
-      description: 'Waiting for permission',
+      description: `mcp__sample__run: {"value":"${'sample'.repeat(30)}"}`,
     },
   },
 }
