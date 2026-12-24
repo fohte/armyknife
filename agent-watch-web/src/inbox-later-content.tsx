@@ -2,6 +2,7 @@ import { type ComponentProps } from 'react'
 
 import { InboxSessionList } from '#components/inbox-session-list'
 import { LaterGroup } from '#components/later-group'
+import { entriesByProject } from '#entries-by-project'
 import { separateLaterSessions } from '#inbox-later-groups'
 import { InboxSessionListItem } from '#inbox-session-list-item'
 import type { Session, UntilDoneTarget } from '#types'
@@ -12,16 +13,6 @@ import {
 } from '#until-done-presentation'
 
 type LaterGroupTarget = ComponentProps<typeof LaterGroup>['target']
-
-function sessionsByProject(sessions: readonly Session[]) {
-  const projects = new Map<string, Session[]>()
-  for (const session of sessions) {
-    const projectSessions = projects.get(session.project) ?? []
-    projectSessions.push(session)
-    projects.set(session.project, projectSessions)
-  }
-  return Array.from(projects)
-}
 
 function laterGroupTarget(
   target: UntilDoneTarget,
@@ -131,16 +122,17 @@ export function InboxLaterContent({
             }}
           >
             {groupByProject
-              ? sessionsByProject(group.sessions).map(
-                  ([project, projectSessions]) => (
-                    <li className="later-group-project" key={project}>
-                      <h3 className="inbox-project-heading">{project}</h3>
-                      <ul className="session-list">
-                        {renderSessionItems(projectSessions)}
-                      </ul>
-                    </li>
-                  ),
-                )
+              ? entriesByProject(
+                  group.sessions,
+                  (session) => session.project,
+                ).map(([project, projectSessions]) => (
+                  <li className="later-group-project" key={project}>
+                    <h3 className="inbox-project-heading">{project}</h3>
+                    <ul className="session-list">
+                      {renderSessionItems(projectSessions)}
+                    </ul>
+                  </li>
+                ))
               : renderSessionItems(group.sessions)}
           </LaterGroup>
         )

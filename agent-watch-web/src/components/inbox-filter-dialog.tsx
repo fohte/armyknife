@@ -6,7 +6,7 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 import { InboxFilterSavedViews } from '#components/inbox-filter-saved-views'
 import { MobileSheet } from '#components/mobile-sheet'
 import {
-  filterInboxSessions,
+  filterInboxItems,
   formatInboxFilterQuery,
   getInboxFilterKeyAt,
   getInboxFilterOptions,
@@ -15,6 +15,7 @@ import {
   normalizeInboxFilterValue,
   parseInboxFilterQuery,
 } from '#inbox-filter'
+import { listInboxItems } from '#inbox-items'
 import type { SavedInboxViewSummary } from '#saved-inbox-views'
 import type { Session } from '#types'
 
@@ -68,8 +69,8 @@ export function InboxFilterDialog({
   const highlightedView =
     highlightedRow === null ? undefined : savedViews[highlightedRow]
   const draftFilters = parseInboxFilterQuery(query)
-  const matchingSessionCount = filterInboxSessions(
-    sessions,
+  const matchingItemCount = filterInboxItems(
+    listInboxItems(sessions),
     draftFilters,
   ).length
   const selectedValues =
@@ -283,7 +284,8 @@ export function InboxFilterDialog({
             <code>project:sample-service kind:review task:#123</code>
           </p>
           <Button type="button" variant="plain" onClick={onApply}>
-            Show {matchingSessionCount} sessions
+            Show {matchingItemCount}{' '}
+            {matchingItemCount === 1 ? 'item' : 'items'}
           </Button>
         </div>
       ) : null}

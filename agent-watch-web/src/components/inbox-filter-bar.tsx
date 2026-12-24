@@ -15,8 +15,8 @@ import {
 
 type InboxFilterBarProps = {
   filters: readonly InboxFilter[]
-  matchingNeedsActionCount: number
-  totalNeedsActionCount: number
+  matchingItemCount: number
+  totalItemCount: number
   onFilterQueryChange: (query: string) => void
   onOpenFilterDialog: () => void
   saveViewOpen?: boolean
@@ -30,8 +30,8 @@ type InboxFilterBarProps = {
 
 export function InboxFilterBar({
   filters,
-  matchingNeedsActionCount,
-  totalNeedsActionCount,
+  matchingItemCount,
+  totalItemCount,
   onFilterQueryChange,
   onOpenFilterDialog,
   saveViewOpen = false,
@@ -104,7 +104,7 @@ export function InboxFilterBar({
             + Filter
           </Button>
           <span className="inbox-filter-result-count">
-            {matchingNeedsActionCount} of {totalNeedsActionCount}
+            {matchingItemCount} of {totalItemCount}
           </span>
           <Button
             type="button"

@@ -264,7 +264,6 @@ export function useCommandPaletteController({
     openConversation: openConversationAction,
     openSessionInInbox: openSessionInInboxAction,
     openMessageInInbox: openMessageInInboxAction,
-    openTodaySession: openTodaySessionAction,
     toggleToday,
   } = createSessionNavigationActions({
     sessions,
@@ -295,7 +294,6 @@ export function useCommandPaletteController({
     },
     [openMessageInInboxAction, recordRecentSession],
   )
-  const openTodaySession = withRecentSession(openTodaySessionAction)
   useEffect(() => {
     if (
       selectedId !== null &&
@@ -375,7 +373,6 @@ export function useCommandPaletteController({
     selectSession: selectSessionAction,
     openSessionInInbox,
     openMessageInInbox,
-    openTodaySession,
     focusSession,
     restartSession,
     pendingFocusSessionId,

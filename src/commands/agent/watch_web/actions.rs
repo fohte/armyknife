@@ -59,7 +59,9 @@ mod work_type;
 pub(super) use api_error::ApiError;
 #[cfg(test)]
 pub(super) use bang_commands::CommandControl;
-pub(super) use bang_commands::{CommandRuns, RunningCommand, finished_runs_path};
+pub(super) use bang_commands::{
+    CommandRuns, RunningCommand, finished_runs_path, running_runs_path,
+};
 use interrupt_locks::InterruptLocks;
 use keyed_mutex_registry::KeyedMutexRegistry;
 pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;
@@ -141,6 +143,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
 }
 
 fn router_with_state(state: ActionState) -> Router {
+    bang_commands::resume_adopted(&state);
     Router::new()
         .route("/sessions/{id}/actions", get(session_controls::actions))
         .route("/sessions/{id}/pane", get(pane::get_pane_snapshot))
@@ -433,6 +436,8 @@ mod tests {
                 tokio::sync::oneshot::Receiver<()>,
             )>,
         >,
+        // Runs commands with a real `sh`, for what depends on the process.
+        pub(super) real_shell: Mutex<bool>,
         pane_command: Mutex<Option<String>>,
         retry_resume_matches_pane: Mutex<bool>,
         retry_resume_before_generation_check: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -469,6 +474,7 @@ mod tests {
                 after_message: Mutex::new(None),
                 message_gate: Mutex::new(None),
                 command_gate: Mutex::new(None),
+                real_shell: Mutex::new(false),
                 pane_command: Mutex::new(Some("claude".to_string())),
                 retry_resume_matches_pane: Mutex::new(true),
                 retry_resume_before_generation_check: Mutex::new(None),
@@ -577,8 +583,13 @@ mod tests {
             cwd: &std::path::Path,
             command: &str,
             timeout: std::time::Duration,
-            _control: &std::sync::Arc<super::CommandControl>,
+            control: &std::sync::Arc<super::CommandControl>,
         ) -> Result<CommandResult> {
+            if *self.real_shell.lock().unwrap() {
+                let mut process = std::process::Command::new("sh");
+                process.args(["-c", command]).current_dir(cwd);
+                return super::bang_commands::run_command(process, timeout, control);
+            }
             self.calls.lock().unwrap().push(json!({
                 "kind": "execute-command",
                 "cwd": cwd,

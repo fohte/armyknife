@@ -128,14 +128,13 @@ function AppContent() {
   }, [])
   const {
     sessionsWithElapsedTime,
-    todaySessions,
     inboxSessions,
     orderedSessions,
     collapsedLaterGroupIds,
     toggleLaterGroup,
     savedViews,
     projects,
-    needsActionCount,
+    inboxItemCount,
     inboxSort,
     closableSessions,
   } = useAppSessionProjection({
@@ -180,7 +179,6 @@ function AppContent() {
     openConversation,
     openSessionInInbox,
     openMessageInInbox,
-    openTodaySession,
     focusSession,
     restartSession,
     pendingFocusSessionId,
@@ -366,7 +364,6 @@ function AppContent() {
               mobileNavOpen,
               sessions: sessionsWithElapsedTime,
               inboxSessions,
-              todaySessions,
               sessionRefreshRevisions: sessionRevisions,
               sessionsReceivedAt,
               loaded,
@@ -383,7 +380,7 @@ function AppContent() {
               projects,
               focusedProjectName,
               hideQuietProjects,
-              needsActionCount,
+              inboxItemCount,
               composerFocusRequest,
               laterSession,
               waitPaletteOpen,
@@ -426,7 +423,6 @@ function AppContent() {
               openNewSession,
               closeNewSession,
               openConversation,
-              openTodaySession,
               openSessionInInbox,
               closeDoneSessions: (doneSessions) => {
                 void closeDoneSessions(doneSessions)

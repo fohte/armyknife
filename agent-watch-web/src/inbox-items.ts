@@ -1,0 +1,159 @@
+import {
+  kindLabel,
+  shortTargetLabel,
+} from '#components/review-document-summary'
+import type { InboxSort } from '#inbox-sort'
+import type { PullRequest, Session, WaitingItem } from '#types'
+
+// One thing a session waits for the user on, which the Inbox shows as one row.
+export type InboxItem = {
+  // Unique among the items of all sessions.
+  key: string
+  session: Session
+  waiting: WaitingItem
+}
+
+export type InboxItemGroup = {
+  name: 'Starred' | 'Others'
+  items: InboxItem[]
+}
+
+// Keeps an item the same object while its session does, for memoized rows.
+const itemsBySession = new WeakMap<Session, InboxItem[]>()
+
+export function sessionInboxItems(session: Session): InboxItem[] {
+  const cached = itemsBySession.get(session)
+  if (cached !== undefined) return cached
+  const items = buildInboxItems(session)
+  itemsBySession.set(session, items)
+  return items
+}
+
+function buildInboxItems(session: Session): InboxItem[] {
+  if (session.category !== 'needs_action' || session.isEnded === true) return []
+  const seen = new Map<string, number>()
+  return (
+    (session.waitingItems ?? [])
+      // A stopped session has nothing to answer.
+      .filter((waiting) => waiting.kind !== 'Stopped')
+      .map((waiting) => {
+        const id = JSON.stringify([
+          session.id,
+          waiting.kind,
+          waiting.seq ?? waiting.requestId ?? waiting.document?.id ?? null,
+        ])
+        // Permission waits of subagents can share every identifying value.
+        const occurrence = seen.get(id) ?? 0
+        seen.set(id, occurrence + 1)
+        return { key: `${id}:${String(occurrence)}`, session, waiting }
+      })
+  )
+}
+
+export function listInboxItems(sessions: readonly Session[]): InboxItem[] {
+  return sessions.flatMap(sessionInboxItems)
+}
+
+export function inboxKindLabel(kind: string) {
+  return kind === 'Todo' ? 'To-do' : kind
+}
+
+function pullRequestTitle({ number, title }: Partial<PullRequest>) {
+  const reference = `PR #${String(number)}`
+  return title === undefined || title === ''
+    ? reference
+    : `${reference} ${title}`
+}
+
+function reviewTitle(session: Session, waiting: WaitingItem) {
+  const { document } = waiting
+  if (document === undefined) {
+    return session.pullRequest === null
+      ? 'crit のレビュー'
+      : pullRequestTitle(session.pullRequest)
+  }
+  const { repository, pullRequestNumber, title } = document.target
+  if (document.kind === 'review_replies' && pullRequestNumber !== undefined) {
+    const pullRequest = [
+      ...(session.pullRequests ?? []),
+      ...(session.pullRequest === null ? [] : [session.pullRequest]),
+    ].find(
+      (candidate) =>
+        candidate.number === pullRequestNumber &&
+        (repository === undefined ||
+          candidate.owner === undefined ||
+          candidate.repo === undefined ||
+          `${candidate.owner}/${candidate.repo}` === repository),
+    )
+    if (pullRequest !== undefined) return pullRequestTitle(pullRequest)
+  }
+  if (title !== undefined && title !== '') return title
+  const kind = kindLabel(document)
+  const target = shortTargetLabel(document)
+  return target === '' || target === kind ? kind : `${kind} ${target}`
+}
+
+export function inboxItemTitle({ session, waiting }: InboxItem) {
+  if (waiting.title !== undefined) return waiting.title
+  if (waiting.kind === 'Approve') {
+    return waiting.tool === undefined
+      ? 'ツールの実行'
+      : `${waiting.tool} の実行`
+  }
+  if (waiting.kind === 'Review') return reviewTitle(session, waiting)
+  const preview = session.preview?.split(/\r?\n/u)[0]?.trim()
+  return preview === undefined || preview === '' ? session.title : preview
+}
+
+function timestamp(value: string | undefined) {
+  const parsed = Date.parse(value ?? '')
+  return Number.isNaN(parsed) ? 0 : parsed
+}
+
+// A wait that ended brings the item back, so its age starts again from there.
+export function inboxItemWaitingSince({ session, waiting }: InboxItem) {
+  return Math.max(
+    timestamp(waiting.since),
+    timestamp(session.untilDoneResult?.occurredAt),
+  )
+}
+
+// Priority ranks follow the server order: the client does not get the tq order
+// of the priorities.
+function priorityRanks(items: readonly InboxItem[]) {
+  const ranks = new Map<number | null | undefined, number>()
+  for (const { session } of items) {
+    const priority = session.task?.priority
+    if (!ranks.has(priority)) ranks.set(priority, ranks.size)
+  }
+  return ranks
+}
+
+// `items` has to be in the server's session order.
+export function groupInboxItems(
+  items: readonly InboxItem[],
+  sort: InboxSort,
+): InboxItemGroup[] {
+  const ranks = priorityRanks(items)
+  const rank = ({ session }: InboxItem) =>
+    ranks.get(session.task?.priority) ?? 0
+  const newestFirst = (left: InboxItem, right: InboxItem) =>
+    inboxItemWaitingSince(right) - inboxItemWaitingSince(left)
+  const byPriority = (left: InboxItem, right: InboxItem) =>
+    rank(left) - rank(right) || newestFirst(left, right)
+  const compare = {
+    updated: newestFirst,
+    priority: byPriority,
+    project: (left: InboxItem, right: InboxItem) =>
+      left.session.project.localeCompare(right.session.project) ||
+      byPriority(left, right),
+  }[sort]
+  const sorted = [...items].sort(compare)
+
+  return (['Starred', 'Others'] as const).flatMap((name) => {
+    const grouped = sorted.filter(
+      ({ session }) => (session.isToday === true) === (name === 'Starred'),
+    )
+    return grouped.length === 0 ? [] : [{ name, items: grouped }]
+  })
+}

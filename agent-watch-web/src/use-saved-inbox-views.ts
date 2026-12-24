@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { filterInboxSessions, parseInboxFilterQuery } from '#inbox-filter'
+import { filterInboxItems, parseInboxFilterQuery } from '#inbox-filter'
+import { listInboxItems } from '#inbox-items'
 import {
   readSavedInboxViews,
   SAVED_INBOX_VIEWS_STORAGE_KEY,
@@ -32,31 +33,27 @@ export function useSavedInboxViews(
     }
   }, [])
 
-  const savedViewSummaries = useMemo<SavedInboxViewSummary[]>(
-    () =>
-      savedViews.map((savedView) => {
-        const matchingSessions = filterInboxSessions(
-          sessions,
-          parseInboxFilterQuery(savedView.query),
-        )
-        const hasError = matchingSessions.some(
-          (session) => session.kind?.toLocaleLowerCase() === 'error',
-        )
-        const hasNeedsAction = matchingSessions.some(
-          (session) => session.category === 'needs_action',
-        )
-        return {
-          ...savedView,
-          count: matchingSessions.length,
-          countTone: hasError
-            ? 'error'
-            : hasNeedsAction
-              ? 'needs-action'
-              : null,
-        }
-      }),
-    [savedViews, sessions],
-  )
+  const savedViewSummaries = useMemo<SavedInboxViewSummary[]>(() => {
+    const items = listInboxItems(sessions)
+    return savedViews.map((savedView) => {
+      const matchingItems = filterInboxItems(
+        items,
+        parseInboxFilterQuery(savedView.query),
+      )
+      const hasError = matchingItems.some(
+        ({ waiting }) => waiting.kind === 'Error',
+      )
+      return {
+        ...savedView,
+        count: matchingItems.length,
+        countTone: hasError
+          ? 'error'
+          : matchingItems.length > 0
+            ? 'needs-action'
+            : null,
+      }
+    })
+  }, [savedViews, sessions])
   const saveView = useCallback(
     (name: string) => {
       const trimmedName = name.trim()

@@ -7,6 +7,7 @@ mod cliproxyapi;
 mod codex_model_catalog;
 mod directories;
 mod draft_document_watcher;
+mod enrichment_updates;
 mod events;
 pub(super) mod file_attachments;
 mod freeze_profiler;
@@ -61,6 +62,7 @@ use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCach
 use crate::infra::tq::{TqEvent, TqEventSubscription};
 use crate::shared::env_var::EnvVars;
 use crate::shared::executable_replacement::{ExecutableIdentity, ReplacementWatch};
+pub(super) use enrichment_updates::EnrichmentUpdates;
 use session_store_watcher::SessionStoreWatcher;
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -152,11 +154,6 @@ fn open_browser_on_startup(
     {
         eprintln!("Could not open a browser automatically: {error}");
     }
-}
-
-#[derive(Clone)]
-pub(super) struct EnrichmentUpdates {
-    sender: watch::Sender<()>,
 }
 
 struct SessionStoreWatch {
@@ -302,21 +299,6 @@ async fn forward_tq_events_with_handler<E, H, Fut>(
     }
 }
 
-impl EnrichmentUpdates {
-    fn new() -> Self {
-        let (sender, _) = watch::channel(());
-        Self { sender }
-    }
-
-    pub(super) fn subscribe(&self) -> watch::Receiver<()> {
-        self.sender.subscribe()
-    }
-
-    pub(super) fn notify(&self) {
-        self.sender.send_replace(());
-    }
-}
-
 pub async fn run(args: &WatchWebArgs) -> Result<()> {
     let own_session_id = EnvVars::load().own_session_id();
     ensure_port_allowed(args.port, own_session_id.as_deref())?;
@@ -344,14 +326,18 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     let session_action_locks = actions::SessionActionLocks::default();
     let command_runs = actions::CommandRuns::default();
     let finished_runs_path = actions::finished_runs_path();
+    let running_runs_path = actions::running_runs_path();
     if finished_runs_path.is_none() {
         tracing::warn!("command results are not kept across restarts without a state directory");
     }
-    // Before serving, so that no request for a result of before the restart misses it.
-    if restart::is_restarted_process()
-        && let Some(path) = &finished_runs_path
-    {
-        command_runs.restore_finished(path);
+    // Before serving, so that no request for a run of before the restart misses it.
+    if restart::is_restarted_process() {
+        if let Some(path) = &finished_runs_path {
+            command_runs.restore_finished(path);
+        }
+        if let Some(path) = &running_runs_path {
+            command_runs.restore_running(path).await;
+        }
     }
     loop {
         let (restart_sender, restart_receiver) = watch::channel(false);
@@ -415,7 +401,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
             server,
             async {
                 replacement.replaced().await;
-                command_runs.close_when_idle().await;
+                command_runs.close_for_handover().await;
             },
             restart_sender,
             restart::SERVER_SHUTDOWN_TIMEOUT,
@@ -428,13 +414,17 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                 if let Some(path) = &finished_runs_path {
                     command_runs.save_finished(path);
                 }
-                match restart::exec_replacement(&executable, replacement.identity, &restart_args) {
-                    Ok(_) => {}
-                    Err(error) => {
-                        eprintln!("Could not restart the Agent Watch Web UI: {error}");
-                        if let Ok(identity) = ExecutableIdentity::read(&executable) {
-                            replacement.identity = identity;
-                        }
+                // Replacing without this file would leave the running commands with no way to
+                // stop them or to get their results.
+                let restarted = command_runs
+                    .save_running(running_runs_path.as_deref())
+                    .and_then(|()| {
+                        restart::exec_replacement(&executable, replacement.identity, &restart_args)
+                    });
+                if let Err(error) = restarted {
+                    eprintln!("Could not restart the Agent Watch Web UI: {error}");
+                    if let Ok(identity) = ExecutableIdentity::read(&executable) {
+                        replacement.identity = identity;
                     }
                 }
                 listener = bind_listener(address.port()).await?.0;
@@ -617,6 +607,11 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let session_enrichment = SessionEnrichmentCache::new(enrichment_updates.clone());
     let restart_retries = actions::RestartWhenIdleRetryScheduler::default();
     if let Some(sessions_dir) = sessions_dir {
+        let store = read_store.clone();
+        tokio::spawn(session_enrichment.clone().poll_open_pull_requests(
+            move || store.list_all_sessions(),
+            output_shutdown_signal.clone(),
+        ));
         actions::spawn_restart_when_idle(
             sessions_dir,
             session_store_events.resubscribe(),

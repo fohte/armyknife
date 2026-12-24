@@ -66,16 +66,11 @@ export function createSessionNavigationActions({
     navigateToMessage(sessionId, messageId)
     requestComposerFocus(sessionId)
   }
-  const openTodaySession = (sessionId: string) => {
-    expandLaterSession(sessionId)
-    openConversation(sessionId)
-  }
   return {
     selectSession,
     openConversation,
     openSessionInInbox,
     openMessageInInbox,
-    openTodaySession,
     toggleToday,
   }
 }

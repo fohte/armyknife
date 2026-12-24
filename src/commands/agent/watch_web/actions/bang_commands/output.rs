@@ -186,6 +186,7 @@ async fn follow_run(
 #[cfg(test)]
 mod tests {
     use std::io::Write;
+    use std::path::PathBuf;
     use std::pin::Pin;
     use std::time::{Duration, Instant};
 
@@ -194,6 +195,7 @@ mod tests {
     use indoc::indoc;
     use tempfile::NamedTempFile;
 
+    use super::super::control::Shell;
     use super::super::runs::{ActiveRun, CommandRuns, NewRun};
     use super::{OutputUpdate, SEND_INTERVAL, output_updates};
 
@@ -219,11 +221,15 @@ mod tests {
             session_title: "Sample session".to_string(),
             message_text: command.clone(),
             commands: vec![command],
+            cwd: PathBuf::from("."),
         };
         let (run_id, run) = runs.begin(new_run, lock).expect("a run should start");
         let mut file = NamedTempFile::new().expect("output file should be created");
         write(&mut file, output);
-        run.control().publish_output(file.path());
+        run.control().started(Shell {
+            pid: 12345,
+            output_path: file.path().to_path_buf(),
+        });
         (run_id, run, file)
     }
 

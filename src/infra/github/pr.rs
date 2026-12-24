@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::client::GitHubClient;
 use super::error::{GitHubError, Result};
+use super::merge_readiness::ready_to_merge_since;
 
 /// Parameters for creating a pull request.
 #[derive(Debug, Clone)]
@@ -69,6 +70,9 @@ pub struct PrProgressInfo {
     /// When the pull request left the open state, whether merged or not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_at: Option<DateTime<Utc>>,
+    /// Since when nothing but the user's merge has been left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_to_merge_since: Option<DateTime<Utc>>,
 }
 
 /// GitHub's current mergeability assessment for a pull request.
@@ -307,7 +311,7 @@ impl PrBodyClient for GitHubClient {
 /// Maximum number of branch queries per single GraphQL request.
 /// GitHub GraphQL API has complexity limits; 50 branches keeps us well within bounds.
 const BATCH_SIZE: usize = 50;
-pub(super) const PR_PROGRESS_FIELDS: &str = "number title state url mergedAt closedAt headRefOid mergeable commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+pub(super) const PR_PROGRESS_FIELDS: &str = "number title state url mergedAt closedAt headRefOid mergeable isDraft createdAt reviewDecision reviewRequests(first: 100) { nodes { requestedReviewer { __typename } } } latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { state submittedAt author { __typename } } } timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) { nodes { ... on ReadyForReviewEvent { createdAt } } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { ... on CheckRun { completedAt } ... on StatusContext { createdAt } } } } } } }";
 
 #[derive(Clone, Copy)]
 enum BranchPrQueryFields {
@@ -551,7 +555,7 @@ pub(super) fn parse_pr_progress_node(node: &serde_json::Value) -> Option<PrProgr
             _ => PrCiState::Unknown,
         });
 
-    Some(PrProgressInfo {
+    let mut progress = PrProgressInfo {
         pull_request,
         ci_state,
         head_sha: node
@@ -568,7 +572,10 @@ pub(super) fn parse_pr_progress_node(node: &serde_json::Value) -> Option<PrProgr
                 _ => None,
             }),
         closed_at: parse_timestamp(node.get("closedAt").and_then(serde_json::Value::as_str)),
-    })
+        ready_to_merge_since: None,
+    };
+    progress.ready_to_merge_since = ready_to_merge_since(node, &progress);
+    Some(progress)
 }
 
 #[cfg(test)]
@@ -676,6 +683,7 @@ mod tests {
                     head_sha: Some("head-sha".to_string()),
                     mergeable: Some(PrMergeableState::Conflicting),
                     closed_at: None,
+                    ready_to_merge_since: None,
                 }),
             )]),
         );
@@ -858,6 +866,7 @@ mod tests {
                 head_sha: Some("head-sha".to_string()),
                 mergeable: None,
                 closed_at: None,
+                ready_to_merge_since: None,
             }),
         );
     }
@@ -893,6 +902,7 @@ mod tests {
                 head_sha: None,
                 mergeable: None,
                 closed_at: Some(expected_timestamp("2026-01-02T03:04:05Z")),
+                ready_to_merge_since: None,
             }),
         );
     }
@@ -933,6 +943,7 @@ mod tests {
                 head_sha: Some("head-sha".to_string()),
                 mergeable: Some(expected),
                 closed_at: None,
+                ready_to_merge_since: None,
             }),
         );
     }

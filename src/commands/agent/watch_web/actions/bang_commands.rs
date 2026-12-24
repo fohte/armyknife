@@ -26,10 +26,12 @@ mod transcript;
 pub(in crate::commands::agent::watch_web) use control::CommandControl;
 pub(super) use output::output_events;
 pub(super) use process::execute_command;
+#[cfg(test)]
+pub(super) use process::run_command;
+use runs::{ActiveRun, AdoptedRun, Cancel, HandedOverRun, NewRun, RunStatus};
 pub(in crate::commands::agent::watch_web) use runs::{
-    CommandRuns, RunningCommand, finished_runs_path,
+    CommandRuns, RunningCommand, finished_runs_path, running_runs_path,
 };
-use runs::{NewRun, RunStatus};
 use transcript::transcript_contains_message;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -107,18 +109,7 @@ pub(super) async fn execute(
 
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-    let marker = if session.engine == Engine::Claude {
-        let sessions_dir = sessions_dir.clone();
-        let session_id = session.session_id.clone();
-        Some(
-            run_blocking(move || {
-                store::ensure_watch_web_user_marker_from(&sessions_dir, &session_id)
-            })
-            .await?,
-        )
-    } else {
-        None
-    };
+    let marker = user_marker(&session, &sessions_dir).await?;
 
     let titled_session = session.clone();
     let session_title = run_blocking(move || {
@@ -132,6 +123,7 @@ pub(super) async fn execute(
         session_title,
         message_text: request.message_text,
         commands: request.commands.clone(),
+        cwd: session.cwd.clone(),
     };
     let (run_id, run) = state.command_runs.begin(new_run, lock).ok_or_else(|| {
         ApiError::unavailable("watch-web is restarting to update; run the command again")
@@ -141,20 +133,9 @@ pub(super) async fn execute(
     tokio::spawn(async move {
         let session_id = session.session_id.clone();
         let commands = request.commands;
-        let status = run_and_deliver(state, session, sessions_dir, marker, commands, control)
-            .await
-            .unwrap_or_else(|error| {
-                // No client may ever ask for this run, so the log is the only trace.
-                tracing::warn!(
-                    session_id = %session_id,
-                    error = %error.message,
-                    "failed to run a command or deliver its result"
-                );
-                RunStatus::Failed {
-                    error: error.message,
-                }
-            });
-        run.finish(status);
+        let outcome =
+            run_and_deliver(state, session, sessions_dir, marker, commands, control).await;
+        finish(run, &session_id, outcome);
     });
 
     Ok(Json(ExecuteResponse { run_id }))
@@ -171,19 +152,122 @@ async fn run_and_deliver(
     let script = command_script(&commands);
     let cwd = session.cwd.clone();
     let runtime = state.runtime.clone();
-    let (sender, receiver) = oneshot::channel();
     let command_control = Arc::clone(&control);
-    // Not `spawn_blocking`: a stop signal must not wait for the command.
-    std::thread::spawn(move || {
-        let _ =
-            sender.send(runtime.execute_command(&cwd, &script, COMMAND_TIMEOUT, &command_control));
-    });
-    let result = receiver.await.map_err(ApiError::internal)??;
+    let result = wait_for_command(move || {
+        runtime.execute_command(&cwd, &script, COMMAND_TIMEOUT, &command_control)
+    })
+    .await?;
     let cancelled = control.end();
     let result_message = command_result_message(&commands, &session.cwd, &result, cancelled);
+    deliver(
+        state,
+        session.session_id,
+        sessions_dir,
+        marker,
+        result,
+        result_message,
+        cancelled,
+    )
+    .await
+}
 
+/// Goes on with the commands that the replaced process left running.
+pub(super) fn resume_adopted(state: &ActionState) {
+    for AdoptedRun { run, handed } in state.command_runs.take_adopted() {
+        let state = state.clone();
+        let control = run.control();
+        tokio::spawn(async move {
+            let session_id = handed.listed.session_id.clone();
+            let outcome = wait_for_adopted(state, handed, control).await;
+            finish(run, &session_id, outcome);
+        });
+    }
+}
+
+async fn wait_for_adopted(
+    state: ActionState,
+    handed: HandedOverRun,
+    control: Arc<CommandControl>,
+) -> Result<RunStatus, ApiError> {
+    let elapsed = chrono::Utc::now().timestamp_millis() - handed.listed.started_at;
+    let remaining = COMMAND_TIMEOUT.saturating_sub(Duration::from_millis(
+        u64::try_from(elapsed).unwrap_or_default(),
+    ));
+    let shell = handed.shell;
+    let command_control = Arc::clone(&control);
+    // Before anything that can fail, so that the shell is always reaped.
+    let result = wait_for_command(move || {
+        process::wait_for_adopted_shell(shell, remaining, &command_control)
+    })
+    .await?;
+    let cancelled = control.end();
+    let result_message =
+        command_result_message(&handed.listed.commands, &handed.cwd, &result, cancelled);
+
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    let session = load_session(state.clone(), handed.listed.session_id.clone()).await?;
+    let marker = user_marker(&session, &sessions_dir).await?;
+    deliver(
+        state,
+        handed.listed.session_id,
+        sessions_dir,
+        marker,
+        result,
+        result_message,
+        cancelled,
+    )
+    .await
+}
+
+async fn wait_for_command(
+    command: impl FnOnce() -> Result<CommandResult> + Send + 'static,
+) -> Result<CommandResult, ApiError> {
+    let (sender, receiver) = oneshot::channel();
+    // Not `spawn_blocking`: a stop signal must not wait for the command.
+    std::thread::spawn(move || {
+        let _ = sender.send(command());
+    });
+    Ok(receiver.await.map_err(ApiError::internal)??)
+}
+
+fn finish(run: ActiveRun, session_id: &str, outcome: Result<RunStatus, ApiError>) {
+    run.finish(outcome.unwrap_or_else(|error| {
+        // No client may ever ask for this run, so the log is the only trace.
+        tracing::warn!(
+            session_id = %session_id,
+            error = %error.message,
+            "failed to run a command or deliver its result"
+        );
+        RunStatus::Failed {
+            error: error.message,
+        }
+    }));
+}
+
+/// The marker that Claude needs to tell that a message came from watch-web.
+async fn user_marker(session: &Session, sessions_dir: &Path) -> Result<Option<String>, ApiError> {
+    if session.engine != Engine::Claude {
+        return Ok(None);
+    }
+    let sessions_dir = sessions_dir.to_path_buf();
+    let session_id = session.session_id.clone();
+    run_blocking(move || store::ensure_watch_web_user_marker_from(&sessions_dir, &session_id))
+        .await
+        .map(Some)
+}
+
+async fn deliver(
+    state: ActionState,
+    session_id: String,
+    sessions_dir: PathBuf,
+    marker: Option<String>,
+    result: CommandResult,
+    result_message: String,
+    cancelled: bool,
+) -> Result<RunStatus, ApiError> {
     // The session can end or be resumed while the command runs.
-    let session = load_session(state.clone(), session.session_id).await?;
+    let session = load_session(state.clone(), session_id).await?;
     if session.status == SessionStatus::Ended {
         // Cancelling is how a command of an ended session is stopped, so it is not a failure.
         if cancelled {
@@ -259,10 +343,13 @@ pub(super) async fn cancel(
     State(state): State<ActionState>,
     RoutePath((id, run_id)): RoutePath<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    if !state.command_runs.cancel(&id, &run_id) {
-        return Err(untracked_run());
+    match state.command_runs.cancel(&id, &run_id) {
+        Cancel::Accepted => Ok(Json(serde_json::json!({}))),
+        Cancel::Untracked => Err(untracked_run()),
+        Cancel::Restarting => Err(ApiError::unavailable(
+            "watch-web is restarting to update; cancel the command again",
+        )),
     }
-    Ok(Json(serde_json::json!({})))
 }
 
 fn untracked_run() -> ApiError {

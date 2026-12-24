@@ -299,12 +299,12 @@ it('reads and writes a browser-specific sort selection', () => {
 it.each([
   { value: null, label: 'missing' },
   { value: 'unknown', label: 'invalid' },
-])('defaults to Priority for $label stored selections', ({ value }) => {
+])('defaults to Updated for $label stored selections', ({ value }) => {
   const storage = new MemoryStorage()
   if (value !== null) storage.setItem(storageKey, value)
 
   expect(readInboxSort(storage)).toEqual({
-    sort: 'priority',
+    sort: 'updated',
     storageAvailable: true,
   })
 })
@@ -318,7 +318,7 @@ it('reports when browser storage is unavailable', () => {
   })
 
   expect(snapshot()).toEqual({
-    read: { sort: 'priority', storageAvailable: false },
+    read: { sort: 'updated', storageAvailable: false },
     written: false,
   })
 })

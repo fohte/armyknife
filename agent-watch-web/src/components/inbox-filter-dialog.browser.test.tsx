@@ -25,6 +25,7 @@ const sessions: Session[] = Array.from({ length: 24 }, (_, index) => ({
   parent: null,
   ancestorSessionIds: [],
   pullRequest: null,
+  waitingItems: [{ kind: 'Question', since: '2030-01-01T10:00:00.000Z' }],
 }))
 
 beforeEach(() => {
@@ -98,4 +99,28 @@ it('keeps the apply button visible while long filter choices scroll', () => {
     optionsScrollable: true,
     optionsDoNotCoverFooter: true,
   })
+})
+
+it.each([
+  { query: '', label: 'Show 24 items' },
+  { query: 'project:sample-project-3', label: 'Show 1 item' },
+  { query: 'project:missing-project', label: 'Show 0 items' },
+])('labels the apply button "$label"', ({ query, label }) => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <InboxFilterDialog
+        mobile
+        sessions={sessions}
+        query={query}
+        onQueryChange={() => undefined}
+        onApply={() => undefined}
+        onClose={() => undefined}
+      />,
+    )
+  })
+
+  expect(
+    container.querySelector('.inbox-filter-mobile-footer button')?.textContent,
+  ).toEqual(label)
 })

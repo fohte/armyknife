@@ -4,10 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { buildBoardProjects } from '#board-model'
 import {
+  filterInboxItems,
   filterInboxSessions,
   formatInboxFilterQuery,
   parseInboxFilterQuery,
 } from '#inbox-filter'
+import { listInboxItems } from '#inbox-items'
 import {
   laterSessionGroupIds,
   laterSessionRowsForDisplay,
@@ -87,13 +89,6 @@ export function useAppSessionProjection({
       }),
     [nowMs, optimisticSessions],
   )
-  const todaySessions = useMemo(
-    () =>
-      projectedSessions.filter(
-        (session) => session.isToday === true && session.isEnded !== true,
-      ),
-    [projectedSessions],
-  )
   const inboxSessions = useMemo(
     () => projectedSessions.filter((session) => session.isEnded !== true),
     [projectedSessions],
@@ -148,16 +143,25 @@ export function useAppSessionProjection({
     () => filteredOrderedSessions.filter(isListedInInbox),
     [filteredOrderedSessions],
   )
+  const inboxItems = useMemo(
+    () => listInboxItems(inboxSessions),
+    [inboxSessions],
+  )
+  const listedItems = useMemo(
+    () => filterInboxItems(inboxItems, inboxFilters),
+    [inboxFilters, inboxItems],
+  )
   const navigationAnchorRows = useMemo(
     () => [
+      ...listedItems.map(({ session, key }) => ({ session, groupId: key })),
       ...listedSessions
-        .filter((session) => session.category !== 'later')
+        .filter((session) => session.category === 'done')
         .map((session) => ({ session, groupId: null })),
       ...laterSessionRowsForDisplay(
         listedSessions.filter((session) => session.category === 'later'),
       ),
     ],
-    [listedSessions],
+    [listedItems, listedSessions],
   )
   const navigableRows = useMemo(
     () =>
@@ -192,39 +196,26 @@ export function useAppSessionProjection({
       }),
     [collapsedLaterGroupIds, filteredOrderedSessions, laterExpanded],
   )
-  const navigableSessions = useMemo(
-    () =>
-      closableSessions.filter(
-        (session) =>
-          isListedInInbox(session) &&
-          (session.category !== 'done' || doneExpanded),
-      ),
-    [closableSessions, doneExpanded],
-  )
   const projects = useMemo(
     () => buildBoardProjects(inboxSessions),
     [inboxSessions],
   )
-  const needsActionCount = filteredOrderedSessions.filter(
-    (session) => session.category === 'needs_action',
-  ).length
   const inboxSort = useInboxSort({
+    navigationItems: listedItems,
     navigationSessions: listedSessions,
-    navigableSessions,
     navigableRows,
   })
 
   return {
     sessionsWithElapsedTime: projectedSessions,
     inboxSessions,
-    todaySessions,
     orderedSessions,
     collapsedLaterGroupIds,
     toggleLaterGroup,
     savedViews,
     inboxSort,
     projects,
-    needsActionCount,
+    inboxItemCount: inboxItems.length,
     closableSessions,
   }
 }

@@ -16,6 +16,9 @@ use super::{
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
+#[path = "command_handover.rs"]
+mod command_handover;
+
 fn save_command_session(context: &ActionContext, message: &str) -> Session {
     let transcript_path = context.temp_dir.path().join("transcript.jsonl");
     let record = json!({
@@ -756,7 +759,7 @@ async fn result_is_delivered_once_when_the_client_disconnects(action_context: Ac
     tokio::task::yield_now().await;
     waiting_client.abort();
     let _ = release_command.send(());
-    action_context.command_runs.close_when_idle().await;
+    action_context.command_runs.close_for_handover().await;
 
     assert_eq!(message_calls(&action_context), 1);
 }
@@ -809,7 +812,7 @@ async fn a_command_is_listed_while_it_runs(action_context: ActionContext) {
 
 #[rstest]
 #[tokio::test]
-async fn restart_waits_for_the_running_command_and_then_refuses_new_ones(
+async fn restart_waits_for_a_command_without_a_shell_and_then_refuses_new_ones(
     action_context: ActionContext,
 ) {
     save_command_session(&action_context, "Run `! printf safe` now.");
@@ -819,7 +822,7 @@ async fn restart_waits_for_the_running_command_and_then_refuses_new_ones(
     command_started.await.unwrap();
 
     let command_runs = action_context.command_runs.clone();
-    let restart = tokio::spawn(async move { command_runs.close_when_idle().await });
+    let restart = tokio::spawn(async move { command_runs.close_for_handover().await });
     tokio::task::yield_now().await;
     let restarted_while_running = restart.is_finished();
     let _ = release_command.send(());
@@ -872,7 +875,7 @@ async fn result_of_a_run_is_answered_after_a_restart(mut action_context: ActionC
     let router = action_context.router();
     let uri = start_command(&router, printf_safe_request()).await;
     // A restart starts from here.
-    action_context.command_runs.close_when_idle().await;
+    action_context.command_runs.close_for_handover().await;
     let handed_over = action_context.temp_dir.path().join("command-runs.json");
     action_context.command_runs.save_finished(&handed_over);
 
@@ -894,11 +897,13 @@ async fn result_of_a_run_is_answered_after_a_restart(mut action_context: ActionC
 async fn restart_does_not_wait_without_a_running_command(action_context: ActionContext) {
     let closed = tokio::time::timeout(
         Duration::from_secs(1),
-        action_context.command_runs.close_when_idle(),
+        action_context.command_runs.close_for_handover(),
     )
     .await;
+    // Nothing to hand over, so a missing state directory does not stop the restart.
+    let saved = action_context.command_runs.save_running(None).is_ok();
 
-    assert_eq!(closed, Ok(()));
+    assert_eq!((closed, saved), (Ok(()), true));
 }
 
 #[rstest]

@@ -710,6 +710,7 @@ mod tests {
             head_sha: None,
             mergeable: None,
             closed_at: None,
+            ready_to_merge_since: None,
         };
         let checklist = TqChecklist {
             id: "checklist-placeholder".to_string(),

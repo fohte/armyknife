@@ -1,9 +1,15 @@
 import '#index.css'
 
-import { act } from 'react'
+import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import {
+  AsyncActionFeedbackProvider,
+  type AsyncActionOutcome,
+  useAsyncActionStarter,
+} from '#async-action-feedback'
+import type { InboxItem } from '#inbox-items'
 import { InboxSessionListItem } from '#inbox-session-list-item'
 import type { Session } from '#types'
 
@@ -214,3 +220,189 @@ it.each([
     expect(calls).toEqual([action])
   },
 )
+
+const item: InboxItem = {
+  key: 'sample-item',
+  session,
+  waiting: {
+    kind: 'Review',
+    since: '2030-01-01T10:00:00.000Z',
+    title: 'Check the sample service changes',
+  },
+}
+
+function StartCloseAction({
+  kind,
+  run,
+}: {
+  kind: 'close' | 'discard'
+  run: () => Promise<AsyncActionOutcome>
+}) {
+  const start = useAsyncActionStarter(() => undefined)
+
+  useEffect(() => {
+    start({ kind, sessionId: session.id, sessionTitle: session.title, run })
+  }, [kind, run, start])
+
+  return null
+}
+
+async function renderItemRow(
+  kind: 'close' | 'discard',
+  run: () => Promise<AsyncActionOutcome>,
+  selected = false,
+) {
+  root = createRoot(container)
+  await act(async () => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <StartCloseAction kind={kind} run={run} />
+        <InboxSessionListItem
+          session={session}
+          item={item}
+          rowGroupId={item.key}
+          selectedGroupId={item.key}
+          selectedId={selected ? session.id : null}
+          onSelect={() => undefined}
+          isMobile={false}
+        />
+      </AsyncActionFeedbackProvider>,
+    )
+    await Promise.resolve()
+  })
+}
+
+function closeSnapshot() {
+  const failure = container.querySelector('.inbox-item-close-failure')
+  return {
+    closing: container.querySelector('.inbox-item-closing')?.textContent,
+    failure: failure?.querySelector('span')?.textContent,
+    buttons: Array.from(
+      failure?.querySelectorAll('button') ?? [],
+      (button) => button.textContent,
+    ),
+  }
+}
+
+it('shows a failed close under the item row and retries it', async () => {
+  const run = vi
+    .fn<() => Promise<AsyncActionOutcome>>()
+    .mockResolvedValueOnce({
+      status: 'closeFailed',
+      error: 'The worktree is not clean',
+      checks: {
+        path: '/sample/worktree',
+        files: ['notes.txt'],
+        changes: [],
+        commits: [],
+        commitInspectionUnavailable: false,
+        branch: 'sample-branch',
+        merged: false,
+        reason: null,
+        processes: [],
+        processInspectionUnavailable: false,
+        worktrees: [],
+      },
+    })
+    .mockReturnValueOnce(new Promise(() => undefined))
+  await renderItemRow('close', run)
+  const failed = closeSnapshot()
+
+  await act(async () => {
+    container
+      .querySelector<HTMLButtonElement>('.inbox-item-close-failure button')
+      ?.click()
+    await Promise.resolve()
+  })
+
+  const snapshot = () => ({
+    failed,
+    retried: closeSnapshot(),
+    runs: run.mock.calls.length,
+  })
+  expect(snapshot()).toEqual({
+    failed: {
+      closing: undefined,
+      failure:
+        'Close failed · Left in the worktree: 1 uncommitted file, branch not merged',
+      buttons: ['Retry'],
+    },
+    retried: { closing: 'Closing…', failure: undefined, buttons: [] },
+    runs: 2,
+  })
+})
+
+it.each<{
+  name: string
+  kind: 'close' | 'discard'
+  outcome: AsyncActionOutcome
+  failure: string
+  buttons: string[]
+}>([
+  {
+    name: 'the error of a close without checks',
+    kind: 'close',
+    outcome: { status: 'closeFailed', error: 'The server did not respond' },
+    failure: 'Close failed · The server did not respond',
+    buttons: ['Retry'],
+  },
+  {
+    name: 'the message of a blocked discard',
+    kind: 'discard',
+    outcome: {
+      status: 'deleteBlocked',
+      error: 'blocked',
+      message: 'A process is still running',
+    },
+    failure: 'Close failed · A process is still running',
+    buttons: ['Retry'],
+  },
+  {
+    name: 'no retry for a discard whose confirmed changes are stale',
+    kind: 'discard',
+    outcome: {
+      status: 'deleteChanged',
+      error: 'changed',
+      message: 'The changes were modified',
+    },
+    failure: 'Close failed · The changes were modified',
+    buttons: [],
+  },
+])('gives $name', async ({ kind, outcome, failure, buttons }) => {
+  await renderItemRow(kind, () => Promise.resolve(outcome))
+
+  expect(closeSnapshot()).toEqual({
+    closing: undefined,
+    failure,
+    buttons,
+  })
+})
+
+it.each([
+  {
+    name: 'covers the close failure with the selection of the row',
+    selected: true,
+    background: 'rgb(38, 38, 38)',
+  },
+  {
+    name: 'gives an unselected row with a close failure no background',
+    selected: false,
+    background: 'rgba(0, 0, 0, 0)',
+  },
+])('$name', async ({ selected, background }) => {
+  await renderItemRow(
+    'close',
+    () =>
+      Promise.resolve({
+        status: 'closeFailed',
+        error: 'The server did not respond',
+      }),
+    selected,
+  )
+
+  const rowBackground = () => {
+    const row = container.querySelector('li')
+    return row === null ? null : getComputedStyle(row).backgroundColor
+  }
+  expect(rowBackground()).toBe(background)
+})

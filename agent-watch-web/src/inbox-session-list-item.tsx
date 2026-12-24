@@ -8,13 +8,29 @@ import {
   useState,
 } from 'react'
 
+import { formatCloseFailureSummary } from '#async-action-close-summary'
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
+import {
+  type AsyncAction,
+  isAsyncActionFailureStatus,
+} from '#async-action-model'
 import { AsyncActionItem } from '#components/async-action-item'
+import { InboxItemCloseFailure } from '#components/inbox-item-close-failure'
+import { InboxItemRow } from '#components/inbox-item-row'
 import { SessionRow } from '#components/session-row'
+import type { InboxItem } from '#inbox-items'
 import type { Session } from '#types'
+
+function closeFailureReason(action: AsyncAction) {
+  if (action.kind === 'close' && action.checks !== undefined) {
+    return formatCloseFailureSummary(action.checks)
+  }
+  return action.message ?? action.error ?? 'Unknown error'
+}
 
 export const InboxSessionListItem = memo(function InboxSessionListItem({
   session,
+  item,
   selectedId,
   selectedGroupId = null,
   rowGroupId = null,
@@ -27,6 +43,8 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
   defaultDragOffset = 0,
 }: {
   session: Session
+  // Makes the row stand for one thing the session waits for.
+  item?: InboxItem | undefined
   selectedId: string | null
   selectedGroupId?: string | null
   rowGroupId?: string | null
@@ -248,9 +266,35 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
           onSelect(session.id, rowGroupId)
         }}
       >
-        <SessionRow session={session} density="full" isMobile={isMobile} />
+        {item === undefined ? (
+          <SessionRow session={session} density="full" isMobile={isMobile} />
+        ) : (
+          <InboxItemRow
+            item={item}
+            isMobile={isMobile}
+            closing={
+              closeAction?.status === 'closing' ||
+              closeAction?.status === 'deleting'
+            }
+          />
+        )}
       </Button>
-      {closeAction === undefined ? null : (
+      {item !== undefined ? (
+        closeAction === undefined ||
+        !isAsyncActionFailureStatus(closeAction.status) ? null : (
+          <InboxItemCloseFailure
+            reason={closeFailureReason(closeAction)}
+            isMobile={isMobile}
+            onRetry={
+              closeAction.retryable === false ||
+              // A retry would resend the confirmation of changes that are now stale.
+              closeAction.status === 'deleteChanged'
+                ? undefined
+                : () => feedback?.retry(closeAction.id)
+            }
+          />
+        )
+      ) : closeAction === undefined ? null : (
         <AsyncActionItem
           action={closeAction}
           form="line"

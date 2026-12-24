@@ -165,6 +165,7 @@ where
                 failed_retry_after,
                 generation: 0,
                 key_generations: HashMap::new(),
+                invalidated_since_poll: HashSet::new(),
             }),
             updates,
             fetch_timeout,
@@ -223,6 +224,7 @@ where
 {
     state.attempted_at.remove(key);
     state.failed_at.remove(key);
+    state.invalidated_since_poll.insert(key.clone());
     if state.refreshing_keys.contains(key) {
         let generation = state.key_generations.entry(key.clone()).or_default();
         *generation = generation.wrapping_add(1);
@@ -542,6 +544,7 @@ mod tests {
             head_sha: Some("sample-head".to_string()),
             mergeable: None,
             closed_at: None,
+            ready_to_merge_since: None,
         }
     }
 
