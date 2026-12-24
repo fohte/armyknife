@@ -5,6 +5,7 @@ use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::infra::process::wait_for_exit_or_readable_fd;
 use crate::shared::file_lock::LockedFile;
 
 use super::LockGuard;
@@ -236,15 +237,14 @@ pub(crate) fn wait_for_finish_ack(reader: &mut File, timeout: Duration) -> io::R
             Err(error) => return Err(error),
         }
 
-        if Instant::now() >= deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "review process did not acknowledge the finish request",
             ));
         }
-        // This polls the FIFO for the ack byte; poll(2) or kqueue readiness can wake the read.
-        // ast-grep-ignore: no-polling-timer
-        std::thread::sleep(super::FIFO_POLL_INTERVAL);
+        wait_for_exit_or_readable_fd(&[], reader.as_raw_fd(), Some(remaining));
     }
 }
 
@@ -326,7 +326,7 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use crate::infra::process::{FdWake, wait_for_exit_or_readable_fd};
+    use crate::infra::process::FdWake;
 
     struct ActiveReview {
         _temp_dir: TempDir,
@@ -365,6 +365,26 @@ mod tests {
             wait_for_exit_or_readable_fd(&[], reader.as_raw_fd(), Some(Duration::from_millis(50)));
 
         assert_eq!(wake, FdWake::TimedOut);
+    }
+
+    #[test]
+    fn ack_written_during_the_wait_wakes_it() {
+        let directory = tempfile::tempdir().expect("temporary review directory");
+        let path =
+            create_fifo_at_path(&directory.path().join("signal")).expect("FIFO should be created");
+        let mut reader = open_fifo_reader(&path).expect("FIFO reader should open");
+        let writer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            super::super::try_signal_fifo_with_byte(&path, b'0').expect("ack should be written");
+        });
+        let timeout = Duration::from_secs(30);
+        let start = Instant::now();
+
+        let ack = wait_for_finish_ack(&mut reader, timeout).map_err(|error| error.kind());
+        writer.join().expect("writer thread should finish");
+
+        // A wait that misses the byte still reads it, but only at the deadline.
+        assert_eq!((ack, start.elapsed() < timeout), (Ok(b'0'), true));
     }
 
     #[test]
