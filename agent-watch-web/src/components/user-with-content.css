@@ -296,10 +296,7 @@
   grid-template-columns: 1fr;
 }
 
-/*
- * The selectors of the frame are more specific than those of a bubble in other
- * stylesheets, so that the order the stylesheets load in does not matter.
- */
+/* Outweighs the bubble rules of other stylesheets in any load order. */
 .chat-user-group.chat-command-result,
 .conversation-pane[data-mobile='true'] .chat-user-group.chat-command-result {
   max-width: 100%;
