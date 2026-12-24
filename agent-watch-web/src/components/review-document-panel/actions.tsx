@@ -168,7 +168,14 @@ export function ReviewDocumentActions({
         {editorUnresponsive ? (
           <p>
             <button
-              disabled={!canFinish || busy}
+              // The refused button can be gone, for example after Japanese
+              // text turns `Create PR` into `Approve for translation`.
+              disabled={
+                !canFinish ||
+                busy ||
+                (refusedButtonLabel !== primaryLabel &&
+                  refusedButtonLabel !== 'Send back')
+              }
               type="button"
               onClick={onDiscardEditorInput}
             >

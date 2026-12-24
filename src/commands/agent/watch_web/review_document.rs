@@ -3615,6 +3615,44 @@ mod tests {
 
     #[cfg(unix)]
     #[rstest]
+    #[tokio::test]
+    async fn keeps_the_editor_record_when_the_finish_request_cannot_be_sent(
+        running_pr_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
+    ) {
+        let (_temp_dir, roots, document_path, session, _review_lock) = running_pr_draft;
+        let mut record_path = document_path.clone().into_os_string();
+        record_path.push(".nvim-server");
+        let record_path = PathBuf::from(record_path);
+        std::fs::write(&record_path, RECORDED_EDITOR).expect("editor record should be written");
+        // Nothing reads the finish request FIFO, so signaling it fails.
+        let app = router_with_editor(session, roots, UnsavedInput::Unresponsive);
+        let request = Request::post("/sessions/fixture-session/review-document/finish")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": "fixture-review",
+                    "revision": current_revision(&document_path),
+                    "frontmatter": {"steps": {"submit": false}},
+                    "body": "Edited in watch-web.",
+                    "discardUnresponsiveEditor": true,
+                })
+                .to_string(),
+            ))
+            .expect("request should be valid");
+
+        let (status, _) = send(&app, request).await;
+
+        assert_eq!(
+            (status, std::fs::read_to_string(&record_path).ok()),
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Some(RECORDED_EDITOR.to_string())
+            ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
     #[case::ended("review-document/finish", b'0', StatusCode::OK, false)]
     #[case::ended_by_id("review-documents/fixture-review/finish", b'0', StatusCode::OK, false)]
     #[case::handler_failed_after_the_editor_ended(

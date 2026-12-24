@@ -62,6 +62,7 @@ it.each([
   },
   {
     name: 'approving for translation',
+    body: '拒否の後に編集した本文',
     unresponsiveAction: 'finish' as const,
     refusedButtonLabel: 'Approve for translation',
     discardButton: 'Discard tmux input and approve for translation',
@@ -79,12 +80,13 @@ it.each([
     unresponsiveAction,
     refusedButtonLabel,
     discardButton,
+    body = edited.body,
     expected,
   }) => {
     const state: ReviewDocumentState = {
       sessionId: 'fixture-session',
       reviewDocumentId: edited.id,
-      document: edited,
+      document: { ...edited, body },
       loadedDocument: { ...edited, body: 'Original body' },
       error: null,
       loading: false,
@@ -132,7 +134,7 @@ it.each([
         id: 'fixture-review',
         revision: 'fixture-revision',
         frontmatter: edited.frontmatter,
-        body: 'Body edited after the refusal',
+        body,
         discardUnresponsiveEditor: true,
         ...expected,
       },
