@@ -1,5 +1,4 @@
-import type { Dispatch, SetStateAction } from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 
 import {
   laterSessionRowsForDisplay,
@@ -7,8 +6,6 @@ import {
 } from '#inbox-later-groups'
 import {
   type InboxSort,
-  isSelectedSessionBeyondVisibleInProgress,
-  isSelectedSessionBeyondVisibleWaiting,
   readInboxSort,
   sortInboxSessionsByCategory,
   writeInboxSort,
@@ -20,23 +17,15 @@ import {
 import type { Session } from '#types'
 
 type UseInboxSortOptions = {
-  orderedSessions: readonly Session[]
   navigationSessions: readonly Session[]
   navigableSessions: readonly Session[]
   navigableRows: readonly SessionNavigationRow[]
-  selectedId: string | null
-  setShowAllInProgress: Dispatch<SetStateAction<boolean>>
-  setShowAllWaiting: Dispatch<SetStateAction<boolean>>
 }
 
 export function useInboxSort({
-  orderedSessions,
   navigationSessions,
   navigableSessions,
   navigableRows,
-  selectedId,
-  setShowAllInProgress,
-  setShowAllWaiting,
 }: UseInboxSortOptions) {
   const [sortState, setSortState] = useState(readInboxSort)
   const orderNavigationRows = useCallback(
@@ -104,33 +93,6 @@ export function useInboxSort({
     const storageAvailable = writeInboxSort(undefined, sort)
     setSortState({ sort, storageAvailable })
   }, [])
-
-  useEffect(() => {
-    if (
-      isSelectedSessionBeyondVisibleInProgress(
-        orderedSessions,
-        selectedId,
-        sortState.sort,
-      )
-    ) {
-      setShowAllInProgress(true)
-    }
-    if (
-      isSelectedSessionBeyondVisibleWaiting(
-        orderedSessions,
-        selectedId,
-        sortState.sort,
-      )
-    ) {
-      setShowAllWaiting(true)
-    }
-  }, [
-    orderedSessions,
-    selectedId,
-    setShowAllInProgress,
-    setShowAllWaiting,
-    sortState.sort,
-  ])
 
   return {
     sort: sortState.sort,

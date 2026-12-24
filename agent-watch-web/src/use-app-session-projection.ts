@@ -12,6 +12,7 @@ import {
   laterSessionGroupIds,
   laterSessionRowsForDisplay,
 } from '#inbox-later-groups'
+import { isListedInInbox } from '#inbox-sort'
 import type { Session } from '#types'
 import { useInboxSort } from '#use-inbox-sort'
 import { useSavedInboxViews } from '#use-saved-inbox-views'
@@ -21,9 +22,7 @@ type UseAppSessionProjectionOptions = {
   nowMs: number
   inboxFilterQuery: string
   laterExpanded: boolean
-  selectedId: string | null
-  setShowAllInProgress: Dispatch<SetStateAction<boolean>>
-  setShowAllWaiting: Dispatch<SetStateAction<boolean>>
+  doneExpanded: boolean
   setError: Dispatch<SetStateAction<string | null>>
 }
 
@@ -50,9 +49,7 @@ export function useAppSessionProjection({
   nowMs,
   inboxFilterQuery,
   laterExpanded,
-  selectedId,
-  setShowAllInProgress,
-  setShowAllWaiting,
+  doneExpanded,
   setError,
 }: UseAppSessionProjectionOptions) {
   const [collapsedLaterGroupIds, setCollapsedLaterGroupIds] = useState<
@@ -147,28 +144,28 @@ export function useAppSessionProjection({
     () => filterInboxSessions(orderedSessions, inboxFilters),
     [inboxFilters, orderedSessions],
   )
-  const navigationAnchorRows = useMemo(
-    () => [
-      ...filteredOrderedSessions
+  const navigationAnchorRows = useMemo(() => {
+    const listed = filteredOrderedSessions.filter(isListedInInbox)
+    return [
+      ...listed
         .filter((session) => session.category !== 'later')
         .map((session) => ({ session, groupId: null })),
       ...laterSessionRowsForDisplay(
-        filteredOrderedSessions.filter(
-          (session) => session.category === 'later',
-        ),
+        listed.filter((session) => session.category === 'later'),
       ),
-    ],
-    [filteredOrderedSessions],
-  )
+    ]
+  }, [filteredOrderedSessions])
   const navigableRows = useMemo(
     () =>
-      navigationAnchorRows.filter(
-        ({ session, groupId }) =>
-          session.category !== 'later' ||
-          (laterExpanded &&
-            (groupId === null || !collapsedLaterGroupIds.has(groupId))),
-      ),
-    [collapsedLaterGroupIds, laterExpanded, navigationAnchorRows],
+      navigationAnchorRows.filter(({ session, groupId }) => {
+        if (session.category === 'done') return doneExpanded
+        if (session.category !== 'later') return true
+        return (
+          laterExpanded &&
+          (groupId === null || !collapsedLaterGroupIds.has(groupId))
+        )
+      }),
+    [collapsedLaterGroupIds, doneExpanded, laterExpanded, navigationAnchorRows],
   )
   const normalizedInboxFilterQuery = formatInboxFilterQuery(inboxFilters)
   const savedViews = useSavedInboxViews(
@@ -176,7 +173,9 @@ export function useAppSessionProjection({
     normalizedInboxFilterQuery,
     setError,
   )
-  const navigableSessions = useMemo(
+  // Wider than the listed rows: the open conversation of a working, waiting, or
+  // folded Done session can still be closed.
+  const closableSessions = useMemo(
     () =>
       filteredOrderedSessions.filter((session) => {
         if (session.category !== 'later') return true
@@ -189,6 +188,15 @@ export function useAppSessionProjection({
       }),
     [collapsedLaterGroupIds, filteredOrderedSessions, laterExpanded],
   )
+  const navigableSessions = useMemo(
+    () =>
+      closableSessions.filter(
+        (session) =>
+          isListedInInbox(session) &&
+          (session.category !== 'done' || doneExpanded),
+      ),
+    [closableSessions, doneExpanded],
+  )
   const projects = useMemo(
     () => buildBoardProjects(inboxSessions),
     [inboxSessions],
@@ -197,13 +205,9 @@ export function useAppSessionProjection({
     (session) => session.category === 'needs_action',
   ).length
   const inboxSort = useInboxSort({
-    orderedSessions,
-    navigationSessions: filteredOrderedSessions,
+    navigationSessions: filteredOrderedSessions.filter(isListedInInbox),
     navigableSessions,
     navigableRows,
-    selectedId,
-    setShowAllInProgress,
-    setShowAllWaiting,
   })
 
   return {
@@ -217,5 +221,6 @@ export function useAppSessionProjection({
     inboxSort,
     projects,
     needsActionCount,
+    closableSessions,
   }
 }

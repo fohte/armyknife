@@ -2,7 +2,6 @@ import {
   type RefObject,
   useCallback,
   useEffect,
-  useState,
   useSyncExternalStore,
 } from 'react'
 
@@ -73,10 +72,6 @@ export function useMobileLayout() {
     () => window.matchMedia(mobileBreakpoint).matches,
     () => false,
   )
-  const [inProgressExpanded, setInProgressExpanded] = useState(false)
-  const [waitingExpanded, setWaitingExpanded] = useState(true)
-  const [doneExpanded, setDoneExpanded] = useState(false)
-
   useEffect(() => {
     const root = document.documentElement
     if (isMobile) {
@@ -141,15 +136,7 @@ export function useMobileLayout() {
     }
   }, [isMobile])
 
-  return {
-    isMobile,
-    inProgressExpanded,
-    setInProgressExpanded,
-    waitingExpanded,
-    setWaitingExpanded,
-    doneExpanded,
-    setDoneExpanded,
-  }
+  return { isMobile }
 }
 type MobileNavigationOptions = {
   isMobile: boolean

@@ -133,7 +133,9 @@ export function useLaterSessionActions({
                   ...current,
                   selectedId:
                     navigableSessions.find(
-                      (session) => session.id !== sessionId,
+                      (session) =>
+                        session.id !== sessionId &&
+                        session.category !== 'later',
                     )?.id ?? null,
                   conversationOpen: false,
                 }),
@@ -222,7 +224,9 @@ export function useLaterSessionActions({
                   ...current,
                   selectedId:
                     navigableSessions.find(
-                      (session) => session.id !== laterSessionId,
+                      (session) =>
+                        session.id !== laterSessionId &&
+                        session.category !== 'later',
                     )?.id ?? null,
                   conversationOpen: false,
                 }),

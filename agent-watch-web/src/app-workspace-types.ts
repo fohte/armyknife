@@ -43,12 +43,8 @@ type AppWorkspaceState = {
   inboxFilterQuery: string
   inboxSort: InboxSort
   inboxSortStorageAvailable: boolean
-  showAllInProgress: boolean
-  showAllWaiting: boolean
   laterExpanded: boolean
   collapsedLaterGroupIds: ReadonlySet<string>
-  inProgressExpanded: boolean
-  waitingExpanded: boolean
   doneExpanded: boolean
   sessionInfoOpen: boolean
   sessionTabRequest: SessionTabReference | null
@@ -77,8 +73,6 @@ type AppWorkspaceState = {
 type AppWorkspaceActions = {
   setInboxFilterQuery: Dispatch<SetStateAction<string>>
   setInboxSort: (sort: InboxSort) => void
-  setShowAllInProgress: Dispatch<SetStateAction<boolean>>
-  setShowAllWaiting: Dispatch<SetStateAction<boolean>>
   setLaterExpanded: Dispatch<SetStateAction<boolean>>
   setSelectedInboxRow: (
     row: {
@@ -87,8 +81,6 @@ type AppWorkspaceActions = {
     } | null,
   ) => void
   toggleLaterGroup: (groupId: string) => void
-  setInProgressExpanded: Dispatch<SetStateAction<boolean>>
-  setWaitingExpanded: Dispatch<SetStateAction<boolean>>
   setDoneExpanded: Dispatch<SetStateAction<boolean>>
   setMobileNavOpen: Dispatch<SetStateAction<boolean>>
   setSessionInfoOpen: Dispatch<SetStateAction<boolean>>

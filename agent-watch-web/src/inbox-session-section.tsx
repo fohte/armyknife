@@ -1,12 +1,9 @@
-import { Button } from '@fohte/ui/button'
-
 import { InboxSessionList } from '#components/inbox-session-list'
 import type { Session } from '#types'
 
 export function renderInboxSessionSection({
   title,
   sessions,
-  count = sessions.length,
   selectedId,
   onSelect,
   isMobile,
@@ -14,19 +11,14 @@ export function renderInboxSessionSection({
   onCloseSession,
   onOpenActions,
   className = '',
-  onCloseAll,
-  closeAllDisabled,
   groupByProject = false,
 }: {
   title: string
   sessions: readonly Session[]
-  count?: number
   selectedId: string | null
   onSelect: (id: string, groupId?: string | null) => void
   isMobile: boolean
   className?: string
-  onCloseAll?: () => void
-  closeAllDisabled?: boolean
   groupByProject?: boolean
   onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
@@ -36,18 +28,7 @@ export function renderInboxSessionSection({
     <section className={`session-section ${className}`} aria-label={title}>
       <h2 className="section-heading">
         <span>{title}</span>
-        <span className="section-count">{count}</span>
-        {onCloseAll !== undefined ? (
-          <Button
-            type="button"
-            variant="plain"
-            className="inbox-close-all cursor-pointer"
-            disabled={closeAllDisabled ?? sessions.length === 0}
-            onClick={onCloseAll}
-          >
-            Close all
-          </Button>
-        ) : null}
+        <span className="section-count">{sessions.length}</span>
       </h2>
       {sessions.length > 0 ? (
         <InboxSessionList

@@ -63,15 +63,7 @@ function AppContent() {
 
   useAppWindowEffects()
 
-  const {
-    isMobile,
-    inProgressExpanded,
-    setInProgressExpanded,
-    waitingExpanded,
-    setWaitingExpanded,
-    doneExpanded,
-    setDoneExpanded,
-  } = useMobileLayout()
+  const { isMobile } = useMobileLayout()
   const [sessions, setSessions] = useState<Session[]>([])
   const [sessionElapsedStore] = useState(createSessionElapsedStore)
   const [referencedItems] = useState(createReferencedItemStores)
@@ -117,9 +109,8 @@ function AppContent() {
   const [sessionTabRequest, setSessionTabRequest] =
     useState<SessionTabReference | null>(null)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
-  const [showAllInProgress, setShowAllInProgress] = useState(false)
-  const [showAllWaiting, setShowAllWaiting] = useState(false)
   const [laterExpanded, setLaterExpanded] = useState(false)
+  const [doneExpanded, setDoneExpanded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [availableVersion, setAvailableVersion] = useState<string | null>(null)
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null)
@@ -146,14 +137,13 @@ function AppContent() {
     projects,
     needsActionCount,
     inboxSort,
+    closableSessions,
   } = useAppSessionProjection({
     optimisticSessions,
     nowMs,
     inboxFilterQuery,
     laterExpanded,
-    selectedId,
-    setShowAllInProgress,
-    setShowAllWaiting,
+    doneExpanded,
     setError,
   })
   const {
@@ -321,21 +311,17 @@ function AppContent() {
   useAppSessionNavigationEffects({
     isMobile,
     navigableSessions: inboxSort.navigableSessions,
+    closableSessions,
     inboxSessions,
     navigationRows: inboxSort.navigationRows,
     navigationAnchorRows: inboxSort.navigationAnchorRows,
     sort: inboxSort.sort,
     inboxFilterQuery,
-    inProgressExpanded,
     conversationOpen,
     selectedId,
     selectedGroupId,
     setSelectedInboxRow,
-    showAllInProgress,
-    showAllWaiting,
     view,
-    waitingExpanded,
-    setWaitingExpanded,
     selectedSession,
     setLaterExpanded,
     laterSessionId,
@@ -388,12 +374,8 @@ function AppContent() {
               inboxFilterQuery,
               inboxSort: inboxSort.sort,
               inboxSortStorageAvailable: inboxSort.storageAvailable,
-              showAllInProgress,
-              showAllWaiting,
               laterExpanded,
               collapsedLaterGroupIds,
-              inProgressExpanded,
-              waitingExpanded,
               doneExpanded,
               sessionInfoOpen,
               sessionTabRequest,
@@ -424,12 +406,8 @@ function AppContent() {
             actions={{
               setInboxFilterQuery,
               setInboxSort: inboxSort.setSort,
-              setShowAllInProgress,
-              setShowAllWaiting,
               setLaterExpanded,
               toggleLaterGroup,
-              setInProgressExpanded,
-              setWaitingExpanded,
               setDoneExpanded,
               setMobileNavOpen,
               setSessionInfoOpen,

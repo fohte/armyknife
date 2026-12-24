@@ -286,133 +286,38 @@
 
 .agent-watch-shell[data-layout='mobile'] .later-collapsed-row,
 .story-mobile-layout .later-collapsed-row,
-.agent-watch-shell[data-layout='mobile'] .mobile-collapse-row,
-.story-mobile-layout .mobile-collapse-row {
-  display: flex;
-  width: 100%;
-  min-height: 48px;
-  height: auto;
-  align-items: center;
-  gap: 10px;
-  padding: 0 16px;
-  border-top: 1px solid var(--aw-border);
-  border-bottom: 0;
-  background: transparent;
-  color: var(--aw-text-body);
-  text-align: left;
-  font-size: 14px;
-  font-weight: 400;
-}
-
-.agent-watch-shell[data-layout='mobile'] .mobile-collapse-row,
-.story-mobile-layout .mobile-collapse-row {
-  border-radius: var(--aw-radius);
-}
-
-.mobile-collapse-count,
-.mobile-collapse-chevron {
-  color: var(--aw-text-crit-line);
-  font-family: var(--font-mono);
-  font-size: 12px;
+.agent-watch-shell[data-layout='mobile'] .done-collapsed-row,
+.story-mobile-layout .done-collapsed-row {
+  height: 48px;
+  border-top: 1px solid var(--aw-border-row-mobile);
 }
 
 .agent-watch-shell[data-layout='mobile']
-  .mobile-in-progress-row
-  .mobile-collapse-count,
-.story-mobile-layout .mobile-in-progress-row .mobile-collapse-count {
-  color: var(--aw-color-working);
-}
-
-.agent-watch-shell[data-layout='mobile']
-  .mobile-waiting-row
-  .mobile-collapse-count,
-.story-mobile-layout .mobile-waiting-row .mobile-collapse-count {
-  color: var(--aw-text-muted);
-}
-
-.mobile-todo-later-count {
-  color: var(--aw-text-muted);
-  font-size: 12.5px;
-}
-
-.mobile-done-review-count {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-  color: var(--aw-text-secondary);
-  font-size: 12.5px;
-  font-weight: 400;
-}
-
-.agent-watch-shell[data-layout='mobile'] .later-next-return,
-.story-mobile-layout .later-next-return {
-  color: var(--aw-text-secondary);
-  font-size: 12.5px;
-  font-weight: 400;
+  .later-collapsed-row
+  + .done-collapsed-row,
+.story-mobile-layout .later-collapsed-row + .done-collapsed-row {
+  border-top: 0;
 }
 
 .agent-watch-shell[data-layout='mobile'] .later-collapsed-row,
 .story-mobile-layout .later-collapsed-row {
-  background: transparent;
-  border-radius: var(--aw-radius);
-  border-top: 1px solid var(--aw-border);
-  color: var(--aw-text-primary);
-  font-size: 14px;
+  padding: 0 16px;
 }
 
-.mobile-collapse-chevron {
-  margin-left: auto;
+.agent-watch-shell[data-layout='mobile'] .done-collapsed-row,
+.story-mobile-layout .done-collapsed-row {
+  padding-right: 16px;
 }
 
-.later-next-return .mobile-collapse-chevron {
-  margin-left: 0;
+.agent-watch-shell[data-layout='mobile'] .done-toggle,
+.story-mobile-layout .done-toggle {
+  padding-left: 16px;
 }
 
-.mobile-done-row:has(.mobile-done-review-count) .mobile-collapse-chevron {
-  margin-left: 0;
-}
-
-.agent-watch-shell[data-layout='mobile']
-  .in-progress-section
-  > .section-heading,
-.agent-watch-shell[data-layout='mobile'] .waiting-section > .section-heading,
-.agent-watch-shell[data-layout='mobile'] .done-section > .section-heading,
-.story-mobile-layout .in-progress-section > .section-heading,
-.story-mobile-layout .waiting-section > .section-heading,
-.story-mobile-layout .done-section > .section-heading {
-  display: none;
-}
-
-.agent-watch-shell[data-layout='mobile'] .mobile-in-progress-row,
-.agent-watch-shell[data-layout='mobile'] .mobile-done-row,
-.story-mobile-layout .mobile-in-progress-row,
-.story-mobile-layout .mobile-done-row {
-  display: flex;
-}
-
-.mobile-done-toggle {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  gap: 10px;
-  padding: 0;
-  color: inherit;
-  text-align: left;
-  font-size: 14px;
-  font-weight: 400;
-}
-
-.mobile-done-row .mobile-close-all {
-  height: 26px;
-  min-height: 26px;
-  flex: 0 0 auto;
-  padding: 0 7px;
-  border: 1px solid var(--aw-border-control);
-  color: var(--aw-text-body);
-  font-size: 11px;
-  font-weight: 400;
+.agent-watch-shell[data-layout='mobile'] .inbox-close-all,
+.story-mobile-layout .inbox-close-all {
+  height: 36px;
+  min-height: 36px;
 }
 
 .agent-watch-shell[data-layout='mobile'] .session-row.is-selected,
@@ -420,8 +325,6 @@
   background: transparent;
 }
 
-.agent-watch-shell[data-layout='mobile'] .show-more-button,
-.story-mobile-layout .show-more-button,
 .agent-watch-shell[data-layout='mobile'] .inbox-footer,
 .story-mobile-layout .inbox-footer {
   display: none;

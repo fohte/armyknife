@@ -24,7 +24,7 @@ type SessionKeyboardNavigationOptions = {
   closeSession: (sessionId: string) => void
   submitLater: (sessionId: string, preset: LaterPreset) => void
   openWaitPalette: (sessionId: string) => void
-  navigableSessions: readonly Session[]
+  closableSessions: readonly Session[]
   inboxSessions: readonly Session[]
   navigationRows: readonly SessionNavigationRow[]
   navigationAnchorRows: readonly SessionNavigationRow[]
@@ -57,7 +57,7 @@ export function useSessionKeyboardNavigation({
   closeSession,
   submitLater,
   openWaitPalette,
-  navigableSessions,
+  closableSessions,
   inboxSessions,
   navigationRows,
   navigationAnchorRows,
@@ -178,7 +178,7 @@ export function useSessionKeyboardNavigation({
         selectedId !== null &&
         sessionShown &&
         // Without the list, its filter and folded groups hide nothing.
-        (inboxListShown ? navigableSessions : inboxSessions).some(
+        (inboxListShown ? closableSessions : inboxSessions).some(
           (session) => session.id === selectedId,
         )
       ) {
@@ -200,7 +200,7 @@ export function useSessionKeyboardNavigation({
     navigate,
     navigationRows,
     navigationAnchorRows,
-    navigableSessions,
+    closableSessions,
     inboxSessions,
     openLater,
     openWaitPalette,

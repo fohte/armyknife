@@ -80,14 +80,6 @@ export function AppWorkspace({
     savedViews: savedViews.savedViewSummaries,
     onSelectSavedView: actions.selectInboxSavedView,
     onDeleteSavedView: savedViews.deleteView,
-    showAllInProgress: state.showAllInProgress,
-    onShowMore: () => {
-      actions.setShowAllInProgress(true)
-    },
-    showAllWaiting: state.showAllWaiting,
-    onShowMoreWaiting: () => {
-      actions.setShowAllWaiting(true)
-    },
     onSelect: onSelectInboxSession,
     onLater: actions.onLater,
     onCloseSession: actions.requestCloseSession,
@@ -100,14 +92,6 @@ export function AppWorkspace({
     onToggleToday: actions.toggleToday,
     todaySessions: state.todaySessions,
     onSelectToday: actions.openTodaySession,
-    inProgressExpanded: state.inProgressExpanded,
-    onToggleInProgress: () => {
-      actions.setInProgressExpanded((expanded) => !expanded)
-    },
-    waitingExpanded: state.waitingExpanded,
-    onToggleWaiting: () => {
-      actions.setWaitingExpanded((expanded) => !expanded)
-    },
     doneExpanded: state.doneExpanded,
     onToggleDone: () => {
       actions.setDoneExpanded((expanded) => !expanded)

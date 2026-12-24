@@ -120,46 +120,6 @@ const sessions: Session[] = [
     pullRequest: null,
   },
   {
-    id: 'sample-work-secondary',
-    category: 'in_progress',
-    isPaused: false,
-    kind: null,
-    title: 'Trace request latency',
-    preview: null,
-    elapsedSeconds: 90,
-    unread: false,
-    task: null,
-    repo: 'example/observability',
-    project: 'sample project',
-    ancestorSessionIds: [],
-    parent: null,
-    pullRequest: null,
-  },
-  {
-    id: 'sample-work-hidden',
-    category: 'in_progress',
-    isPaused: false,
-    kind: null,
-    title: 'Measure cache behavior',
-    preview: null,
-    elapsedSeconds: 120,
-    unread: false,
-    task: null,
-    repo: 'example/observability',
-    project: 'sample project',
-    ancestorSessionIds: [],
-    parent: null,
-    pullRequest: null,
-  },
-  ...Array.from({ length: 12 }, (_, index) =>
-    sampleSession(
-      `sample-work-extra-${String(index + 1)}`,
-      'in_progress',
-      `Update the delivery monitor ${String(index + 1)}`,
-      { elapsedSeconds: 180 + index * 60, repo: 'example/observability' },
-    ),
-  ),
-  {
     id: 'sample-done',
     category: 'done',
     isPaused: false,
@@ -212,10 +172,6 @@ const meta = {
     error: null,
     connectionError: null,
     lastUpdatedAt: new Date(2026, 0, 1, 22, 0).getTime(),
-    showAllInProgress: false,
-    onShowMore: () => undefined,
-    showAllWaiting: false,
-    onShowMoreWaiting: () => undefined,
     onSelect: () => undefined,
     laterExpanded: false,
     onToggleLater: () => undefined,
@@ -225,10 +181,6 @@ const meta = {
     ),
     onSelectToday: () => undefined,
     isMobile: false,
-    inProgressExpanded: false,
-    onToggleInProgress: () => undefined,
-    waitingExpanded: true,
-    onToggleWaiting: () => undefined,
     doneExpanded: false,
     onToggleDone: () => undefined,
     onCloseDone: () => undefined,
@@ -257,7 +209,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const InboxHasSessionsAcrossStatuses: Story = {
-  name: 'The inbox groups sessions by action, progress, and completion',
+  name: 'The inbox lists sessions that need action above the Later and Done rows',
 }
 
 export const InboxHasNoFilters: Story = {
@@ -265,72 +217,24 @@ export const InboxHasNoFilters: Story = {
   args: { filterQuery: '' },
 }
 
-export const InboxShowsFoldedTodosInProgress: Story = {
-  name: 'The inbox shows a folded to-do in the In progress row',
-  args: {
-    sessions: [
-      sampleSession(
-        'sample-todo-later',
-        'in_progress',
-        'Choose a notification sound',
-        {
-          todoLaterCount: 1,
-          todoLaterTitle: 'Check the alert sound on a phone',
-        },
-      ),
-      ...sessions,
-    ],
-  },
+export const InboxShowsCompletedSessions: Story = {
+  name: 'The desktop inbox shows the completed sessions under the Done row',
+  args: { doneExpanded: true },
 }
 
-export const IPhoneShowsFoldedTodoCountInProgress: Story = {
-  name: 'The iPhone shows the folded to-do count in In progress',
+export const InboxExcludesFoldedTodoSessionsFromCloseAll: Story = {
+  name: 'The Done row dims Close all when its only session keeps a to-do for later',
   args: {
-    isMobile: true,
+    doneExpanded: true,
+    selectedId: null,
+    todaySessions: [],
     sessions: [
-      sampleSession(
-        'sample-todo-later',
-        'in_progress',
-        'Choose a notification sound',
-        {
-          todoLaterCount: 1,
-          todoLaterTitle: 'Check the alert sound on a phone',
-        },
-      ),
-      ...sessions,
-    ],
-  },
-  parameters: { viewport: { defaultViewport: 'mobile1' } },
-}
-
-export const IPhoneShowsFoldedTodoCountsInEachStatus: Story = {
-  name: 'The iPhone shows folded to-do counts in each status row',
-  args: {
-    isMobile: true,
-    inProgressExpanded: false,
-    laterExpanded: false,
-    doneExpanded: false,
-    sessions: [
-      sampleSession(
-        'sample-todo-progress',
-        'in_progress',
-        'Choose a notification sound',
-        { todoLaterCount: 1, todoLaterTitle: 'Check the alert sound' },
-      ),
-      sampleSession(
-        'sample-todo-later',
-        'later',
-        'Wait for the staging build',
-        { todoLaterCount: 2, todoLaterTitle: 'Check delivery status' },
-      ),
-      sampleSession('sample-todo-done', 'done', 'Document request limits', {
+      sampleSession('sample-todo-done', 'done', 'Choose a notification sound', {
         todoLaterCount: 1,
-        todoLaterTitle: 'Review the alert sound',
+        todoLaterTitle: 'Check the alert sound on a phone',
       }),
-      ...sessions,
     ],
   },
-  parameters: { viewport: { defaultViewport: 'mobile1' } },
 }
 
 export const InboxFiltersSessionsByProjectAndKind: Story = {
@@ -397,59 +301,18 @@ export const InboxIsLoading: Story = {
   args: { sessions: [], loaded: false },
 }
 
-export const InboxShowsAllActiveSessions: Story = {
-  name: 'The inbox reveals every active session when expanded',
-  args: { showAllInProgress: true },
-}
-
-const waitingSession = sampleSession(
-  'sample-waiting',
-  'waiting',
-  'Wait for the integration check',
-  { waitingReason: 'Waiting for CI to finish' },
-)
-const waitingSessions = [
-  waitingSession,
-  sampleSession('sample-waiting-secondary', 'waiting', 'Wait for the review', {
-    waitingReason: 'Waiting for a reviewer response',
-  }),
-  sampleSession(
-    'sample-waiting-tertiary',
-    'waiting',
-    'Wait for the deployment',
-    { waitingReason: 'Waiting for the release window' },
-  ),
-]
-
-export const InboxShowsWaitingSessions: Story = {
-  name: 'The Waiting section shows why each session is paused',
-  args: { sessions: [waitingSession] },
-}
-
-export const IPhoneInboxShowsWaitingSessions: Story = {
-  name: 'The iPhone shows a collapsible Waiting section',
-  args: { sessions: [waitingSession], isMobile: true },
-  decorators: [iPhoneViewportDecorator],
-}
-
-export const DesktopShowsEveryWaitingSession: Story = {
-  name: 'The desktop inbox shows every Waiting session when expanded',
-  args: { sessions: waitingSessions, showAllWaiting: true },
-}
-
-export const DesktopShowsMoreWaitingSessions: Story = {
-  name: 'The desktop inbox offers more when Waiting has hidden sessions',
-  args: { sessions: waitingSessions, showAllWaiting: false },
-}
-
-export const IPhoneShowsCollapsedWaitingSessions: Story = {
-  name: 'The iPhone inbox keeps Waiting sessions collapsed',
+export const InboxHasOnlyWorkingAndWaitingSessions: Story = {
+  name: 'The inbox shows an empty state when every session is working or waiting',
   args: {
-    sessions: waitingSessions,
-    isMobile: true,
-    waitingExpanded: false,
+    selectedId: null,
+    todaySessions: [],
+    sessions: [
+      sampleSession('sample-working', 'in_progress', 'Add request metrics'),
+      sampleSession('sample-waiting', 'waiting', 'Wait for the review', {
+        waitingReason: 'Waiting for a reviewer response',
+      }),
+    ],
   },
-  decorators: [iPhoneViewportDecorator],
 }
 
 export const InboxHasNoSessions: Story = {
@@ -687,30 +550,6 @@ export const IPhoneInboxShowsAFailedWait: Story = {
     todaySessions: [],
   },
   decorators: [iPhoneViewportDecorator],
-}
-
-export const IPhoneInboxShowsExpandedProgress: Story = {
-  name: 'The iPhone inbox shows expanded active sessions',
-  args: {
-    isMobile: true,
-    laterExpanded: false,
-    inProgressExpanded: true,
-  },
-  decorators: [
-    (Story) => (
-      <div
-        className="story-mobile-layout"
-        data-layout="mobile"
-        style={{
-          width: '390px',
-          height: '844px',
-          display: 'flex',
-        }}
-      >
-        <Story />
-      </div>
-    ),
-  ],
 }
 
 export const IPhoneInboxShowsCompletedSessions: Story = {

@@ -10,12 +10,12 @@ import type { Session } from '#types'
 type UseAppSessionNavigationEffectsOptions = {
   isMobile: boolean
   navigableSessions: readonly Session[]
+  closableSessions: readonly Session[]
   inboxSessions: readonly Session[]
   navigationRows: readonly SessionNavigationRow[]
   navigationAnchorRows: readonly SessionNavigationRow[]
   sort: InboxSort
   inboxFilterQuery: string
-  inProgressExpanded: boolean
   conversationOpen: boolean
   selectedId: string | null
   selectedGroupId: string | null
@@ -25,11 +25,7 @@ type UseAppSessionNavigationEffectsOptions = {
       groupId: string | null
     } | null,
   ) => void
-  showAllInProgress: boolean
-  showAllWaiting: boolean
   view: SessionHistoryState['view']
-  waitingExpanded: boolean
-  setWaitingExpanded: Dispatch<SetStateAction<boolean>>
   selectedSession: Session | undefined
   setLaterExpanded: Dispatch<SetStateAction<boolean>>
   laterSessionId: string | null
@@ -52,21 +48,17 @@ type UseAppSessionNavigationEffectsOptions = {
 export function useAppSessionNavigationEffects({
   isMobile,
   navigableSessions,
+  closableSessions,
   inboxSessions,
   navigationRows,
   navigationAnchorRows,
   sort,
   inboxFilterQuery,
-  inProgressExpanded,
   conversationOpen,
   selectedId,
   selectedGroupId,
   setSelectedInboxRow,
-  showAllInProgress,
-  showAllWaiting,
   view,
-  waitingExpanded,
-  setWaitingExpanded,
   selectedSession,
   setLaterExpanded,
   laterSessionId,
@@ -95,16 +87,6 @@ export function useAppSessionNavigationEffects({
     filterQuery: inboxFilterQuery,
     rowVisible: false,
   })
-  const selectedWaitingIndex = navigableSessions
-    .filter((session) => session.category === 'waiting')
-    .findIndex((session) => session.id === selectedId)
-
-  useEffect(() => {
-    if (isMobile && selectedWaitingIndex >= 0) {
-      setWaitingExpanded(true)
-    }
-  }, [isMobile, selectedId, selectedWaitingIndex, setWaitingExpanded])
-
   useEffect(() => {
     if (view !== 'inbox' || selectedId === null) {
       lastScrollContext.current = {
@@ -151,14 +133,10 @@ export function useAppSessionNavigationEffects({
     navigationAnchorRows,
     sort,
     inboxFilterQuery,
-    inProgressExpanded,
     conversationOpen,
     selectedId,
     selectedGroupId,
-    showAllInProgress,
-    showAllWaiting,
     view,
-    waitingExpanded,
   ])
 
   useEffect(() => {
@@ -175,7 +153,7 @@ export function useAppSessionNavigationEffects({
     closeSession: requestCloseSession,
     submitLater,
     openWaitPalette,
-    navigableSessions,
+    closableSessions,
     inboxSessions,
     navigationRows,
     navigationAnchorRows,
