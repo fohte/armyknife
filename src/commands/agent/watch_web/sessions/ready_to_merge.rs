@@ -2,21 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::super::session_enrichment::SessionPullRequestInfo;
+use super::super::session_enrichment::{SessionPullRequestInfo, normalized_pull_request_key};
 use crate::commands::agent::types::{Session, SessionStatus};
 use crate::commands::agent::vibe::VibeState;
 use crate::infra::github::PrNumberQuery;
-
-pub(super) type PullRequestId = (String, String, u64);
-
-/// GitHub ignores the case of owners and repositories.
-pub(super) fn pull_request_id(owner: &str, repo: &str, number: u64) -> PullRequestId {
-    (
-        owner.to_ascii_lowercase(),
-        repo.to_ascii_lowercase(),
-        number,
-    )
-}
 
 /// The session ID to list each pull request under. Only a session that recorded the pull request
 /// and has not finished qualifies: the one working on its branch, else the oldest. Nothing is
@@ -26,7 +15,7 @@ pub(super) fn ready_to_merge_sessions<'a>(
     vibe_modes: &[VibeState],
     closed_session_ids: &HashSet<String>,
     pull_requests: &HashMap<String, Vec<SessionPullRequestInfo>>,
-) -> HashMap<PullRequestId, &'a str> {
+) -> HashMap<(String, String, u64), &'a str> {
     let mut chosen = HashMap::new();
     for (session, vibe_mode) in sessions.iter().zip(vibe_modes) {
         if session.status == SessionStatus::Ended
@@ -39,14 +28,20 @@ pub(super) fn ready_to_merge_sessions<'a>(
             .into_iter()
             .flatten()
             .filter(|info| info.from_cwd_branch)
-            .map(|info| pull_request_id(&info.owner, &info.repo, info.progress.pull_request.number))
+            .map(|info| {
+                normalized_pull_request_key(
+                    &info.owner,
+                    &info.repo,
+                    info.progress.pull_request.number,
+                )
+            })
             .collect::<HashSet<_>>();
         for query in session
             .created_pr_urls
             .iter()
             .filter_map(|url| PrNumberQuery::from_github_url(url))
         {
-            let id = pull_request_id(&query.owner, &query.repo, query.number);
+            let id = normalized_pull_request_key(&query.owner, &query.repo, query.number);
             let rank = (
                 !branch_pull_requests.contains(&id),
                 session.created_at,
@@ -196,7 +191,6 @@ mod tests {
             .collect();
         let pull_requests = candidates
             .iter()
-            .filter(|candidate| candidate.on_branch)
             .map(|candidate| {
                 let info = SessionPullRequestInfo {
                     owner: "example-org".to_string(),
@@ -215,7 +209,7 @@ mod tests {
                         closed_at: None,
                         ready_to_merge_since: None,
                     },
-                    from_cwd_branch: true,
+                    from_cwd_branch: candidate.on_branch,
                 };
                 (candidate.id.to_string(), vec![info])
             })
@@ -224,7 +218,7 @@ mod tests {
         assert_eq!(
             ready_to_merge_sessions(&sessions, &vibe_modes, &closed, &pull_requests),
             expected
-                .map(|id| (pull_request_id("example-org", "sample", 7), id))
+                .map(|id| (normalized_pull_request_key("example-org", "sample", 7), id))
                 .into_iter()
                 .collect(),
         );

@@ -19,6 +19,7 @@ mod task_metadata_fetch;
 mod task_metadata_wait;
 mod task_projects;
 mod task_pull_requests;
+pub(super) use task_pull_requests::normalized_pull_request_key;
 mod tq_events;
 use super::blockers::SessionBlockerView;
 #[cfg(test)]

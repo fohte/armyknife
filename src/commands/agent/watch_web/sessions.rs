@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use super::interrupted::interrupted_session_ids;
 use super::session_enrichment::{
     SessionEnrichmentCache, SessionPullRequestInfo, SessionTaskMetadata,
+    normalized_pull_request_key,
 };
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::proposal::ProposalBody;
@@ -42,7 +43,7 @@ use self::category::{
     SessionCategory, SessionKind, TodoLaterCategoryContext, categories_for_with_todo_later,
     categories_with_blockers, kind_for_with_todo,
 };
-use self::ready_to_merge::{pull_request_id, ready_to_merge_sessions};
+use self::ready_to_merge::ready_to_merge_sessions;
 mod blocker_summary;
 use self::blocker_summary::{
     SessionBlockerSummary, summarize_target_blockers, summarize_task_blockers,
