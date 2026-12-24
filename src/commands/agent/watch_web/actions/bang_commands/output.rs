@@ -225,6 +225,7 @@ mod tests {
             message_text: command.clone(),
             commands: vec![command],
             cwd: PathBuf::from("."),
+            todo: None,
         };
         let (run_id, run) = runs.begin(new_run, lock).expect("a run should start");
         let mut file = NamedTempFile::new().expect("output file should be created");

@@ -60,11 +60,13 @@ export function useCommandRun({
   // Runs what was shown when Run was pressed, however the message changes
   // while counting.
   const start = () => {
+    const todo = context.todo?.()
     const request = {
       sessionId: context.sessionId,
       sessionTitle: context.sessionTitle,
       messageText: context.messageText,
       commands,
+      ...(todo === undefined ? {} : { todo }),
     }
     const id = ++countId.current
     let seconds = COUNT_SECONDS

@@ -1,3 +1,4 @@
+import type { TodoTarget } from '#command-runs'
 import type { LaterPreset } from '#session-navigation'
 import type { JsonValue, RewindMode } from '#types'
 
@@ -75,6 +76,7 @@ export type SessionOperation =
       sessionId: string
       messageText: string
       commands: string[]
+      todo?: TodoTarget
     }
   | {
       type: 'answer'

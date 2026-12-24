@@ -9812,7 +9812,11 @@ it('runs a descendant to-do command in its owning session', async () => {
     {
       url: '/api/sessions/child-session/commands/execute',
       method: 'POST',
-      body: { messageText: markdown, commands: ['printf child-only'] },
+      body: {
+        messageText: markdown,
+        commands: ['printf child-only'],
+        todo: { seq: 5, requiredCommands: [['printf child-only']] },
+      },
     },
     {
       url: '/api/sessions/child-session/commands/runs/run-1',

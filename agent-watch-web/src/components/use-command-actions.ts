@@ -19,6 +19,7 @@ import {
   type CommandRunTracker,
   createCommandRunTracker,
   type RunningCommand,
+  type TodoTarget,
 } from '#command-runs'
 import type {
   CommandOutputRefresh,
@@ -32,6 +33,7 @@ type CommandRequest = {
   sessionTitle: string
   messageText: string
   commands: readonly string[]
+  todo?: TodoTarget
 }
 
 type CommandCallbacks = {

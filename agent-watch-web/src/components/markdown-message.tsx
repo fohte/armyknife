@@ -4,6 +4,7 @@ import { createContext, memo, useContext, useEffect } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
+import { codeLanguage } from '#components/code-block-commands'
 import type {
   CommandOutputRefresh,
   CommandOutputStart,
@@ -46,6 +47,7 @@ import { rehypeHighlightLines } from '#components/rehype-highlight-lines'
 import { remarkMarkdownDetails } from '#components/remark-markdown-details'
 import { RunnableCodeBlock } from '#components/runnable-code-block'
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
+import { useTodoCommands } from '#components/todo-commands'
 import { unwrapTaggedMessage } from '#components/unwrap-tagged-message'
 import { type LineRange, parseFileReference } from '#file-reference'
 
@@ -68,6 +70,8 @@ type MarkdownMessageProps = {
   // Given for the content of a file, which is shown as it is, with the blocks
   // of these lines of it marked.
   highlightedLines?: LineRange | null
+  // Given for the body of a to-do, which running its commands can complete.
+  todoSeq?: number
 }
 
 const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
@@ -83,7 +87,7 @@ const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
     return <code className={className}>{children}</code>
   }
   const text = typeof children === 'string' ? children : null
-  const language = className?.match(/(?:^|\s)language-([\w-]+)/)?.[1]
+  const language = codeLanguage(className)
   const fileReference =
     isCodeBlock || asWritten || text === null ? null : parseFileReference(text)
   const inlineCode = (
@@ -203,7 +207,9 @@ export const MarkdownMessage = memo(function MarkdownMessage({
   onCommandExecuted,
   onCommandStarted,
   highlightedLines,
+  todoSeq,
 }: MarkdownMessageProps) {
+  const todoCommands = useTodoCommands(todoSeq)
   const sessionLinks = useMarkdownSessionLinks()
   const { remarkReferenceLinks } = useReferenceLinks()
   const inheritedMarkdownContext = useContext(MarkdownComponentContext)
@@ -264,6 +270,9 @@ export const MarkdownMessage = memo(function MarkdownMessage({
             ...(commandStartedCallback === undefined
               ? {}
               : { onCommandStarted: commandStartedCallback }),
+            ...(todoCommands.todo === undefined
+              ? {}
+              : { todo: todoCommands.todo }),
           },
         }),
   }
@@ -290,7 +299,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
         ]}
         rehypePlugins={
           highlightedLines === undefined || highlightedLines === null
-            ? []
+            ? todoCommands.rehypePlugins
             : [[rehypeHighlightLines, highlightedLines]]
         }
       >

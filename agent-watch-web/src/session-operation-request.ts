@@ -78,6 +78,7 @@ export function requestFor(operation: SessionOperation) {
         body: {
           messageText: operation.messageText,
           commands: operation.commands,
+          ...(operation.todo === undefined ? {} : { todo: operation.todo }),
         },
       }
     case 'answer':

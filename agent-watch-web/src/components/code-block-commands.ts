@@ -19,6 +19,16 @@ const CLOSING = /^\s*\)"?/
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s*/
 
+/** The language of a `code` element, from its class names. */
+export function codeLanguage(
+  className: string | readonly string[] | undefined,
+): string | undefined {
+  return [className ?? []]
+    .flat()
+    .join(' ')
+    .match(/(?:^|\s)language-([\w-]+)/)?.[1]
+}
+
 function isBlankOrComment(line: string): boolean {
   const text = line.trim()
   return text === '' || text.startsWith('#')
@@ -48,7 +58,8 @@ function heredocBodies(
   return lines.slice(end + 1, index + 1)
 }
 
-function markedCommands(lines: readonly string[]): string[] | null {
+/** The commands of the marked lines, or null when no line is marked. */
+export function markedCommands(lines: readonly string[]): string[] | null {
   const commands: string[] = []
   let marked = false
   for (let index = 0; index < lines.length; index += 1) {

@@ -109,12 +109,13 @@ export function TodoCard({
     () =>
       detail === null ? null : (
         <MarkdownMessage
+          todoSeq={seq}
           {...(imageSources === undefined ? {} : { imageSources })}
         >
           {detail}
         </MarkdownMessage>
       ),
-    [detail, imageSources],
+    [detail, imageSources, seq],
   )
   const [detailExpanded, setDetailExpanded] = useState(defaultDetailExpanded)
   const [resolutionLocally, setResolutionLocally] = useState<

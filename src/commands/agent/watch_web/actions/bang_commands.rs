@@ -19,8 +19,10 @@ mod candidates;
 mod control;
 mod output;
 mod process;
+mod result_message;
 mod runs;
 mod stop;
+mod todo_completion;
 mod transcript;
 
 pub(in crate::commands::agent::watch_web) use control::CommandControl;
@@ -28,7 +30,8 @@ pub(super) use output::output_events;
 pub(super) use process::execute_command;
 #[cfg(test)]
 pub(super) use process::run_command;
-use runs::{ActiveRun, AdoptedRun, Cancel, HandedOverRun, NewRun, RunStatus};
+use result_message::command_result_message;
+use runs::{ActiveRun, AdoptedRun, Cancel, HandedOverRun, NewRun, RunStatus, TodoTarget};
 pub(in crate::commands::agent::watch_web) use runs::{
     CommandRuns, RunningCommand, finished_runs_path, running_runs_path,
 };
@@ -44,6 +47,8 @@ const OUTPUT_TAIL_BYTES: usize = 16 * 1024;
 pub(super) struct ExecuteRequest {
     message_text: String,
     commands: Vec<String>,
+    /// Given when the command is run from the body of a to-do.
+    todo: Option<TodoTarget>,
 }
 
 #[derive(Serialize)]
@@ -104,10 +109,20 @@ pub(super) async fn execute(
         .await
         .ok_or_else(|| ApiError::conflict("this command is already running"))?;
 
-    validate_message_source(state.clone(), &session, &request).await?;
-
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    // Under the lock, which the run that completes the to-do releases only afterwards.
+    if let Some(todo) = &request.todo {
+        todo_completion::ensure_open(
+            &sessions_dir,
+            &session.session_id,
+            todo,
+            &request.message_text,
+        )
+        .await?;
+    }
+    validate_message_source(state.clone(), &session, &request).await?;
+
     let marker = user_marker(&session, &sessions_dir).await?;
 
     let titled_session = session.clone();
@@ -123,17 +138,27 @@ pub(super) async fn execute(
         message_text: request.message_text,
         commands: request.commands.clone(),
         cwd: session.cwd.clone(),
+        todo: request.todo,
     };
     let (run_id, run) = state.command_runs.begin(new_run, lock).ok_or_else(|| {
         ApiError::unavailable("watch-web is restarting to update; run the command again")
     })?;
     // Detached from the request so that the result reaches the session even if the client leaves.
     let control = run.control();
+    let started_run_id = run_id.clone();
     tokio::spawn(async move {
         let session_id = session.session_id.clone();
         let commands = request.commands;
-        let outcome =
-            run_and_deliver(state, session, sessions_dir, marker, commands, control).await;
+        let outcome = run_and_deliver(
+            state,
+            session,
+            sessions_dir,
+            marker,
+            started_run_id,
+            commands,
+            control,
+        )
+        .await;
         finish(run, &session_id, outcome);
     });
 
@@ -145,6 +170,7 @@ async fn run_and_deliver(
     session: Session,
     sessions_dir: PathBuf,
     marker: Option<String>,
+    run_id: String,
     commands: Vec<String>,
     control: Arc<CommandControl>,
 ) -> Result<RunStatus, ApiError> {
@@ -156,6 +182,10 @@ async fn run_and_deliver(
         wait_for_command(move || runtime.execute_command(&cwd, &script, None, &command_control))
             .await?;
     let cancelled = control.end();
+    // Before the delivery, which can fail.
+    if !cancelled && result.exit_code == 0 {
+        todo_completion::record_success(&state.command_runs, &sessions_dir, &run_id).await;
+    }
     let result_message = command_result_message(&commands, &session.cwd, &result, cancelled);
     deliver(
         state,
@@ -198,6 +228,10 @@ async fn wait_for_adopted(
 
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    if !cancelled && result.exit_code == 0 {
+        let run_id = &handed.listed.run_id;
+        todo_completion::record_success(&state.command_runs, &sessions_dir, run_id).await;
+    }
     let session = load_session(state.clone(), handed.listed.session_id.clone()).await?;
     let marker = user_marker(&session, &sessions_dir).await?;
     deliver(
@@ -423,63 +457,6 @@ async fn validate_message_source(
     })
     .await?;
     if found { Ok(()) } else { Err(not_present()) }
-}
-
-fn command_result_message(
-    commands: &[String],
-    cwd: &Path,
-    result: &CommandResult,
-    cancelled: bool,
-) -> String {
-    let status = if cancelled {
-        "cancelled".to_string()
-    } else {
-        format!("exited with code {}", result.exit_code)
-    };
-    let command_lines = commands
-        .iter()
-        .map(|command| format!("$ {command}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let output = if result.output.is_empty() {
-        "(empty)"
-    } else {
-        &result.output
-    };
-    format!(
-        indoc! {"
-            Command {} in {}.
-
-            Command:
-            {}
-
-            Output:
-            {}
-        "},
-        status,
-        cwd.display(),
-        markdown_code_block(&command_lines),
-        markdown_code_block(output),
-    )
-    .trim_end_matches('\n')
-    .to_string()
-}
-
-fn markdown_code_block(content: &str) -> String {
-    let longest_backtick_run = content
-        .as_bytes()
-        .split(|byte| *byte != b'`')
-        .map(<[u8]>::len)
-        .max()
-        .unwrap_or_default();
-    let fence = "`".repeat(3.max(longest_backtick_run + 1));
-    let mut block = String::with_capacity(fence.len() * 2 + content.len() + 2);
-    block.push_str(&fence);
-    block.push('\n');
-    block.push_str(content);
-    block.push('\n');
-    block.push_str(&fence);
-    block
 }
 
 #[cfg(test)]
