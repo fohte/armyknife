@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1242](https://github.com/fohte/armyknife/compare/v0.1.1241...v0.1.1242) (2026-12-24)
+
+
+### Features
+
+* **watch-web:** link references in the status band text ([#3110](https://github.com/fohte/armyknife/issues/3110)) ([cd043ce](https://github.com/fohte/armyknife/commit/cd043cea387a58aeb3c4a81c9134c87b57b27b51))
+* **watch-web:** restart without waiting for crit ([#3113](https://github.com/fohte/armyknife/issues/3113)) ([e9591f6](https://github.com/fohte/armyknife/commit/e9591f641cf993bfeae46b138deec4aefcfb7147))
+
+
+### Bug Fixes
+
+* **watch-web:** keep the Inbox reply box during a pending restart ([#3111](https://github.com/fohte/armyknife/issues/3111)) ([979964d](https://github.com/fohte/armyknife/commit/979964df84e558a89b53255dff5418e7b73ac888))
+* **watch-web:** keep wait targets visible while background tasks run ([#3112](https://github.com/fohte/armyknife/issues/3112)) ([6588f3e](https://github.com/fohte/armyknife/commit/6588f3ed06a0b05c8f944a564977f893bfe4b2d0))
+
 ## [0.1.1241](https://github.com/fohte/armyknife/compare/v0.1.1240...v0.1.1241) (2026-12-24)
 
 
