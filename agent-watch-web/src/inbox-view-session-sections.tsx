@@ -2,7 +2,6 @@ import { Button } from '@fohte/ui/button'
 
 import { InboxSessionList } from '#components/inbox-session-list'
 import { InboxLaterContent } from '#inbox-later-content'
-import { renderInboxSessionSection } from '#inbox-session-section'
 import { nextReturnLabel } from '#inbox-view-utils'
 import type { Session } from '#types'
 
@@ -75,18 +74,27 @@ export function renderInboxViewSessionSections({
       {loaded && sessionCount > 0 && filteredSessionCount === 0 ? (
         <p className="load-message">No sessions match these filters.</p>
       ) : null}
-      {renderInboxSessionSection({
-        title: 'Needs action',
-        className: 'needs-action-section',
-        sessions: needsAction,
-        selectedId,
-        onSelect,
-        isMobile,
-        onLater,
-        onCloseSession,
-        onOpenActions,
-        groupByProject,
-      })}
+      <section
+        className="session-section needs-action-section"
+        aria-label="Needs action"
+      >
+        <h2 className="section-heading">
+          <span>Needs action</span>
+          <span className="section-count">{needsAction.length}</span>
+        </h2>
+        {needsAction.length > 0 ? (
+          <InboxSessionList
+            sessions={needsAction}
+            selectedId={selectedId}
+            onSelect={onSelect}
+            isMobile={isMobile}
+            groupByProject={groupByProject}
+            onLater={onLater}
+            onCloseSession={onCloseSession}
+            onOpenActions={onOpenActions}
+          />
+        ) : null}
+      </section>
       <Button
         type="button"
         variant="plain"
