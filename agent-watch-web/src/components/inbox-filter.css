@@ -333,10 +333,6 @@
   color: var(--aw-color-error);
 }
 
-.inbox-filter-option-label[data-tone='stopped'] {
-  color: var(--aw-text-muted);
-}
-
 .inbox-filter-option-count {
   margin-left: auto;
   color: var(--aw-text-secondary);
