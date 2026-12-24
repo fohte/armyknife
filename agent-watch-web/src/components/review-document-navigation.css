@@ -40,12 +40,24 @@
 }
 
 .review-document-target {
+  display: flex;
   min-width: 0;
-  overflow: hidden;
+  gap: 1ch;
   color: #a1a1aa;
   font-family: 'JetBrains Mono', monospace;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.review-document-target > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.review-document-target-link {
+  flex: 0 0 auto;
+  color: #93c5fd;
+  text-decoration: underline;
 }
 
 .review-document-opened {
@@ -80,6 +92,17 @@
 .session-review-panel[data-size='phone'] .review-document-heading-context,
 .session-review-panel[data-size='phone'] .review-document-description {
   font-size: 12.5px;
+}
+
+/* The target needs the same box as the link, or the link's tap area overflows it. */
+.session-review-panel[data-size='phone'] .review-document-target,
+.session-review-panel[data-size='phone'] .review-document-target-link {
+  margin: -12px -8px;
+  padding: 12px 8px;
+}
+
+.session-review-panel[data-size='phone'] .review-document-target-branch {
+  display: none;
 }
 
 .session-review-panel[data-size='phone'] .review-document-title {
