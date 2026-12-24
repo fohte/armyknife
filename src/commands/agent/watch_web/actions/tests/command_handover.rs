@@ -133,7 +133,7 @@ async fn handed_over_command_sends_its_whole_output(
     for _ in 1..restarts {
         let handed = hand_over(&action_context).await;
         take_over(&mut action_context, &handed).await;
-        action_context.router();
+        let _ = action_context.router();
     }
 
     let handed = hand_over(&action_context).await;

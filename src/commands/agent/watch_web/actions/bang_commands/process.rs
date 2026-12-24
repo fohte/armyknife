@@ -47,7 +47,8 @@ pub(super) fn wait_for_adopted_shell(
     control: &Arc<CommandControl>,
 ) -> Result<CommandResult> {
     // Removed when dropped, like the file of a command started here.
-    let output = TempPath::from_path(shell.output_path);
+    let output = TempPath::try_from_path(shell.output_path)
+        .context("failed to take over the command output file")?;
     // Signalling or reaping any other process would hit one that is not this command.
     if !is_own_child(shell.pid) {
         control.end();
