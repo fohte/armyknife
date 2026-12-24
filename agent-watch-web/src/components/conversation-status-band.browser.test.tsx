@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
 import { ConversationStatusBand } from '#components/conversation-status-band'
@@ -568,3 +568,64 @@ it.each([
     })
   },
 )
+
+it('links the next waited target and lists all of them when opened', async () => {
+  const pending = {
+    id: 'fixture-pull-request',
+    kind: 'github_pull_request' as const,
+    reference: 'https://github.com/example/service/pull/12',
+    title: 'Bundle the sample retries',
+    url: 'https://github.com/example/service/pull/12',
+    state: 'waiting' as const,
+  }
+  const done = {
+    id: 'fixture-task',
+    kind: 'tq_task' as const,
+    reference: '34',
+    title: 'Read the sample retry limit',
+    url: null,
+    state: 'resolved' as const,
+  }
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{ kind: 'waiting', detail: null, targets: [done, pending] }}
+        elapsedSeconds={0}
+        activeTool={undefined}
+        backgroundTasks={[]}
+      />,
+    )
+  })
+  const snapshot = () => ({
+    text: container.textContent,
+    links: Array.from(container.querySelectorAll('a'), (link) => ({
+      href: link.getAttribute('href'),
+      target: link.getAttribute('target'),
+    })),
+  })
+  const pendingLink = {
+    href: 'https://github.com/example/service/pull/12',
+    target: '_blank',
+  }
+  expect(snapshot()).toEqual({
+    text: 'Waiting·1 of 2 done·Resumes automaticallyexample/service#12 Bundle the sample retries›',
+    links: [pendingLink],
+  })
+
+  await act(async () => {
+    await userEvent.click(
+      page.getByRole('button', {
+        name: 'Show everything this session waits for',
+      }),
+    )
+  })
+
+  expect(snapshot()).toEqual({
+    text: 'Waiting·1 of 2 done·Resumes automatically▾tq-34 Read the sample retry limit·Completedexample/service#12 Bundle the sample retries·Waiting for merge',
+    links: [
+      { href: 'https://tq.fohte.net/tasks/fixture-task', target: '_blank' },
+      pendingLink,
+    ],
+  })
+})

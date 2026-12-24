@@ -6,7 +6,13 @@ import {
   shortTargetLabel,
 } from '#components/review-document-summary'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
-import type { BackgroundTask, ChatItem, Session, ToolOperation } from '#types'
+import type {
+  BackgroundTask,
+  ChatItem,
+  Session,
+  ToolOperation,
+  UntilDoneTarget,
+} from '#types'
 
 export type ConversationStatusBandState = {
   kind:
@@ -19,6 +25,26 @@ export type ConversationStatusBandState = {
     | 'permission'
     | 'waiting'
   detail: string | null
+  // Set when the waiting band is drawn from what the session waits for.
+  targets?: readonly UntilDoneTarget[]
+}
+
+// Any other mix of targets and tasks keeps the band that shows the agent's note.
+function presentableWaitTargets(
+  session: Session,
+  backgroundTasks: readonly BackgroundTask[],
+) {
+  const targets = session.agentWait?.targets ?? []
+  const presentable =
+    backgroundTasks.length === 0 &&
+    targets.some((target) => target.state === 'waiting') &&
+    targets.every(
+      (target) =>
+        target.kind !== 'github_issue' &&
+        target.state !== 'failed' &&
+        target.condition !== 'changes_requested',
+    )
+  return presentable ? targets : undefined
 }
 
 function pendingQuestion(messages: readonly ChatItem[]) {
@@ -155,7 +181,12 @@ export function getConversationStatusBandState({
   }
 
   if (isWaitingForExternalWork) {
-    return { kind: 'waiting', detail: session.waitingReason ?? session.preview }
+    const targets = presentableWaitTargets(session, backgroundTasks)
+    return {
+      kind: 'waiting',
+      detail: session.waitingReason ?? session.preview,
+      ...(targets === undefined ? {} : { targets }),
+    }
   }
 
   return null
