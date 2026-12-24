@@ -1,0 +1,245 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+
+import {
+  InboxItemPaneView,
+  type InboxItemPaneViewProps,
+} from '#components/inbox-item-pane-view'
+import { MessageComposer } from '#components/message-composer'
+import type { InboxItem } from '#inbox-items'
+import type { ChatItem, SessionActions, WaitingItem } from '#types'
+
+const since = new Date(Date.now() - 240_000).toISOString()
+
+function item(waiting: Omit<WaitingItem, 'since'>): InboxItem {
+  return {
+    key: 'sample-item',
+    session: {
+      id: 'sample-session',
+      category: 'needs_action',
+      isPaused: false,
+      kind: waiting.kind,
+      title: 'Rework the notification resend',
+      preview: null,
+      elapsedSeconds: 240,
+      unread: false,
+      task: null,
+      repo: 'example/service',
+      project: 'sample project',
+      parent: null,
+      ancestorSessionIds: [],
+      pullRequest: null,
+    },
+    waiting: { since, ...waiting },
+  }
+}
+
+const actions: SessionActions = {
+  message: true,
+  answerQuestion: true,
+  permission: { approve: true, reject: true },
+  interrupt: false,
+  openInTerminal: true,
+  rewind: false,
+}
+
+const latestReply: InboxItemPaneViewProps['content']['latestReply'] = {
+  message: {
+    type: 'assistant',
+    text: 'The resend now stops after a fixed number of attempts.\n\n- Added a test for the last attempt\n- Left the delay unchanged',
+  },
+}
+
+function withCard(message: ChatItem): InboxItemPaneViewProps['content'] {
+  return { card: { message }, latestReply }
+}
+
+const replyOnly = { card: null, latestReply }
+
+const meta = {
+  component: InboxItemPaneView,
+  args: {
+    item: item({
+      kind: 'Question',
+      requestId: 'sample-request',
+      title: 'Should retries stop after three attempts?',
+    }),
+    position: { number: 1, total: 4 },
+    onNext: () => undefined,
+    onOpenConversation: () => undefined,
+    onOpenReview: () => undefined,
+    content: withCard({
+      type: 'question',
+      requestId: 'sample-request',
+      questions: [
+        {
+          header: 'Retries',
+          question: 'Should retries stop after three attempts?',
+          choices: [
+            { label: 'Stop after three' },
+            { label: 'Keep retrying', description: 'With a longer delay.' },
+          ],
+          multi_select: false,
+          answer: null,
+        },
+      ],
+    }),
+    cardProps: {
+      actions,
+      actionsReady: true,
+      openInTerminalStatus: null,
+      onAction: () => Promise.resolve(true),
+      onOpenInTerminal: () => undefined,
+      onSelectSession: () => undefined,
+    },
+    footer: (
+      <MessageComposer
+        draft=""
+        placeholder="Reply to this session"
+        disabled={false}
+        isSending={false}
+        isProcessingAttachments={false}
+        isMobile={false}
+        canInterrupt={false}
+        attachments={[]}
+        onDraftChange={() => undefined}
+        onKeyDown={() => undefined}
+        onPasteFiles={() => undefined}
+        onRemoveAttachment={() => undefined}
+        onSend={() => undefined}
+        onInterrupt={() => undefined}
+      />
+    ),
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ display: 'flex', width: 800, height: 800 }}>
+        <Story />
+      </div>
+    ),
+  ],
+} satisfies Meta<typeof InboxItemPaneView>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const Question: Story = {
+  name: 'A question shows its choices without repeating the title',
+}
+
+export const Approve: Story = {
+  name: 'A permission request shows its command and the answer buttons',
+  args: {
+    item: item({
+      kind: 'Approve',
+      requestId: 'sample-request',
+      tool: 'Bash',
+      title: 'Bash: printf done',
+    }),
+    content: withCard({
+      type: 'permission',
+      requestId: 'sample-request',
+      tool: 'Bash',
+      description: '',
+      command: "printf '%s\\n' done",
+    }),
+  },
+}
+
+export const ErrorItem: Story = {
+  name: 'An error shows the latest reply before the conversation link',
+  args: {
+    item: item({ kind: 'Error', title: 'Tests exited with code 101' }),
+    content: replyOnly,
+  },
+}
+
+export const Proposal: Story = {
+  name: 'A proposal shows its options',
+  args: {
+    item: item({
+      kind: 'Proposal',
+      seq: 1,
+      title: 'When should the new setting take effect?',
+    }),
+    content: withCard({
+      type: 'proposal',
+      seq: 1,
+      title: 'When should the new setting take effect?',
+      summary: 'Choose how the setting should be introduced.',
+      options: [
+        {
+          label: 'On the next start',
+          description: 'Apply it when the session starts again.',
+          pros: ['No interruption'],
+          cons: ['Takes effect later'],
+          recommended: true,
+        },
+        {
+          label: 'Immediately',
+          description: 'Apply it to the running session.',
+          pros: ['Takes effect at once'],
+          cons: ['Restarts the current step'],
+          recommended: false,
+        },
+      ],
+      answer: null,
+      resolved: false,
+      resolution: null,
+      comment: null,
+    }),
+  },
+}
+
+export const CritReview: Story = {
+  name: 'A crit review opens with one button',
+  args: {
+    item: item({ kind: 'Review', title: 'Review the resend limit' }),
+    content: replyOnly,
+  },
+}
+
+export const DraftReview: Story = {
+  name: 'A draft under review offers to open the drafts',
+  args: {
+    item: item({
+      kind: 'Review',
+      title: 'Review the pull request draft',
+      document: {
+        id: 'sample-document',
+        kind: 'pr_draft',
+        target: { repository: 'example/service' },
+      },
+    }),
+    content: replyOnly,
+  },
+}
+
+export const Todo: Story = {
+  name: 'A to-do shows what to do and its buttons',
+  args: {
+    item: item({
+      kind: 'Todo',
+      seq: 2,
+      title: 'Check the delivery log on the staging server',
+    }),
+    content: withCard({
+      type: 'todo',
+      seq: 2,
+      title: 'Check the delivery log on the staging server',
+      detail: 'Send one notification and confirm that it appears once.',
+      completed: false,
+      resolution: null,
+      comment: null,
+    }),
+  },
+}
+
+export const Loading: Story = {
+  name: 'While loading, the title stands above the loading message',
+  args: { content: { card: null, latestReply: null }, loading: true },
+}
+
+export const LeftTheList: Story = {
+  name: 'An item that left the list is shown without its number',
+  args: { position: null },
+}

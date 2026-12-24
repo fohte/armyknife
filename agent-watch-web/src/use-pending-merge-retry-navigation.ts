@@ -9,13 +9,20 @@ type PendingMergeRetryNavigationOptions = {
   selectedId: string | null
   conversationOpen: boolean
   newSessionMode: 'form' | 'palette' | null
+  // Whether something else stands where the conversation would be.
+  conversationReplaced?: boolean
   sessions: readonly Session[]
   openSessionInInbox: (id: string) => void
 }
 
 type ConversationVisibility = Pick<
   PendingMergeRetryNavigationOptions,
-  'isMobile' | 'view' | 'selectedId' | 'conversationOpen' | 'newSessionMode'
+  | 'isMobile'
+  | 'view'
+  | 'selectedId'
+  | 'conversationOpen'
+  | 'newSessionMode'
+  | 'conversationReplaced'
 >
 
 function isConversationVisibleFor(
@@ -26,13 +33,15 @@ function isConversationVisibleFor(
     selectedId,
     conversationOpen,
     newSessionMode,
+    conversationReplaced,
   }: ConversationVisibility,
 ) {
   return (
     view === 'inbox' &&
     selectedId === sessionId &&
     newSessionMode === null &&
-    (!isMobile || conversationOpen)
+    (!isMobile || conversationOpen) &&
+    conversationReplaced !== true
   )
 }
 
@@ -42,6 +51,7 @@ export function usePendingMergeRetryNavigation({
   selectedId,
   conversationOpen,
   newSessionMode,
+  conversationReplaced = false,
   sessions,
   openSessionInInbox,
 }: PendingMergeRetryNavigationOptions) {
@@ -68,6 +78,7 @@ export function usePendingMergeRetryNavigation({
     selectedId,
     conversationOpen,
     newSessionMode,
+    conversationReplaced,
   }
 
   useEffect(() => {

@@ -47,6 +47,7 @@ export function useAppInboxRowSelection({
     selectedSession,
     selectedGroupId,
     selectedVisibleGroupId,
+    selectedInboxRow,
     setSelectedInboxRow,
   }
 }

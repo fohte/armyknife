@@ -37,6 +37,7 @@ const appTestFiles = [
   'src/components/session-elapsed-context.browser.test.tsx',
   'src/components/collapsible-text.test.tsx',
   'src/App.test.tsx',
+  'src/App.inbox-item.test.tsx',
   'src/components/update-notice.test.tsx',
   'src/components/mobile-nav-drawer.test.tsx',
   'src/components/new-session-form.browser.test.tsx',

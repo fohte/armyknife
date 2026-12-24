@@ -169,12 +169,18 @@ function useMobileNavigation({
     if (conversationOpen && !selectedSessionExists) {
       setConversationOpen(false)
     }
-    if (!selectedSessionExists && selectedId !== firstNavigableSessionId) {
+    // A desktop chooses what its Inbox shows by the items it lists.
+    if (
+      isMobile &&
+      !selectedSessionExists &&
+      selectedId !== firstNavigableSessionId
+    ) {
       setSelectedId(firstNavigableSessionId)
     }
   }, [
     conversationOpen,
     firstNavigableSessionId,
+    isMobile,
     selectedId,
     sessionsLoaded,
     selectedSessionExists,

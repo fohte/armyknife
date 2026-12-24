@@ -53,6 +53,7 @@ function areConversationMessagePropsEqual(
       )
     case 'question':
       return (
+        previous.titleAbove === next.titleAbove &&
         previous.actions === next.actions &&
         previous.actionsReady === next.actionsReady &&
         previous.onAction === next.onAction &&
@@ -73,6 +74,7 @@ function areConversationMessagePropsEqual(
       )
     case 'permission':
       return (
+        previous.titleAbove === next.titleAbove &&
         previous.actions === next.actions &&
         previous.actionsReady === next.actionsReady &&
         previous.pendingAction === next.pendingAction &&

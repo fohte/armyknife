@@ -14,6 +14,7 @@ import type { useSessionHistory } from '#session-history'
 import type { LaterPreset, LaterPresetTimes } from '#session-navigation'
 import type { SessionOperation } from '#session-operations'
 import type { Session } from '#types'
+import type { InboxItemPaneState } from '#use-inbox-item-pane'
 import type { useNewSession } from '#use-new-session'
 import type { useSavedInboxViews } from '#use-saved-inbox-views'
 import type { SessionDiscardConfirmationState } from '#use-session-close'
@@ -25,7 +26,9 @@ type AppWorkspaceState = {
   view: 'inbox' | 'board'
   selectedId: string | null
   selectedGroupId: string | null
-  selectedVisibleGroupId: string | null
+  // The row the list highlights.
+  listSelection: { selectedId: string | null; selectedGroupId: string | null }
+  itemPane: InboxItemPaneState | null
   messageId: string | null
   linkedMessageRequestId: number
   selectedSession: Session | undefined

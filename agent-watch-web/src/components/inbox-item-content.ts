@@ -1,0 +1,72 @@
+import type { ChatItem, ConversationResponse, WaitingItem } from '#types'
+
+type ImageSources = Readonly<Record<string, string | null>>
+
+// What the item pane takes from the conversation of the item's session.
+export type InboxItemContent = {
+  card: { message: ChatItem; imageSources?: ImageSources } | null
+  latestReply: {
+    message: Extract<ChatItem, { type: 'assistant' }>
+    imageSources?: ImageSources
+  } | null
+}
+
+// The loaded message at `index`, with the images it refers to.
+function withImages<Message extends ChatItem>(
+  conversation: ConversationResponse,
+  index: number,
+  message: Message,
+) {
+  const imageSources =
+    conversation.messageImageSources?.[String(conversation.start + index)]
+  return { message, ...(imageSources === undefined ? {} : { imageSources }) }
+}
+
+function findCard(
+  conversation: ConversationResponse,
+  { kind, seq, requestId }: WaitingItem,
+): InboxItemContent['card'] {
+  if (kind === 'Proposal' || kind === 'Todo') {
+    const type = kind === 'Proposal' ? 'proposal' : 'todo'
+    const card = conversation.pendingDescendantCards?.find(
+      ({ own, item }) => own === true && item.type === type && item.seq === seq,
+    )
+    return card === undefined
+      ? null
+      : {
+          message: card.item,
+          ...(card.imageSources === undefined
+            ? {}
+            : { imageSources: card.imageSources }),
+        }
+  }
+  const type =
+    kind === 'Question'
+      ? 'question'
+      : kind === 'Approve' || kind === 'Plan'
+        ? 'permission'
+        : null
+  if (type === null || requestId === undefined) return null
+  const index = conversation.messages.findLastIndex(
+    (message) => message.type === type && message.requestId === requestId,
+  )
+  const message = conversation.messages[index]
+  return message === undefined ? null : withImages(conversation, index, message)
+}
+
+export function findInboxItemContent(
+  conversation: ConversationResponse,
+  waiting: WaitingItem,
+): InboxItemContent {
+  const index = conversation.messages.findLastIndex(
+    (message) => message.type === 'assistant',
+  )
+  const reply = conversation.messages[index]
+  return {
+    card: findCard(conversation, waiting),
+    latestReply:
+      reply?.type === 'assistant'
+        ? withImages(conversation, index, reply)
+        : null,
+  }
+}

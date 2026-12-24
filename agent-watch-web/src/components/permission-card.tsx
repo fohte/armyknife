@@ -37,6 +37,9 @@ type PermissionCardProps = {
     permission: PermissionRequestIdentity,
   ) => void
   onOpenInTerminal: () => void
+  // A title shown above the card, which names the request instead of the
+  // card's heading and tool.
+  titleAbove?: string
 }
 
 export function PermissionCard({
@@ -48,6 +51,7 @@ export function PermissionCard({
   isCodex,
   onAction,
   onOpenInTerminal,
+  titleAbove,
 }: PermissionCardProps) {
   const canApprove =
     message.requestId !== undefined && actions?.permission?.approve === true
@@ -60,8 +64,12 @@ export function PermissionCard({
 
   return (
     <article className="chat-permission-card">
-      <h2>Permission required</h2>
-      <p className="permission-tool">{message.tool}</p>
+      {titleAbove === undefined ? (
+        <>
+          <h2>Permission required</h2>
+          <p className="permission-tool">{message.tool}</p>
+        </>
+      ) : null}
       {message.command === undefined ? (
         <p>{message.description}</p>
       ) : (
