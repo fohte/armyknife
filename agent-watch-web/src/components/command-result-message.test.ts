@@ -152,6 +152,32 @@ it.each([
     ),
     expected: null,
   },
+  {
+    name: 'text and a code block after the output',
+    text: message(
+      'exited with code 0',
+      '$ true',
+      lines(
+        block('Output', 'sample'),
+        '',
+        'Why did this happen?',
+        '',
+        '```',
+        'quoted',
+        '```',
+      ),
+    ),
+    expected: null,
+  },
+  {
+    name: 'two results in a row',
+    text: lines(
+      message('exited with code 0', '$ true', block('Output', 'sample')),
+      '',
+      message('exited with code 1', '$ false', block('Output', 'sample')),
+    ),
+    expected: null,
+  },
 ])('reads $name', ({ text, expected }) => {
   expect(parseCommandResult(text)).toEqual(expected)
 })

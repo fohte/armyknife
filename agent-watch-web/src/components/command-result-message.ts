@@ -16,9 +16,9 @@ export type CommandResultData = {
 }
 
 // The fence is longer than any run of backticks inside, so it first recurs
-// where the block ends.
+// where the block ends. The body must not reach a later fence of the message.
 const block = (label: string) =>
-  `\\n\\n${label}:\\n(?<${label}Fence>\`{3,})[^\`\\n]*\\n(?<${label}>[\\s\\S]*?)\\n\\k<${label}Fence>`
+  `\\n\\n${label}:\\n(?<${label}Fence>\`{3,})[^\`\\n]*\\n(?<${label}>(?:(?!\\n\\k<${label}Fence>)[\\s\\S])*?)\\n\\k<${label}Fence>`
 
 // Commands have no time limit, but conversations keep results that report a
 // timeout, and results with stdout and stderr in separate blocks.
