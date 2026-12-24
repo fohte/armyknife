@@ -33,8 +33,18 @@
   flex: 1;
   align-items: center;
   padding: 0 12px 0 18px;
-  font-size: inherit;
+  color: inherit;
   font-weight: inherit;
+}
+
+/* These have to outrank the 12px the shell gives every @fohte/ui Button. */
+.inbox-view button.later-collapsed-row,
+.inbox-view button.done-toggle {
+  font-size: 12.5px;
+}
+
+.inbox-view button.inbox-close-all {
+  font-size: 11.5px;
 }
 
 .later-section-count,
@@ -58,7 +68,6 @@
   padding: 0 8px;
   border: 1px solid var(--aw-border-control);
   color: var(--aw-text-body);
-  font-size: 11.5px;
   font-weight: 400;
 }
 

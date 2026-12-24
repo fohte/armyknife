@@ -237,6 +237,22 @@
   border-bottom: 0;
 }
 
+/* The fold row above the first item already draws that line. */
+.agent-watch-shell[data-layout='mobile']
+  :is(
+    .later-collapsed-row + .later-session-list,
+    .done-collapsed-row + .done-section > .session-list
+  )
+  > .session-list-item:first-child,
+.story-mobile-layout
+  :is(
+    .later-collapsed-row + .later-session-list,
+    .done-collapsed-row + .done-section > .session-list
+  )
+  > .session-list-item:first-child {
+  border-top: 0;
+}
+
 .agent-watch-shell[data-layout='mobile']
   .session-list-item:has(.inbox-row-swipe-actions),
 .story-mobile-layout .session-list-item:has(.inbox-row-swipe-actions) {
