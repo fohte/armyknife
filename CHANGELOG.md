@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1241](https://github.com/fohte/armyknife/compare/v0.1.1240...v0.1.1241) (2026-12-24)
+
+
+### Features
+
+* **watch-web:** keep the result on the Waiting band after targets settle ([#3105](https://github.com/fohte/armyknife/issues/3105)) ([ccf6fbf](https://github.com/fohte/armyknife/commit/ccf6fbf018b84cbcb5b1bebec0633ddd19823911))
+
+
+### Bug Fixes
+
+* **watch-web:** keep the status band and composer during a pending restart ([#3109](https://github.com/fohte/armyknife/issues/3109)) ([986a785](https://github.com/fohte/armyknife/commit/986a7857125742b4bc494d282207ceb95a3d0025))
+* **watch-web:** show the body of system records in conversation rows ([#3106](https://github.com/fohte/armyknife/issues/3106)) ([4cb4230](https://github.com/fohte/armyknife/commit/4cb423055e618c446c02ee6c3bcaa6d37a8b9f28))
+* **watch-web:** show what each tool call acted on ([#3107](https://github.com/fohte/armyknife/issues/3107)) ([f992271](https://github.com/fohte/armyknife/commit/f992271516656b481baf9aa07f6ca90c0b48796b))
+
 ## [0.1.1240](https://github.com/fohte/armyknife/compare/v0.1.1239...v0.1.1240) (2026-12-24)
 
 
