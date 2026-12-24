@@ -1,0 +1,199 @@
+import '#index.css'
+
+import { act, useState } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
+
+import { NewSessionForm } from '#components/new-session-form'
+import { NewSessionPicker } from '#components/new-session-picker'
+import {
+  emptyNewSessionDraftFields,
+  encodeNewSessionDraft,
+  NEW_SESSION_DRAFT_STORAGE_KEY,
+} from '#new-session-draft'
+import {
+  exampleModelOptions,
+  exampleSessionDirectories,
+} from '#new-session-story-fixtures.test'
+import { type NewSessionState, useNewSession } from '#use-new-session'
+
+let container: HTMLDivElement
+let root: Root | null = null
+let currentState: NewSessionState | null = null
+
+function Harness({ isMobile }: { isMobile: boolean }) {
+  const state = useNewSession(true)
+  currentState = state
+  const [mode, setMode] = useState<'closed' | 'palette' | 'form'>('closed')
+
+  return (
+    <>
+      <button
+        onClick={() => {
+          setMode('palette')
+        }}
+        type="button"
+      >
+        Opener
+      </button>
+      {mode === 'form' ? (
+        <NewSessionForm
+          state={state}
+          onClose={() => undefined}
+          onStart={() => undefined}
+        />
+      ) : null}
+      {mode === 'palette' ? (
+        <NewSessionPicker
+          isMobile={isMobile}
+          state={state}
+          onClose={() => {
+            setMode('closed')
+          }}
+          onOpenForm={() => {
+            setMode('form')
+          }}
+          onStart={() => undefined}
+        />
+      ) : null}
+      <button type="button">Behind</button>
+    </>
+  )
+}
+
+function requireElement(selector: string): HTMLElement {
+  const element = container.querySelector<HTMLElement>(selector)
+  if (element === null)
+    throw new Error(`Expected element not found: ${selector}`)
+  return element
+}
+
+function focused() {
+  const element = document.activeElement
+  return element?.getAttribute('aria-label') ?? element?.textContent
+}
+
+async function openPicker({ isMobile = false } = {}) {
+  root = createRoot(container)
+  act(() => {
+    root?.render(<Harness isMobile={isMobile} />)
+  })
+  await act(async () => {
+    await userEvent.click(requireElement('button'))
+  })
+  await vi.waitFor(() => {
+    expect(currentState?.isLoadingDirectories).toBe(false)
+    expect(currentState?.engineOptions.codex.modelOptions).not.toBeNull()
+  })
+}
+
+async function focusAfter(...keys: string[]) {
+  const sequence = [focused()]
+  for (const key of keys) {
+    await act(async () => {
+      await userEvent.keyboard(key)
+    })
+    sequence.push(focused())
+  }
+  return sequence
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
+  container = document.createElement('div')
+  document.body.append(container)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((input) => {
+      const url = input instanceof Request ? input.url : input.toString()
+      const body = url.includes('/api/directories')
+        ? { directories: exampleSessionDirectories }
+        : url.includes('/api/model-options')
+          ? exampleModelOptions
+          : { skills: [] }
+      return Promise.resolve(Response.json(body))
+    }),
+  )
+})
+
+afterEach(() => {
+  if (root !== null) {
+    act(() => currentState?.reset())
+    act(() => root?.unmount())
+  }
+  root = null
+  currentState = null
+  window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
+  container.remove()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+const tab = '{Tab}'
+const shiftTab = '{Shift>}{Tab}{/Shift}'
+
+it('keeps Tab and Shift+Tab inside the dialog while searching directories', async () => {
+  await openPicker()
+
+  expect(await focusAfter(shiftTab, tab, shiftTab, shiftTab)).toEqual([
+    'Directory',
+    'Add attachment',
+    'Directory',
+    'Add attachment',
+    'Directory',
+  ])
+})
+
+it('keeps Tab and Shift+Tab inside the dialog while writing', async () => {
+  window.localStorage.setItem(
+    NEW_SESSION_DRAFT_STORAGE_KEY,
+    encodeNewSessionDraft(
+      {
+        ...emptyNewSessionDraftFields(),
+        directory: exampleSessionDirectories[0] ?? null,
+      },
+      '2026-05-06T12:03:00.000Z',
+    ),
+  )
+  await openPicker()
+  const chip = 'Change directory, currently /Users/example/work/service'
+
+  expect(await focusAfter(shiftTab, shiftTab, tab)).toEqual([
+    'First message',
+    chip,
+    'high',
+    chip,
+  ])
+})
+
+it.each([
+  { name: 'Enter', choose: () => userEvent.keyboard('{Enter}') },
+  {
+    name: 'a click',
+    choose: () =>
+      userEvent.click(
+        requireElement(
+          '[aria-label="Select directory /Users/example/work/service"]',
+        ),
+      ),
+  },
+])(
+  'leaves focus on the form message after choosing a directory by $name',
+  async ({ choose }) => {
+    await openPicker()
+    await act(async () => {
+      await choose()
+    })
+
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(focused()).toBe('First message')
+  },
+)
+
+it('does not focus the input when it opens on mobile', async () => {
+  await openPicker({ isMobile: true })
+
+  expect(focused()).toBe('Opener')
+})

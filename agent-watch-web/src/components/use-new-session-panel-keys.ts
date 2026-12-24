@@ -67,7 +67,7 @@ export function useNewSessionPanelKeys({
       }
       if (
         event.key === 'Enter' ||
-        (event.key === 'Tab' && place === 'palette')
+        (event.key === 'Tab' && !event.shiftKey && place === 'palette')
       ) {
         event.preventDefault()
         const directory = state.directories[activeDirectoryIndex]

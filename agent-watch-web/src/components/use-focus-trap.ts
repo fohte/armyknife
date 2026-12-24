@@ -36,7 +36,12 @@ export function useFocusTrap<T extends HTMLElement>({
     const getFocusableElements = () =>
       Array.from(
         container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-      ).filter((element) => element.getClientRects().length > 0)
+      ).filter(
+        (element) =>
+          // Tab skips these, so they must not count as an end of the loop.
+          element.getAttribute('tabindex') !== '-1' &&
+          element.getClientRects().length > 0,
+      )
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab' || !isOnTop()) return
       const focusableElements = getFocusableElements()
