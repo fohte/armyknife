@@ -97,6 +97,10 @@ export function applySessionOperation(
               : session.category,
           category: 'later',
           laterUntil: null,
+          untilDone: {
+            waiting: true,
+            targets: session.untilDone?.targets ?? [],
+          },
         }
       case 'back_now': {
         if (

@@ -1478,6 +1478,7 @@ const sessionReducerCases: [
         category: 'later',
         categoryWhenNotLater: 'needs_action',
         laterUntil: null,
+        untilDone: { waiting: true, targets: [] },
       },
     ],
   ],
