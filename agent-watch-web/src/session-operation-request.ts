@@ -162,6 +162,9 @@ export function requestFor(operation: SessionOperation) {
           revision: operation.revision,
           frontmatter: operation.frontmatter,
           body: operation.body,
+          ...(operation.discardUnresponsiveEditor === true
+            ? { discardUnresponsiveEditor: true }
+            : {}),
         },
       }
     case 'review_document_action':
@@ -178,6 +181,9 @@ export function requestFor(operation: SessionOperation) {
             : {
                 expectedPullRequestTarget: operation.expectedPullRequestTarget,
               }),
+          ...(operation.discardUnresponsiveEditor === true
+            ? { discardUnresponsiveEditor: true }
+            : {}),
         },
       }
   }

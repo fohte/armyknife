@@ -4639,3 +4639,92 @@ it.each([
     })
   },
 )
+
+it.each([
+  { button: 'Create PR', did: 'create PR', act: 'create the PR' },
+  { button: 'Submit PR', did: 'submit PR', act: 'submit the PR' },
+  { button: 'Update PR #42', did: 'update PR #42', act: 'update PR #42' },
+  { button: 'Create issue', did: 'create issue', act: 'create the issue' },
+  { button: 'Update issue', did: 'update issue', act: 'update the issue' },
+  { button: 'Post comment', did: 'post comment', act: 'post the comment' },
+  { button: 'Post replies', did: 'post replies', act: 'post the replies' },
+  {
+    button: 'Approve for translation',
+    did: 'approve for translation',
+    act: 'approve for translation',
+  },
+  { button: 'Finish', did: 'finish', act: 'finish' },
+  { button: 'Send back', did: 'send back', act: 'send back' },
+])(
+  'offers to discard the input of an unresponsive editor after $button',
+  async ({ button, did, act: phrase }) => {
+    let discarded = 0
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          summary={{
+            id: 'fixture-pr-draft',
+            kind: 'pr_draft',
+            target: { branch: 'feature/example' },
+            canSave: true,
+            canFinish: true,
+          }}
+          frontmatter={{ title: 'Fixture title' }}
+          body="Fixture body"
+          refusedButtonLabel={button}
+          editorUnresponsive
+          onDiscardEditorInput={() => {
+            discarded += 1
+          }}
+        />,
+      ),
+    )
+
+    await act(async () => {
+      await page
+        .getByRole('button', { name: `Discard tmux input and ${phrase}` })
+        .click()
+    })
+
+    const snapshot = () => ({
+      alerts: Array.from(
+        container.querySelectorAll('[role="alert"]'),
+        (alert) => ({
+          title: alert.querySelector('strong')?.textContent,
+          next: alert.querySelector(':scope > div > span')?.textContent,
+        }),
+      ),
+      discarded,
+    })
+    expect(snapshot()).toEqual({
+      alerts: [
+        {
+          title: `Did not ${did} · the editor in tmux is not responding`,
+          next: `It may have unsaved input. Press ${button} to try again, or discard that input and ${phrase} now. Your edits here are kept.`,
+        },
+      ],
+      discarded: 1,
+    })
+  },
+)
+
+it('cannot discard the tmux input while the review cannot be finished', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        frontmatter={{ title: 'Fixture title' }}
+        body="Fixture body"
+        canFinish={false}
+        refusedButtonLabel="Finish"
+        editorUnresponsive
+      />,
+    ),
+  )
+
+  expect(
+    container.querySelector<HTMLButtonElement>('[role="alert"] button')
+      ?.disabled,
+  ).toBe(true)
+})

@@ -8,6 +8,7 @@ export type AsyncActionStatus =
   | 'prConflict'
   | 'draftConflict'
   | 'editorUnsaved'
+  | 'editorUnresponsive'
   | 'runningCommand'
   | 'cancellingCommand'
   | 'cancelledCommand'
@@ -138,7 +139,7 @@ export type AsyncActionOutcome =
     }
   | { status: 'prConflict'; message: string }
   | { status: 'draftConflict'; message: string }
-  | { status: 'editorUnsaved' }
+  | { status: 'editorUnsaved' | 'editorUnresponsive' }
   | {
       status: 'ranCommand' | 'cancelledCommand'
       commandOutputIndex?: number
@@ -255,6 +256,7 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
     status === 'prConflict' ||
     status === 'draftConflict' ||
     status === 'editorUnsaved' ||
+    status === 'editorUnresponsive' ||
     status === 'launchFailed' ||
     status === 'untilDoneFailed' ||
     status === 'restartAllPartial' ||

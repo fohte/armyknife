@@ -51,6 +51,8 @@ type ReviewDocumentPanelProps = {
   refreshError?: string | null
   error?: string | null
   refusedButtonLabel?: string | undefined
+  editorUnresponsive?: boolean
+  onDiscardEditorInput?: () => void
   view?: 'edit' | 'preview'
   onFrontmatterChange?: (value: JsonValue) => void
   onBodyChange?: (value: string) => void
@@ -91,6 +93,8 @@ export function ReviewDocumentPanel({
   refreshError = null,
   error = null,
   refusedButtonLabel,
+  editorUnresponsive = false,
+  onDiscardEditorInput = () => undefined,
   view = 'preview',
   onFrontmatterChange = () => undefined,
   onBodyChange = () => undefined,
@@ -354,6 +358,8 @@ export function ReviewDocumentPanel({
           newerVersionAvailable={conflict === 'none' && newerVersionAvailable}
           error={error}
           refusedButtonLabel={refusedButtonLabel}
+          editorUnresponsive={editorUnresponsive}
+          onDiscardEditorInput={onDiscardEditorInput}
           onSave={onSave}
           onFinish={onFinish}
           onApproveForTranslation={onApproveForTranslation}

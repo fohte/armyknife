@@ -433,14 +433,23 @@ it('hides retry for PR actions that require a new review', () => {
   expect(snapshot()).toEqual(expected)
 })
 
-it('offers neither Retry nor Compare when the editor has unsaved input', () => {
+it.each([
+  {
+    status: 'editorUnsaved' as const,
+    title: 'Did not create PR · editor has unsaved input',
+  },
+  {
+    status: 'editorUnresponsive' as const,
+    title: 'Did not create PR · editor is not responding',
+  },
+])('offers neither Retry nor Compare for $status', ({ status, title }) => {
   root = createRoot(container)
   const action = {
     id: 4,
     kind: 'review_document',
     sessionId: 'example-review-session',
     sessionTitle: 'Review the notification route',
-    status: 'editorUnsaved',
+    status,
     reviewDocumentAction: 'Create PR',
     createdAt: 1_799_000_000_007,
   } satisfies AsyncAction
@@ -467,10 +476,7 @@ it('offers neither Retry nor Compare when the editor has unsaved input', () => {
   })
   expect(snapshot()).toEqual({
     buttons: [],
-    content: [
-      'Did not create PR · editor has unsaved input',
-      'Review the notification route',
-    ],
+    content: [title, 'Review the notification route'],
   })
 })
 

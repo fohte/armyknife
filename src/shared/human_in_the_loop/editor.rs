@@ -108,7 +108,7 @@ pub(super) fn wait_for_editor_or_finish_request(
     document_path: &Path,
 ) -> super::Result<ReviewEditorOutcome> {
     wait_for_editor_or_finish_request_with(child, finish_fifo_reader, document_path, |path| {
-        super::editor_has_unsaved_input(path)
+        super::editor_unsaved_input(path) != super::UnsavedInput::None
     })
 }
 

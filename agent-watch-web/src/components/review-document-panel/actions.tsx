@@ -12,6 +12,15 @@ import {
 import type { ReviewDocumentAction } from '#session-operation-types'
 import type { JsonValue } from '#types'
 
+// `Create PR` reads as `create the PR` inside a sentence, while a numbered
+// `Update PR #42` takes no article.
+function refusedActionPhrase(buttonLabel: string) {
+  return `${buttonLabel.charAt(0).toLowerCase()}${buttonLabel.slice(1)}`.replace(
+    /^(\w+) (?=(PR|issue|comment|replies)$)/,
+    '$1 the ',
+  )
+}
+
 type ReviewDocumentActionsProps = {
   summary?: ReviewDocumentSummary | undefined
   isMobile: boolean
@@ -25,6 +34,8 @@ type ReviewDocumentActionsProps = {
   newerVersionAvailable: boolean
   error: string | null
   refusedButtonLabel?: string | undefined
+  editorUnresponsive: boolean
+  onDiscardEditorInput: () => void
   onSave: () => void
   onFinish: (buttonLabel: string) => void
   onApproveForTranslation: () => void
@@ -44,6 +55,8 @@ export function ReviewDocumentActions({
   newerVersionAvailable,
   error,
   refusedButtonLabel,
+  editorUnresponsive,
+  onDiscardEditorInput,
   onSave,
   onFinish,
   onApproveForTranslation,
@@ -138,16 +151,34 @@ export function ReviewDocumentActions({
       : kind === 'review_replies'
         ? 'Close the editor without approving. The session reads your edits and revises the replies.'
         : 'Close the editor without approving. The session reads your edits and revises the draft.'
-  const editorUnsavedAlert =
-    refusedButtonLabel === undefined ? null : (
+  const editorUnsavedAlert = () => {
+    if (refusedButtonLabel === undefined) return null
+    const action = refusedActionPhrase(refusedButtonLabel)
+    return (
       <div className="review-document-editor-unsaved" role="alert">
         <span aria-hidden="true" />
         <div>
-          <strong>{`${refusedActionTitle(refusedButtonLabel)} · the editor in tmux has unsaved input`}</strong>
-          <span>{`Save or discard it in tmux, then press ${refusedButtonLabel} again. Your edits here are kept.`}</span>
+          <strong>{`${refusedActionTitle(refusedButtonLabel)} · the editor in tmux ${editorUnresponsive ? 'is not responding' : 'has unsaved input'}`}</strong>
+          <span>
+            {editorUnresponsive
+              ? `It may have unsaved input. Press ${refusedButtonLabel} to try again, or discard that input and ${action} now. Your edits here are kept.`
+              : `Save or discard it in tmux, then press ${refusedButtonLabel} again. Your edits here are kept.`}
+          </span>
         </div>
+        {editorUnresponsive ? (
+          <p>
+            <button
+              disabled={!canFinish || busy}
+              type="button"
+              onClick={onDiscardEditorInput}
+            >
+              {`Discard tmux input and ${action}`}
+            </button>
+          </p>
+        ) : null}
       </div>
     )
+  }
 
   return (
     <footer
@@ -160,7 +191,7 @@ export function ReviewDocumentActions({
       ) : null}
       {primaryAction === null ? (
         <>
-          {editorUnsavedAlert}
+          {editorUnsavedAlert()}
           <span aria-live="polite" className="review-document-status">
             {status === 'saving'
               ? 'Saving…'
@@ -237,7 +268,7 @@ export function ReviewDocumentActions({
               })}
             </ol>
           ) : null}
-          {editorUnsavedAlert}
+          {editorUnsavedAlert()}
           <div
             className="review-document-direct-button-row"
             data-creating={creatingIssue}

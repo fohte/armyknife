@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import type { ComponentType } from 'react'
+import type { ComponentProps, ComponentType } from 'react'
 
 import { ReviewDocumentActions } from '#components/review-document-panel/actions'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
@@ -53,12 +53,15 @@ const newIssueDraft: ReviewDocumentSummary = {
   canFinish: true,
 }
 
-const viewport = (Story: ComponentType) => (
+const viewport = (
+  Story: ComponentType,
+  { args }: { args: Partial<ComponentProps<typeof ReviewDocumentActions>> },
+) => (
   <div
     className="session-review-panel"
-    data-size="desktop"
+    data-size={args.isMobile === true ? 'phone' : 'desktop'}
     style={{
-      width: '640px',
+      width: args.isMobile === true ? '390px' : '640px',
       minHeight: '120px',
       display: 'flex',
       flexDirection: 'column',
@@ -81,6 +84,8 @@ const meta = {
     unsavedChanges: false,
     newerVersionAvailable: false,
     error: null,
+    editorUnresponsive: false,
+    onDiscardEditorInput: () => undefined,
     onSave: () => undefined,
     onFinish: () => undefined,
     onApproveForTranslation: () => undefined,
@@ -189,6 +194,25 @@ export const EditorUnsavedRefusesSendBack: Story = {
   args: {
     summary: prDraft,
     refusedButtonLabel: 'Send back',
+  },
+}
+
+export const UnresponsiveEditorOffersDiscard: Story = {
+  name: 'An alert offers to discard the tmux input of an unresponsive editor and create the PR',
+  args: {
+    summary: prDraft,
+    refusedButtonLabel: 'Create PR',
+    editorUnresponsive: true,
+  },
+}
+
+export const PhoneUnresponsiveEditorOffersDiscard: Story = {
+  name: 'On a phone the discard button of the unresponsive editor alert spans the width',
+  args: {
+    summary: prDraft,
+    isMobile: true,
+    refusedButtonLabel: 'Create PR',
+    editorUnresponsive: true,
   },
 }
 

@@ -28,8 +28,11 @@ export type ReviewDocumentState = {
   refreshAfterAction: boolean
   saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'finishing' | 'submitting'
   saveError: string | null
-  // The button that was refused because the editor in tmux has unsaved input.
+  // The button that was refused because of the editor in tmux.
   refusedButtonLabel?: string | undefined
+  // Set when that editor did not respond, so that discarding its input can
+  // rerun the refused operation.
+  unresponsiveAction?: 'finish' | ReviewDocumentAction | undefined
   pendingAction?: ReviewDocumentAction | undefined
   newerVersionAvailable: boolean
   latestDocument?: ReviewDocumentResponse | null
@@ -105,6 +108,7 @@ export function requestReviewDocumentAction(
     onOpenDraftConflict,
     conflictActionLabel,
     buttonLabel,
+    discardUnresponsiveEditor = false,
   }: {
     frontmatter?: JsonValue
     invalidateReads?: ((documentId: string) => void) | undefined
@@ -112,6 +116,7 @@ export function requestReviewDocumentAction(
     onOpenDraftConflict?: (() => void) | undefined
     conflictActionLabel?: string | undefined
     buttonLabel?: string | undefined
+    discardUnresponsiveEditor?: boolean
   } = {},
 ) {
   const requestedAt = Date.now()
@@ -138,6 +143,7 @@ export function requestReviewDocumentAction(
               : 'submitting',
         saveError: null,
         refusedButtonLabel: undefined,
+        unresponsiveAction: undefined,
         ...(action === 'save' || action === 'finish'
           ? { pendingAction: undefined }
           : { pendingAction: action }),
@@ -180,8 +186,8 @@ export function requestReviewDocumentAction(
   }
   const onError = (error: Error): string | null => {
     const isDraftConflict = isReviewDocumentRevisionConflict(error)
-    const isEditorUnsaved = isReviewEditorUnsaved(error)
-    const showsError = !isDraftConflict && !isEditorUnsaved
+    const editorRefusal = reviewEditorRefusal(error)
+    const showsError = !isDraftConflict && editorRefusal === null
     // The endpoint exposes the revision, not the draft's modification time.
     const conflictDetectedAt = new Date().toISOString()
     setState((current) => {
@@ -205,8 +211,12 @@ export function requestReviewDocumentAction(
                 : {}),
               saveStatus: showsError ? 'error' : 'idle',
               saveError: showsError ? error.message : null,
-              ...(isEditorUnsaved
-                ? { refusedButtonLabel: pressedButtonLabel }
+              ...(editorRefusal === null
+                ? {}
+                : { refusedButtonLabel: pressedButtonLabel }),
+              // Save never ends the review, so the editor cannot refuse it.
+              ...(editorRefusal === 'editorUnresponsive' && action !== 'save'
+                ? { unresponsiveAction: action }
                 : {}),
               ...(isDraftConflict
                 ? {
@@ -240,6 +250,7 @@ export function requestReviewDocumentAction(
       revision: document.revision,
       frontmatter,
       body: document.body,
+      ...(discardUnresponsiveEditor ? { discardUnresponsiveEditor: true } : {}),
       ...(action === 'save' || action === 'finish'
         ? {}
         : {
@@ -264,12 +275,13 @@ export function requestReviewDocumentAction(
               },
               (error) => {
                 const conflictDetectedAt = onError(error)
+                const editorRefusal = reviewEditorRefusal(error)
                 const refusal: AsyncActionOutcome | null =
                   conflictDetectedAt !== null
                     ? conflictOutcome(action, conflictDetectedAt, summary)
-                    : isReviewEditorUnsaved(error)
-                      ? { status: 'editorUnsaved' }
-                      : null
+                    : editorRefusal === null
+                      ? null
+                      : { status: editorRefusal }
                 if (refusal === null) {
                   resolve({
                     status: 'reviewDocumentActionFailed',
@@ -284,7 +296,7 @@ export function requestReviewDocumentAction(
                 if (action === 'save' || action === 'finish') {
                   startRefusalToast(
                     refusal,
-                    refusal.status === 'editorUnsaved'
+                    conflictDetectedAt === null
                       ? pressedButtonLabel
                       : conflictActionLabel,
                   )
@@ -320,6 +332,7 @@ export function requestReviewDocumentAction(
               saveStatus: 'submitting',
               saveError: null,
               refusedButtonLabel: undefined,
+              unresponsiveAction: undefined,
               pendingAction: action,
             },
           }
@@ -362,8 +375,13 @@ function isReviewDocumentRevisionConflict(error: Error) {
   return 'code' in error && error.code === 'review_document_changed'
 }
 
-function isReviewEditorUnsaved(error: Error) {
-  return 'code' in error && error.code === 'review_editor_unsaved'
+function reviewEditorRefusal(error: Error) {
+  const code = 'code' in error ? error.code : undefined
+  return code === 'review_editor_unsaved'
+    ? 'editorUnsaved'
+    : code === 'review_editor_unresponsive'
+      ? 'editorUnresponsive'
+      : null
 }
 
 function conflictOutcome(

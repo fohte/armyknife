@@ -70,6 +70,8 @@ pub(super) struct ReviewDocumentActionRequest {
     body: String,
     action: ReviewDocumentAction,
     #[serde(default)]
+    discard_unresponsive_editor: bool,
+    #[serde(default)]
     expected_pull_request_target: Option<ExpectedPullRequestTarget>,
 }
 
@@ -91,6 +93,7 @@ pub(super) enum ReviewDocumentActionError {
     Status(StatusCode),
     DraftChanged,
     EditorUnsaved,
+    EditorUnresponsive,
 }
 
 impl From<StatusCode> for ReviewDocumentActionError {
@@ -105,6 +108,7 @@ impl From<save::ReviewDocumentSaveError> for ReviewDocumentActionError {
             save::ReviewDocumentSaveError::Status(status) => Self::Status(status),
             save::ReviewDocumentSaveError::RevisionConflict => Self::DraftChanged,
             save::ReviewDocumentSaveError::UnsavedEditorInput => Self::EditorUnsaved,
+            save::ReviewDocumentSaveError::UnresponsiveEditor => Self::EditorUnresponsive,
         }
     }
 }
@@ -115,6 +119,9 @@ impl IntoResponse for ReviewDocumentActionError {
             Self::DraftChanged => save::ReviewDocumentSaveError::RevisionConflict.into_response(),
             Self::EditorUnsaved => {
                 save::ReviewDocumentSaveError::UnsavedEditorInput.into_response()
+            }
+            Self::EditorUnresponsive => {
+                save::ReviewDocumentSaveError::UnresponsiveEditor.into_response()
             }
             Self::Status(StatusCode::CONFLICT) => (
                 StatusCode::CONFLICT,
@@ -144,7 +151,7 @@ pub(super) async fn execute_review_document(
 ) -> Result<Json<ReviewDocumentActionResponse>, ReviewDocumentActionError> {
     let finish = save::FinishReview {
         signal: b'1',
-        has_unsaved_input,
+        unsaved_input: has_unsaved_input,
     };
     let edit_guard = edit_lock.lock().await;
     let key = (session_id.clone(), request.id.clone());
@@ -200,6 +207,7 @@ pub(super) async fn execute_review_document(
                         revision: request.revision,
                         frontmatter: frontmatter.clone(),
                         body: request.body.clone(),
+                        discard_unresponsive_editor: request.discard_unresponsive_editor,
                     },
                     Some(finish),
                 )
@@ -243,6 +251,7 @@ pub(super) async fn execute_review_document(
                             revision: request.revision,
                             frontmatter: frontmatter.clone(),
                             body: request.body.clone(),
+                            discard_unresponsive_editor: request.discard_unresponsive_editor,
                         },
                         Some(finish),
                     )
@@ -278,6 +287,7 @@ pub(super) async fn execute_review_document(
                     revision: request.revision,
                     frontmatter: frontmatter.clone(),
                     body: request.body.clone(),
+                    discard_unresponsive_editor: request.discard_unresponsive_editor,
                 },
                 Some(finish),
             )
