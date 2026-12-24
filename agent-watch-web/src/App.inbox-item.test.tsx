@@ -531,29 +531,52 @@ it('moves on when the session leaves the list', async () => {
   expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
 })
 
-it('moves the focus to the next title after a button of the item', async () => {
-  let succeed: () => void = () => undefined
-  respondToOperation = () =>
-    new Promise((resolve) => {
-      succeed = () => {
-        resolve(new Response(null, { status: 204 }))
-      }
+it.each([
+  {
+    name: 'a button that takes the focus',
+    press: (button: HTMLElement) => {
+      button.focus()
+    },
+  },
+  // As in WebKit, where only the pointer reaches the button.
+  {
+    name: 'a button that takes no focus',
+    press: (button: HTMLElement) => {
+      button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    },
+  },
+])(
+  'moves the focus to the next title after $name of the item',
+  async ({ press: pressButton }) => {
+    let succeed: () => void = () => undefined
+    respondToOperation = () =>
+      new Promise((resolve) => {
+        succeed = () => {
+          resolve(new Response(null, { status: 204 }))
+        }
+      })
+    await render([session('a', [1]), session('b', [1])])
+    const button = Array.from(container.querySelectorAll('button')).find(
+      (candidate) => candidate.textContent === 'Mark done',
+    )
+    act(() => {
+      if (button !== undefined) pressButton(button)
     })
-  await render([session('a', [1]), session('b', [1])])
-  const button = Array.from(container.querySelectorAll('button')).find(
-    (candidate) => candidate.textContent === 'Mark done',
-  )
-  act(() => {
-    button?.focus()
-  })
-  await click('Mark done')
-  await publish([session('a', [], 'in_progress'), session('b', [1])])
-  succeed()
-  await settle()
+    await click('Mark done')
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+    succeed()
+    await settle()
 
-  expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
-  expect(document.activeElement).toBe(element('.inbox-item-pane h2'))
-})
+    const actual = () => ({
+      ...readScreen(),
+      titleFocused: document.activeElement === element('.inbox-item-pane h2'),
+    })
+    expect(actual()).toEqual({
+      ...itemScreen('Check b 1', '1 of 1'),
+      titleFocused: true,
+    })
+  },
+)
 
 it('leaves the focus outside the item where it is when moving on', async () => {
   await render([session('a', [1]), session('b', [1])])
@@ -564,8 +587,14 @@ it('leaves the focus outside the item where it is when moving on', async () => {
   })
   await publish([session('a', [], 'in_progress'), session('b', [1])])
 
-  expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
-  expect(document.activeElement).toBe(outside)
+  const actual = () => ({
+    ...readScreen(),
+    outsideFocused: document.activeElement === outside,
+  })
+  expect(actual()).toEqual({
+    ...itemScreen('Check b 1', '1 of 1'),
+    outsideFocused: true,
+  })
 })
 
 it('shows the empty screen until an item arrives', async () => {
@@ -617,10 +646,17 @@ it.each([
     await render([reviewSession(document)])
     await click(label)
 
-    expect(
-      text(`#session-view-tab-${tab}[aria-selected="true"]`),
-    ).not.toBeNull()
-    expect(readScreen()).toEqual(conversationScreen('Session a'))
+    const actual = () => ({
+      ...readScreen(),
+      selectedTab:
+        container.querySelector(
+          '[id^="session-view-tab-"][aria-selected="true"]',
+        )?.id ?? null,
+    })
+    expect(actual()).toEqual({
+      ...conversationScreen('Session a'),
+      selectedTab: `session-view-tab-${tab}`,
+    })
   },
 )
 
@@ -714,12 +750,17 @@ it('keeps an answered card on screen while its item is still listed', async () =
   replyText = 'Second reply'
   await publish([session('a', [1])])
 
-  const labels = Array.from(
-    container.querySelectorAll('button'),
-    (button) => button.textContent,
-  )
-  expect(labels.filter((label) => label === 'Mark done')).toEqual(['Mark done'])
-  expect(text('.inbox-item-pane-reply p')).toBe('Second reply')
+  const actual = () => ({
+    doneButtons: Array.from(
+      container.querySelectorAll('button'),
+      (button) => button.textContent,
+    ).filter((label) => label === 'Mark done'),
+    reply: text('.inbox-item-pane-reply p'),
+  })
+  expect(actual()).toEqual({
+    doneButtons: ['Mark done'],
+    reply: 'Second reply',
+  })
 })
 
 it('shows a pull request to merge without a card, and keeps it once merged elsewhere', async () => {
