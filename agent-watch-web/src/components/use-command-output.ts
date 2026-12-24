@@ -3,6 +3,9 @@ import { useCallback, useSyncExternalStore } from 'react'
 import { commandOutput, watchCommandOutputs } from '#command-outputs'
 import type { CommandRunTracker, CommandStart } from '#command-runs'
 
+// Rendering on the server has no connection to show the output of.
+const noOutput = () => ''
+
 /** The output so far of these commands, followed while `shown`. */
 export function useCommandOutput(
   tracker: CommandRunTracker | undefined,
@@ -22,8 +25,12 @@ export function useCommandOutput(
     },
     [shown, tracker, sessionId],
   )
-  return useSyncExternalStore(subscribe, () => {
-    const runId = shown ? tracker?.runId(start) : undefined
-    return runId === undefined ? '' : commandOutput(sessionId, runId)
-  })
+  return useSyncExternalStore(
+    subscribe,
+    () => {
+      const runId = shown ? tracker?.runId(start) : undefined
+      return runId === undefined ? '' : commandOutput(sessionId, runId)
+    },
+    noOutput,
+  )
 }

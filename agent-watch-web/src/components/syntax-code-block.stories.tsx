@@ -86,7 +86,7 @@ export const RunningShowsOutput: Story = {
 
 export const IPhoneRunningShowsOutput: Story = {
   ...RunningShowsOutput,
-  parameters: { viewport: { defaultViewport: 'mobile1' } },
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
   name: 'The output opens under the code on a phone',
 }
 
