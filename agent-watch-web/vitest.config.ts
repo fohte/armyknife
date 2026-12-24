@@ -104,6 +104,7 @@ const appTestFiles = [
   'src/components/syntax-code-block.browser.test.tsx',
   'src/components/runnable-code-block.browser.test.tsx',
   'src/components/todo-commands.browser.test.tsx',
+  'src/components/todo-commands-shell-list.browser.test.tsx',
   'src/components/later-group.browser.test.tsx',
   'src/components/session-link.browser.test.tsx',
   'src/components/item-link.browser.test.tsx',

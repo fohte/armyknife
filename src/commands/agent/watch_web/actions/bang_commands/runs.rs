@@ -110,8 +110,8 @@ pub(super) enum Cancel {
 #[derive(Clone, Default)]
 pub(in crate::commands::agent::watch_web) struct CommandRuns {
     locks: KeyedMutexRegistry<(String, String, Vec<String>)>,
-    // shortcut: finished runs are only dropped by a restart after a day, so this grows; add eviction
-    // if its memory use becomes noticeable.
+    // shortcut: finished runs are only dropped by a restart after a day, and successes of a to-do
+    // never, so this grows; add eviction if its memory use becomes noticeable.
     tracked: Arc<Mutex<Tracked>>,
     // Wakes a pending restart.
     changes: Arc<watch::Sender<()>>,
@@ -250,7 +250,7 @@ impl CommandRuns {
                 Some(FinishedRun {
                     run_id: run_id.clone(),
                     session_id: record.session_id.clone(),
-                    // A success of a to-do is kept until the rest of its commands succeed.
+                    // The rest of the commands of a to-do may succeed days later.
                     finished_at: record
                         .finished_at
                         .filter(|at| *at >= oldest || record.todo_success.is_some())?,
