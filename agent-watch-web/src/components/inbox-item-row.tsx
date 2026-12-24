@@ -9,6 +9,7 @@ import {
   type InboxItem,
   inboxItemTitle,
   inboxItemWaitingSince,
+  inboxItemWaitResult,
   inboxKindLabel,
 } from '#inbox-items'
 import { repositoryName } from '#nav-session-tree'
@@ -29,7 +30,7 @@ export function InboxItemRow({
   closing?: boolean
 }) {
   const { session, waiting } = item
-  const result = session.untilDoneResult
+  const result = inboxItemWaitResult(item)
   const snapshotMs = getPageClockTime()
   // The note of a resumed wait expires, so only those rows follow the clock.
   const tracksResumedResult =

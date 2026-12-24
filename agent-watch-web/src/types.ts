@@ -22,6 +22,8 @@ export type SessionTask = {
   number: number
   title: string
   priority: number | null
+  // The rank of the priority in the order configured in tq.
+  priorityOrder?: number
   isClosed?: boolean
   updatedAt?: string | null
 }
@@ -38,6 +40,8 @@ export type PullRequest = {
   ciState?: 'Waiting' | 'InProgress' | 'Successful' | 'Failed' | 'Unknown'
   isCurrentBranch?: boolean
   closedAt?: string
+  // Set in the session list only, under one session per pull request.
+  readyToMergeSince?: string
 }
 
 export type PullRequestCondition = 'merged' | 'approved'

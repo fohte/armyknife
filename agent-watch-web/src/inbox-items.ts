@@ -10,6 +10,7 @@ export type InboxItem = {
   // Unique among the items of all sessions.
   key: string
   session: Session
+  // A PR to merge has the kind `Merge`, which the server never sends.
   waiting: WaitingItem
 }
 
@@ -30,7 +31,12 @@ export function sessionInboxItems(session: Session): InboxItem[] {
 }
 
 function buildInboxItems(session: Session): InboxItem[] {
-  if (session.category !== 'needs_action' || session.isEnded === true) return []
+  if (session.isEnded === true) return []
+  return [...waitingInboxItems(session), ...mergeInboxItems(session)]
+}
+
+function waitingInboxItems(session: Session): InboxItem[] {
+  if (session.category !== 'needs_action') return []
   const seen = new Map<string, number>()
   return (
     (session.waitingItems ?? [])
@@ -48,6 +54,39 @@ function buildInboxItems(session: Session): InboxItem[] {
         return { key: `${id}:${String(occurrence)}`, session, waiting }
       })
   )
+}
+
+function offersMerge({ category, untilDone }: Session) {
+  switch (category) {
+    case 'needs_action':
+    case 'waiting':
+    case 'done':
+      return true
+    // A wait until done, as opposed to the user putting the session off.
+    case 'later':
+      return untilDone?.waiting === true
+    default:
+      return false
+  }
+}
+
+function mergeInboxItems(session: Session): InboxItem[] {
+  if (!offersMerge(session)) return []
+  return (session.pullRequests ?? []).flatMap((pullRequest) => {
+    const { owner, repo, number, readyToMergeSince } = pullRequest
+    if (readyToMergeSince === undefined) return []
+    return [
+      {
+        key: JSON.stringify([session.id, 'Merge', owner, repo, number]),
+        session,
+        waiting: {
+          kind: 'Merge',
+          since: readyToMergeSince,
+          title: pullRequestTitle(pullRequest),
+        },
+      },
+    ]
+  })
 }
 
 export function listInboxItems(sessions: readonly Session[]): InboxItem[] {
@@ -110,37 +149,33 @@ function timestamp(value: string | undefined) {
   return Number.isNaN(parsed) ? 0 : parsed
 }
 
+// The wait whose end brought the item back. A PR to merge does not come from one.
+export function inboxItemWaitResult({ session, waiting }: InboxItem) {
+  return waiting.kind === 'Merge' ? undefined : session.untilDoneResult
+}
+
 // A wait that ended brings the item back, so its age starts again from there.
-export function inboxItemWaitingSince({ session, waiting }: InboxItem) {
+export function inboxItemWaitingSince(item: InboxItem) {
   return Math.max(
-    timestamp(waiting.since),
-    timestamp(session.untilDoneResult?.occurredAt),
+    timestamp(item.waiting.since),
+    timestamp(inboxItemWaitResult(item)?.occurredAt),
   )
 }
 
-// Priority ranks follow the server order: the client does not get the tq order
-// of the priorities.
-function priorityRanks(items: readonly InboxItem[]) {
-  const ranks = new Map<number | null | undefined, number>()
-  for (const { session } of items) {
-    const priority = session.task?.priority
-    if (!ranks.has(priority)) ranks.set(priority, ranks.size)
-  }
-  return ranks
+// A session without a task comes last.
+function priorityRank({ session }: InboxItem) {
+  if (session.task === null) return Number.MAX_SAFE_INTEGER
+  return session.task.priorityOrder ?? Number.MAX_SAFE_INTEGER - 1
 }
 
-// `items` has to be in the server's session order.
 export function groupInboxItems(
   items: readonly InboxItem[],
   sort: InboxSort,
 ): InboxItemGroup[] {
-  const ranks = priorityRanks(items)
-  const rank = ({ session }: InboxItem) =>
-    ranks.get(session.task?.priority) ?? 0
   const newestFirst = (left: InboxItem, right: InboxItem) =>
     inboxItemWaitingSince(right) - inboxItemWaitingSince(left)
   const byPriority = (left: InboxItem, right: InboxItem) =>
-    rank(left) - rank(right) || newestFirst(left, right)
+    priorityRank(left) - priorityRank(right) || newestFirst(left, right)
   const compare = {
     updated: newestFirst,
     priority: byPriority,

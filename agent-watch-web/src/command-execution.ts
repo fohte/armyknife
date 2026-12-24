@@ -7,8 +7,7 @@ import { requestPostJson } from '#session-operation-http'
 import { createSessionOperation } from '#session-operations'
 
 export type CommandExecution =
-  | { cancelled: true }
-  | { exitCode: number; succeeded: boolean; timedOut: boolean }
+  { cancelled: true } | { exitCode: number; succeeded: boolean }
 
 type RunState =
   | { status: 'running' }
@@ -16,7 +15,6 @@ type RunState =
       status: 'finished'
       exitCode: number
       succeeded: boolean
-      timedOut: boolean
     }
   | { status: 'failed'; error: string }
   | { status: 'cancelled' }
@@ -37,8 +35,7 @@ function isRunState(value: unknown): value is RunState {
     case 'finished':
       return (
         typeof value['exitCode'] === 'number' &&
-        typeof value['succeeded'] === 'boolean' &&
-        typeof value['timedOut'] === 'boolean'
+        typeof value['succeeded'] === 'boolean'
       )
     case 'failed':
       return typeof value['error'] === 'string'
@@ -90,8 +87,8 @@ async function waitForRun(
     }
     if (state.value.status === 'cancelled') return ok({ cancelled: true })
     if (state.value.status === 'finished') {
-      const { exitCode, succeeded, timedOut } = state.value
-      return ok({ exitCode, succeeded, timedOut })
+      const { exitCode, succeeded } = state.value
+      return ok({ exitCode, succeeded })
     }
     seen = await tracker.unlisted(runId, seen)
   }

@@ -44,7 +44,6 @@
   color: var(--aw-color-success);
 }
 
-.command-code[data-status='failed'] svg,
-.command-code[data-status='timedOut'] svg {
+.command-code[data-status='failed'] svg {
   color: var(--aw-color-error);
 }

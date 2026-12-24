@@ -62,7 +62,7 @@ export function InboxLaterContent({
   onToggleGroup: (groupId: string) => void
   onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
-  onOpenActions?: ((session: Session) => void) | undefined
+  onOpenActions?: ((session: Session, closable: boolean) => void) | undefined
 }) {
   const { groups, regularLater } = separateLaterSessions(sessions)
   const selectedGroupIdForRows =

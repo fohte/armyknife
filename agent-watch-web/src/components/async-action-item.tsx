@@ -62,19 +62,17 @@ export function AsyncActionItem({
   const changesRequested = action.changesRequested === true
   const Icon = changesRequested
     ? Diff
-    : action.status === 'commandTimedOut'
-      ? Clock3
-      : action.status === 'cancelledCommand'
-        ? Ban
-        : text.icon === 'running'
-          ? LoaderCircle
-          : text.icon === 'success'
-            ? Check
-            : text.icon === 'queued'
-              ? Clock3
-              : text.icon === 'failure'
-                ? AlertCircle
-                : Check
+    : action.status === 'cancelledCommand'
+      ? Ban
+      : text.icon === 'running'
+        ? LoaderCircle
+        : text.icon === 'success'
+          ? Check
+          : text.icon === 'queued'
+            ? Clock3
+            : text.icon === 'failure'
+              ? AlertCircle
+              : Check
   const isFailure = text.icon === 'failure'
   const isRunning = text.icon === 'running'
   const isQueue = text.icon === 'queued'
@@ -104,8 +102,7 @@ export function AsyncActionItem({
     action.status !== 'editorUnsaved' &&
     action.retryable !== false
   const canShowCommandOutput =
-    action.kind === 'command' &&
-    (action.status === 'commandFailed' || action.status === 'commandTimedOut')
+    action.kind === 'command' && action.status === 'commandFailed'
   const closeSummary =
     action.kind === 'close' &&
     action.status === 'closeFailed' &&
@@ -170,11 +167,6 @@ export function AsyncActionItem({
         ) : null}
         {action.kind === 'command' && form !== 'line' ? (
           <code className="async-action-command">{action.command}</code>
-        ) : null}
-        {action.status === 'commandTimedOut' && form !== 'line' ? (
-          <span className="async-action-command-timeout">
-            Stopped after 10 min.
-          </span>
         ) : null}
         {action.kind !== 'until_done' && action.message !== undefined ? (
           <span>{action.message}</span>

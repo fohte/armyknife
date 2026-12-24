@@ -1447,6 +1447,24 @@ const sessionReducerCases: [
     ],
   ],
   [
+    'drops the wait until done when moved to Later',
+    {
+      type: 'later',
+      sessionId: session.id,
+      preset: 'tomorrow',
+      expectedDeadline: '2030-01-02T09:00:00Z',
+    },
+    [{ ...session, untilDone: { waiting: true, targets: [] } }],
+    [
+      {
+        ...session,
+        category: 'later',
+        categoryWhenNotLater: 'needs_action',
+        laterUntil: '2030-01-02T09:00:00Z',
+      },
+    ],
+  ],
+  [
     'waits in Later until selected blockers are resolved',
     {
       type: 'later_until_done',
@@ -1460,6 +1478,7 @@ const sessionReducerCases: [
         category: 'later',
         categoryWhenNotLater: 'needs_action',
         laterUntil: null,
+        untilDone: { waiting: true, targets: [] },
       },
     ],
   ],
@@ -2126,6 +2145,24 @@ const sessionListConfirmationCases: [
       expectedDeadline: '2030-01-02T09:00:00Z',
     },
     [session],
+    false,
+  ],
+  [
+    'keeps Later pending while the session still waits until done',
+    {
+      type: 'later',
+      sessionId: session.id,
+      preset: 'until_it_changes',
+      expectedDeadline: null,
+    },
+    [
+      {
+        ...session,
+        category: 'later',
+        laterUntil: null,
+        untilDone: { waiting: true, targets: [] },
+      },
+    ],
     false,
   ],
   [

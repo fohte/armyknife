@@ -105,9 +105,14 @@ export function InboxView({
   const [localFilterQuery, setLocalFilterQuery] = useState('')
   const [localDialogOpen, setLocalDialogOpen] = useState(false)
   const [draftQuery, setDraftQuery] = useState(controlledFilterQuery ?? '')
-  const [actionSheetSession, setActionSheetSession] = useState<Session | null>(
-    null,
-  )
+  const [actionSheet, setActionSheet] = useState<{
+    session: Session
+    closable: boolean
+  } | null>(null)
+  // Stable, as the rows that receive it are memoized.
+  const openActions = useCallback((session: Session, closable: boolean) => {
+    setActionSheet({ session, closable })
+  }, [])
   const filterQuery = controlledFilterQuery ?? localFilterQuery
   const filterDialogOpen = controlledFilterDialogOpen ?? localDialogOpen
   const filters = parseInboxFilterQuery(filterQuery)
@@ -239,7 +244,7 @@ export function InboxView({
         isMobile,
         onLater,
         onCloseSession,
-        onOpenActions: setActionSheetSession,
+        onOpenActions: openActions,
         groupByProject: inboxSort === 'project',
       })}
       <footer className="inbox-footer" aria-label="Keyboard shortcuts">
@@ -272,11 +277,13 @@ export function InboxView({
         onCloseFilter={() => {
           setFilterDialogOpen(false)
         }}
-        actionSheetSession={actionSheetSession}
+        actionSheetSession={actionSheet?.session ?? null}
         onLater={onLater}
-        onCloseSession={onCloseSession}
+        onCloseSession={
+          actionSheet?.closable === false ? undefined : onCloseSession
+        }
         onDismissActions={() => {
-          setActionSheetSession(null)
+          setActionSheet(null)
         }}
       />
     </section>

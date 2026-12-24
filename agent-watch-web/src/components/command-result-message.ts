@@ -7,7 +7,8 @@ export type CommandOutputRefresh = (
 ) => Promise<number | null> | number | null | undefined
 
 export function isCommandResultText(text: string) {
-  // Conversations keep results that report the timeout in seconds.
+  // Commands have no time limit, but conversations keep results that report a
+  // timeout, in minutes or seconds.
   return (
     /^Command (?:exited with code \d+|cancelled|timed out after \d+ (?:minutes|seconds)) in /.test(
       text,

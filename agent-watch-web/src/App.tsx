@@ -342,6 +342,7 @@ function AppContent() {
     conversationOpen,
     selectedId,
     selectedGroupId: inboxItemPane.keyboard.selectedGroupId,
+    selectedInboxRow,
     setSelectedInboxRow,
     view,
     selectedSession,

@@ -45,7 +45,7 @@ export function SessionRowActionsSheet({
             ›
           </span>
         </Button>
-        {onCloseSession === undefined || session.category === 'done' ? null : (
+        {onCloseSession === undefined ? null : (
           <Button
             type="button"
             variant="plain"

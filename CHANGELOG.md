@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1227](https://github.com/fohte/armyknife/compare/v0.1.1226...v0.1.1227) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** show running command output ([#3065](https://github.com/fohte/armyknife/issues/3065)) ([01579fe](https://github.com/fohte/armyknife/commit/01579fe9a794dce65f613eca3bbf69617da394b6))
+* **agent-watch-web:** support pinning the session info column beside the conversation ([#3066](https://github.com/fohte/armyknife/issues/3066)) ([6d9bdd3](https://github.com/fohte/armyknife/commit/6d9bdd3e8ee8aaee59207feb64945d4a3f43f65d))
+
 ## [0.1.1226](https://github.com/fohte/armyknife/compare/v0.1.1225...v0.1.1226) (2026-12-24)
 
 

@@ -34,7 +34,6 @@ pub(in crate::commands::agent::watch_web) use runs::{
 };
 use transcript::transcript_contains_message;
 
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 // Short enough for proxies and mobile networks to keep the request open.
 const RUN_STATUS_WAIT: Duration = Duration::from_secs(20);
 // How much of the output of a command is kept.
@@ -153,10 +152,9 @@ async fn run_and_deliver(
     let cwd = session.cwd.clone();
     let runtime = state.runtime.clone();
     let command_control = Arc::clone(&control);
-    let result = wait_for_command(move || {
-        runtime.execute_command(&cwd, &script, COMMAND_TIMEOUT, &command_control)
-    })
-    .await?;
+    let result =
+        wait_for_command(move || runtime.execute_command(&cwd, &script, None, &command_control))
+            .await?;
     let cancelled = control.end();
     let result_message = command_result_message(&commands, &session.cwd, &result, cancelled);
     deliver(
@@ -189,17 +187,11 @@ async fn wait_for_adopted(
     handed: HandedOverRun,
     control: Arc<CommandControl>,
 ) -> Result<RunStatus, ApiError> {
-    let elapsed = chrono::Utc::now().timestamp_millis() - handed.listed.started_at;
-    let remaining = COMMAND_TIMEOUT.saturating_sub(Duration::from_millis(
-        u64::try_from(elapsed).unwrap_or_default(),
-    ));
     let shell = handed.shell;
     let command_control = Arc::clone(&control);
     // Before anything that can fail, so that the shell is always reaped.
-    let result = wait_for_command(move || {
-        process::wait_for_adopted_shell(shell, remaining, &command_control)
-    })
-    .await?;
+    let result =
+        wait_for_command(move || process::wait_for_adopted_shell(shell, &command_control)).await?;
     let cancelled = control.end();
     let result_message =
         command_result_message(&handed.listed.commands, &handed.cwd, &result, cancelled);
@@ -296,8 +288,10 @@ async fn deliver(
     }
     Ok(RunStatus::Finished {
         exit_code: result.exit_code,
-        succeeded: result.exit_code == 0 && !result.timed_out,
-        timed_out: result.timed_out,
+        succeeded: result.exit_code == 0,
+        // Pages loaded while commands had a time limit reject a response without `timedOut`.
+        // Remove once no such page can still be open.
+        timed_out: false,
     })
 }
 
@@ -439,8 +433,6 @@ fn command_result_message(
 ) -> String {
     let status = if cancelled {
         "cancelled".to_string()
-    } else if result.timed_out {
-        format!("timed out after {} minutes", COMMAND_TIMEOUT.as_secs() / 60)
     } else {
         format!("exited with code {}", result.exit_code)
     };

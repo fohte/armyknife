@@ -814,13 +814,12 @@ export const ReviewDocumentPrUpdateFailed: Story = {
   },
 }
 
-type RunCommandSceneState = 'running' | 'succeeded' | 'failed' | 'timedOut'
+type RunCommandSceneState = 'running' | 'succeeded' | 'failed'
 
 const COMMAND_STATES: Record<RunCommandSceneState, CodeBlockRunState> = {
   running: { status: 'running', elapsedSeconds: 2 },
   succeeded: { status: 'succeeded' },
   failed: { status: 'failed', exitCode: 1 },
-  timedOut: { status: 'timedOut' },
 }
 
 function RunCommandFeedbackScene({
@@ -840,9 +839,7 @@ function RunCommandFeedbackScene({
         ? 'runningCommand'
         : state === 'succeeded'
           ? 'ranCommand'
-          : state === 'failed'
-            ? 'commandFailed'
-            : 'commandTimedOut',
+          : 'commandFailed',
     ...(state === 'failed' ? { exitCode: 1 } : {}),
   }
   const resultMessage: Extract<ChatItem, { type: 'user' }> | null =
@@ -851,7 +848,7 @@ function RunCommandFeedbackScene({
       : {
           type: 'user',
           timestamp: '2030-09-12T03:03:00.000Z',
-          text: `${state === 'timedOut' ? 'Command timed out after 10 minutes' : `Command exited with code ${state === 'succeeded' ? '0' : '1'}`} in /workspace/example.
+          text: `Command exited with code ${state === 'succeeded' ? '0' : '1'} in /workspace/example.
 
 Command:
 \`\`\`text
@@ -860,7 +857,7 @@ $ printf 'sample output'
 
 Output:
 \`\`\`text
-${state === 'succeeded' ? 'sample output' : state === 'failed' ? 'sample error' : '(empty)'}
+${state === 'succeeded' ? 'sample output' : 'sample error'}
 \`\`\``,
         }
   const time = '12:03'
@@ -1050,22 +1047,6 @@ export const FailedRunCommandInActivity: Story = {
   },
 }
 
-export const RunCommandTimedOut: Story = {
-  name: 'A timed out command explains when it stopped.',
-  args: {
-    form: 'toast',
-    action: { ...commandAction, status: 'commandTimedOut' },
-  },
-}
-
-export const TimedOutRunCommandInActivity: Story = {
-  name: 'Activity explains when a command timed out.',
-  args: {
-    form: 'row',
-    action: { ...commandAction, status: 'commandTimedOut' },
-  },
-}
-
 export const RunCommandIsRunningInConversation: Story = {
   name: 'The conversation shows a running command.',
   args: { form: 'line', action: commandAction, time: '12:03' },
@@ -1085,15 +1066,6 @@ export const RunCommandFailedInConversation: Story = {
   args: {
     form: 'line',
     action: { ...commandAction, status: 'commandFailed', exitCode: 1 },
-    time: '12:03',
-  },
-}
-
-export const RunCommandTimedOutInConversation: Story = {
-  name: 'The conversation shows the timed out command result.',
-  args: {
-    form: 'line',
-    action: { ...commandAction, status: 'commandTimedOut' },
     time: '12:03',
   },
 }
@@ -1148,16 +1120,6 @@ export const RunCommandFailedSceneOnIPhone: Story = {
   ...commandSceneStory('failed', true),
 }
 
-export const RunCommandTimedOutSceneOnPc: Story = {
-  name: 'The PC conversation shows a timed out command and its toast.',
-  ...commandSceneStory('timedOut', false),
-}
-
-export const RunCommandTimedOutSceneOnIPhone: Story = {
-  name: 'The iPhone conversation shows a timed out command and its toast.',
-  ...commandSceneStory('timedOut', true),
-}
-
 export const FailedCommandOutputIsHighlightedOnPc: Story = {
   name: 'The PC conversation highlights a failed result after Show output.',
   ...commandSceneStory('failed', false, true),
@@ -1166,16 +1128,6 @@ export const FailedCommandOutputIsHighlightedOnPc: Story = {
 export const FailedCommandOutputIsHighlightedOnIPhone: Story = {
   name: 'The iPhone conversation highlights a failed result after Show output.',
   ...commandSceneStory('failed', true, true),
-}
-
-export const TimedOutCommandOutputIsHighlightedOnPc: Story = {
-  name: 'The PC conversation highlights a timed out result after Show output.',
-  ...commandSceneStory('timedOut', false, true),
-}
-
-export const TimedOutCommandOutputIsHighlightedOnIPhone: Story = {
-  name: 'The iPhone conversation highlights a timed out result after Show output.',
-  ...commandSceneStory('timedOut', true, true),
 }
 
 export const UnsavedEditorInputRefusesCreatePr: Story = {

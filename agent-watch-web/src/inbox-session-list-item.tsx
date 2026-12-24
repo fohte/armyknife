@@ -52,14 +52,15 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
   isMobile: boolean
   onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
-  onOpenActions?: ((session: Session) => void) | undefined
+  onOpenActions?: ((session: Session, closable: boolean) => void) | undefined
   defaultSwiped?: boolean
   defaultDragOffset?: number
 }) {
   const selected = session.id === selectedId && rowGroupId === selectedGroupId
   const showLaterAction = onLater !== undefined
-  const showCloseAction =
-    onCloseSession !== undefined && session.category !== 'done'
+  // An item of a Done session closes like any other item.
+  const closable = item !== undefined || session.category !== 'done'
+  const showCloseAction = onCloseSession !== undefined && closable
   const swipeWidth = (showLaterAction ? 88 : 0) + (showCloseAction ? 88 : 0)
   const [swiped, setSwiped] = useState(defaultSwiped)
   const [dragOffset, setDragOffset] = useState(
@@ -145,7 +146,7 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
         pointerStart.current = null
         setSwiped(false)
         setDragOffset(0)
-        onOpenActions(session)
+        onOpenActions(session, closable)
       }, 500)
       longPressTimer.current = { pointerId, timeout }
     }
@@ -240,7 +241,7 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
           clearLongPress()
           pointerStart.current = null
           suppressClick.current = true
-          onOpenActions(session)
+          onOpenActions(session, closable)
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}

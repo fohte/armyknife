@@ -263,7 +263,8 @@ it('shows command output as the only command failure action', () => {
     sessionTitle: 'Example session',
     kind: 'command',
     command: "printf 'sample output'",
-    status: 'commandTimedOut',
+    status: 'commandFailed',
+    exitCode: 124,
     createdAt: 1_800_000_000_004,
   }
   const calls: string[] = []
@@ -298,7 +299,7 @@ it('shows command output as the only command failure action', () => {
   })
   expect(snapshot()).toEqual({
     beforeClick: {
-      actionText: `Command timed outprintf 'sample output'Stopped after 10 min.Show output${formatAsyncActionTime(action.createdAt)}`,
+      actionText: `Command failed · exit 124printf 'sample output'Show output${formatAsyncActionTime(action.createdAt)}`,
       buttons: ['Show output'],
       commandTag: "printf 'sample output'",
     },

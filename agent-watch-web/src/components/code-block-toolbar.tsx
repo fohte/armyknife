@@ -1,4 +1,4 @@
-import { Ban, Check, Clock, LoaderCircle, Play, X } from 'lucide-react'
+import { Ban, Check, LoaderCircle, Play, X } from 'lucide-react'
 import type { Ref } from 'react'
 
 import { CodeBlockCopyButton } from '#components/code-block-copy-button'
@@ -13,7 +13,7 @@ export type CodeBlockRunState =
   | { status: 'cancelling'; output?: string }
   // `onShowOutput` is absent when the message of the result is not known.
   | {
-      status: 'succeeded' | 'timedOut' | 'cancelled'
+      status: 'succeeded' | 'cancelled'
       onShowOutput?: () => void
     }
   | { status: 'failed'; exitCode: number; onShowOutput?: () => void }
@@ -49,17 +49,21 @@ export function runOutput(state: CodeBlockRunState | undefined) {
 }
 
 export function formatRunningTime(seconds: number) {
-  return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor(seconds / 60) % 60
+  const rest = pad(seconds % 60)
+  return hours > 0
+    ? `${String(hours)}:${pad(minutes)}:${rest}`
+    : `${String(minutes)}:${rest}`
 }
 
 export function describeEndedRun(state: EndedState) {
   return state.status === 'failed'
     ? { Icon: X, label: `Exit ${String(state.exitCode)}` }
-    : state.status === 'timedOut'
-      ? { Icon: Clock, label: 'Timed out' }
-      : state.status === 'cancelled'
-        ? { Icon: Ban, label: 'Cancelled' }
-        : { Icon: Check, label: 'Ran' }
+    : state.status === 'cancelled'
+      ? { Icon: Ban, label: 'Cancelled' }
+      : { Icon: Check, label: 'Ran' }
 }
 
 function RunResult({ state }: { state: EndedState }) {
