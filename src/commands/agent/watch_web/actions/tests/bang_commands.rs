@@ -205,7 +205,7 @@ async fn command_from_a_todo_body_can_be_previewed_and_executed(action_context: 
                 "body": { "status": "finished", "exitCode": 0, "succeeded": true, "timedOut": false },
                 "calls": [
                     {
-                        "kind": "execute-command", "timeoutSeconds": 600,
+                        "kind": "execute-command", "timeoutSeconds": null,
                         "cwd": action_context.temp_dir.path(),
                         "command": expected_script,
                     },
@@ -386,7 +386,7 @@ async fn concurrent_identical_commands_execute_only_once(action_context: ActionC
                 "body": {"error": "this command is already running"},
                 "calls": [
                     json!({
-                        "kind": "execute-command", "timeoutSeconds": 600,
+                        "kind": "execute-command", "timeoutSeconds": null,
                         "cwd": action_context.temp_dir.path(),
                         "command": indoc! {r#"
                             set +e
@@ -405,7 +405,7 @@ async fn concurrent_identical_commands_execute_only_once(action_context: ActionC
                 "body": {"status": "finished", "exitCode": 0, "succeeded": true, "timedOut": false},
                 "calls": [
                     json!({
-                        "kind": "execute-command", "timeoutSeconds": 600,
+                        "kind": "execute-command", "timeoutSeconds": null,
                         "cwd": action_context.temp_dir.path(),
                         "command": indoc! {r#"
                             set +e
@@ -493,7 +493,7 @@ async fn command_execution_returns_output_to_the_session(
                 "body": {"status": "finished", "exitCode": 0, "succeeded": true, "timedOut": false},
                 "calls": [
                     json!({
-                        "kind": "execute-command", "timeoutSeconds": 600,
+                        "kind": "execute-command", "timeoutSeconds": null,
                         "cwd": action_context.temp_dir.path(),
                         "command": indoc::indoc! {"
                             set +e
@@ -572,7 +572,7 @@ async fn command_execution_delivers_output_when_queue_storage_fails(action_conte
                 "body": {"status": "finished", "exitCode": 0, "succeeded": true, "timedOut": false},
                 "calls": [
                     json!({
-                        "kind": "execute-command", "timeoutSeconds": 600,
+                        "kind": "execute-command", "timeoutSeconds": null,
                         "cwd": session.cwd,
                         "command": indoc! {r#"
                             set +e
@@ -600,7 +600,7 @@ async fn command_execution_delivers_output_when_queue_storage_fails(action_conte
 #[case::partial_output("partial output", "partial output")]
 #[case::no_output("", "(empty)")]
 #[tokio::test]
-async fn timed_out_command_sends_its_output_and_reports_timeout(
+async fn failed_command_sends_its_output_and_exit_code(
     #[case] output: &str,
     #[case] output_block: &str,
     action_context: ActionContext,
@@ -620,7 +620,7 @@ async fn timed_out_command_sends_its_output_and_reports_timeout(
     action_context.set_command_result(CommandResult {
         exit_code: 124,
         output: output.to_string(),
-        timed_out: true,
+        timed_out: false,
     });
 
     let body = execute_and_wait(
@@ -631,7 +631,7 @@ async fn timed_out_command_sends_its_output_and_reports_timeout(
     .await;
     let cwd = action_context.temp_dir.path().display().to_string();
     let expected_message = indoc! {r#"
-        Command timed out after 10 minutes in {cwd}.
+        Command exited with code 124 in {cwd}.
 
         Command:
         ```
@@ -650,10 +650,10 @@ async fn timed_out_command_sends_its_output_and_reports_timeout(
         body,
         json!({
             "status": StatusCode::OK.as_u16(),
-            "body": {"status": "finished", "exitCode": 124, "succeeded": false, "timedOut": true},
+            "body": {"status": "finished", "exitCode": 124, "succeeded": false, "timedOut": false},
             "calls": [
                 json!({
-                    "kind": "execute-command", "timeoutSeconds": 600,
+                    "kind": "execute-command", "timeoutSeconds": null,
                     "cwd": action_context.temp_dir.path(),
                     "command": indoc! {r#"
                         set +e

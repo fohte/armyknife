@@ -178,9 +178,6 @@ export function useCommandRun({
     if (action.status === 'ranCommand') {
       return { status: 'succeeded', ...output }
     }
-    if (action.status === 'commandTimedOut') {
-      return { status: 'timedOut', ...output }
-    }
     if (action.status === 'cancelledCommand') {
       return { status: 'cancelled', ...output }
     }

@@ -25,8 +25,6 @@ function describe(state: CodeBlockRunState) {
       return { Icon: Check, label: 'ran' }
     case 'failed':
       return { Icon: X, label: `exit ${String(state.exitCode)}` }
-    case 'timedOut':
-      return { Icon: X, label: 'timed out' }
     default:
       return { Icon: Play, label: 'run' }
   }

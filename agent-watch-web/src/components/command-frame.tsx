@@ -33,7 +33,6 @@ export function CommandFrame({
   const ended =
     state.status === 'succeeded' ||
     state.status === 'failed' ||
-    state.status === 'timedOut' ||
     state.status === 'cancelled'
       ? state
       : null

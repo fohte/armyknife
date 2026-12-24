@@ -131,10 +131,11 @@ impl CommandControl {
         self.wakes.clone()
     }
 
-    pub(super) fn wait(&self, timeout: Duration) -> Result<Wake, RecvTimeoutError> {
-        self.woken
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .recv_timeout(timeout)
+    pub(super) fn wait(&self, timeout: Option<Duration>) -> Result<Wake, RecvTimeoutError> {
+        let woken = self.woken.lock().unwrap_or_else(PoisonError::into_inner);
+        match timeout {
+            Some(timeout) => woken.recv_timeout(timeout),
+            None => woken.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        }
     }
 }

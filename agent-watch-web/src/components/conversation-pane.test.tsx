@@ -5776,24 +5776,24 @@ it('confirms a message sent in a linked window from the latest refresh', async (
 it.each([
   {
     name: 'success',
-    response: { exitCode: 0, succeeded: true, timedOut: false },
+    response: { exitCode: 0, succeeded: true },
     commandLabel: '! printf safe, ran',
     toast: 'Ran commandprintf safe',
     conversationLine: 'Ran command · <time>',
   },
   {
     name: 'nonzero exit',
-    response: { exitCode: 1, succeeded: false, timedOut: false },
+    response: { exitCode: 1, succeeded: false },
     commandLabel: '! printf safe, exit 1',
     toast: 'Command failed · exit 1printf safeShow output',
     conversationLine: 'Command failed (exit 1) · <time>',
   },
   {
-    name: 'timeout',
-    response: { exitCode: 124, succeeded: false, timedOut: true },
-    commandLabel: '! printf safe, timed out',
-    toast: 'Command timed outprintf safeStopped after 10 min.Show output',
-    conversationLine: 'Command timed out · <time>',
+    name: 'exit code 124',
+    response: { exitCode: 124, succeeded: false },
+    commandLabel: '! printf safe, exit 124',
+    toast: 'Command failed · exit 124printf safeShow output',
+    conversationLine: 'Command failed (exit 124) · <time>',
   },
 ])(
   'executes a bang command from a todo card and reports $name',
@@ -5822,7 +5822,7 @@ it.each([
       type: 'user',
       // Recorded after the command starts, so it has to be later than the click.
       timestamp: '2099-01-01T00:00:00Z',
-      text: `${response.timedOut ? 'Command timed out after 10 minutes' : `Command exited with code ${String(response.exitCode)}`} in /workspace/example.
+      text: `Command exited with code ${String(response.exitCode)} in /workspace/example.
 
 Command:
 \`\`\`text

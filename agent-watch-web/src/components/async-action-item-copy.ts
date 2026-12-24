@@ -157,8 +157,6 @@ export function copyAsyncAction(action: AsyncAction) {
               title: `Command failed · exit ${String(action.exitCode)}`,
               line: `Command failed (exit ${String(action.exitCode)})`,
             }
-      case 'commandTimedOut':
-        return { title: 'Command timed out', line: 'Command timed out' }
       case 'launching': {
         if (action.kind !== 'launch') return { title: '', line: '' }
         const engine =

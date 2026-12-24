@@ -578,7 +578,7 @@ mod tests {
             &self,
             cwd: &std::path::Path,
             command: &str,
-            timeout: std::time::Duration,
+            timeout: Option<std::time::Duration>,
             control: &std::sync::Arc<super::CommandControl>,
         ) -> Result<CommandResult> {
             if *self.real_shell.lock().unwrap() {
@@ -590,7 +590,7 @@ mod tests {
                 "kind": "execute-command",
                 "cwd": cwd,
                 "command": command,
-                "timeoutSeconds": timeout.as_secs(),
+                "timeoutSeconds": timeout.map(|timeout| timeout.as_secs()),
             }));
             if let Some((started, release)) = self.command_gate.lock().unwrap().take() {
                 let _ = started.send(());

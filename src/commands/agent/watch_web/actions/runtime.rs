@@ -28,7 +28,7 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
         &self,
         cwd: &Path,
         command: &str,
-        timeout: Duration,
+        timeout: Option<Duration>,
         control: &Arc<CommandControl>,
     ) -> Result<CommandResult>;
     fn rewind_session(
@@ -164,7 +164,7 @@ impl ActionRuntime for LiveActionRuntime {
         &self,
         cwd: &std::path::Path,
         command: &str,
-        timeout: Duration,
+        timeout: Option<Duration>,
         control: &Arc<CommandControl>,
     ) -> Result<CommandResult> {
         super::bang_commands::execute_command(cwd, command, timeout, control)

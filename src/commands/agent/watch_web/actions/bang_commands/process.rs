@@ -23,7 +23,7 @@ const KILLED_SHELL_WAIT: Duration = Duration::from_secs(1);
 pub(in crate::commands::agent::watch_web::actions) fn execute_command(
     cwd: &std::path::Path,
     command_text: &str,
-    timeout: Duration,
+    timeout: Option<Duration>,
     control: &Arc<CommandControl>,
 ) -> Result<CommandResult> {
     let shell = std::env::var_os("SHELL").context("SHELL is not set")?;
@@ -34,7 +34,7 @@ pub(in crate::commands::agent::watch_web::actions) fn execute_command(
 
 pub(in crate::commands::agent::watch_web::actions) fn run_command(
     process: Command,
-    timeout: Duration,
+    timeout: Option<Duration>,
     control: &Arc<CommandControl>,
 ) -> Result<CommandResult> {
     run_to_completion(process, timeout, control, Stop::default())
@@ -43,7 +43,6 @@ pub(in crate::commands::agent::watch_web::actions) fn run_command(
 /// Goes on with a command whose shell the replaced process started.
 pub(super) fn wait_for_adopted_shell(
     shell: Shell,
-    timeout: Duration,
     control: &Arc<CommandControl>,
 ) -> Result<CommandResult> {
     // Removed when dropped, like the file of a command started here.
@@ -54,12 +53,12 @@ pub(super) fn wait_for_adopted_shell(
         control.end();
         bail!("the command is no longer a child of watch-web");
     }
-    wait_for_shell(shell.pid, output, timeout, control, Stop::default())
+    wait_for_shell(shell.pid, output, None, control, Stop::default())
 }
 
 fn run_to_completion(
     mut process: Command,
-    timeout: Duration,
+    timeout: Option<Duration>,
     control: &Arc<CommandControl>,
     stop: Stop,
 ) -> Result<CommandResult> {
@@ -104,7 +103,7 @@ fn run_to_completion(
 fn wait_for_shell(
     pid: u32,
     output: TempPath,
-    timeout: Duration,
+    timeout: Option<Duration>,
     control: &Arc<CommandControl>,
     stop: Stop,
 ) -> Result<CommandResult> {
@@ -216,7 +215,7 @@ mod tests {
 
     // These tests spawn a real `sh`: the behavior under test is what the OS does with the
     // process, its group, and its output file. No login shell, so that no profile adds output.
-    fn run(script: &str, timeout: Duration) -> (i32, String, bool) {
+    fn run(script: &str, timeout: Option<Duration>) -> (i32, String, bool) {
         let mut process = Command::new("sh");
         process.args(["-c", script]);
         let CommandResult {
@@ -231,7 +230,7 @@ mod tests {
     #[rstest]
     #[case::interleaved_streams(
         "echo one; echo two >&2; echo three; echo four >&2; exit 3",
-        Duration::from_secs(10),
+        Some(Duration::from_secs(10)),
         (3, indoc! {"
             one
             two
@@ -239,11 +238,12 @@ mod tests {
             four
         "}, false),
     )]
-    #[case::no_output("true", Duration::from_secs(10), (0, "", false))]
-    #[case::timed_out("echo started; sleep 30", Duration::from_secs(2), (124, "started\n", true))]
+    #[case::no_output("true", Some(Duration::from_secs(10)), (0, "", false))]
+    #[case::without_limit("echo done", None, (0, "done\n", false))]
+    #[case::timed_out("echo started; sleep 30", Some(Duration::from_secs(2)), (124, "started\n", true))]
     fn returns_exit_code_and_output_in_written_order(
         #[case] script: &str,
-        #[case] timeout: Duration,
+        #[case] timeout: Option<Duration>,
         #[case] expected: (i32, &str, bool),
     ) {
         let (exit_code, output, timed_out) = run(script, timeout);
@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn keeps_only_the_end_of_long_output() {
-        let result = run("printf x; printf '%016384d' 0", Duration::from_secs(10));
+        let result = run("printf x; printf '%016384d' 0", None);
 
         assert_eq!(
             result,
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn stops_processes_left_in_the_group_when_the_command_exits() {
-        let (_, output, _) = run("sleep 30 & printf %s \"$!\"", Duration::from_secs(10));
+        let (_, output, _) = run("sleep 30 & printf %s \"$!\"", None);
         let background_pid = output.parse().expect("the shell should print the PID");
 
         assert!(wait_for_process_exit(
@@ -305,8 +305,7 @@ mod tests {
             }
         });
 
-        let result = run_to_completion(process, Duration::from_secs(60), &control, stop)
-            .expect("command should run");
+        let result = run_to_completion(process, None, &control, stop).expect("command should run");
         let (pid, started) = canceller.join().expect("canceller should finish");
 
         Cancelled {
@@ -384,7 +383,7 @@ mod tests {
         let control = Arc::<CommandControl>::default();
         control.cancel();
 
-        let result = run_to_completion(process, Duration::from_secs(10), &control, Stop::default())
+        let result = run_to_completion(process, None, &control, Stop::default())
             .expect("cancelled command should return");
 
         assert_eq!(

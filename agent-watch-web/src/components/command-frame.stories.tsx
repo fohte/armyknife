@@ -74,6 +74,18 @@ export const IPhoneRunning: Story = {
   name: 'The sheet shows the elapsed time and Cancel while the command runs',
 }
 
+export const RunningOverAnHour: Story = {
+  name: 'The frame shows hours once the command has run for over an hour',
+  args: { run: run({ status: 'running', elapsedSeconds: 3734 }) },
+}
+
+export const IPhoneRunningOverAnHour: Story = {
+  ...RunningOverAnHour,
+  ...phone,
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+  name: 'The sheet shows hours once the command has run for over an hour',
+}
+
 export const Cancelling: Story = {
   name: 'The frame shows that the command is being cancelled',
   args: { run: run({ status: 'cancelling' }) },
@@ -124,15 +136,4 @@ export const IPhoneFailed: Story = {
   ...Failed,
   ...phone,
   name: 'The sheet shows the exit code of a failed run',
-}
-
-export const TimedOut: Story = {
-  name: 'The frame shows that a run timed out',
-  args: { run: run({ status: 'timedOut', onShowOutput: () => undefined }) },
-}
-
-export const IPhoneTimedOut: Story = {
-  ...TimedOut,
-  ...phone,
-  name: 'The sheet shows that a run timed out',
 }
