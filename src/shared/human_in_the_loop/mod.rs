@@ -73,7 +73,6 @@ pub(crate) const PR_DRAFT_REVIEW_MARKER: &str = "pr-draft-review:";
 /// asleep when Claude Code invokes the command, where Ghostty's AppleScript
 /// call succeeds but the terminal window never initializes.
 const TERMINAL_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
-const FIFO_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 #[cfg(test)]
 struct TestWorkerDeadline {
@@ -455,14 +454,14 @@ fn create_fifo_with_suffix(document_path: &Path, suffix: &str) -> Result<PathBuf
 /// Wait for a FIFO signal until `timeout`, returning `TerminalLaunchFailed` on expiry.
 /// Used for the started-FIFO so a dead terminal emulator doesn't cause the parent process to hang.
 ///
-/// `file` is non-blocking, so this polls with short sleeps until either data arrives or the
-/// deadline passes.
+/// `file` is non-blocking, so this waits for it to become readable until the deadline passes.
 #[cfg(unix)]
 fn wait_for_fifo_signal_with_timeout(
     mut file: std::fs::File,
     _fifo_path: &Path,
     timeout: Duration,
 ) -> Result<()> {
+    use std::os::fd::AsRawFd;
     use std::time::Instant;
 
     let deadline = Instant::now() + timeout;
@@ -476,9 +475,7 @@ fn wait_for_fifo_signal_with_timeout(
                 timeout_secs: timeout.as_secs(),
             });
         }
-        // This polls for the terminal's startup signal, and only until the deadline above.
-        // ast-grep-ignore: no-polling-timer
-        std::thread::sleep(FIFO_POLL_INTERVAL.min(remaining));
+        crate::infra::process::wait_for_exit_or_readable_fd(&[], file.as_raw_fd(), Some(remaining));
     }
 }
 
@@ -791,12 +788,14 @@ mod tests {
             signal_fifo_with_byte(&writer_path, b'0');
         });
 
-        wait_for_fifo_signal_with_timeout(
-            fifo_reader.reader,
-            &fifo_reader.fifo_path,
-            Duration::from_secs(2),
-        )
-        .expect("expected Ok");
+        let timeout = Duration::from_secs(30);
+        let start = std::time::Instant::now();
+        let result =
+            wait_for_fifo_signal_with_timeout(fifo_reader.reader, &fifo_reader.fifo_path, timeout)
+                .map_err(|error| error.to_string());
+
+        // A wait that misses the byte still reads it, but only at the deadline.
+        assert_eq!((result, start.elapsed() < timeout), (Ok(()), true));
     }
 
     #[rstest]

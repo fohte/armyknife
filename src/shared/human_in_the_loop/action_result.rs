@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::review_finish::path_with_suffix;
+use crate::infra::process::{dir_entry_names, wait_for_exit_or_dir_change};
 
 const ACTION_RESULT_SUFFIX: &str = ".watch-web-action-result";
 const ACTION_DOCUMENT_SNAPSHOT_SUFFIX: &str = ".watch-web-action-snapshot";
@@ -243,20 +244,30 @@ fn wait_for_action_result_until(
     document_path: &Path,
     deadline: Instant,
 ) -> std::io::Result<ReviewDocumentActionResult> {
+    let directory = watched_directory(document_path);
     loop {
+        // Listed before the read, so a result saved after the read still counts as a change.
+        let known_entries = dir_entry_names(directory).unwrap_or_default();
         if let Some(result) = read_action_result(document_path)? {
             return Ok(result);
         }
-        if Instant::now() >= deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
                 "Timed out waiting for the watch-web action result. The action may still be running in watch-web; do not retry submit or push.",
             ));
         }
-        // This polls for the result file; a parent-directory watcher can detect its atomic rename.
-        // ast-grep-ignore: no-polling-timer
-        std::thread::sleep(Duration::from_millis(100));
+        wait_for_exit_or_dir_change(&[], directory, &known_entries, Some(remaining));
     }
+}
+
+fn watched_directory(document_path: &Path) -> &Path {
+    // A bare file name has an empty parent, which cannot be watched.
+    document_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
 pub(crate) fn action_result_after_review_completion(
@@ -314,11 +325,13 @@ mod tests {
     use super::{
         ReviewDocumentAction, ReviewDocumentActionResult, action_result_after_review_completion,
         document_hash, save_action_document_snapshot, save_action_result, successful_action_result,
-        take_action_document_snapshot, wait_for_action_result_until,
+        take_action_document_snapshot, wait_for_action_result_until, watched_directory,
     };
     use rstest::rstest;
     use std::fs;
-    use std::time::Instant;
+    use std::path::Path;
+    use std::thread;
+    use std::time::{Duration, Instant};
     use tempfile::TempDir;
 
     #[test]
@@ -334,6 +347,48 @@ mod tests {
                 std::io::ErrorKind::TimedOut,
                 "Timed out waiting for the watch-web action result. The action may still be running in watch-web; do not retry submit or push.".to_owned(),
             ),
+        );
+    }
+
+    #[test]
+    fn result_saved_after_an_unrelated_file_wakes_the_wait() {
+        let directory = TempDir::new().expect("fixture directory should be created");
+        let document_path = directory.path().join("review.md");
+        let result = ReviewDocumentActionResult::new(
+            ReviewDocumentAction::CreatePr,
+            true,
+            "Operation result.".to_owned(),
+            "document-hash".to_owned(),
+            None,
+        );
+        let unrelated_path = directory.path().join("unrelated.txt");
+        let writer_document_path = document_path.clone();
+        let writer_result = result.clone();
+        let writer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            fs::write(unrelated_path, "").expect("unrelated file should be written");
+            thread::sleep(Duration::from_millis(50));
+            save_action_result(&writer_document_path, &writer_result)
+                .expect("action result should be saved");
+        });
+        let timeout = Duration::from_secs(30);
+        let start = Instant::now();
+
+        let observed = wait_for_action_result_until(&document_path, start + timeout)
+            .expect("action result should arrive");
+        writer.join().expect("writer thread should finish");
+
+        // A wait that misses the change still finds the result, but only at the deadline.
+        assert_eq!((observed, start.elapsed() < timeout), (result, true));
+    }
+
+    #[rstest]
+    #[case::nested("drafts/review.md", "drafts")]
+    #[case::bare_file_name("review.md", ".")]
+    fn watches_the_directory_of_the_document(#[case] document_path: &str, #[case] expected: &str) {
+        assert_eq!(
+            watched_directory(Path::new(document_path)),
+            Path::new(expected)
         );
     }
 
