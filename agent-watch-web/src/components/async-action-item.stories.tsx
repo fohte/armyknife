@@ -1565,3 +1565,28 @@ export const WorkTypeClearInProgress: Story = {
     form: 'row',
   },
 }
+
+const unresponsiveEditorAction: AsyncAction = {
+  id: 96,
+  kind: 'review_document',
+  sessionId: 'sample-session',
+  sessionTitle: 'Review the deployment plan',
+  status: 'editorUnresponsive',
+  reviewDocumentAction: 'Post comment',
+  createdAt: 1_800_000_000_000,
+}
+
+export const UnresponsiveEditorToast: Story = {
+  name: 'The toast offers to open the draft an unresponsive editor refused.',
+  args: { action: unresponsiveEditorAction, form: 'toast' },
+}
+
+export const UnresponsiveEditorLine: Story = {
+  name: 'The conversation line offers to open the refused draft.',
+  args: { action: unresponsiveEditorAction, form: 'line' },
+}
+
+export const UnresponsiveEditorInActivity: Story = {
+  name: 'Activity offers to open the refused draft.',
+  args: { action: unresponsiveEditorAction, form: 'row' },
+}

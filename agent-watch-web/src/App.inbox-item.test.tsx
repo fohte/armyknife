@@ -783,6 +783,194 @@ it('shows the title of the posted issue in the toast', async () => {
   })
 })
 
+const draftIds = ['first-draft', 'second-draft']
+
+function twoDraftSession(reviewDocumentIds: string[] = draftIds): Session {
+  return { ...reviewSession(true), reviewDocumentIds }
+}
+
+const twoDraftFetch: typeof fetch = (input, init) => {
+  const { pathname } = new URL(
+    input instanceof Request ? input.url : input,
+    'http://localhost',
+  )
+  const summaries = draftIds.map((id) => ({
+    id,
+    kind: 'pr_draft',
+    target: { repository: 'example/service', branch: `feature/${id}` },
+    canSave: true,
+    canFinish: true,
+  }))
+  if (pathname.endsWith('/review-documents')) {
+    return Promise.resolve(json(summaries))
+  }
+  const id = draftIds.find((draftId) =>
+    pathname.endsWith(`/review-documents/${draftId}`),
+  )
+  return id === undefined
+    ? fetchMock(input, init)
+    : Promise.resolve(
+        json({
+          id,
+          revision: 'sample-revision',
+          frontmatter: { title: `Title of ${id}` },
+          body: 'Sample body.',
+        }),
+      )
+}
+
+async function draftTitleBox(value: string) {
+  return vi.waitFor(async () => {
+    await settle()
+    const textarea = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
+    )
+    if (textarea === null) throw new Error('Draft title not found')
+    expect(textarea.value).toEqual(value)
+    return textarea
+  })
+}
+
+async function leaveForSession(title: string) {
+  await clickElement(element('.view-switch-button'))
+  const row = Array.from(
+    container.querySelectorAll<HTMLElement>('[data-session-row]'),
+  ).find(
+    (candidate) =>
+      candidate.querySelector('.inbox-item-title')?.textContent === title,
+  )
+  if (row === undefined) throw new Error(`Row not found: ${title}`)
+  await clickElement(row)
+}
+
+// Edits the second draft, has the editor refuse `button`, and leaves its tab.
+async function refuseSecondDraft(button: string) {
+  vi.stubGlobal('fetch', twoDraftFetch)
+  respondToOperation = () =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({
+          error: 'Sample refusal',
+          code: 'review_editor_unresponsive',
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+  await render([twoDraftSession(), session('b', [1])])
+  await click('Open drafts →')
+  await draftTitleBox('Title of first-draft')
+  await clickElement(element('button[aria-label="Next draft"]'))
+  const title = await draftTitleBox('Title of second-draft')
+  await act(async () => {
+    await userEvent.fill(title, 'My title')
+  })
+  await click(button)
+  await clickElement(element('#session-view-tab-conversation'))
+}
+
+function selectedTab() {
+  return (
+    container.querySelector('[id^="session-view-tab-"][aria-selected="true"]')
+      ?.id ?? null
+  )
+}
+
+async function openDraftFrom(surface: string) {
+  await clickElement(
+    await vi.waitFor(async () => {
+      await settle()
+      return element(`${surface} .async-action-controls--open-draft button`)
+    }),
+  )
+}
+
+async function openActivity() {
+  await clickElement(element('button[aria-label^="Activity,"]'))
+}
+
+it.each([
+  {
+    from: 'the toast in another session',
+    button: 'Create PR',
+    refused: 'create PR',
+    surface: '.async-action-toast-stack',
+    leave: () => leaveForSession('Check b 1'),
+  },
+  {
+    from: 'the toast on the Board',
+    button: 'Send back',
+    refused: 'send back',
+    surface: '.async-action-toast-stack',
+    leave: () => click('Board'),
+  },
+  {
+    from: 'the line in the conversation',
+    button: 'Create PR',
+    refused: 'create PR',
+    surface: '.async-action-item--line',
+    leave: () => Promise.resolve(),
+  },
+  {
+    from: 'the row in Activity',
+    button: 'Send back',
+    refused: 'send back',
+    surface: '.async-action-activity',
+    leave: async () => {
+      await clickElement(element('.view-switch-button'))
+      await openActivity()
+    },
+  },
+])(
+  'returns to the refused draft from $from',
+  async ({ button, refused, surface, leave }) => {
+    await refuseSecondDraft(button)
+    await leave()
+    await openDraftFrom(surface)
+    await draftTitleBox('My title')
+
+    const actual = () => ({
+      conversation: text('.conversation-pane h1'),
+      tab: selectedTab(),
+      refusal: text('.review-document-editor-unsaved strong'),
+      activity: container.querySelector('.async-action-activity') !== null,
+    })
+    expect(actual()).toEqual({
+      conversation: 'Session a',
+      tab: 'session-view-tab-review-document',
+      refusal: `Did not ${refused} · the editor in tmux is not responding`,
+      activity: false,
+    })
+  },
+)
+
+it('opens only the conversation once the refused draft has closed', async () => {
+  await refuseSecondDraft('Create PR')
+  await publish([twoDraftSession(['first-draft']), session('b', [1])])
+  await openDraftFrom('.async-action-toast-stack')
+  const opened = selectedTab()
+  await publish([
+    twoDraftSession(['first-draft', 'third-draft']),
+    session('b', [1]),
+  ])
+
+  expect(opened).toEqual('session-view-tab-conversation')
+  expect(selectedTab()).toEqual('session-view-tab-conversation')
+})
+
+it('stays where it is when the refused session is gone', async () => {
+  await refuseSecondDraft('Create PR')
+  await click('Board')
+  await publish([session('b', [1])])
+  const readPlace = () => ({
+    path: window.location.pathname + window.location.search,
+    conversation: text('.conversation-pane h1'),
+  })
+  const before = readPlace()
+  await openDraftFrom('.async-action-toast-stack')
+
+  expect(readPlace()).toEqual(before)
+})
+
 it('keeps a reply draft while moving between items', async () => {
   await render([session('a', [1]), session('b', [1])])
   await fillReply('Retry the sample job')

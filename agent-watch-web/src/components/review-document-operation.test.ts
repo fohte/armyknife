@@ -973,6 +973,7 @@ function recordingFeedback() {
     pendingMergeRetryActionIds: [],
     pendingCommandOutputActionIds: [],
     activeMergeRetryConfirmationActionId: null,
+    pendingOpenDraftActionId: null,
     start: (options: StartAsyncActionOptions) => {
       starts.push(options)
       runs.push(options.run(() => undefined))
@@ -986,6 +987,8 @@ function recordingFeedback() {
     finishMergeRetryConfirmation: () => undefined,
     requestCommandOutput: () => undefined,
     consumeCommandOutput: () => undefined,
+    requestOpenDraft: () => undefined,
+    consumeOpenDraft: () => undefined,
     dismissToast: () => undefined,
     cancel: () => undefined,
     clearFinished: () => undefined,

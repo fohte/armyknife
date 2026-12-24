@@ -152,6 +152,9 @@
   color: var(--aw-text-primary);
   font-weight: 700;
 }
+.async-action-controls--open-draft button {
+  font-weight: 700;
+}
 .async-action-control-caption {
   margin-top: 4px;
   color: var(--aw-text-secondary);
@@ -437,5 +440,18 @@
   }
   .async-action-item--row {
     padding: 12px 16px;
+  }
+  .async-action-item .async-action-controls--open-draft {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .async-action-item--row .async-action-controls--open-draft button {
+    flex: 1;
+  }
+  .async-action-item--line .async-action-controls--open-draft {
+    display: flex;
+    justify-content: center;
+  }
+  .async-action-item--line .async-action-controls--open-draft button {
+    min-width: 88px;
   }
 }

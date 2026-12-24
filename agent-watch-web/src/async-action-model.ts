@@ -93,6 +93,7 @@ export type AsyncAction = {
   engine?: SessionEngine
   repo?: string
   reviewDocumentAction?: string
+  reviewDocumentId?: string
   result?: AsyncActionResult
   commandOutputIndex?: number
   exitCode?: number
@@ -214,6 +215,7 @@ type StartAsyncActionBaseOptions = {
   engine?: SessionEngine
   repo?: string
   reviewDocumentAction?: AsyncAction['reviewDocumentAction']
+  reviewDocumentId?: string
   pullRequestNumber?: number
   pullRequestOwner?: string
   pullRequestRepo?: string

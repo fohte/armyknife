@@ -392,6 +392,7 @@ export function useConversationPanels({
       setRevealTasks(true)
     },
     pullRequestListTarget,
+    onSelectDraft: setSelectedReviewDocumentId,
     sessionTabs,
     sessionTabPanels,
     selectedSessionTabId,

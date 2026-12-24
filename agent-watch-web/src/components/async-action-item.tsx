@@ -35,6 +35,7 @@ type AsyncActionItemProps = {
   onCancel?: () => void
   onOpenSession?: () => void
   onCompareDraftConflict?: () => void
+  onOpenDraft?: () => void
 }
 
 function isUntilDoneAction(
@@ -58,6 +59,7 @@ export function AsyncActionItem({
   onCancel,
   onOpenSession,
   onCompareDraftConflict,
+  onOpenDraft,
 }: AsyncActionItemProps) {
   const text = copyAsyncAction(action)
   const changesRequested = action.changesRequested === true
@@ -212,6 +214,13 @@ export function AsyncActionItem({
           <div className="async-action-controls">
             <button type="button" onClick={onCompareDraftConflict}>
               Compare
+            </button>
+          </div>
+        ) : null}
+        {action.status === 'editorUnresponsive' ? (
+          <div className="async-action-controls async-action-controls--open-draft">
+            <button type="button" onClick={onOpenDraft}>
+              Open draft
             </button>
           </div>
         ) : null}

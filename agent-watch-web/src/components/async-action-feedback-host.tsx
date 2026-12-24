@@ -25,6 +25,7 @@ type AsyncActionFeedbackHostProps = {
   openSession?: (id: number) => void
   showCommandOutput: (id: number) => void
   openDraftConflict?: (id: number) => void
+  openDraft?: (id: number) => void
 }
 
 export function AsyncActionFeedbackHost({
@@ -47,6 +48,7 @@ export function AsyncActionFeedbackHost({
   openSession,
   showCommandOutput,
   openDraftConflict = () => undefined,
+  openDraft = () => undefined,
 }: AsyncActionFeedbackHostProps) {
   const ordered = [...actions].sort(
     (left, right) => right.createdAt - left.createdAt,
@@ -128,6 +130,9 @@ export function AsyncActionFeedbackHost({
               }}
               onCompareDraftConflict={() => {
                 openDraftConflict(id)
+              }}
+              onOpenDraft={() => {
+                openDraft(id)
               }}
             />
           )
@@ -219,6 +224,10 @@ export function AsyncActionFeedbackHost({
                     }}
                     onCancel={() => {
                       cancel(action.id)
+                    }}
+                    onOpenDraft={() => {
+                      closeActivity()
+                      openDraft(action.id)
                     }}
                   />
                 </div>

@@ -12,6 +12,7 @@ type UseConversationSessionTabsOptions<TWebUi> = {
   onCloseSessionInfo: () => void
   sessionTabRequest: SessionTabReference | null
   onSessionTabRequestHandled?: () => void
+  onSelectDraft?: (documentId: string) => void
   onOpenCrit: () => void
   onOpenWebUi: (webUi: TWebUi, url: string) => void
 }
@@ -26,6 +27,7 @@ export function useConversationSessionTabs<TWebUi>({
   onCloseSessionInfo,
   sessionTabRequest,
   onSessionTabRequestHandled,
+  onSelectDraft,
   onOpenCrit,
   onOpenWebUi,
 }: UseConversationSessionTabsOptions<TWebUi>) {
@@ -55,9 +57,13 @@ export function useConversationSessionTabs<TWebUi>({
     ) {
       return
     }
+    if (sessionTabRequest.documentId !== undefined) {
+      onSelectDraft?.(sessionTabRequest.documentId)
+    }
     openSessionView(sessionTabRequest.tabId)
     onSessionTabRequestHandled?.()
   }, [
+    onSelectDraft,
     onSessionTabRequestHandled,
     openSessionView,
     sessionId,
