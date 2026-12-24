@@ -13,7 +13,7 @@ type InboxSessionListProps = {
   className?: string
   onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
-  onOpenActions?: ((session: Session) => void) | undefined
+  onOpenActions?: ((session: Session, closable: boolean) => void) | undefined
 }
 
 export function InboxSessionList({

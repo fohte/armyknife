@@ -2,7 +2,7 @@ import { Button } from '@fohte/ui/button'
 
 import { InboxItemList } from '#components/inbox-item-list'
 import { InboxSessionList } from '#components/inbox-session-list'
-import type { InboxItem, InboxItemGroup } from '#inbox-items'
+import type { InboxItemGroup } from '#inbox-items'
 import { InboxLaterContent } from '#inbox-later-content'
 import { nextReturnLabel } from '#inbox-view-utils'
 import type { Session } from '#types'
@@ -29,7 +29,7 @@ type InboxViewSessionSectionsProps = {
   isMobile: boolean
   onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
-  onOpenActions: (session: Session, item?: InboxItem) => void
+  onOpenActions: (session: Session, closable: boolean) => void
   groupByProject: boolean
 }
 

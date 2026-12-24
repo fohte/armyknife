@@ -1220,10 +1220,13 @@ it.each([
   expect(container.querySelectorAll('.session-row-actions').length).toEqual(0)
 })
 
-it('offers Close session in the sheet of a finished session item', () => {
-  const done: Session = {
-    ...waitingSession('sample-done-pr'),
-    category: 'done',
+it.each<{
+  row: string
+  pullRequests: NonNullable<Session['pullRequests']>
+  expected: string[]
+}>([
+  {
+    row: 'item',
     pullRequests: [
       {
         number: 12,
@@ -1234,27 +1237,38 @@ it('offers Close session in the sheet of a finished session item', () => {
         readyToMergeSince: since,
       },
     ],
-  }
-  renderInbox({
-    sessions: [done],
-    isMobile: true,
-    onCloseSession: () => undefined,
-  })
+    expected: ['Later›', 'Close session…'],
+  },
+  { row: 'session', pullRequests: [], expected: ['Later›'] },
+])(
+  'decides whether to offer Close in the sheet of the $row row of a finished session',
+  ({ pullRequests, expected }) => {
+    renderInbox({
+      sessions: [
+        {
+          ...waitingSession('sample-done-pr'),
+          category: 'done',
+          pullRequests,
+        },
+      ],
+      isMobile: true,
+      onCloseSession: () => undefined,
+    })
 
-  act(() => {
-    container
-      .querySelector('.inbox-item-row')
-      ?.closest('button')
-      ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-  })
+    act(() => {
+      container
+        .querySelector('[data-session-row]')
+        ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    })
 
-  expect(
-    Array.from(
-      document.querySelectorAll('[role="menuitem"]'),
-      (menuItem) => menuItem.textContent,
-    ),
-  ).toEqual(['Later›', 'Close session…'])
-})
+    expect(
+      Array.from(
+        document.querySelectorAll('[role="menuitem"]'),
+        (menuItem) => menuItem.textContent,
+      ),
+    ).toEqual(expected)
+  },
+)
 
 it('places the mobile connection after the brand and before header actions', () => {
   renderInbox({ isMobile: true })
