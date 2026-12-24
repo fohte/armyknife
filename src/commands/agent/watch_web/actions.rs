@@ -57,7 +57,7 @@ mod vibe;
 mod work_type;
 
 pub(super) use api_error::ApiError;
-pub(super) use bang_commands::{CommandRuns, RunningCommand, finished_runs_path};
+pub(super) use bang_commands::{CommandControl, CommandRuns, RunningCommand, finished_runs_path};
 use interrupt_locks::InterruptLocks;
 use keyed_mutex_registry::KeyedMutexRegistry;
 pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;
@@ -181,6 +181,10 @@ fn router_with_state(state: ActionState) -> Router {
         .route(
             "/sessions/{id}/commands/runs/{runId}",
             get(bang_commands::run_status),
+        )
+        .route(
+            "/sessions/{id}/commands/runs/{runId}/cancel",
+            post(bang_commands::cancel),
         )
         .route(
             "/sessions/{id}/proposals/{seq}/answer",
@@ -567,6 +571,7 @@ mod tests {
             cwd: &std::path::Path,
             command: &str,
             timeout: std::time::Duration,
+            _control: &std::sync::Arc<super::CommandControl>,
         ) -> Result<CommandResult> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "execute-command",

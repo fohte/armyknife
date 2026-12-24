@@ -60,6 +60,7 @@ function ActivityHarness({
         calls.push('retry')
       }}
       dismissToast={() => undefined}
+      cancel={() => undefined}
       clearFinished={() => undefined}
       openActivity={() => undefined}
       closeActivity={() => {
@@ -290,6 +291,7 @@ it('uses the full toast width for the Show output button on an iPhone', async ()
         selectedActionId={null}
         retry={() => undefined}
         dismissToast={() => undefined}
+        cancel={() => undefined}
         clearFinished={() => undefined}
         openActivity={() => undefined}
         closeActivity={() => undefined}
@@ -424,6 +426,7 @@ it('positions the toast stack at the supplied screen offset', () => {
         selectedActionId={null}
         retry={() => undefined}
         dismissToast={() => undefined}
+        cancel={() => undefined}
         clearFinished={() => undefined}
         openActivity={() => undefined}
         closeActivity={() => undefined}
@@ -455,6 +458,7 @@ it('anchors desktop toast stacks to the lower left and preserves phone positioni
         selectedActionId={null}
         retry={() => undefined}
         dismissToast={() => undefined}
+        cancel={() => undefined}
         clearFinished={() => undefined}
         openActivity={() => undefined}
         closeActivity={() => undefined}

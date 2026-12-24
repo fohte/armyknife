@@ -153,6 +153,7 @@ export function useCommandRun({
       }
     }
     if (feedback === null || action === undefined) return { status: 'idle' }
+    if (action.status === 'cancellingCommand') return { status: 'cancelling' }
     const output =
       action.commandOutputIndex === undefined
         ? {}
@@ -168,6 +169,9 @@ export function useCommandRun({
     if (action.status === 'commandTimedOut') {
       return { status: 'timedOut', ...output }
     }
+    if (action.status === 'cancelledCommand') {
+      return { status: 'cancelled', ...output }
+    }
     // A failure without an exit code is left to the toast.
     return action.status === 'commandFailed' && action.exitCode !== undefined
       ? { status: 'failed', exitCode: action.exitCode, ...output }
@@ -178,6 +182,9 @@ export function useCommandRun({
     state: runState(),
     start,
     cancel,
+    stop: () => {
+      if (action !== undefined) feedback?.cancel(action.id)
+    },
     runButtonRef,
     cancelButtonRef,
   }

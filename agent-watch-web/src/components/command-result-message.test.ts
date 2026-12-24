@@ -12,6 +12,7 @@ it.each([
     status: 'timed out after 30 seconds',
   },
   { name: 'an exit code', status: 'exited with code 1' },
+  { name: 'a cancellation', status: 'cancelled' },
 ])('recognizes a command result with $name', ({ status }) => {
   expect(
     isCommandResultText(

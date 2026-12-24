@@ -11,6 +11,8 @@
   gap: 8px;
   overflow-y: auto;
   pointer-events: none;
+  /* It only holds the focus of a toast that left. */
+  outline: none;
 }
 .async-action-toast-stack > * {
   pointer-events: auto;

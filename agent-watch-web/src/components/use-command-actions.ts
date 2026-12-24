@@ -11,6 +11,7 @@ import {
 } from '#async-action-model'
 import {
   type CommandExecution,
+  createCommandCancel,
   executeCommands,
   followCommandRun,
 } from '#command-execution'
@@ -71,6 +72,7 @@ function finishedOutcome(
   outputIndex: number | null = null,
 ): AsyncActionOutcome {
   const output = outputIndex === null ? {} : { commandOutputIndex: outputIndex }
+  if ('cancelled' in response) return { status: 'cancelledCommand', ...output }
   return response.timedOut
     ? { status: 'commandTimedOut', ...output }
     : response.succeeded
@@ -116,19 +118,25 @@ export function useCommandActions() {
   ) => {
     const { sessionId, sessionTitle, messageText, commands } = request
     const outputStartIndex = onCommandStarted?.() ?? null
+    let cancel: ReturnType<typeof createCommandCancel> | undefined
     startAsyncAction({
       kind: 'command',
       sessionId,
       sessionTitle,
       command: commandLabel(commands),
       commandMessageText: messageText,
-      run: async () => {
+      onCancel: () => cancel?.cancel(),
+      run: async (setCancelling) => {
+        // Without the provider no record shows the outcome, so a long run may
+        // be left unresolved.
+        const tracker = commandRuns ?? createCommandRunTracker()
+        const current = createCommandCancel(tracker, sessionId, setCancelling)
+        cancel = current
         const outcome = await executeCommands(
           run,
-          // Without the provider no record shows the outcome, so a long run may
-          // be left unresolved.
-          commandRuns ?? createCommandRunTracker(),
+          tracker,
           request,
+          current.started,
         ).match(
           async (response) =>
             finishedOutcome(
@@ -137,6 +145,7 @@ export function useCommandActions() {
             ),
           failedOutcome,
         )
+        current.ended()
         onFinished?.(outcome)
         return outcome
       },
@@ -149,6 +158,7 @@ export function useCommandActions() {
       if (commandRuns === undefined) return
       const { sessionId, sessionTitle, messageText, commands } = running
       let listedRunId: string | null = running.runId
+      let cancel: ReturnType<typeof createCommandCancel> | undefined
       startAsyncAction({
         kind: 'command',
         sessionId,
@@ -157,20 +167,28 @@ export function useCommandActions() {
         commandMessageText: messageText,
         createdAt: running.startedAt,
         showToast: false,
-        run: async () => {
+        onCancel: () => cancel?.cancel(),
+        run: async (setCancelling) => {
           const runId = listedRunId
           listedRunId = null
-          // A retry runs the commands again.
-          if (runId === null) {
-            return await executeCommands(run, commandRuns, running).match(
-              finishedOutcome,
-              failedOutcome,
-            )
-          }
-          return await followCommandRun(commandRuns, sessionId, runId).match(
-            finishedOutcome,
+          const current = createCommandCancel(
+            commandRuns,
+            sessionId,
+            setCancelling,
+          )
+          cancel = current
+          if (runId !== null) current.started(runId)
+          const execution =
+            // A retry runs the commands again.
+            runId === null
+              ? executeCommands(run, commandRuns, running, current.started)
+              : followCommandRun(commandRuns, sessionId, runId)
+          const outcome = await execution.match(
+            (response) => finishedOutcome(response),
             failedOutcome,
           )
+          current.ended()
+          return outcome
         },
       })
     },

@@ -140,6 +140,14 @@
   background: var(--aw-text-primary);
   color: var(--aw-bg-app);
 }
+.async-action-controls--cancel {
+  margin-top: 8px;
+}
+.async-action-controls--cancel button:first-child {
+  background: transparent;
+  color: var(--aw-text-primary);
+  font-weight: 700;
+}
 .async-action-control-caption {
   margin-top: 4px;
   color: var(--aw-text-secondary);
@@ -359,6 +367,12 @@
   }
   .async-action-item--toast .async-action-controls--command-output button {
     width: 100%;
+  }
+  .async-action-item--toast .async-action-controls--cancel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .async-action-item--row .async-action-controls--cancel button {
+    flex: 1;
   }
   .async-action-item--line.has-close-worktree
     .async-action-controls

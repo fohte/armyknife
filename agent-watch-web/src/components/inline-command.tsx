@@ -76,8 +76,8 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
     setFocused(false)
   }
 
-  const { state, start, cancel, runButtonRef, cancelButtonRef } = useCommandRun(
-    {
+  const { state, start, cancel, stop, runButtonRef, cancelButtonRef } =
+    useCommandRun({
       commands: [command],
       context,
       onCountEnd: (cancelHadFocus) => {
@@ -88,8 +88,7 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
         else triggerRef.current?.focus()
       },
       onShowOutput: close,
-    },
-  )
+    })
 
   const show = () => {
     window.clearTimeout(openTimer.current)
@@ -165,6 +164,7 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
         state,
         onRun: start,
         onCancel: cancel,
+        onStop: stop,
         runButtonRef,
         cancelButtonRef,
       }}

@@ -144,6 +144,10 @@ export function copyAsyncAction(action: AsyncAction) {
           : { title: '', line: '' }
       case 'runningCommand':
         return { title: 'Running command', line: 'Running command…' }
+      case 'cancellingCommand':
+        return { title: 'Cancelling command', line: 'Cancelling command…' }
+      case 'cancelledCommand':
+        return { title: 'Cancelled command', line: 'Cancelled command' }
       case 'ranCommand':
         return { title: 'Ran command', line: 'Ran command' }
       case 'commandFailed':
@@ -257,6 +261,7 @@ export function copyAsyncAction(action: AsyncAction) {
     action.status === 'retryingResume' ||
     action.status === 'undeliveredMessageActionRunning' ||
     action.status === 'runningCommand' ||
+    action.status === 'cancellingCommand' ||
     action.status === 'reviewDocumentActionRunning' ||
     action.status === 'launching' ||
     action.status === 'untilDoneNotifying' ||

@@ -11,6 +11,7 @@ const run = (state: CodeBlockRunState) => ({
   state,
   onRun: () => undefined,
   onCancel: () => undefined,
+  onStop: () => undefined,
 })
 
 const phone = {
@@ -61,7 +62,7 @@ export const IPhoneCounting: Story = {
 }
 
 export const Running: Story = {
-  name: 'The toolbar shows the elapsed time while the command runs',
+  name: 'The toolbar shows the elapsed time and Cancel while the command runs',
   args: {
     run: run({ status: 'running', elapsedSeconds: 84 }),
   },
@@ -70,7 +71,31 @@ export const Running: Story = {
 export const IPhoneRunning: Story = {
   ...Running,
   ...phone,
-  name: 'The iPhone toolbar shows the elapsed time while the command runs',
+  name: 'The iPhone toolbar shows the elapsed time and Cancel while the command runs',
+}
+
+export const Cancelling: Story = {
+  name: 'The toolbar shows that the command is being cancelled',
+  args: { run: run({ status: 'cancelling' }) },
+}
+
+export const IPhoneCancelling: Story = {
+  ...Cancelling,
+  ...phone,
+  name: 'The iPhone toolbar shows that the command is being cancelled',
+}
+
+export const Cancelled: Story = {
+  name: 'The toolbar links a cancelled run to its output',
+  args: {
+    run: run({ status: 'cancelled', onShowOutput: () => undefined }),
+  },
+}
+
+export const IPhoneCancelled: Story = {
+  ...Cancelled,
+  ...phone,
+  name: 'The iPhone toolbar links a cancelled run to its output',
 }
 
 export const Succeeded: Story = {

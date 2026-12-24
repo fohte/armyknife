@@ -29,7 +29,9 @@ pub(super) async fn list(
     let commands = run_blocking(move || {
         // The marker separates PATH from whatever the login profile prints.
         let script = format!(r#"printf '\n{PATH_MARKER}%s\n' "$PATH""#);
-        let result = runtime.execute_command(Path::new("/"), &script, SHELL_PATH_TIMEOUT)?;
+        let control = Default::default();
+        let result =
+            runtime.execute_command(Path::new("/"), &script, SHELL_PATH_TIMEOUT, &control)?;
         let path = result
             .output
             .lines()

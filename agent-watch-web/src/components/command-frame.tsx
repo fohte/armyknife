@@ -10,6 +10,7 @@ import {
   describeEndedRun,
   formatRunningTime,
 } from '#components/code-block-toolbar'
+import { keepFocusOnRemoval } from '#components/keep-focus-on-removal'
 import type { CopyStatus } from '#components/use-copy-to-clipboard'
 
 type CommandFrameProps = Omit<ComponentProps<'div'>, 'children'> & {
@@ -32,7 +33,8 @@ export function CommandFrame({
   const ended =
     state.status === 'succeeded' ||
     state.status === 'failed' ||
-    state.status === 'timedOut'
+    state.status === 'timedOut' ||
+    state.status === 'cancelled'
       ? state
       : null
   const result = ended === null ? null : describeEndedRun(ended)
@@ -61,6 +63,27 @@ export function CommandFrame({
         >
           <LoaderCircle size={13} aria-hidden="true" />
           Running {formatRunningTime(state.elapsedSeconds)}
+        </span>
+      ) : null}
+      {state.status === 'running' ? (
+        <button
+          type="button"
+          className="command-frame-stop"
+          ref={keepFocusOnRemoval}
+          onClick={run.onStop}
+        >
+          <X size={13} aria-hidden="true" />
+          Cancel
+        </button>
+      ) : null}
+      {state.status === 'cancelling' ? (
+        <span
+          className="command-frame-status"
+          data-status="cancelling"
+          role="status"
+        >
+          <LoaderCircle size={13} aria-hidden="true" />
+          Cancelling…
         </span>
       ) : null}
       {ended === null || result === null ? null : (

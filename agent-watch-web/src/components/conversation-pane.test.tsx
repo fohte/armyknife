@@ -5998,7 +5998,7 @@ Output:
     expect(getActual()).toEqual({
       commandStarted: true,
       runningState: {
-        toast: 'Running commandprintf safe',
+        toast: 'Running commandprintf safeCancel',
         timelineOrder: ['todo', 'command'],
         conversationLine: 'Running command… · <time>',
       },

@@ -201,8 +201,10 @@ function RewindFeedbackHarness({
 
 function CommandFeedbackHarness({
   run,
+  onCancel,
 }: {
   run: () => Promise<AsyncActionOutcome>
+  onCancel?: () => void
 }) {
   const feedback = useOptionalAsyncActionFeedback()
   const startAsyncAction = useAsyncActionStarter(() => undefined)
@@ -217,6 +219,7 @@ function CommandFeedbackHarness({
             sessionTitle: 'Example session',
             command: "printf 'sample output'",
             run,
+            ...(onCancel === undefined ? {} : { onCancel }),
           })
         }}
       >
@@ -403,11 +406,54 @@ it('keeps a command in the toast while it runs and reports its success', async (
   expect(snapshot()).toEqual({
     running: {
       status: '["runningCommand"]',
-      toast: "Running commandprintf 'sample output'",
+      toast: "Running commandprintf 'sample output'Cancel",
     },
     completedStatus: '["ranCommand"]',
     completedToast: "Ran commandprintf 'sample output'",
   })
+})
+
+it('hides a cancellable command toast while it runs and shows the result again', async () => {
+  vi.useFakeTimers()
+  let finishCommand: (outcome: AsyncActionOutcome) => void = () => undefined
+  const run = () =>
+    new Promise<AsyncActionOutcome>((resolve) => {
+      finishCommand = resolve
+    })
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <CommandFeedbackHarness run={run} onCancel={() => undefined} />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+  const toast = () => textContent('.async-action-toast-stack')
+  const wait = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
+
+  act(() => {
+    container.querySelector<HTMLButtonElement>('button')?.click()
+  })
+  const seen = [toast()]
+  await wait()
+  seen.push(toast(), textContent('output'))
+  await act(async () => {
+    finishCommand({ status: 'cancelledCommand' })
+    await Promise.resolve()
+  })
+  seen.push(toast())
+  await wait()
+  seen.push(toast())
+
+  expect(seen).toEqual([
+    "Running commandprintf 'sample output'Cancel",
+    '',
+    '["runningCommand"]',
+    "Cancelled commandprintf 'sample output'",
+    '',
+  ])
 })
 
 it('dismisses a successful launch toast after five seconds and keeps its Activity row', async () => {

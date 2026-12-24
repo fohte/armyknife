@@ -1,7 +1,7 @@
 import { ok } from 'neverthrow'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { executeCommands } from '#command-execution'
+import { createCommandCancel, executeCommands } from '#command-execution'
 import { createCommandRunTracker } from '#command-runs'
 import type { SessionOperation } from '#session-operations'
 
@@ -76,6 +76,13 @@ it.each<{
     retryCount: 0,
   },
   {
+    name: 'reports a cancelled run',
+    replies: [{ status: 200, body: { status: 'cancelled' } }],
+    result: { execution: { cancelled: true } },
+    requestCount: 1,
+    retryCount: 0,
+  },
+  {
     name: 'reports why the run failed',
     replies: [
       { status: 200, body: { status: 'failed', error: 'session has ended' } },
@@ -135,5 +142,88 @@ it.each<{
       '/api/sessions/sample-session/commands/runs/run-1',
     ),
     delays: Array<number>(retryCount).fill(1000),
+  })
+})
+
+const listedRun = (cancelling: boolean) => ({
+  runId: 'run-1',
+  sessionId: 'sample-session',
+  sessionTitle: 'Sample session',
+  messageText: 'Run `! printf safe`.',
+  commands: ['printf safe'],
+  startedAt: 1_000,
+  cancelling,
+})
+
+const cancelUrl = '/api/sessions/sample-session/commands/runs/run-1/cancel'
+
+it.each<{
+  name: string
+  steps: ('cancel' | 'started' | 'listedCancelling')[]
+  status: number
+  changes: boolean[]
+  urls: string[]
+}>([
+  {
+    name: 'sends a Cancel pressed before the run ID once the ID arrives',
+    steps: ['cancel', 'started'],
+    status: 200,
+    changes: [true],
+    urls: [cancelUrl],
+  },
+  {
+    name: 'sends one request for two presses',
+    steps: ['started', 'cancel', 'cancel'],
+    status: 200,
+    changes: [true],
+    urls: [cancelUrl],
+  },
+  {
+    name: 'follows a cancel from another page without sending one',
+    steps: ['started', 'listedCancelling', 'cancel'],
+    status: 200,
+    changes: [true],
+    urls: [],
+  },
+  {
+    name: 'goes back to running when the server refuses',
+    steps: ['started', 'cancel'],
+    status: 404,
+    changes: [true, false],
+    urls: [cancelUrl],
+  },
+])('$name', async ({ steps, status, changes, urls }) => {
+  const requested: string[] = []
+  vi.stubGlobal('fetch', (url: string) => {
+    requested.push(url)
+    return Promise.resolve(Response.json({}, { status }))
+  })
+  const tracker = createCommandRunTracker()
+  const seen: boolean[] = []
+  const cancel = createCommandCancel(
+    tracker,
+    'sample-session',
+    (cancelling) => {
+      seen.push(cancelling)
+    },
+  )
+  const run = {
+    cancel: () => {
+      cancel.cancel()
+    },
+    started: () => {
+      cancel.started('run-1')
+    },
+    listedCancelling: () => {
+      tracker.receive([listedRun(true)], () => undefined)
+    },
+  }
+
+  for (const step of steps) run[step]()
+
+  // A refusal arrives only after its response is read.
+  const snapshot = () => ({ changes: seen, urls: requested })
+  await vi.waitFor(() => {
+    expect(snapshot()).toEqual({ changes, urls })
   })
 })
