@@ -912,7 +912,14 @@ fn sent_messages(context: &ActionContext) -> Vec<Value> {
     calls
         .iter()
         .filter(|call| call["kind"] == "message")
-        .map(|call| call["content"].clone())
+        .map(|call| {
+            let content = call["content"].as_str().unwrap();
+            // The queued prompt id differs on every run.
+            let (message, _) = content
+                .split_once("\n<!-- armyknife-queued-prompt-id:")
+                .unwrap();
+            json!(message)
+        })
         .collect()
 }
 
