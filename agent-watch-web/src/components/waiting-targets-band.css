@@ -49,8 +49,14 @@
 .waiting-targets-band-separator,
 .waiting-targets-band-progress,
 .waiting-targets-band-more,
-.waiting-targets-band-wait {
+.waiting-targets-band-wait,
+.waiting-targets-band-task-count {
   flex: none;
+}
+
+.waiting-targets-band-task-count {
+  color: var(--aw-text-body);
+  font-size: 12px;
 }
 
 .waiting-targets-band-separator {
@@ -149,6 +155,28 @@
   font-size: 12.5px;
 }
 
+.waiting-targets-band-tasks {
+  padding: 0 0 10px var(--waiting-targets-band-indent);
+  color: var(--aw-text-body);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.waiting-targets-band-tasks ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.waiting-targets-band-tasks-head {
+  margin: 0;
+  color: var(--aw-text-muted);
+}
+
+.waiting-targets-band-task-time {
+  color: var(--aw-text-muted);
+}
+
 .waiting-targets-band.is-mobile {
   --waiting-targets-band-inline: 12px;
   --waiting-targets-band-indent: 24px;
@@ -193,5 +221,9 @@
 
 .waiting-targets-band.is-mobile .waiting-targets-band-wait {
   padding-left: 17px;
+  font-size: 12.5px;
+}
+
+.waiting-targets-band.is-mobile .waiting-targets-band-tasks {
   font-size: 12.5px;
 }

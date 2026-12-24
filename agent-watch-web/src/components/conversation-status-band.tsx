@@ -89,6 +89,7 @@ export function ConversationStatusBand({
     return (
       <WaitingTargetsBand
         targets={state.targets}
+        backgroundTasks={backgroundTasks}
         isMobile={isMobile}
         defaultExpanded={defaultExpanded}
       />
