@@ -35,6 +35,8 @@ use transcript::transcript_contains_message;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 // Short enough for proxies and mobile networks to keep the request open.
 const RUN_STATUS_WAIT: Duration = Duration::from_secs(20);
+// How much of the output of a command is kept.
+const OUTPUT_TAIL_BYTES: usize = 16 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

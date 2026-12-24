@@ -10,9 +10,6 @@ pub(crate) struct OutputTail {
     pub(crate) truncated: bool,
 }
 
-/// How much of the output of a command watch-web keeps.
-pub(crate) const OUTPUT_TAIL_BYTES: usize = 16 * 1024;
-
 /// Reads up to `max_bytes` from the end of the file without starting in the middle of a character.
 pub(crate) fn read_tail(path: &Path, max_bytes: usize) -> io::Result<OutputTail> {
     read_file_tail(&mut File::open(path)?, max_bytes)

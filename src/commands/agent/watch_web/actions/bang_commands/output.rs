@@ -16,9 +16,10 @@ use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 
 use super::super::ActionState;
+use super::OUTPUT_TAIL_BYTES;
 use super::runs::{CommandRuns, RunningCommand};
 use crate::commands::agent::watch_web::messages::{sse_response, stop_on_shutdown};
-use crate::shared::output_tail::{OUTPUT_TAIL_BYTES, read_file_tail};
+use crate::shared::output_tail::read_file_tail;
 
 // The least time between two updates of one command.
 const SEND_INTERVAL: Duration = Duration::from_millis(100);

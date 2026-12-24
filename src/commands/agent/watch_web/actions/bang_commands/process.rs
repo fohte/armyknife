@@ -8,11 +8,12 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 
 use super::super::CommandResult;
+use super::OUTPUT_TAIL_BYTES;
 use super::control::{CommandControl, Wake};
 use super::stop::Stop;
 use crate::infra::process::wait_for_process_exit_event;
 use crate::shared::command;
-use crate::shared::output_tail::{OUTPUT_TAIL_BYTES, read_tail};
+use crate::shared::output_tail::read_tail;
 
 // How long a cancelled shell has to disappear after SIGKILL.
 const KILLED_SHELL_WAIT: Duration = Duration::from_secs(1);
