@@ -199,9 +199,11 @@ mod tests {
     fn shows_issues_and_tasks_without_a_condition(
         #[case] target: WaitTarget,
         #[case] observed: ObservedTarget,
-        #[case] [id, kind, reference, title, state]: [&str; 5],
+        #[case] fields: [&str; 5],
         #[case] url: Option<&str>,
     ) {
+        let [id, kind, reference, title, state] = fields;
+
         assert_eq!(
             target_view(&target, &observed),
             WatchWebUntilDoneTarget {
