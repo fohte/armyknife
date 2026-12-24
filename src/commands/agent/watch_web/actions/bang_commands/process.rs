@@ -273,12 +273,15 @@ mod tests {
         });
 
         // The script can signal before the path is published.
-        let path = output_path
-            .wait_for(Option::is_some)
-            .await
-            .expect("the control should be alive")
-            .clone()
-            .expect("a published path");
+        let path = tokio::time::timeout(
+            Duration::from_secs(5),
+            output_path.wait_for(Option::is_some),
+        )
+        .await
+        .expect("the path should be published")
+        .expect("the control should be alive")
+        .clone()
+        .expect("a published path");
         // Blocks until the script has written and closed the FIFO.
         std::fs::read_to_string(ready).expect("ready should be read");
         let while_running = std::fs::read_to_string(path).expect("output");
