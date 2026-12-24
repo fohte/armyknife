@@ -2,7 +2,15 @@
 
 use serde_json::Value;
 
-use super::super::super::pending_permissions::truncated_preview;
+pub(in crate::commands::agent::watch_web::messages) fn truncated_preview(text: &str) -> String {
+    let mut chars = text.chars();
+    let preview = chars.by_ref().take(200).collect::<String>();
+    if chars.next().is_some() {
+        format!("{preview}…")
+    } else {
+        preview
+    }
+}
 
 pub(in crate::commands::agent::watch_web::messages) fn operation_target(
     name: &str,

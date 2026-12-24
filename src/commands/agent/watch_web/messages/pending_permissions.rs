@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::parser::cards::{CardKind, TimedCard};
-use super::parser::{claude, operation_target};
+use super::parser::{claude, operation_target, truncated_preview};
 use super::questions::question_item_from_input;
 use super::subagent_reports;
 use super::{ChatItem, RouteLoaders};
@@ -278,16 +278,6 @@ pub(in crate::commands::agent::watch_web) fn permission_request_command_summary(
         .and_then(|input| input.get("command"))
         .and_then(Value::as_str)?;
     Some(truncated_preview(command))
-}
-
-pub(super) fn truncated_preview(text: &str) -> String {
-    let mut chars = text.chars();
-    let preview = chars.by_ref().take(200).collect::<String>();
-    if chars.next().is_some() {
-        format!("{preview}…")
-    } else {
-        preview
-    }
 }
 
 pub(in crate::commands::agent::watch_web) fn permission_request_description(

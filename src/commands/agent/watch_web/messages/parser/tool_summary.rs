@@ -4,7 +4,9 @@ use chrono::{DateTime, Utc};
 
 mod target;
 use target::codex_target;
-pub(in crate::commands::agent::watch_web::messages) use target::operation_target;
+pub(in crate::commands::agent::watch_web::messages) use target::{
+    operation_target, truncated_preview,
+};
 
 mod failure;
 pub(super) use failure::{
