@@ -946,6 +946,25 @@ describe('on a phone', () => {
     })
   })
 
+  it('replaces an item opened by its URL with the list on the back button', async () => {
+    window.history.replaceState(null, '', '/?session=a&screen=item')
+    await render([session('a', [1])])
+    const opened = readPhone()
+    const length = window.history.length
+    await clickElement(element('button[aria-label="Back to Inbox"]'))
+
+    const screens = () => ({
+      opened,
+      returned: readPhone(),
+      addedEntries: window.history.length - length,
+    })
+    expect(screens()).toEqual({
+      opened: phoneItem('a', '1 of 1'),
+      returned: phoneList('a'),
+      addedEntries: 0,
+    })
+  })
+
   it('shows the list for an item URL whose session no longer waits', async () => {
     window.history.replaceState(null, '', '/?session=a&screen=item')
     await render([session('a', [], 'in_progress'), session('b', [1])])

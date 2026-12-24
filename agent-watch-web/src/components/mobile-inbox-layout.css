@@ -217,12 +217,9 @@
   justify-content: center;
   gap: 4px;
   border: 0;
-  font-size: 13px;
-}
-
-.inbox-row-swipe-actions > button:last-child {
   background: #b91c1c;
   color: #fff;
+  font-size: 13px;
 }
 
 .inbox-row-swipe-actions[aria-hidden='true'] > button {

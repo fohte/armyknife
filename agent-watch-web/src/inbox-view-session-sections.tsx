@@ -31,7 +31,7 @@ type InboxViewSessionSectionsProps = {
   onCloseSession?: ((id: string) => void) | undefined
   onOpenActions: (session: Session) => void
   groupByProject: boolean
-  // Takes the place of `No sessions to show.`.
+  // Ends the list, even below rows, and replaces `No sessions to show.`.
   emptyPane: ReactNode
 }
 

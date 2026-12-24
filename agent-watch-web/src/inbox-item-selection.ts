@@ -59,8 +59,8 @@ export function resolveInboxPane({
   selectedRow: { sessionId: string; groupId: string | null } | null
   open: OpenInboxItem | null
   succeededCount: (sessionId: string) => number
-  // Whether something is shown without being chosen, as beside a list. A phone
-  // shows only the items of the selected session.
+  // Whether to fall back to the first item or a conversation, as beside a list.
+  // Moving on from an open item happens either way.
   picksFirst: boolean
 }): InboxPaneDecision {
   const listed = new Map(items.map((item) => [item.key, item]))
