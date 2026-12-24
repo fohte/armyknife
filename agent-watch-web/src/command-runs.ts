@@ -93,8 +93,8 @@ export function createCommandRunTracker() {
           runIds.set(key, runId)
           for (const check of waiting) check()
         } else if (!runIds.has(key)) {
-          // The start was refused, so a listed run of the same commands is
-          // the one shown.
+          // The start returned no run ID, so a listed run of the same
+          // commands is the one shown.
           const run = listed.find((candidate) => startKey(candidate) === key)
           if (run !== undefined) {
             runIds.set(key, run.runId)
