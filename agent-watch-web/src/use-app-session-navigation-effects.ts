@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from 'react'
 import { useEffect, useRef } from 'react'
 
+import { listInboxItems } from '#inbox-items'
 import type { InboxSort } from '#inbox-sort'
 import type { SessionHistoryState } from '#session-history'
 import { useSessionKeyboardNavigation } from '#session-keyboard-navigation'
@@ -139,11 +140,15 @@ export function useAppSessionNavigationEffects({
     view,
   ])
 
+  // An item row sits outside the folded sections.
+  const itemRowSelected = listInboxItems(inboxSessions).some(
+    ({ key }) => key === selectedGroupId,
+  )
   useEffect(() => {
-    if (selectedSession?.category === 'later') {
+    if (selectedSession?.category === 'later' && !itemRowSelected) {
       setLaterExpanded(true)
     }
-  }, [selectedSession?.category, setLaterExpanded])
+  }, [selectedSession?.category, itemRowSelected, setLaterExpanded])
 
   useSessionKeyboardNavigation({
     isMobile,

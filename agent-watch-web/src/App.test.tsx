@@ -997,6 +997,35 @@ it('opens a Later session from Nav while Later is collapsed', () => {
   expect(readConversationTitle()).toBe('Defer a report')
 })
 
+it('keeps Later folded when a pull request to merge of a Later session is selected', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('session-later', 'Wait for the merge', 'later'),
+        untilDone: { waiting: true, targets: [] },
+        pullRequests: [
+          {
+            number: 12,
+            state: 'Open',
+            owner: 'example',
+            repo: 'service',
+            title: 'Limit the retries',
+            readyToMergeSince: '2020-01-01T00:00:00.000Z',
+          },
+        ],
+      },
+    ],
+  })
+
+  act(() => {
+    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
+  })
+
+  expect(readSessionTitles()).toEqual(['PR #12 Limit the retries'])
+})
+
 const laterPresetTimes = {
   one_hour: { when: '16:00', deadline: '2030-03-04T16:00:00Z' },
   this_evening: { when: '19:00', deadline: '2030-03-04T19:00:00Z' },
