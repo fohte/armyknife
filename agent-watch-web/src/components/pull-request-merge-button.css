@@ -92,7 +92,6 @@
 .pr-merge-entry.is-row.is-alreadyMerged {
   min-width: 0;
   padding: 0;
-  color: var(--aw-color-success);
 }
 
 .pr-merge-entry.is-row.is-merging svg,

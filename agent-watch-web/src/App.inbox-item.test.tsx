@@ -901,8 +901,8 @@ async function userClick(selector: string) {
   await settle()
 }
 
-async function confirmMerge(selector = '.inbox-item-merge button') {
-  await userClick(selector)
+async function confirmMerge() {
+  await userClick('.inbox-item-merge button')
   await userClick('.confirm-dialog-confirm')
 }
 
@@ -933,7 +933,9 @@ function staleHead() {
 async function mergeFromOtherConversation() {
   await press('j')
   await click('Open conversation ↗')
-  await confirmMerge('.merge-band-action')
+  // The information column covers the band at the width of the test.
+  await clickElement(element('.merge-band-action'))
+  await userClick('.confirm-dialog-confirm')
   await clickElement(element('.view-switch-button'))
   await press('k')
 }
@@ -1170,6 +1172,57 @@ it.each([
       ...itemScreen(mergeTitle, '1 of 2'),
       headSha,
       operations: [mergeRequest(firstSession)],
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'the item',
+    open: () => Promise.resolve(),
+    leave: () => press('j'),
+    retriedScreen: itemScreen(mergeTitle, null),
+  },
+  {
+    name: 'the conversation',
+    open: () => click('Open conversation ↗'),
+    leave: () => clickRow('item'),
+    retriedScreen: conversationScreen('Session m'),
+  },
+])(
+  'drops a notification retry on $name while the pull request cannot merge',
+  async ({ open, leave, retriedScreen }) => {
+    respondToOperation = staleHead
+    await render([newestMergeSession(), session('a', [1])])
+    await confirmMerge()
+    await open()
+    await publish([
+      mergeSession(false, { headSha: 'next-head', ciState: 'InProgress' }),
+      session('a', [1]),
+    ])
+    await clickElement(
+      element('.async-action-toast-stack .async-action-controls button'),
+    )
+    const readRetry = () => ({
+      ...readScreen(),
+      dialog: text('.pull-request-merge-confirm h2'),
+    })
+    const retried = readRetry()
+    await leave()
+    const left = readRetry()
+    await publish([newestMergeSession('next-head'), session('a', [1])])
+
+    const screens = () => ({
+      retried,
+      left,
+      passed: readRetry(),
+      operations,
+    })
+    expect(screens()).toEqual({
+      retried: { ...retriedScreen, dialog: null },
+      left: { ...itemScreen('Check a 1', '1 of 1'), dialog: null },
+      passed: { ...itemScreen('Check a 1', '2 of 2'), dialog: null },
+      operations: [mergeRequest('m')],
     })
   },
 )

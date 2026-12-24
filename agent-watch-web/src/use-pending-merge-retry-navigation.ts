@@ -4,6 +4,7 @@ import {
   type AsyncAction,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
+import { isPullRequestMergeable } from '#components/session-pull-requests'
 import type { InboxItem } from '#inbox-items'
 import {
   findSessionPullRequest,
@@ -92,35 +93,36 @@ export function usePendingMergeRetryNavigation({
     newSessionMode,
     conversationReplaced,
   }
-  // Whether the screen already shows something that can confirm the retry.
-  const isConfirmableHere = (action: AsyncAction) => {
-    if (isConversationVisibleFor(action.sessionId, visibility)) return true
-    const holds = (sessionId: string) =>
-      sessions.some(
-        (session) =>
-          session.id === sessionId &&
-          findSessionPullRequest(session, {
+  // The action's pull request, as held by the conversation or item on screen.
+  const findPullRequestOnScreen = (action: AsyncAction) => {
+    const findIn = (sessionId: string) => {
+      const session = sessions.find(({ id }) => id === sessionId)
+      return session === undefined
+        ? undefined
+        : findSessionPullRequest(session, {
             number: action.pullRequestNumber ?? 0,
             owner: action.pullRequestOwner,
             repo: action.pullRequestRepo,
-          }) !== undefined,
-      )
+          })
+    }
     if (
       selectedId !== null &&
-      isConversationVisibleFor(selectedId, visibility) &&
-      holds(selectedId)
+      isConversationVisibleFor(selectedId, visibility)
     ) {
-      return true
+      return findIn(selectedId)
     }
-    return (
-      shownItem?.pullRequest !== undefined &&
+    return shownItem?.pullRequest !== undefined &&
       isMergeActionOf(
         action,
         pullRequestIdentity(shownItem.pullRequest, shownItem.session.repo),
-      ) &&
-      holds(shownItem.session.id)
-    )
+      )
+      ? findIn(shownItem.session.id)
+      : undefined
   }
+  // Whether the screen already shows something that can confirm the retry.
+  const isConfirmableHere = (action: AsyncAction) =>
+    isConversationVisibleFor(action.sessionId, visibility) ||
+    findPullRequestOnScreen(action) !== undefined
 
   useEffect(() => {
     if (
@@ -135,20 +137,28 @@ export function usePendingMergeRetryNavigation({
       actionFeedback?.finishMergeRetryConfirmation(activeRetryActionId)
     }
 
-    if (
-      pendingAction === undefined ||
-      !sessions.some((session) => session.id === pendingAction.sessionId) ||
-      isConfirmableHere(pendingAction)
-    ) {
-      return
+    if (pendingAction === undefined) return
+    const pullRequest = findPullRequestOnScreen(pendingAction)
+    if (pullRequest === undefined) {
+      // The request waits until a session that can confirm it is listed.
+      if (!sessions.some(({ id }) => id === pendingAction.sessionId)) return
+      if (!isConversationVisibleFor(pendingAction.sessionId, visibility)) {
+        actionFeedback?.closeActivity()
+        openSessionInInbox(pendingAction.sessionId)
+        return
+      }
     }
-
-    actionFeedback?.closeActivity()
-    openSessionInInbox(pendingAction.sessionId)
+    // Kept, a request the screen cannot confirm would open the dialog later by
+    // itself, or pull the user back on leaving.
+    if (pullRequest === undefined || !isPullRequestMergeable(pullRequest)) {
+      actionFeedback?.consumeMergeRetryConfirmation(pendingAction.id)
+      actionFeedback?.finishMergeRetryConfirmation(pendingAction.id)
+    }
   }, [
     actionFeedback,
     activeRetryAction,
     activeRetryActionId,
+    findPullRequestOnScreen,
     isConfirmableHere,
     openSessionInInbox,
     pendingAction,
