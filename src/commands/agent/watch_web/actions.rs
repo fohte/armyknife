@@ -57,7 +57,6 @@ mod vibe;
 mod work_type;
 
 pub(super) use api_error::ApiError;
-// Only the fake runtimes of the tests name it outside `bang_commands`.
 #[cfg(test)]
 pub(super) use bang_commands::CommandControl;
 pub(super) use bang_commands::{CommandRuns, RunningCommand, finished_runs_path};

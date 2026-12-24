@@ -915,10 +915,11 @@ fn sent_messages(context: &ActionContext) -> Vec<Value> {
         .map(|call| {
             let content = call["content"].as_str().unwrap();
             // The queued prompt id differs on every run.
-            let (message, _) = content
-                .split_once("\n<!-- armyknife-queued-prompt-id:")
+            let (_, marker) = content
+                .split_once("<!-- armyknife-queued-prompt-id:")
                 .unwrap();
-            json!(message)
+            let (message_id, _) = marker.split_once(" -->").unwrap();
+            json!(content.replace(message_id, "<message-id>"))
         })
         .collect()
 }
@@ -988,7 +989,12 @@ async fn cancelled_command_is_listed_as_cancelling_and_reports_its_output(
             cancelled.clone(),
             accepted,
             cancelled,
-            vec![json!(expected_message.trim_end())],
+            vec![json!(
+                crate::commands::agent::watch_web::messages::queued_prompt::add_id_marker(
+                    expected_message.trim_end(),
+                    "<message-id>",
+                )
+            )],
         ),
     );
 }
