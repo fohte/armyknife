@@ -130,12 +130,7 @@ Command:
 $ printf 'sample output'
 \`\`\`
 
-stdout:
-\`\`\`text
-(empty)
-\`\`\`
-
-stderr:
+Output:
 \`\`\`text
 (empty)
 \`\`\``,

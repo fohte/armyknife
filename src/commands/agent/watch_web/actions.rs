@@ -280,8 +280,7 @@ struct CloseChecksRequest {
 #[derive(Clone)]
 pub(super) struct CommandResult {
     pub(super) exit_code: i32,
-    pub(super) stdout: String,
-    pub(super) stderr: String,
+    pub(super) output: String,
     pub(super) timed_out: bool,
 }
 
@@ -586,8 +585,7 @@ mod tests {
                 .clone()
                 .unwrap_or(CommandResult {
                     exit_code: 0,
-                    stdout: "fixture output".to_string(),
-                    stderr: String::new(),
+                    output: "fixture output".to_string(),
                     timed_out: false,
                 }))
         }

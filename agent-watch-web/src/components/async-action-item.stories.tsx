@@ -858,14 +858,9 @@ Command:
 $ printf 'sample output'
 \`\`\`
 
-stdout:
+Output:
 \`\`\`text
-${state === 'succeeded' ? 'sample output' : '(empty)'}
-\`\`\`
-
-stderr:
-\`\`\`text
-${state === 'failed' ? 'sample error' : '(empty)'}
+${state === 'succeeded' ? 'sample output' : state === 'failed' ? 'sample error' : '(empty)'}
 \`\`\``,
         }
   const time = '12:03'

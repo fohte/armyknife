@@ -18,7 +18,6 @@ mod ancestry;
 mod codex_exec;
 mod exit_wait;
 mod identity;
-mod output_tail;
 mod signal;
 mod snapshot;
 
@@ -38,9 +37,6 @@ pub(crate) use identity::{
 };
 pub(crate) use signal::send_signal_to_process;
 
-pub(crate) use output_tail::{
-    DrainDeadlineCheck, OutputTail, OutputTailOptions, read_output_tail, set_nonblocking,
-};
 pub use snapshot::{
     ProcessInPath, ProcessSnapshot, SHELL_COMMANDS, find_caller_pids_in_path,
     find_non_shell_processes_in_path,

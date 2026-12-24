@@ -173,14 +173,9 @@ async fn command_from_a_todo_body_can_be_previewed_and_executed(action_context: 
         $ printf safe
         ```
 
-        stdout:
+        Output:
         ```
         fixture output
-        ```
-
-        stderr:
-        ```
-        (empty)
         ```
     "#}
     .replace("{cwd}", &cwd);
@@ -373,14 +368,9 @@ async fn concurrent_identical_commands_execute_only_once(action_context: ActionC
         $ printf safe
         ```
 
-        stdout:
+        Output:
         ```
         fixture output
-        ```
-
-        stderr:
-        ```
-        (empty)
         ```
     "#}
     .replace("{cwd}", &cwd);
@@ -485,14 +475,9 @@ async fn command_execution_returns_output_to_the_session(
         $ printf safe
         ```
 
-        stdout:
+        Output:
         ```
         fixture output
-        ```
-
-        stderr:
-        ```
-        (empty)
         ```
     "#}
     .replace("{cwd}", &cwd);
@@ -569,14 +554,9 @@ async fn command_execution_delivers_output_when_queue_storage_fails(action_conte
         $ printf safe
         ```
 
-        stdout:
+        Output:
         ```
         fixture output
-        ```
-
-        stderr:
-        ```
-        (empty)
         ```
     "#}
     .replace("{cwd}", &cwd);
@@ -630,8 +610,7 @@ async fn timed_out_command_sends_partial_output_and_reports_timeout(action_conte
     action_context.save_session(&session);
     action_context.set_command_result(CommandResult {
         exit_code: 124,
-        stdout: "partial output".to_string(),
-        stderr: "command error".to_string(),
+        output: "partial output".to_string(),
         timed_out: true,
     });
 
@@ -650,14 +629,9 @@ async fn timed_out_command_sends_partial_output_and_reports_timeout(action_conte
         $ printf safe
         ```
 
-        stdout:
+        Output:
         ```
         partial output
-        ```
-
-        stderr:
-        ```
-        command error
         ```
     "#}
     .replace("{cwd}", &cwd);
