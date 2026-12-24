@@ -94,6 +94,8 @@
   font-size: 12.5px;
 }
 
+/* The target needs the same box as the link, or the link's tap area overflows it. */
+.session-review-panel[data-size='phone'] .review-document-target,
 .session-review-panel[data-size='phone'] .review-document-target-link {
   margin: -12px -8px;
   padding: 12px 8px;
