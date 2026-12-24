@@ -3,10 +3,13 @@ import { Result } from 'neverthrow'
 type OutputUpdate = { runId: string; output: string }
 
 type Feed = {
-  source: EventSource
   outputs: Map<string, string>
   listeners: Set<() => void>
+  close: () => void
 }
+
+const INITIAL_RECONNECT_DELAY_MS = 1_000
+const MAX_RECONNECT_DELAY_MS = 30_000
 
 // One connection for each session, however many commands show their output: a
 // browser allows only a few at once over HTTP/1.1, and Cancel needs one.
@@ -28,22 +31,47 @@ const parseJson = Result.fromThrowable(
   (error: unknown) => error,
 )
 
-// A lost connection is left to EventSource, with the output still shown.
+// The output stays shown while there is no connection.
 function openFeed(sessionId: string): Feed {
-  const feed: Feed = {
-    source: new EventSource(
+  const outputs = new Map<string, string>()
+  const listeners = new Set<() => void>()
+  let reconnectDelay = INITIAL_RECONNECT_DELAY_MS
+  let reconnectTimeout: ReturnType<typeof setTimeout> | undefined
+
+  const connect = () => {
+    const source = new EventSource(
       `/api/sessions/${encodeURIComponent(sessionId)}/commands/output/events`,
-    ),
-    outputs: new Map(),
-    listeners: new Set(),
+    )
+    source.addEventListener('message', (event: MessageEvent<string>) => {
+      const update = parseJson(event.data)
+      if (update.isErr() || !isOutputUpdate(update.value)) return
+      outputs.set(update.value.runId, update.value.output)
+      for (const listener of listeners) listener()
+    })
+    source.addEventListener('open', () => {
+      reconnectDelay = INITIAL_RECONNECT_DELAY_MS
+    })
+    // EventSource reconnects by itself after a lost connection, but not after a
+    // response other than 200, such as the 502 of a proxy.
+    source.addEventListener('error', () => {
+      if (source.readyState !== EventSource.CLOSED) return
+      reconnectTimeout = setTimeout(() => {
+        current = connect()
+      }, reconnectDelay)
+      reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY_MS)
+    })
+    return source
   }
-  feed.source.addEventListener('message', (event: MessageEvent<string>) => {
-    const update = parseJson(event.data)
-    if (update.isErr() || !isOutputUpdate(update.value)) return
-    feed.outputs.set(update.value.runId, update.value.output)
-    for (const listener of feed.listeners) listener()
-  })
-  return feed
+  let current = connect()
+
+  return {
+    outputs,
+    listeners,
+    close: () => {
+      clearTimeout(reconnectTimeout)
+      current.close()
+    },
+  }
 }
 
 /** Stays connected to the output of a session until the returned function is called. */
@@ -54,7 +82,7 @@ export function watchCommandOutputs(sessionId: string, listener: () => void) {
   return () => {
     feed.listeners.delete(listener)
     if (feed.listeners.size > 0) return
-    feed.source.close()
+    feed.close()
     feeds.delete(sessionId)
   }
 }

@@ -1,24 +1,44 @@
 import { vi } from 'vitest'
 
 class FakeOutputSource {
+  static readonly CONNECTING = 0
+  static readonly OPEN = 1
+  static readonly CLOSED = 2
+
   closed = false
-  private listener: (event: MessageEvent<string>) => void = () => undefined
+  readyState = FakeOutputSource.CONNECTING
+  private listeners = new Map<string, (event: Event) => void>()
 
   constructor(readonly url: string) {}
 
-  addEventListener(
-    _: 'message',
-    listener: (event: MessageEvent<string>) => void,
-  ) {
-    this.listener = listener
+  addEventListener(type: string, listener: (event: Event) => void) {
+    this.listeners.set(type, listener)
   }
 
   close() {
     this.closed = true
+    this.readyState = FakeOutputSource.CLOSED
+  }
+
+  open() {
+    this.readyState = FakeOutputSource.OPEN
+    this.listeners.get('open')?.(new Event('open'))
+  }
+
+  // A lost connection, which `EventSource` makes again by itself.
+  drop() {
+    this.readyState = FakeOutputSource.CONNECTING
+    this.listeners.get('error')?.(new Event('error'))
+  }
+
+  // A response other than 200, after which `EventSource` gives up.
+  refuse() {
+    this.readyState = FakeOutputSource.CLOSED
+    this.listeners.get('error')?.(new Event('error'))
   }
 
   receive(data: string) {
-    this.listener(new MessageEvent('message', { data }))
+    this.listeners.get('message')?.(new MessageEvent('message', { data }))
   }
 
   send(runId: string, output: string) {

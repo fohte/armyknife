@@ -4,6 +4,7 @@ import { commandOutput, watchCommandOutputs } from '#command-outputs'
 import { stubOutputSources } from '#command-outputs-fixtures.test'
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -54,4 +55,38 @@ it.each([
   unwatch()
 
   expect(output).toEqual('one\n')
+})
+
+it('connects again after being refused, keeping the output', () => {
+  vi.useFakeTimers()
+  const sources = stubOutputSources()
+  const unwatch = watchCommandOutputs('sample-session', () => undefined)
+  const seen: unknown[] = []
+  const after = (milliseconds: number) => {
+    vi.advanceTimersByTime(milliseconds)
+    seen.push(sources.length)
+  }
+  const output = () => commandOutput('sample-session', 'run-1')
+
+  sources[0]?.send('run-1', 'one\n')
+  sources[0]?.drop()
+  after(60_000)
+  sources[0]?.refuse()
+  seen.push(output())
+  after(999)
+  after(1)
+  // The wait doubles until a connection opens.
+  sources[1]?.refuse()
+  after(1_999)
+  after(1)
+  sources[2]?.open()
+  sources[2]?.refuse()
+  after(1_000)
+  sources[3]?.send('run-1', 'one\ntwo\n')
+  seen.push(output())
+  sources[3]?.refuse()
+  unwatch()
+  after(60_000)
+
+  expect(seen).toEqual([1, 'one\n', 1, 2, 2, 3, 4, 'one\ntwo\n', 4])
 })
