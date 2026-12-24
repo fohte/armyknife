@@ -613,6 +613,28 @@ export const PhoneStacksMultipleToasts: Story = {
   decorators: [withPhoneReplyComposer],
 }
 
+const unresponsiveDraftAction = {
+  id: 14,
+  kind: 'review_document' as const,
+  reviewDocumentAction: 'Create PR' as const,
+  sessionId: 'example-draft-session',
+  sessionTitle: 'Review the example draft',
+  status: 'editorUnresponsive' as const,
+  createdAt: 1_800_000_000_000,
+}
+
+export const DesktopActivityOffersToOpenDraft: Story = {
+  name: 'The desktop Activity offers to open a refused draft on the left of the row.',
+  parameters: { layout: 'fullscreen' },
+  args: {
+    actions: [unresponsiveDraftAction],
+    toastIds: [],
+    activityOpen: true,
+    activityPosition: { left: 248, bottom: 148 },
+  },
+  decorators: [withDesktopLayout],
+}
+
 export const PhoneActivityOffersToOpenDraft: Story = {
   name: 'The phone Activity offers to open a refused draft across the row.',
   parameters: {
@@ -620,17 +642,7 @@ export const PhoneActivityOffersToOpenDraft: Story = {
     viewport: { defaultViewport: 'mobile2' },
   },
   args: {
-    actions: [
-      {
-        id: 1,
-        kind: 'review_document',
-        reviewDocumentAction: 'Create PR',
-        sessionId: 'example-session',
-        sessionTitle: 'Review the example draft',
-        status: 'editorUnresponsive',
-        createdAt: 1_800_000_000_000,
-      },
-    ],
+    actions: [unresponsiveDraftAction],
     toastIds: [],
     activityOpen: true,
   },

@@ -1241,7 +1241,7 @@ export const UnsavedEditorInputRefusesCreatePr: Story = {
 }
 
 export const UnresponsiveEditorRefusesCreatePr: Story = {
-  name: 'The toast says the PR was not created by the unresponsive editor and offers to open the draft.',
+  name: 'The toast says the PR was not created because the editor is not responding, and offers to open the draft.',
   args: {
     action: {
       id: 9,

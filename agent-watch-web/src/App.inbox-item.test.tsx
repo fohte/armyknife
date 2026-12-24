@@ -1654,16 +1654,21 @@ describe('on a phone', () => {
   it('shows the refused draft when it is opened over the session info', async () => {
     await refuseSecondDraft('Create PR', () => clickRow('item'))
     await clickElement(element('.session-heading-info-button'))
+    const sessionInfoShown = () =>
+      container.querySelector('.session-info') !== null
+    const shownBefore = sessionInfoShown()
     await openDraftFrom('.async-action-toast-stack')
     await draftTitleBox('My title')
 
     const actual = () => ({
+      shownBefore,
       tab: selectedTab(),
-      sessionInfo: container.querySelector('.session-info') !== null,
+      shownAfter: sessionInfoShown(),
     })
     expect(actual()).toEqual({
+      shownBefore: true,
       tab: 'session-view-tab-review-document',
-      sessionInfo: false,
+      shownAfter: false,
     })
   })
 
