@@ -151,8 +151,9 @@ export function WaitingTargetsBand({
       {isOpen ? (
         <div id={listId}>
           <ul className="waiting-targets-band-list">
-            {targets.map((target) => (
-              <li key={target.id}>
+            {targets.map((target, index) => (
+              // One pull request can be waited on for its merge and its approval.
+              <li key={`${target.id} ${String(index)}`}>
                 <span className="waiting-targets-band-item">
                   <TargetLink target={target} />
                 </span>

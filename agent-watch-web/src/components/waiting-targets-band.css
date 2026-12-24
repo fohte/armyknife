@@ -120,7 +120,6 @@
   display: flex;
   min-width: 0;
   max-width: 100%;
-  font-size: 12.5px;
 }
 
 .waiting-targets-band-wait {
@@ -150,8 +149,7 @@
   padding: 8px 0;
 }
 
-.waiting-targets-band.is-mobile .waiting-targets-band-next,
-.waiting-targets-band.is-mobile .waiting-targets-band-item {
+.waiting-targets-band.is-mobile .waiting-targets-band-next {
   font-size: 13px;
 }
 
