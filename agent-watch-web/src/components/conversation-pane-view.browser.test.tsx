@@ -72,7 +72,7 @@ it.each([
     expected: ['header', 'pending cards', 'status band', 'composer'],
   },
   {
-    name: 'below the restart banner',
+    name: 'below the restart banner while the session runs',
     restartWhenIdle: true,
     overrides: {},
     expected: [
@@ -90,7 +90,7 @@ it.each([
     expected: ['header', 'restart banner', 'pending cards'],
   },
   {
-    name: 'nowhere in an ended conversation with a pending restart',
+    name: 'nowhere when a pending restart meets an ended session',
     restartWhenIdle: true,
     overrides: { message: false },
     expected: ['header', 'restart banner'],
