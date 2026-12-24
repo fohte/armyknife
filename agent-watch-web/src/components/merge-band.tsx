@@ -1,6 +1,7 @@
 import '#components/merge-band.css'
 
 import { PullRequestMergeButton } from '#components/pull-request-merge-button'
+import { pullRequestUrl } from '#components/session-pull-request-list'
 import type { PullRequest } from '#types'
 
 type MergeBandRow = {
@@ -12,6 +13,7 @@ type MergeBandRow = {
 
 type MergeBandProps = {
   rows: readonly MergeBandRow[]
+  repo: string
   isMobile: boolean
   onMerge: (pullRequest: PullRequest) => void
   onRetry: (pullRequest: PullRequest) => void
@@ -26,6 +28,7 @@ const statusLabels: Record<MergeBandRow['status'], string> = {
 
 export function MergeBand({
   rows,
+  repo,
   isMobile,
   onMerge,
   onRetry,
@@ -49,12 +52,20 @@ export function MergeBand({
               <strong>{statusLabels[status]}</strong>
             </div>
             <p className="merge-band-detail">
-              <span className="merge-band-number">
-                #{String(pullRequest.number)}
-              </span>{' '}
-              {status === 'mergeFailed'
-                ? (error ?? 'Merge could not be completed. Retry to try again.')
-                : (pullRequest.title ?? 'Untitled pull request')}
+              <a
+                className="merge-band-link"
+                href={pullRequestUrl(pullRequest, repo)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <span className="merge-band-number">
+                  #{String(pullRequest.number)}
+                </span>
+                {status !== 'mergeFailed' &&
+                  ` ${pullRequest.title ?? 'Untitled pull request'}`}
+              </a>
+              {status === 'mergeFailed' &&
+                ` ${error ?? 'Merge could not be completed. Retry to try again.'}`}
             </p>
           </div>
           <PullRequestMergeButton

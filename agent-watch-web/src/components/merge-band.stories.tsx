@@ -47,6 +47,7 @@ const meta = {
   parameters: { layout: 'fullscreen' },
   args: {
     rows: [row('ready')],
+    repo: 'example-org/example-service',
     isMobile: false,
     onMerge: () => undefined,
     onRetry: () => undefined,

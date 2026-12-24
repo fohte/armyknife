@@ -109,6 +109,7 @@ export function ConversationPaneHeader({
       : createPortal(
           <MergeBand
             rows={mergeRows}
+            repo={session.repo}
             isMobile={isMobile}
             onMerge={merge.openMergeConfirmation}
             onRetry={retryMerge}
