@@ -105,9 +105,10 @@ export function InboxView({
   const [localFilterQuery, setLocalFilterQuery] = useState('')
   const [localDialogOpen, setLocalDialogOpen] = useState(false)
   const [draftQuery, setDraftQuery] = useState(controlledFilterQuery ?? '')
-  const [actionSheetSession, setActionSheetSession] = useState<Session | null>(
-    null,
-  )
+  const [actionSheet, setActionSheet] = useState<{
+    session: Session
+    forItem: boolean
+  } | null>(null)
   const filterQuery = controlledFilterQuery ?? localFilterQuery
   const filterDialogOpen = controlledFilterDialogOpen ?? localDialogOpen
   const filters = parseInboxFilterQuery(filterQuery)
@@ -239,7 +240,9 @@ export function InboxView({
         isMobile,
         onLater,
         onCloseSession,
-        onOpenActions: setActionSheetSession,
+        onOpenActions: (session, item) => {
+          setActionSheet({ session, forItem: item !== undefined })
+        },
         groupByProject: inboxSort === 'project',
       })}
       <footer className="inbox-footer" aria-label="Keyboard shortcuts">
@@ -272,11 +275,12 @@ export function InboxView({
         onCloseFilter={() => {
           setFilterDialogOpen(false)
         }}
-        actionSheetSession={actionSheetSession}
+        actionSheetSession={actionSheet?.session ?? null}
+        actionSheetForItem={actionSheet?.forItem}
         onLater={onLater}
         onCloseSession={onCloseSession}
         onDismissActions={() => {
-          setActionSheetSession(null)
+          setActionSheet(null)
         }}
       />
     </section>

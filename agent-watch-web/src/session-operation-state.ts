@@ -73,8 +73,8 @@ export function applySessionOperation(
     switch (operation.type) {
       case 'today':
         return { ...session, isToday: operation.isToday }
-      case 'later':
-        return {
+      case 'later': {
+        const next: Session = {
           ...session,
           categoryWhenNotLater:
             session.category === 'later'
@@ -83,6 +83,11 @@ export function applySessionOperation(
           category: 'later',
           laterUntil: operation.expectedDeadline,
         }
+        // The server drops the wait until done, which is what keeps the PRs to
+        // merge of a Later session in the Inbox.
+        delete next.untilDone
+        return next
+      }
       case 'later_until_done':
         return {
           ...session,
@@ -376,7 +381,8 @@ export function isSessionOperationConfirmed(
     case 'later':
       return (
         session?.category === 'later' &&
-        (session.laterUntil ?? null) === operation.expectedDeadline
+        (session.laterUntil ?? null) === operation.expectedDeadline &&
+        session.untilDone?.waiting !== true
       )
     case 'later_until_done':
       return (

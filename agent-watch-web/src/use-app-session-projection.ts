@@ -163,18 +163,25 @@ export function useAppSessionProjection({
     ],
     [listedItems, listedSessions],
   )
-  const navigableRows = useMemo(
-    () =>
-      navigationAnchorRows.filter(({ session, groupId }) => {
-        if (session.category === 'done') return doneExpanded
-        if (session.category !== 'later') return true
-        return (
-          laterExpanded &&
-          (groupId === null || !collapsedLaterGroupIds.has(groupId))
-        )
-      }),
-    [collapsedLaterGroupIds, doneExpanded, laterExpanded, navigationAnchorRows],
-  )
+  const navigableRows = useMemo(() => {
+    const itemKeys = new Set(listedItems.map(({ key }) => key))
+    return navigationAnchorRows.filter(({ session, groupId }) => {
+      // Items are listed above the folded sections, whatever their session is.
+      if (groupId !== null && itemKeys.has(groupId)) return true
+      if (session.category === 'done') return doneExpanded
+      if (session.category !== 'later') return true
+      return (
+        laterExpanded &&
+        (groupId === null || !collapsedLaterGroupIds.has(groupId))
+      )
+    })
+  }, [
+    collapsedLaterGroupIds,
+    doneExpanded,
+    laterExpanded,
+    listedItems,
+    navigationAnchorRows,
+  ])
   const normalizedInboxFilterQuery = formatInboxFilterQuery(inboxFilters)
   const savedViews = useSavedInboxViews(
     inboxSessions,
@@ -183,19 +190,25 @@ export function useAppSessionProjection({
   )
   // Wider than the listed rows: the open conversation of a working, waiting, or
   // folded Done session can still be closed.
-  const closableSessions = useMemo(
-    () =>
-      filteredOrderedSessions.filter((session) => {
-        if (session.category !== 'later') return true
-        if (!laterExpanded) return false
-        const groupIds = laterSessionGroupIds(session)
-        return (
-          groupIds.length === 0 ||
-          groupIds.some((groupId) => !collapsedLaterGroupIds.has(groupId))
-        )
-      }),
-    [collapsedLaterGroupIds, filteredOrderedSessions, laterExpanded],
-  )
+  const closableSessions = useMemo(() => {
+    const withItem = new Set(listedItems.map(({ session }) => session))
+    const others = filteredOrderedSessions.filter((session) => {
+      if (withItem.has(session)) return false
+      if (session.category !== 'later') return true
+      if (!laterExpanded) return false
+      const groupIds = laterSessionGroupIds(session)
+      return (
+        groupIds.length === 0 ||
+        groupIds.some((groupId) => !collapsedLaterGroupIds.has(groupId))
+      )
+    })
+    return [...withItem, ...others]
+  }, [
+    collapsedLaterGroupIds,
+    filteredOrderedSessions,
+    laterExpanded,
+    listedItems,
+  ])
   const projects = useMemo(
     () => buildBoardProjects(inboxSessions),
     [inboxSessions],

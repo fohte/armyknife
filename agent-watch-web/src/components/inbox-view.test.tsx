@@ -1220,6 +1220,42 @@ it.each([
   expect(container.querySelectorAll('.session-row-actions').length).toEqual(0)
 })
 
+it('offers Close session in the sheet of a finished session item', () => {
+  const done: Session = {
+    ...waitingSession('sample-done-pr'),
+    category: 'done',
+    pullRequests: [
+      {
+        number: 12,
+        state: 'Open',
+        owner: 'sample-org',
+        repo: 'service',
+        title: 'Limit the retries',
+        readyToMergeSince: since,
+      },
+    ],
+  }
+  renderInbox({
+    sessions: [done],
+    isMobile: true,
+    onCloseSession: () => undefined,
+  })
+
+  act(() => {
+    container
+      .querySelector('.inbox-item-row')
+      ?.closest('button')
+      ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+  })
+
+  expect(
+    Array.from(
+      document.querySelectorAll('[role="menuitem"]'),
+      (menuItem) => menuItem.textContent,
+    ),
+  ).toEqual(['Later›', 'Close session…'])
+})
+
 it('places the mobile connection after the brand and before header actions', () => {
   renderInbox({ isMobile: true })
 

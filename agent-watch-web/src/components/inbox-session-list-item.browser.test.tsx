@@ -110,6 +110,36 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('offers Close on the item row of a finished session', () => {
+  const done: Session = { ...session, category: 'done' }
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <InboxSessionListItem
+        session={done}
+        item={{
+          key: 'sample-item',
+          session: done,
+          waiting: {
+            kind: 'Merge',
+            since: '2030-01-01T00:00:00Z',
+            title: 'PR #12 Limit the retries',
+          },
+        }}
+        selectedId={null}
+        onSelect={() => undefined}
+        isMobile
+        onCloseSession={() => undefined}
+        defaultSwiped
+      />,
+    )
+  })
+
+  expect(snapshot().actionLabels).toEqual([
+    'Close: Review the sample service changes',
+  ])
+})
+
 it('hides swipe actions from a selected phone row at rest', () => {
   renderRow()
 

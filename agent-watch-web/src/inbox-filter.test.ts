@@ -277,6 +277,72 @@ it('counts items for a field other than the kind', () => {
   ])
 })
 
+function withPullRequestToMerge(
+  id: string,
+  category: Session['category'],
+): Session {
+  return {
+    ...sessionWithItems,
+    id,
+    category,
+    kind: 'Review',
+    waitingItems: [],
+    untilDone: { waiting: true, targets: [] },
+    pullRequests: [
+      {
+        number: 12,
+        state: 'Open',
+        owner: 'sample-org',
+        repo: 'worker',
+        title: 'Limit the retries',
+        readyToMergeSince: '2030-01-01T10:00:00.000Z',
+      },
+    ],
+  }
+}
+
+function filteredIds(owners: Session[], query: string) {
+  const filters = parseInboxFilterQuery(query)
+
+  return {
+    items: filterInboxItems(listInboxItems(owners), filters).map(
+      ({ session }) => session.id,
+    ),
+    sessions: filterInboxSessions(owners, filters).map(({ id }) => id),
+  }
+}
+
+it.each([
+  {
+    query: 'kind:merge',
+    expected: { items: ['sample-later-pr', 'sample-done-pr'], sessions: [] },
+  },
+  {
+    query: 'kind:review',
+    expected: { items: [], sessions: ['sample-later-pr', 'sample-done-pr'] },
+  },
+])(
+  'filters Later and Done rows by $query as if they had no pull request to merge',
+  ({ query, expected }) => {
+    const owners = [
+      withPullRequestToMerge('sample-later-pr', 'later'),
+      withPullRequestToMerge('sample-done-pr', 'done'),
+    ]
+
+    expect(filteredIds(owners, query)).toEqual(expected)
+  },
+)
+
+it('offers Merge as a kind and counts the pull requests to merge', () => {
+  expect(
+    getInboxFilterOptions(
+      [withPullRequestToMerge('sample-waiting-pr', 'waiting')],
+      [],
+      'kind',
+    ),
+  ).toEqual([{ value: 'Merge', count: 1 }])
+})
+
 it.each([
   { name: 'a typed prefix', query: 'kind:', cursor: 5, key: 'kind' },
   {

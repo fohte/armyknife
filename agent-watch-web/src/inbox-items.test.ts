@@ -301,7 +301,7 @@ it.each<{ sort: InboxSort; expected: { name: string; titles: string[] }[] }>([
     ],
   },
   {
-    // The first listed session has the first priority, whatever its number.
+    // The rank tq gives a priority decides, not its number.
     sort: 'priority',
     expected: [
       { name: 'Starred', titles: ['starred 13:00', 'starred 09:00'] },
@@ -332,6 +332,7 @@ it.each<{ sort: InboxSort; expected: { name: string; titles: string[] }[] }>([
     number: 1,
     title: 'Sample task',
     priority,
+    priorityOrder: priority === 2 ? 0 : 1,
   })
   const items = listInboxItems([
     session('sample-zeta-high', [todo('zeta high', '11:00')], {
@@ -368,4 +369,142 @@ it('keeps the given order of items that wait since the same time', () => {
   ])
 
   expect(groupInboxItems(items, 'updated')).toEqual([{ name: 'Others', items }])
+})
+
+const mergeablePullRequest: PullRequest = {
+  ...pullRequest,
+  readyToMergeSince: since,
+}
+
+const untilDoneWait = { waiting: true, targets: [] }
+
+it.each<{ name: string; overrides: Partial<Session>; listed: boolean }>([
+  { name: 'a needs action session', overrides: {}, listed: true },
+  {
+    name: 'a waiting session',
+    overrides: { category: 'waiting' },
+    listed: true,
+  },
+  { name: 'a finished session', overrides: { category: 'done' }, listed: true },
+  {
+    name: 'a session in Later until done',
+    overrides: { category: 'later', untilDone: untilDoneWait },
+    listed: true,
+  },
+  {
+    name: 'a session the user put in Later',
+    overrides: {
+      category: 'later',
+      untilDone: { waiting: false, targets: [] },
+    },
+    listed: false,
+  },
+  {
+    name: 'a working session',
+    overrides: { category: 'in_progress' },
+    listed: false,
+  },
+  { name: 'an ended session', overrides: { isEnded: true }, listed: false },
+  {
+    name: 'a session whose pull request is not ready to merge',
+    overrides: { pullRequests: [pullRequest] },
+    listed: false,
+  },
+])(
+  'decides whether to list the pull request of $name',
+  ({ overrides, listed }) => {
+    const owner = session('sample', [], {
+      pullRequests: [mergeablePullRequest],
+      ...overrides,
+    })
+
+    expect(listInboxItems([owner])).toEqual(
+      listed
+        ? [
+            {
+              key: '["sample","Merge","sample-org","service",12]',
+              session: owner,
+              waiting: {
+                kind: 'Merge',
+                since,
+                title: 'PR #12 Limit the retries',
+              },
+            },
+          ]
+        : [],
+    )
+  },
+)
+
+it('lists a pull request to merge besides the other items of the session', () => {
+  const owner = session('sample', [{ kind: 'Question', since }], {
+    pullRequests: [
+      mergeablePullRequest,
+      { ...mergeablePullRequest, number: 13, title: 'Log the retries' },
+    ],
+  })
+
+  expect(listInboxItems([owner]).map(inboxItemTitle)).toEqual([
+    'Rework the retry policy',
+    'PR #12 Limit the retries',
+    'PR #13 Log the retries',
+  ])
+})
+
+it('counts the age of a pull request to merge without the wait result', () => {
+  const [item] = listInboxItems([
+    session('sample', [], {
+      pullRequests: [mergeablePullRequest],
+      untilDoneResult: {
+        outcome: 'resumed',
+        taskId: 'sample-wait',
+        targets: [],
+        occurredAt: '2030-01-01T11:00:00.000Z',
+      },
+    }),
+  ])
+
+  expect(item && inboxItemWaitingSince(item)).toEqual(Date.parse(since))
+})
+
+it('sorts by tq priority across the categories of the sessions', () => {
+  const task = (priorityOrder?: number) => ({
+    id: 'sample-task',
+    number: 1,
+    title: 'Sample task',
+    priority: 1,
+    ...(priorityOrder === undefined ? {} : { priorityOrder }),
+  })
+  const todo = (title: string): WaitingItem => ({ kind: 'Todo', title, since })
+  const merge = (title: string): PullRequest => ({
+    ...mergeablePullRequest,
+    title,
+  })
+  // In the server order, which is by category first.
+  const items = listInboxItems([
+    session('sample-taskless', [todo('no task')]),
+    session('sample-low', [todo('low')], { task: task(1) }),
+    session('sample-waiting', [], {
+      category: 'waiting',
+      task: task(0),
+      pullRequests: [merge('high')],
+    }),
+    session('sample-done', [], {
+      category: 'done',
+      task: task(),
+      pullRequests: [merge('unranked')],
+    }),
+  ])
+
+  expect(
+    groupInboxItems(items, 'priority').map((group) => ({
+      name: group.name,
+      titles: group.items.map(inboxItemTitle),
+    })),
+  ).toEqual([
+    {
+      name: 'Others',
+      titles: ['PR #12 high', 'low', 'PR #12 unranked', 'no task'],
+    },
+  ])
 })

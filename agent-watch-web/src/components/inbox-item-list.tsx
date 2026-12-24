@@ -26,7 +26,7 @@ export function InboxItemList({
   groupByProject?: boolean
   onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
-  onOpenActions?: ((session: Session) => void) | undefined
+  onOpenActions?: ((session: Session, item?: InboxItem) => void) | undefined
 }) {
   const renderList = (items: readonly InboxItem[]) => (
     <ul className="session-list inbox-item-list">

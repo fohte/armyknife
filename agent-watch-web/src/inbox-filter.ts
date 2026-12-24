@@ -213,7 +213,10 @@ export function filterInboxSessions(
   if (filters.length === 0) return [...sessions]
 
   return sessions.filter((session) => {
-    const items = sessionInboxItems(session)
+    // A PR to merge neither keeps nor hides the Later or Done row of its session.
+    const items = sessionInboxItems(session).filter(
+      ({ waiting }) => waiting.kind !== 'Merge',
+    )
     return items.length > 0
       ? filterInboxItems(items, filters).length > 0
       : matchesFilters({ session, kind: session.kind }, filters)

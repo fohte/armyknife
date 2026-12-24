@@ -60,6 +60,87 @@ function ProjectionProbe({ nowMs }: { nowMs: number }) {
   return <output>{projection.sessionsWithElapsedTime.length}</output>
 }
 
+const mergeable: Partial<Session> = {
+  pullRequests: [
+    {
+      number: 12,
+      state: 'Open',
+      owner: 'sample-org',
+      repo: 'service',
+      title: 'Limit the retries',
+      readyToMergeSince: '2030-01-01T00:00:00Z',
+    },
+  ],
+}
+
+const sessionsWithPullRequests: Session[] = [
+  {
+    ...makeSession('session-later-wait', 'later', 1),
+    laterUntil: null,
+    untilDone: { waiting: true, targets: [] },
+    ...mergeable,
+  },
+  { ...makeSession('session-done-pr', 'done', 1), ...mergeable },
+  { ...makeSession('session-later-only', 'later', 1), laterUntil: null },
+  makeSession('session-done-only', 'done', 1),
+]
+
+function FoldedProbe({
+  query,
+  onProjection,
+}: {
+  query: string
+  onProjection: (projection: ReturnType<typeof useAppSessionProjection>) => void
+}) {
+  onProjection(
+    useAppSessionProjection({
+      optimisticSessions: sessionsWithPullRequests,
+      nowMs: Date.parse('2030-01-01T00:00:30Z'),
+      inboxFilterQuery: query,
+      laterExpanded: false,
+      doneExpanded: false,
+      setError,
+    }),
+  )
+  return null
+}
+
+it.each(['', 'kind:merge'])(
+  'moves to and closes the pull requests of folded sessions with the query "%s"',
+  (query) => {
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    let snapshot = {}
+
+    act(() => {
+      root?.render(
+        <FoldedProbe
+          query={query}
+          onProjection={(projection) => {
+            snapshot = {
+              count: projection.inboxItemCount,
+              rows: projection.inboxSort.navigationRows.map(
+                ({ session }) => session.id,
+              ),
+              closable: projection.closableSessions.map(({ id }) => id),
+            }
+          }}
+        />,
+      )
+    })
+
+    expect(snapshot).toEqual({
+      count: 2,
+      rows: ['session-later-wait', 'session-done-pr'],
+      closable:
+        query === ''
+          ? ['session-later-wait', 'session-done-pr', 'session-done-only']
+          : ['session-later-wait', 'session-done-pr'],
+    })
+  },
+)
+
 afterEach(() => {
   if (root !== null) {
     act(() => root?.unmount())
