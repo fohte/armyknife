@@ -5,6 +5,8 @@ import { Button } from '@fohte/ui/button'
 import { Check, Diff, Hourglass, X } from 'lucide-react'
 import { useId, useState } from 'react'
 
+import { useBackgroundTaskElapsedSeconds } from '#components/background-task-elapsed-context'
+import { formatElapsedTime } from '#components/format-elapsed-time'
 import {
   issueStates,
   pullRequestStates,
@@ -13,7 +15,7 @@ import {
   unknownTaskState,
 } from '#components/item-reference-state'
 import { ReferenceIcon, type ReferenceState } from '#components/reference-icon'
-import type { UntilDoneTarget } from '#types'
+import type { BackgroundTask, UntilDoneTarget } from '#types'
 import {
   untilDoneTargetHref,
   untilDoneTargetReference,
@@ -114,12 +116,26 @@ function Separator() {
   )
 }
 
+function TaskRow({ task }: { task: BackgroundTask }) {
+  const elapsedSeconds = useBackgroundTaskElapsedSeconds(task.elapsedSeconds)
+  return (
+    <li>
+      {task.description} <Separator />{' '}
+      <span className="waiting-targets-band-task-time">
+        {formatElapsedTime(elapsedSeconds)}
+      </span>
+    </li>
+  )
+}
+
 export function WaitingTargetsBand({
   targets,
+  backgroundTasks = [],
   isMobile = false,
   defaultExpanded = false,
 }: {
   targets: readonly UntilDoneTarget[]
+  backgroundTasks?: readonly BackgroundTask[]
   isMobile?: boolean
   defaultExpanded?: boolean
 }) {
@@ -139,7 +155,10 @@ export function WaitingTargetsBand({
   const next = linked[0]
   const many = targets.length > 1
   const single = many ? undefined : next
-  const isOpen = many && isExpanded
+  const hasTasks = backgroundTasks.length > 0
+  const taskCount = `Background tasks (${String(backgroundTasks.length)})`
+  const canOpen = many || hasTasks
+  const isOpen = canOpen && isExpanded
   const progress = `${String(targets.length - remaining.length)} of ${String(targets.length)} done`
   const HeadIcon = !allDone
     ? Hourglass
@@ -149,8 +168,8 @@ export function WaitingTargetsBand({
         ? Diff
         : X
   const resumes = allDone ? 'Resuming automatically' : 'Resumes automatically'
-  // While still waiting on several targets, the mobile head has no room for the resume note.
-  const resumesInHead = !isMobile || !many || allDone
+  // The mobile head has no room for the resume note next to a task count or a progress.
+  const resumesInHead = !isMobile || (!hasTasks && (!many || allDone))
 
   return (
     <section
@@ -195,8 +214,16 @@ export function WaitingTargetsBand({
                 <span className="waiting-targets-band-resumes">{resumes}</span>
               </>
             ) : null}
+            {hasTasks ? (
+              <>
+                <Separator />
+                <span className="waiting-targets-band-task-count">
+                  {taskCount}
+                </span>
+              </>
+            ) : null}
           </div>
-          {isOpen || next === undefined ? null : (
+          {(many && isOpen) || next === undefined ? null : (
             <div className="waiting-targets-band-next">
               <TargetLink target={next} />
               {linked.length > 1 ? (
@@ -207,12 +234,16 @@ export function WaitingTargetsBand({
             </div>
           )}
         </div>
-        {many ? (
+        {canOpen ? (
           <Button
             className="waiting-targets-band-toggle"
             type="button"
             variant="plain"
-            aria-label="Show everything this session waits for"
+            aria-label={
+              many
+                ? 'Show everything this session waits for'
+                : 'Show background tasks'
+            }
             aria-expanded={isOpen}
             aria-controls={listId}
             onClick={() => {
@@ -225,28 +256,42 @@ export function WaitingTargetsBand({
       </div>
       {isOpen ? (
         <div id={listId}>
-          <ul className="waiting-targets-band-list">
-            {targets.map((target, index) => (
-              // One pull request can be waited on for its merge and its approval.
-              <li key={`${target.id} ${String(index)}`}>
-                <span className="waiting-targets-band-item">
-                  <TargetLink
-                    target={target}
-                    isMuted={target.state !== 'waiting'}
-                  />
-                </span>
-                {isMobile ? null : <Separator />}
-                <span
-                  className={`waiting-targets-band-wait${failure(target) !== null ? ' is-failed' : target.state === 'resolved' ? ' is-done' : ''}`}
-                >
-                  {waitLabel(target)}
-                </span>
-              </li>
-            ))}
-          </ul>
+          {many ? (
+            <ul className="waiting-targets-band-list">
+              {targets.map((target, index) => (
+                // One pull request can be waited on for its merge and its approval.
+                <li key={`${target.id} ${String(index)}`}>
+                  <span className="waiting-targets-band-item">
+                    <TargetLink
+                      target={target}
+                      isMuted={target.state !== 'waiting'}
+                    />
+                  </span>
+                  {isMobile ? null : <Separator />}
+                  <span
+                    className={`waiting-targets-band-wait${failure(target) !== null ? ' is-failed' : target.state === 'resolved' ? ' is-done' : ''}`}
+                  >
+                    {waitLabel(target)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {hasTasks ? (
+            <div className="waiting-targets-band-tasks">
+              {many ? (
+                <p className="waiting-targets-band-tasks-head">{taskCount}</p>
+              ) : null}
+              <ul>
+                {backgroundTasks.map((task) => (
+                  <TaskRow key={task.id} task={task} />
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {resumesInHead ? null : (
             <p className="waiting-targets-band-foot">
-              {`${resumes} when all are done`}
+              {many && !allDone ? `${resumes} when all are done` : resumes}
             </p>
           )}
         </div>

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { WaitingTargetsBand } from '#components/waiting-targets-band'
-import type { UntilDoneTarget } from '#types'
+import type { BackgroundTask, UntilDoneTarget } from '#types'
 
 const meta = {
   component: WaitingTargetsBand,
@@ -174,4 +174,79 @@ export const ThePullRequestWasClosedOnMobile: Story = {
 export const AllThreeTargetsAreDoneOnMobile: Story = {
   name: 'The mobile band says all three targets are done and it is resuming',
   args: { targets: allThreeDone, isMobile: true },
+}
+
+const backgroundTasks: BackgroundTask[] = [
+  {
+    id: 'fixture-server-task',
+    description: 'Run the sample server',
+    elapsedSeconds: 760,
+    kind: 'background_task',
+  },
+  {
+    id: 'fixture-check-task',
+    description: 'Check the sample updates',
+    elapsedSeconds: 62,
+    kind: 'background_task',
+  },
+]
+
+export const OneTargetWithTasks: Story = {
+  name: 'The band counts two background tasks while it waits for one pull request',
+  args: { targets: [merge], backgroundTasks },
+}
+
+export const OneTargetWithTasksListed: Story = {
+  name: 'The opened band lists the background tasks under the one pull request',
+  args: { targets: [merge], backgroundTasks, defaultExpanded: true },
+}
+
+export const ThreeTargetsWithTasks: Story = {
+  name: 'The band counts two background tasks while it waits for three targets',
+  args: { targets: oneOfThreeDone, backgroundTasks },
+}
+
+export const ThreeTargetsWithTasksListed: Story = {
+  name: 'The opened band lists three targets and two background tasks',
+  args: { targets: oneOfThreeDone, backgroundTasks, defaultExpanded: true },
+}
+
+export const OneTargetWithTasksOnMobile: Story = {
+  name: 'The mobile band counts two background tasks while it waits for one pull request',
+  args: { targets: [merge], backgroundTasks, isMobile: true },
+}
+
+export const OneTargetWithTasksListedOnMobile: Story = {
+  name: 'The opened mobile band lists the background tasks and the resume note for one pull request',
+  args: {
+    targets: [merge],
+    backgroundTasks,
+    isMobile: true,
+    defaultExpanded: true,
+  },
+}
+
+export const ThreeTargetsWithTasksOnMobile: Story = {
+  name: 'The mobile band counts two background tasks while it waits for three targets',
+  args: { targets: oneOfThreeDone, backgroundTasks, isMobile: true },
+}
+
+export const ThreeTargetsWithTasksListedOnMobile: Story = {
+  name: 'The opened mobile band lists three targets, two background tasks and the resume note',
+  args: {
+    targets: oneOfThreeDone,
+    backgroundTasks,
+    isMobile: true,
+    defaultExpanded: true,
+  },
+}
+
+export const AllTargetsDoneWithTasksListedOnMobile: Story = {
+  name: 'The opened mobile band says it is resuming while background tasks still run',
+  args: {
+    targets: allThreeDone,
+    backgroundTasks,
+    isMobile: true,
+    defaultExpanded: true,
+  },
 }

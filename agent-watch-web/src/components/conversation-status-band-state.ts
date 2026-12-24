@@ -29,17 +29,6 @@ export type ConversationStatusBandState = {
   targets?: readonly UntilDoneTarget[]
 }
 
-// Returns undefined when the band with the agent's note is to be shown instead.
-function presentableWaitTargets(
-  session: Session,
-  backgroundTasks: readonly BackgroundTask[],
-) {
-  const targets = session.agentWait?.targets ?? []
-  return targets.length > 0 && backgroundTasks.length === 0
-    ? targets
-    : undefined
-}
-
 function pendingQuestion(messages: readonly ChatItem[]) {
   return [...messages]
     .reverse()
@@ -174,11 +163,11 @@ export function getConversationStatusBandState({
   }
 
   if (isWaitingForExternalWork) {
-    const targets = presentableWaitTargets(session, backgroundTasks)
+    const targets = session.agentWait?.targets ?? []
     return {
       kind: 'waiting',
       detail: session.waitingReason ?? session.preview,
-      ...(targets === undefined ? {} : { targets }),
+      ...(targets.length === 0 ? {} : { targets }),
     }
   }
 

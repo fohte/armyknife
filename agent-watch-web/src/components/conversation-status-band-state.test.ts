@@ -636,7 +636,7 @@ it.each([
     name: 'background tasks',
     targets: [waitTarget],
     tasks: backgroundTasks,
-    shown: false,
+    shown: true,
   },
 ])('maps a wait with $name to its band', ({ targets, tasks = [], shown }) => {
   expect(

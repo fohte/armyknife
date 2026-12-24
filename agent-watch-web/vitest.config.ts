@@ -69,6 +69,7 @@ const appTestFiles = [
   'src/components/confirm-dialog.browser.test.tsx',
   'src/components/restart-all-dialog.test.tsx',
   'src/components/session-discard-confirmation.browser.test.tsx',
+  'src/components/waiting-targets-band.browser.test.tsx',
   'src/components/conversation-message-row.browser.test.tsx',
   'src/components/message-actions.browser.test.tsx',
   'src/components/board-view.test.tsx',
