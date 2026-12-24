@@ -70,7 +70,10 @@ async fn follow_session(
     let mut followed = HashSet::new();
     let mut following = FuturesUnordered::new();
     loop {
-        for run in running.borrow_and_update().iter() {
+        // Cloned to release the list: `output_path` locks the runs, which are locked while the
+        // list is written, so holding both here would deadlock.
+        let listed = running.borrow_and_update().clone();
+        for run in &listed {
             if run.session_id == session_id
                 && followed.insert(run.run_id.clone())
                 && let Some(path) = runs.output_path(&run.run_id)
