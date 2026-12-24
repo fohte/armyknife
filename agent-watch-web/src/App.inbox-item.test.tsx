@@ -982,7 +982,11 @@ it('does not return to the refused draft again after opening it', async () => {
   await leaveForSession('Check b 1')
   await publish([twoDraftSession(['second-draft']), session('b', [1])])
 
-  expect(text('.conversation-pane h1')).toEqual('Session b')
+  const readPlace = () => ({
+    item: text('.inbox-item-pane h2'),
+    conversation: text('.conversation-pane h1'),
+  })
+  expect(readPlace()).toEqual({ item: 'Check b 1', conversation: null })
 })
 
 it('stays where it is when the refused session is gone', async () => {
