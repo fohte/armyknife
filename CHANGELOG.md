@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1245](https://github.com/fohte/armyknife/compare/v0.1.1244...v0.1.1245) (2026-12-24)
+
+
+### Features
+
+* **watch-web:** label a subagent-only status band as Subagents ([#3120](https://github.com/fohte/armyknife/issues/3120)) ([e02b18d](https://github.com/fohte/armyknife/commit/e02b18d221978c01c337dcd19f6b3ff00232e0b5))
+
 ## [0.1.1244](https://github.com/fohte/armyknife/compare/v0.1.1243...v0.1.1244) (2026-12-24)
 
 
