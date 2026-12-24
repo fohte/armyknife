@@ -1,5 +1,6 @@
 import { type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
+import { handleComposeEnter, isImeKey } from '#components/compose-keys'
 import type { LaunchSessionRequest } from '#new-session-api'
 import {
   moveNewSessionRow,
@@ -23,13 +24,6 @@ type UseNewSessionPanelKeysArgs = {
   onStart: (request: LaunchSessionRequest) => void
 }
 
-function isImeEnter(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
-  if (event.key !== 'Enter') return false
-  if (event.nativeEvent.isComposing) return true
-  // Some browsers clear isComposing before dispatching the IME confirmation Enter.
-  return Reflect.get(event.nativeEvent, 'keyCode') === 229
-}
-
 export function useNewSessionPanelKeys({
   state,
   place,
@@ -45,7 +39,7 @@ export function useNewSessionPanelKeys({
   const choosingDirectory = state.selectedDirectory === null
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (isImeEnter(event)) return
+    if (isImeKey(event)) return
     if (choosingDirectory) {
       if (event.key === 'Enter' && (event.shiftKey || event.altKey)) {
         event.preventDefault()
@@ -79,16 +73,14 @@ export function useNewSessionPanelKeys({
       return
     }
 
-    if (event.key === 'Enter' && (event.shiftKey || event.altKey)) {
-      event.preventDefault()
-      const textarea = event.currentTarget
-      textarea.setRangeText(
-        '\n',
-        textarea.selectionStart,
-        textarea.selectionEnd,
-        'end',
-      )
-      state.setInitialMessage(textarea.value)
+    if (event.key === 'Enter') {
+      handleComposeEnter(event, {
+        isMobile,
+        updateDraft: state.setInitialMessage,
+        submit: () => {
+          if (!launchPending) void state.start(onStart, state.engine)
+        },
+      })
       return
     }
 
@@ -146,12 +138,6 @@ export function useNewSessionPanelKeys({
       state.chooseDirectory(null)
       setActiveRow('engine')
       return
-    }
-
-    if (event.key === 'Enter') {
-      if (isMobile) return
-      event.preventDefault()
-      if (!launchPending) void state.start(onStart, state.engine)
     }
   }
 

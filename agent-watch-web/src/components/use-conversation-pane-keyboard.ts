@@ -1,5 +1,7 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useCallback } from 'react'
 
+import { handleComposeEnter, isImeKey } from '#components/compose-keys'
+
 type UseConversationPaneKeyboardOptions = {
   isMobile: boolean
   canInterrupt: boolean
@@ -19,42 +21,18 @@ export function useConversationPaneKeyboard({
 }: UseConversationPaneKeyboardOptions) {
   return useCallback(
     (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-      if (
-        event.nativeEvent.isComposing ||
-        Reflect.get(event.nativeEvent, 'keyCode') === 229
-      ) {
-        return
-      }
+      if (isImeKey(event)) return
       if (event.key === 'Escape' && canInterrupt && !interruptPending) {
         event.preventDefault()
         interrupt()
         return
       }
-      if (
-        event.key === 'Enter' &&
-        !isMobile &&
-        event.altKey &&
-        !event.shiftKey
-      ) {
-        event.preventDefault()
-        const textarea = event.currentTarget
-        textarea.setRangeText(
-          '\n',
-          textarea.selectionStart,
-          textarea.selectionEnd,
-          'end',
-        )
-        updateDraft(textarea.value)
-        return
-      }
-      if (
-        event.key === 'Enter' &&
-        !isMobile &&
-        !event.shiftKey &&
-        !event.altKey
-      ) {
-        event.preventDefault()
-        void sendMessage()
+      if (event.key === 'Enter') {
+        handleComposeEnter(event, {
+          isMobile,
+          updateDraft,
+          submit: () => void sendMessage(),
+        })
       }
     },
     [

@@ -8,6 +8,7 @@ import {
   handleAttachmentFileInputChange,
   handleAttachmentPaste,
 } from '#components/attachment-preview-list'
+import { isImeKey } from '#components/compose-keys'
 import { Composer } from '#components/composer'
 import { NewSessionOptionList } from '#components/new-session-option-list'
 import { NewSessionRestoredNotice } from '#components/new-session-restored-notice'
@@ -148,10 +149,14 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
       aria-label={place === 'palette' ? 'New session' : undefined}
       className={`new-session-panel${isMobile ? ' is-mobile' : ''}${place === 'palette' ? ' is-palette' : ' is-pane'}`}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          onClose()
+        if (event.key !== 'Escape') return
+        if (isImeKey(event)) {
+          // The document-level listener that dismisses suggestions must not see it.
+          event.stopPropagation()
+          return
         }
+        event.preventDefault()
+        onClose()
       }}
       onMouseDown={(event) => {
         event.stopPropagation()
