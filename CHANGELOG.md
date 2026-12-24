@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1225](https://github.com/fohte/armyknife/compare/v0.1.1224...v0.1.1225) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** cancel a running command ([#3058](https://github.com/fohte/armyknife/issues/3058)) ([0bf4e2e](https://github.com/fohte/armyknife/commit/0bf4e2ed89adf084f9ecf130f36005994539ae53))
+
 ## [0.1.1224](https://github.com/fohte/armyknife/compare/v0.1.1223...v0.1.1224) (2026-12-24)
 
 
