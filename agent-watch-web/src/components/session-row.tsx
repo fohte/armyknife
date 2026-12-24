@@ -152,7 +152,6 @@ export const SessionRow = memo(function SessionRow({
     )
       ? untilDoneResultPreview(untilDoneResult)
       : null
-  const showUntilDoneResult = untilDonePreview !== null
   const todoLaterPreview =
     (session.todoLaterCount ?? 0) > 0 && !isMobile
       ? ['To-do · later', session.todoLaterTitle]
@@ -188,9 +187,6 @@ export const SessionRow = memo(function SessionRow({
     <div
       className={`session-row-content density-${density}${isMobile ? ' is-mobile' : ''}${showStatus ? '' : ' without-status'}`}
       data-session-row-content=""
-      data-until-done-outcome={
-        showUntilDoneResult ? session.untilDoneResult?.outcome : undefined
-      }
     >
       {showStatus ? <SessionStatus session={session} /> : null}
       <span className="session-content">

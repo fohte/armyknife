@@ -206,11 +206,9 @@ const failedUntilDoneResult: UntilDoneResult = {
 }
 
 function untilDonePreviewSnapshot() {
-  const row = container.querySelector<HTMLElement>('[data-session-row-content]')
   const preview = container.querySelector<HTMLElement>('.session-preview')
   return {
     preview: preview?.textContent ?? null,
-    outcome: row?.getAttribute('data-until-done-outcome') ?? null,
     previewOutcome: preview?.getAttribute('data-until-done-outcome') ?? null,
   }
 }
@@ -225,7 +223,6 @@ it('shows a failed wait preview only while its Needs action marker is set', () =
 
   expect(untilDonePreviewSnapshot()).toEqual({
     preview: '! PR #19 was closed without merging · Wait failed',
-    outcome: 'failed',
     previewOutcome: 'failed',
   })
 
@@ -238,7 +235,6 @@ it('shows a failed wait preview only while its Needs action marker is set', () =
 
   expect(untilDonePreviewSnapshot()).toEqual({
     preview: null,
-    outcome: null,
     previewOutcome: null,
   })
 
@@ -252,7 +248,6 @@ it('shows a failed wait preview only while its Needs action marker is set', () =
 
   expect(untilDonePreviewSnapshot()).toEqual({
     preview: null,
-    outcome: null,
     previewOutcome: null,
   })
 })
@@ -267,7 +262,6 @@ it('shows an active failed wait result ahead of live and Crit previews', () => {
 
   expect(untilDonePreviewSnapshot()).toEqual({
     preview: '! PR #19 was closed without merging · Wait failed',
-    outcome: 'failed',
     previewOutcome: 'failed',
   })
 
@@ -282,7 +276,6 @@ it('shows an active failed wait result ahead of live and Crit previews', () => {
 
   expect(untilDonePreviewSnapshot()).toEqual({
     preview: '! PR #19 was closed without merging · Wait failed',
-    outcome: 'failed',
     previewOutcome: 'failed',
   })
 })
@@ -304,7 +297,6 @@ it('hides a resumed wait result after five minutes while the row remains open', 
 
   expect(untilDonePreviewSnapshot()).toEqual({
     preview: '✓ PR #19 was merged · resumed',
-    outcome: 'resumed',
     previewOutcome: 'resumed',
   })
 
@@ -314,7 +306,6 @@ it('hides a resumed wait result after five minutes while the row remains open', 
 
   expect(untilDonePreviewSnapshot()).toEqual({
     preview: 'Should retries stop after three attempts?',
-    outcome: null,
     previewOutcome: null,
   })
 })
@@ -337,7 +328,6 @@ it('shows a resumed wait result with a future timestamp inside the window', () =
 
   expect(untilDonePreviewSnapshot()).toEqual({
     preview: '✓ PR #19 was merged · resumed',
-    outcome: 'resumed',
     previewOutcome: 'resumed',
   })
 })
@@ -368,7 +358,6 @@ it('shows a resume for changes requested without the success mark', () => {
 
   expect(changesRequestedPreviewSnapshot()).toEqual({
     preview: 'PR #19 was not approved · changes requested · resumed',
-    outcome: 'resumed',
     previewOutcome: 'resumed',
     changesRequested: 'true',
   })
