@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1234](https://github.com/fohte/armyknife/compare/v0.1.1233...v0.1.1234) (2026-12-24)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** keep draft edits across session switches ([#3089](https://github.com/fohte/armyknife/issues/3089)) ([8a9c2b5](https://github.com/fohte/armyknife/commit/8a9c2b55e9c821577b5590fa7a03d68d51738d0f))
+
 ## [0.1.1233](https://github.com/fohte/armyknife/compare/v0.1.1232...v0.1.1233) (2026-12-24)
 
 
