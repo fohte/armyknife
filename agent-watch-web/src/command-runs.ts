@@ -1,3 +1,25 @@
+/** The to-do a run completes once all of `requiredCommands` have succeeded. */
+export type TodoTarget = {
+  seq: number
+  requiredCommands: string[][]
+}
+
+export function isTodoTarget(value: unknown): value is TodoTarget {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'seq' in value &&
+    typeof value.seq === 'number' &&
+    'requiredCommands' in value &&
+    Array.isArray(value.requiredCommands) &&
+    value.requiredCommands.every(
+      (commands: unknown) =>
+        Array.isArray(commands) &&
+        commands.every((command) => typeof command === 'string'),
+    )
+  )
+}
+
 export type RunningCommand = {
   runId: string
   sessionId: string
@@ -6,6 +28,7 @@ export type RunningCommand = {
   commands: string[]
   startedAt: number
   cancelling: boolean
+  todo?: TodoTarget
 }
 
 export type CommandStart = {
@@ -39,7 +62,8 @@ export function isRunningCommands(value: unknown): value is RunningCommand[] {
         'startedAt' in run &&
         typeof run.startedAt === 'number' &&
         'cancelling' in run &&
-        typeof run.cancelling === 'boolean',
+        typeof run.cancelling === 'boolean' &&
+        (!('todo' in run) || isTodoTarget(run.todo)),
     )
   )
 }

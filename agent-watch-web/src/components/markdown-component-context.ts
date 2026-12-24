@@ -1,5 +1,6 @@
 import { createContext } from 'react'
 
+import type { TodoTarget } from '#command-runs'
 import type {
   CommandOutputRefresh,
   CommandOutputStart,
@@ -18,6 +19,8 @@ export type MarkdownComponentContextValue = {
     sessionTitle: string
     onCommandExecuted?: CommandOutputRefresh
     onCommandStarted?: CommandOutputStart
+    // For the body of a to-do, read when Run is pressed.
+    todo?: () => TodoTarget | undefined
   }
 }
 

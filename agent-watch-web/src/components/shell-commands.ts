@@ -18,8 +18,10 @@ function isShellCommandsResponse(
   )
 }
 
+export const currentShellCommands = () => shellCommands
+
 // Read once for the page. A failed read is tried again by the next block shown.
-function load() {
+export function loadShellCommands() {
   if (shellCommands !== null || loading) return
   loading = true
   void requestJson('/api/shell-commands', isShellCommandsResponse).match(
@@ -46,7 +48,7 @@ function subscribe(listener: () => void) {
 
 export function useShellCommands(needed: boolean) {
   useEffect(() => {
-    if (needed) load()
+    if (needed) loadShellCommands()
   }, [needed])
   return useSyncExternalStore(
     subscribe,

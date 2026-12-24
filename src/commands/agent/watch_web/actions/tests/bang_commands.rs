@@ -19,6 +19,9 @@ use crate::commands::agent::types::{Engine, Session, SessionStatus};
 #[path = "command_handover.rs"]
 mod command_handover;
 
+#[path = "command_todos.rs"]
+mod command_todos;
+
 fn save_command_session(context: &ActionContext, message: &str) -> Session {
     let transcript_path = context.temp_dir.path().join("transcript.jsonl");
     let record = json!({

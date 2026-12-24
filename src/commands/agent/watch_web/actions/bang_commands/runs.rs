@@ -11,9 +11,12 @@ use super::super::keyed_mutex_registry::KeyedMutexRegistry;
 use super::control::CommandControl;
 
 mod handover;
+mod todo_success;
 
 pub(in crate::commands::agent::watch_web) use handover::running_runs_path;
 pub(super) use handover::{AdoptedRun, HandedOverRun};
+use todo_success::TodoSuccess;
+pub(super) use todo_success::TodoTarget;
 
 // How long a restart keeps the result of a finished run.
 const CARRIED_OVER_FOR_MS: i64 = 24 * 60 * 60 * 1000;
@@ -52,6 +55,8 @@ struct FinishedRun {
     session_id: String,
     finished_at: i64,
     status: RunStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    todo_success: Option<TodoSuccess>,
 }
 
 struct Active {
@@ -66,6 +71,7 @@ struct Record {
     finished_at: Option<i64>,
     // `None` once finished.
     active: Option<Active>,
+    todo_success: Option<TodoSuccess>,
 }
 
 /// A command that has started and not yet finished.
@@ -80,6 +86,9 @@ pub(in crate::commands::agent::watch_web) struct RunningCommand {
     /// Milliseconds since the Unix epoch.
     pub(in crate::commands::agent::watch_web) started_at: i64,
     pub(in crate::commands::agent::watch_web) cancelling: bool,
+    /// Lets any page retry the run for the same to-do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::commands::agent::watch_web) todo: Option<TodoTarget>,
 }
 
 pub(super) struct NewRun {
@@ -88,6 +97,7 @@ pub(super) struct NewRun {
     pub(super) message_text: String,
     pub(super) commands: Vec<String>,
     pub(super) cwd: PathBuf,
+    pub(super) todo: Option<TodoTarget>,
 }
 
 pub(super) enum Cancel {
@@ -100,8 +110,8 @@ pub(super) enum Cancel {
 #[derive(Clone, Default)]
 pub(in crate::commands::agent::watch_web) struct CommandRuns {
     locks: KeyedMutexRegistry<(String, String, Vec<String>)>,
-    // shortcut: finished runs are only dropped by a restart after a day, so this grows; add eviction
-    // if its memory use becomes noticeable.
+    // shortcut: finished runs are only dropped by a restart after a day, and successes of a to-do
+    // never, so this grows; add eviction if its memory use becomes noticeable.
     tracked: Arc<Mutex<Tracked>>,
     // Wakes a pending restart.
     changes: Arc<watch::Sender<()>>,
@@ -142,6 +152,7 @@ impl CommandRuns {
             commands: new.commands,
             started_at: chrono::Utc::now().timestamp_millis(),
             cancelling: false,
+            todo: new.todo,
         };
         let run = self.track(&mut tracked, listed, new.cwd, lock);
         Some((run_id, run))
@@ -166,6 +177,7 @@ impl CommandRuns {
                     control: Arc::clone(&control),
                     cwd,
                 }),
+                todo_success: None,
             },
         );
         let run = ActiveRun {
@@ -238,8 +250,12 @@ impl CommandRuns {
                 Some(FinishedRun {
                     run_id: run_id.clone(),
                     session_id: record.session_id.clone(),
-                    finished_at: record.finished_at.filter(|at| *at >= oldest)?,
+                    // The rest of the commands of a to-do may succeed days later.
+                    finished_at: record
+                        .finished_at
+                        .filter(|at| *at >= oldest || record.todo_success.is_some())?,
                     status: record.status.borrow().clone(),
+                    todo_success: record.todo_success.clone(),
                 })
             })
             .collect();
@@ -265,6 +281,7 @@ impl CommandRuns {
                     status: watch::channel(run.status).1,
                     finished_at: Some(run.finished_at),
                     active: None,
+                    todo_success: run.todo_success,
                 },
             );
         }
@@ -434,6 +451,7 @@ mod tests {
             message_text: String::new(),
             commands,
             cwd: PathBuf::from("."),
+            todo: None,
         };
         runs.begin(new, lock).unwrap().1
     }
@@ -479,13 +497,26 @@ mod tests {
     }
 
     #[rstest]
-    #[case::finished_within_a_day(23, true)]
-    #[case::finished_longer_ago(25, false)]
-    fn keeps_handing_over_a_result_for_a_day(#[case] hours_ago: i64, #[case] kept: bool) {
+    #[case::finished_within_a_day(23, None, true)]
+    #[case::finished_longer_ago(25, None, false)]
+    #[case::success_of_a_todo_finished_longer_ago(
+        25,
+        Some(json!({"seq": 1, "messageText": "Run `! printf safe`.", "commands": ["printf safe"]})),
+        true,
+    )]
+    fn keeps_handing_over_a_result_for_a_day(
+        #[case] hours_ago: i64,
+        #[case] todo_success: Option<Value>,
+        #[case] kept: bool,
+    ) {
         let directory = tempfile::tempdir().unwrap();
         let received = directory.path().join("received.json");
         let handed_on = directory.path().join("state").join("handed-on.json");
-        let run = finished_run(chrono::Utc::now().timestamp_millis() - hours_ago * 60 * 60 * 1000);
+        let mut run =
+            finished_run(chrono::Utc::now().timestamp_millis() - hours_ago * 60 * 60 * 1000);
+        if let Some(todo_success) = todo_success {
+            run["todoSuccess"] = todo_success;
+        }
         std::fs::write(&received, json!([run]).to_string()).unwrap();
 
         let runs = CommandRuns::default();

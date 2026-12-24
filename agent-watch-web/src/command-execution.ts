@@ -1,7 +1,7 @@
 import { err, ok, Result, ResultAsync } from 'neverthrow'
 
 import { jsonFromResponse, requestBufferedResponse } from '#api-requests'
-import type { CommandRunTracker } from '#command-runs'
+import type { CommandRunTracker, TodoTarget } from '#command-runs'
 import type { useSessionOperations } from '#session-operation-context'
 import { requestPostJson } from '#session-operation-http'
 import { createSessionOperation } from '#session-operations'
@@ -101,14 +101,16 @@ export function executeCommands(
     sessionId: string
     messageText: string
     commands: readonly string[]
+    todo?: TodoTarget
   },
   onStarted?: (runId: string) => void,
 ): ResultAsync<CommandExecution, Error> {
-  const { sessionId, messageText, commands } = request
+  const { sessionId, messageText, commands, todo } = request
   const execute = async (): Promise<Result<CommandExecution, Error>> => {
     const operation = createSessionOperation(sessionId, 'commands/execute', {
       messageText,
       commands,
+      ...(todo === undefined ? {} : { todo }),
     })
     if (operation.isErr()) return err(operation.error)
     const begun = tracker.begin(request)

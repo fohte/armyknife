@@ -536,6 +536,7 @@ mod tests {
             commands: vec!["printf safe".to_string()],
             started_at: 1_000,
             cancelling: false,
+            todo: None,
         }]);
         let body = Sse::new(event_stream(
             "fixture-server-instance".to_string(),

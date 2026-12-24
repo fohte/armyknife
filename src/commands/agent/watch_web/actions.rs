@@ -596,7 +596,9 @@ mod tests {
                 "command": command,
                 "timeoutSeconds": timeout.map(|timeout| timeout.as_secs()),
             }));
-            if let Some((started, release)) = self.command_gate.lock().unwrap().take() {
+            // Taken on its own line so that another command can run while this one is held.
+            let gate = self.command_gate.lock().unwrap().take();
+            if let Some((started, release)) = gate {
                 let _ = started.send(());
                 let _ = release.blocking_recv();
             }

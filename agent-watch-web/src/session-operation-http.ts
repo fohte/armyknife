@@ -1,6 +1,7 @@
 import { err, ok, ResultAsync } from 'neverthrow'
 
 import { errorFromResponse, jsonFromResponse } from '#api-requests'
+import { isTodoTarget } from '#command-runs'
 import { isJsonValue } from '#json-value'
 import { LATER_PRESET_OPTIONS } from '#session-navigation'
 import { requestFor } from '#session-operation-request'
@@ -267,10 +268,12 @@ export function createSessionOperation(
     case 'commands/execute': {
       const messageText = requiredString('messageText')
       const commands = payload['commands']
+      const todo = payload['todo']
       if (
         messageText === null ||
         !isStringArray(commands) ||
-        commands.length === 0
+        commands.length === 0 ||
+        (todo !== undefined && !isTodoTarget(todo))
       ) {
         return errOperation('Invalid command operation')
       }
@@ -280,6 +283,7 @@ export function createSessionOperation(
         sessionId,
         messageText,
         commands,
+        ...(todo === undefined ? {} : { todo }),
       })
     }
     case 'rewind': {

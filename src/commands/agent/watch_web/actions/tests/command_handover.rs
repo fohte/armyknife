@@ -20,6 +20,7 @@ use super::{
     cancel_run, get_run, message_calls, response_parts, save_command_session, sent_messages,
     start_command,
 };
+use crate::commands::agent::store;
 use crate::commands::agent::watch_web::actions::tests::{ActionContext, action_context, post};
 use crate::commands::agent::watch_web::messages::queued_prompt::add_id_marker;
 use crate::infra::process::{wait_for_process_exit, wait_for_process_exit_event};
@@ -235,6 +236,37 @@ async fn handed_over_command_streams_its_output_from_before_and_after(
             "}}),
         ),
     );
+}
+
+#[rstest]
+#[tokio::test]
+async fn handed_over_command_completes_its_todo(mut action_context: ActionContext) {
+    let gate = make_fifo(&action_context, "gate");
+    let body = command_message("cat gate");
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    *action_context.runtime.real_shell.lock().unwrap() = true;
+    save_command_session(&action_context, &body);
+    store::add_agent_todo_in(
+        &sessions_dir,
+        "sample-session",
+        "Open the gate",
+        Some(&body),
+        false,
+    )
+    .unwrap();
+    let mut request = command_request("cat gate");
+    request["todo"] = json!({"seq": 1, "requiredCommands": [["cat gate"]]});
+    let uri = start_command(&action_context.router(), request).await;
+    let writer = open_gate(gate).await;
+
+    let handed = hand_over(&action_context).await;
+    take_over(&mut action_context, &handed).await;
+    let router = action_context.router();
+    drop(writer);
+    get_run(&router, &uri).await;
+
+    let todos = store::agent_todos_from(&sessions_dir, "sample-session").unwrap();
+    assert_eq!(todos[0].resolution, Some(store::TodoResolution::Completed));
 }
 
 #[rstest]
