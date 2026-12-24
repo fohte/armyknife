@@ -1096,22 +1096,32 @@ it.each([
   })
 })
 
-it('Modified Enter on iPhone is left to the browser', async () => {
-  await renderPanel({ initial: { selectedDirectory }, isMobile: true })
+it.each([
+  {
+    name: 'Shift+Enter on iPhone is left to the browser',
+    isMobile: true,
+    modifiers: { shiftKey: true },
+  },
+  {
+    name: 'Alt+Enter on iPhone is left to the browser',
+    isMobile: true,
+    modifiers: { altKey: true },
+  },
+  {
+    name: 'Shift+Alt+Enter on PC is left to the browser',
+    isMobile: false,
+    modifiers: { shiftKey: true, altKey: true },
+  },
+])('$name', async ({ isMobile, modifiers }) => {
+  await renderPanel({ initial: { selectedDirectory }, isMobile })
 
-  const events = [
-    dispatchKey({ key: 'Enter', shiftKey: true }),
-    dispatchKey({ key: 'Enter', altKey: true }),
-  ]
+  const event = dispatchKey({ key: 'Enter', ...modifiers })
 
   const outcome = () => ({
-    defaultPrevented: events.map((event) => event.defaultPrevented),
+    defaultPrevented: event.defaultPrevented,
     startCalls: start.mock.calls,
   })
-  expect(outcome()).toEqual({
-    defaultPrevented: [false, false],
-    startCalls: [],
-  })
+  expect(outcome()).toEqual({ defaultPrevented: false, startCalls: [] })
 })
 
 it('The PC option list shows options for both engines', async () => {
