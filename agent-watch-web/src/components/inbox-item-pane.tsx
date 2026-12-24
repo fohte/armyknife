@@ -212,6 +212,7 @@ export function InboxItemPane({
                   focusRequestId={composerFocusRequestId}
                   onFocusRequestHandled={onComposerFocusRequestHandled}
                   placeholder="Reply to this session"
+                  messageMovesAvailable={false}
                 />
               </>
             )}
