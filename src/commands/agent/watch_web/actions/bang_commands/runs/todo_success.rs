@@ -23,23 +23,31 @@ pub(super) struct TodoSuccess {
     commands: Vec<String>,
 }
 
+/// How a successful run leaves the commands its to-do requires.
+pub(in super::super) enum RequiredProgress {
+    /// The run is one of the required commands, and all of them have now succeeded.
+    Complete,
+    /// Some required command has not succeeded yet.
+    Waiting,
+}
+
 impl CommandRuns {
-    /// Remembers that the running `run_id` succeeded. Returns it once every command its to-do
-    /// requires has succeeded.
-    pub(in super::super) fn record_success(&self, run_id: &str) -> Option<RunningCommand> {
-        // Held from the record to the check, so that of the last two runs to end, at least one
-        // sees both.
-        let mut tracked = self.tracked();
-        let run = self
-            .running
+    pub(in super::super) fn running_run(&self, run_id: &str) -> Option<RunningCommand> {
+        self.running
             .borrow()
             .iter()
             .find(|run| run.run_id == run_id)
-            .cloned()?;
+            .cloned()
+    }
+
+    /// Records the success of the running `run_id` if its to-do requires that command, and reports
+    /// what is left. `None` without a to-do, or for a command not required when none is left.
+    pub(in super::super) fn record_success(&self, run_id: &str) -> Option<RequiredProgress> {
+        // Held from the record to the check, so that of the last two runs to end, at least one
+        // sees both.
+        let mut tracked = self.tracked();
+        let run = self.running_run(run_id)?;
         let todo = run.todo.as_ref()?;
-        if !todo.required_commands.contains(&run.commands) {
-            return None;
-        }
         let success = |commands: &[String]| {
             Some(TodoSuccess {
                 seq: todo.seq,
@@ -47,7 +55,10 @@ impl CommandRuns {
                 commands: commands.to_vec(),
             })
         };
-        tracked.records.get_mut(run_id)?.todo_success = success(&run.commands);
+        let required = todo.required_commands.contains(&run.commands);
+        if required {
+            tracked.records.get_mut(run_id)?.todo_success = success(&run.commands);
+        }
         let all_succeeded = todo.required_commands.iter().all(|commands| {
             let wanted = success(commands);
             tracked
@@ -55,6 +66,9 @@ impl CommandRuns {
                 .values()
                 .any(|record| record.session_id == run.session_id && record.todo_success == wanted)
         });
-        all_succeeded.then_some(run)
+        if !all_succeeded {
+            return Some(RequiredProgress::Waiting);
+        }
+        required.then_some(RequiredProgress::Complete)
     }
 }

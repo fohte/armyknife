@@ -96,7 +96,7 @@ function requiredCommands(
  */
 export function useTodoCommands(seq: number | undefined): {
   rehypePlugins: NonNullable<Options['rehypePlugins']>
-  todo: (() => TodoTarget | undefined) | undefined
+  todo: (() => TodoTarget) | undefined
 } {
   // Filled as the body renders, and read when Run is pressed.
   const codes: BodyCode[] = []
@@ -109,11 +109,10 @@ export function useTodoCommands(seq: number | undefined): {
   if (seq === undefined) return { rehypePlugins: [], todo: undefined }
   return {
     rehypePlugins: [[rehypeCollectCodes, codes]],
-    todo: () => {
-      const required = requiredCommands(codes, currentShellCommands())
-      return required.length === 0
-        ? undefined
-        : { seq, requiredCommands: required }
-    },
+    // Sent even without required commands, so that the result names the to-do.
+    todo: () => ({
+      seq,
+      requiredCommands: requiredCommands(codes, currentShellCommands()),
+    }),
   }
 }

@@ -2,18 +2,47 @@
 
 use axum::Router;
 use axum::http::StatusCode;
+use indoc::formatdoc;
 use rstest::rstest;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::{
     cancel_run, get_run, message_calls, response_parts, running_commands, save_command_session,
-    start_command,
+    sent_messages, start_command,
 };
 use crate::commands::agent::store::{self, TodoResolution};
 use crate::commands::agent::types::SessionStatus;
 use crate::commands::agent::watch_web::actions::CommandResult;
 use crate::commands::agent::watch_web::actions::tests::{ActionContext, action_context, post};
+use crate::commands::agent::watch_web::messages::queued_prompt::add_id_marker;
+
+const NOW_DONE: &str = "Run from todo-1, which is now done.";
+const ALREADY_CLOSED: &str = "Run from todo-1, which was already closed.";
+const STILL_OPEN: &str = "Run from todo-1, which is still open.";
+const OTHERS_LEFT: &str =
+    "Run from todo-1, which is still open: other commands in it have not succeeded yet.";
+
+/// The message of a result without output.
+fn result_message(context: &ActionContext, status: &str, todo: &str, command: &str) -> Value {
+    let message = formatdoc! {"
+        Command {status} in {cwd}.
+
+        {todo}
+
+        Command:
+        ```
+        $ {command}
+        ```
+
+        Output:
+        ```
+        (empty)
+        ```",
+        cwd = context.temp_dir.path().display(),
+    };
+    json!(add_id_marker(&message, "<message-id>"))
+}
 
 /// `check` stands for a command that the to-do does not require.
 const BODY: &str = "Run `! printf first` and `! printf second`, then `! printf check`.";
@@ -102,6 +131,41 @@ async fn todo_is_done_once_every_required_command_has_succeeded(
 }
 
 #[rstest]
+#[case::the_last_required_command_succeeds(&["printf first"], "printf first", 0, NOW_DONE)]
+#[case::a_required_command_fails(&["printf first"], "printf first", 1, STILL_OPEN)]
+#[case::another_required_command_is_left(
+    &["printf first", "printf second"],
+    "printf first",
+    0,
+    OTHERS_LEFT,
+)]
+#[case::the_command_is_not_required(&["printf first"], "printf check", 0, OTHERS_LEFT)]
+#[case::required_commands_are_unknown(&[], "printf first", 0, STILL_OPEN)]
+#[tokio::test]
+async fn result_names_the_todo_and_what_the_run_left_of_it(
+    #[case] required: &[&str],
+    #[case] command: &str,
+    #[case] exit_code: i32,
+    #[case] todo: &str,
+    action_context: ActionContext,
+) {
+    save_todo(&action_context);
+    exit_with(&action_context, exit_code);
+
+    run(
+        &action_context.router(),
+        todo_request(BODY, command, required),
+    )
+    .await;
+
+    let status = format!("exited with code {exit_code}");
+    assert_eq!(
+        sent_messages(&action_context),
+        vec![result_message(&action_context, &status, todo, command)],
+    );
+}
+
+#[rstest]
 #[tokio::test]
 async fn todo_is_done_when_the_first_started_command_ends_last(action_context: ActionContext) {
     save_todo(&action_context);
@@ -133,6 +197,7 @@ async fn cancelled_command_leaves_the_todo_open_until_it_succeeds(action_context
     save_todo(&action_context);
     let router = action_context.router();
     let request = todo_request(BODY, "printf first", &["printf first"]);
+    exit_with(&action_context, 0);
     let (command_started, release_command) = action_context.block_next_command();
     let uri = start_command(&router, request.clone()).await;
     command_started.await.unwrap();
@@ -145,20 +210,40 @@ async fn cancelled_command_leaves_the_todo_open_until_it_succeeds(action_context
     run(&router, request).await;
 
     assert_eq!(
-        (status, after_cancel, resolution(&action_context)),
-        ((StatusCode::OK, json!({"status": "cancelled"})), None, DONE,),
+        (
+            status,
+            after_cancel,
+            resolution(&action_context),
+            sent_messages(&action_context),
+        ),
+        (
+            (StatusCode::OK, json!({"status": "cancelled"})),
+            None,
+            DONE,
+            vec![
+                result_message(&action_context, "cancelled", STILL_OPEN, "printf first"),
+                result_message(
+                    &action_context,
+                    "exited with code 0",
+                    NOW_DONE,
+                    "printf first",
+                ),
+            ],
+        ),
     );
 }
 
 #[rstest]
-#[case::completed_by_the_same_command(true, BODY, 1)]
-#[case::body_differs(false, "Run `! printf first`.", 1)]
-#[case::unknown_todo(false, BODY, 2)]
+#[case::completed_by_the_same_command(true, BODY, 1, &["printf first"])]
+#[case::completed_and_required_commands_unknown(true, BODY, 1, &[])]
+#[case::body_differs(false, "Run `! printf first`.", 1, &["printf first"])]
+#[case::unknown_todo(false, BODY, 2, &["printf first"])]
 #[tokio::test]
 async fn command_of_a_closed_or_changed_todo_is_not_run(
     #[case] run_before: bool,
     #[case] body: &str,
     #[case] seq: i64,
+    #[case] required: &[&str],
     action_context: ActionContext,
 ) {
     save_todo(&action_context);
@@ -171,7 +256,7 @@ async fn command_of_a_closed_or_changed_todo_is_not_run(
         .await;
     }
     let calls_before = action_context.runtime.calls.lock().unwrap().len();
-    let mut request = todo_request(body, "printf first", &["printf first"]);
+    let mut request = todo_request(body, "printf first", required);
     request["todo"]["seq"] = json!(seq);
 
     let response = router
@@ -200,6 +285,7 @@ async fn command_of_a_closed_or_changed_todo_is_not_run(
 #[tokio::test]
 async fn successes_are_counted_again_after_the_body_changes(action_context: ActionContext) {
     save_todo(&action_context);
+    exit_with(&action_context, 0);
     let router = action_context.router();
     let (command_started, release_command) = action_context.block_next_command();
     let first = start_command(&router, both(BODY, "printf first")).await;
@@ -222,13 +308,38 @@ async fn successes_are_counted_again_after_the_body_changes(action_context: Acti
     let after_second = resolution(&action_context);
     run(&router, both(&changed, "printf first")).await;
 
-    assert_eq!((after_second, resolution(&action_context)), (None, DONE));
+    let status = "exited with code 0";
+    assert_eq!(
+        (
+            after_second,
+            resolution(&action_context),
+            sent_messages(&action_context),
+        ),
+        (
+            None,
+            DONE,
+            vec![
+                result_message(&action_context, status, STILL_OPEN, "printf first"),
+                result_message(&action_context, status, OTHERS_LEFT, "printf second"),
+                result_message(&action_context, status, NOW_DONE, "printf first"),
+            ],
+        ),
+    );
 }
 
 #[rstest]
+#[case::succeeds(0, false, "exited with code 0")]
+#[case::fails(1, false, "exited with code 1")]
+#[case::is_cancelled(0, true, "cancelled")]
 #[tokio::test]
-async fn todo_rejected_while_its_command_runs_stays_rejected(action_context: ActionContext) {
+async fn todo_rejected_while_its_command_runs_stays_rejected(
+    #[case] exit_code: i32,
+    #[case] cancel: bool,
+    #[case] status: &str,
+    action_context: ActionContext,
+) {
     save_todo(&action_context);
+    exit_with(&action_context, exit_code);
     let router = action_context.router();
     let (command_started, release_command) = action_context.block_next_command();
     let uri = start_command(
@@ -246,12 +357,23 @@ async fn todo_rejected_while_its_command_runs_stays_rejected(action_context: Act
         None,
     )
     .unwrap();
+    if cancel {
+        cancel_run(&router, &uri).await;
+    }
     let _ = release_command.send(());
     get_run(&router, &uri).await;
 
     assert_eq!(
-        (resolution(&action_context), message_calls(&action_context)),
-        (Some(TodoResolution::Rejected), 1),
+        (resolution(&action_context), sent_messages(&action_context)),
+        (
+            Some(TodoResolution::Rejected),
+            vec![result_message(
+                &action_context,
+                status,
+                ALREADY_CLOSED,
+                "printf first",
+            )],
+        ),
     );
 }
 
@@ -272,6 +394,7 @@ async fn result_is_delivered_when_the_todo_cannot_be_saved(action_context: Actio
          BEGIN SELECT RAISE(FAIL, 'todo unavailable'); END;",
     )
     .unwrap();
+    exit_with(&action_context, 0);
 
     run(
         &action_context.router(),
@@ -280,8 +403,16 @@ async fn result_is_delivered_when_the_todo_cannot_be_saved(action_context: Actio
     .await;
 
     assert_eq!(
-        (resolution(&action_context), message_calls(&action_context)),
-        (None, 1),
+        (resolution(&action_context), sent_messages(&action_context)),
+        (
+            None,
+            vec![result_message(
+                &action_context,
+                "exited with code 0",
+                STILL_OPEN,
+                "printf first",
+            )],
+        ),
     );
 }
 

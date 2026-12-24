@@ -109,13 +109,13 @@ async function showAndRun(key: string) {
   await flush()
 }
 
-it('sends no to-do until the list of shell commands is read', async () => {
+it('requires no commands of a to-do until the list of shell commands is read', async () => {
   await showAndRun('list not read')
   await showAndRun('list read')
 
   const request = { messageText: BODY, commands: ['git fetch'] }
   expect(executeBodies).toEqual([
-    request,
+    { ...request, todo: { seq: 1, requiredCommands: [] } },
     {
       ...request,
       todo: { seq: 1, requiredCommands: [['git fetch'], ['git push']] },

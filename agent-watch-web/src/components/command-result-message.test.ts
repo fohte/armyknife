@@ -19,6 +19,10 @@ const message = (status: string, command: string, output: string) =>
 const block = (label: string, content: string, fence = '```') =>
   lines(`${label}:`, fence, content, fence)
 
+// Puts the paragraph after the first line of a result.
+const withTodo = (paragraph: string, text: string) =>
+  text.replace('\n\n', `\n\n${paragraph}\n\n`)
+
 it.each([
   {
     name: 'a successful command',
@@ -178,6 +182,53 @@ it.each([
     ),
     expected: null,
   },
+  {
+    name: 'output that names a to-do',
+    text: message(
+      'exited with code 0',
+      '$ cat notes.md',
+      block('Output', 'Run from todo-9, which is now done.'),
+    ),
+    expected: {
+      status: 'succeeded',
+      exitCode: 0,
+      cwd: '~/src/example',
+      command: 'cat notes.md',
+      output: 'Run from todo-9, which is now done.',
+    },
+  },
+  {
+    name: 'a paragraph about a to-do that is not one of the server',
+    text: withTodo(
+      'Run from todo-3, which is broken.',
+      message('exited with code 0', '$ true', block('Output', 'sample')),
+    ),
+    expected: null,
+  },
 ])('reads $name', ({ text, expected }) => {
   expect(parseCommandResult(text)).toEqual(expected)
+})
+
+it.each([
+  { sentence: 'is now done', state: 'now done' },
+  { sentence: 'was already closed', state: 'already closed' },
+  {
+    sentence: 'is still open: other commands in it have not succeeded yet',
+    state: 'still open, other commands have not succeeded yet',
+  },
+  { sentence: 'is still open', state: 'still open' },
+])('reads the to-do from "which $sentence."', ({ sentence, state }) => {
+  const text = withTodo(
+    `Run from todo-3, which ${sentence}.`,
+    message('exited with code 1', '$ false', block('Output', 'sample')),
+  )
+
+  expect(parseCommandResult(text)).toEqual({
+    todo: { seq: 3, state },
+    status: 'failed',
+    exitCode: 1,
+    cwd: '~/src/example',
+    command: 'false',
+    output: 'sample',
+  })
 })

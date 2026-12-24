@@ -13,7 +13,20 @@ export type CommandResultData = {
   cwd: string
   command: string
   output: string
+  // The to-do the command was run from, and where the run left it.
+  todo?: { seq: number; state: string }
 }
+
+// From what the server writes about the to-do to what the frame says.
+const TODO_STATES: Partial<Record<string, string>> = {
+  'is now done': 'now done',
+  'was already closed': 'already closed',
+  'is still open: other commands in it have not succeeded yet':
+    'still open, other commands have not succeeded yet',
+  'is still open': 'still open',
+}
+
+const TODO_PARAGRAPH = `(?:\\n\\nRun from todo-(?<todo>\\d+), which (?<todoState>${Object.keys(TODO_STATES).join('|')})\\.)?`
 
 // The fence is longer than any run of backticks inside, so it first recurs
 // where the block ends. The body must not reach a later fence of the message.
@@ -24,6 +37,7 @@ const block = (label: string) =>
 // timeout, and results with stdout and stderr in separate blocks.
 const COMMAND_RESULT = new RegExp(
   '^Command (?:exited with code (?<exitCode>\\d+)|(?<cancelled>cancelled)|timed out after \\d+ (?:minutes|seconds)) in (?<cwd>.+)\\.' +
+    TODO_PARAGRAPH +
     block('Command') +
     `(?:${block('Output')}|${block('stdout')}${block('stderr')})\\s*$`,
 )
@@ -51,7 +65,11 @@ export function parseCommandResult(text: string): CommandResultData | null {
         : [stream.replace(/\n$/, '')],
     )
     .join('\n')
+  const todoState = TODO_STATES[groups['todoState'] ?? '']
   return {
+    ...(todoState === undefined
+      ? {}
+      : { todo: { seq: Number(groups['todo']), state: todoState } }),
     status: resultStatus(exitCode, groups['cancelled'] !== undefined),
     ...(exitCode === undefined ? {} : { exitCode }),
     cwd,

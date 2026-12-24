@@ -16,7 +16,7 @@ mod todo_success;
 pub(in crate::commands::agent::watch_web) use handover::running_runs_path;
 pub(super) use handover::{AdoptedRun, HandedOverRun};
 use todo_success::TodoSuccess;
-pub(super) use todo_success::TodoTarget;
+pub(super) use todo_success::{RequiredProgress, TodoTarget};
 
 // How long a restart keeps the result of a finished run.
 const CARRIED_OVER_FOR_MS: i64 = 24 * 60 * 60 * 1000;
