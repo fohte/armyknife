@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1243](https://github.com/fohte/armyknife/compare/v0.1.1242...v0.1.1243) (2026-12-24)
+
+
+### Features
+
+* **watch-web:** show what a restart waits for ([#3115](https://github.com/fohte/armyknife/issues/3115)) ([284c60a](https://github.com/fohte/armyknife/commit/284c60acb1620dda32afc39698fe3079390dcf1e))
+
 ## [0.1.1242](https://github.com/fohte/armyknife/compare/v0.1.1241...v0.1.1242) (2026-12-24)
 
 
