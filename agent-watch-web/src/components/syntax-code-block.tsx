@@ -6,7 +6,9 @@ import type { TokensResult } from 'shiki/types'
 import {
   type CodeBlockRun,
   CodeBlockToolbar,
+  runOutput,
 } from '#components/code-block-toolbar'
+import { CommandOutput } from '#components/command-output'
 import { useCopyToClipboard } from '#components/use-copy-to-clipboard'
 import { useHighlightedCode } from '#components/use-highlighted-code'
 
@@ -234,6 +236,8 @@ export function SyntaxCodeBlock({
 
   if (!copyable) return pre
 
+  const output = runOutput(run?.state)
+
   return (
     <div className="syntax-code-block-container">
       <CodeBlockToolbar
@@ -243,6 +247,7 @@ export function SyntaxCodeBlock({
         run={run}
       />
       {pre}
+      {output === '' ? null : <CommandOutput output={output} />}
     </div>
   )
 }

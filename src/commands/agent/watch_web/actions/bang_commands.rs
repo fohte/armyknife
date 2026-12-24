@@ -17,12 +17,14 @@ use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
 mod candidates;
 mod control;
+mod output;
 mod process;
 mod runs;
 mod stop;
 mod transcript;
 
 pub(in crate::commands::agent::watch_web) use control::CommandControl;
+pub(super) use output::output_events;
 pub(super) use process::execute_command;
 #[cfg(test)]
 pub(super) use process::run_command;
@@ -34,6 +36,8 @@ use transcript::transcript_contains_message;
 
 // Short enough for proxies and mobile networks to keep the request open.
 const RUN_STATUS_WAIT: Duration = Duration::from_secs(20);
+// How much of the output of a command is kept.
+const OUTPUT_TAIL_BYTES: usize = 16 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

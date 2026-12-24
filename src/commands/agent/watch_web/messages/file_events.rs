@@ -180,7 +180,7 @@ pub(super) fn canonical_file_path(path: &Path) -> Result<PathBuf> {
     }
 }
 
-pub(super) fn sse_response(
+pub(in crate::commands::agent::watch_web) fn sse_response(
     events: impl Stream<Item = Result<Event, std::convert::Infallible>> + Send + 'static,
 ) -> Response {
     let mut response = Sse::new(events)
@@ -195,7 +195,7 @@ pub(super) fn sse_response(
     response
 }
 
-pub(super) fn stop_on_shutdown<S>(
+pub(in crate::commands::agent::watch_web) fn stop_on_shutdown<S>(
     events: S,
     shutdown_signal: Option<watch::Receiver<bool>>,
 ) -> impl Stream<Item = S::Item> + Send + 'static

@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::BodyDataStream;
 use axum::http::StatusCode;
+use futures_util::StreamExt;
 use indoc::{formatdoc, indoc};
 use rstest::rstest;
 use serde_json::{Value, json};
@@ -180,6 +182,57 @@ async fn handed_over_command_sends_its_whole_output(
                 "},
             )],
             false,
+        ),
+    );
+}
+
+/// The data of the next event of an output stream.
+async fn next_output(events: &mut BodyDataStream) -> Value {
+    let frame = tokio::time::timeout(Duration::from_secs(5), events.next())
+        .await
+        .expect("an event should arrive")
+        .expect("the stream should stay open")
+        .unwrap();
+    let data = std::str::from_utf8(&frame)
+        .unwrap()
+        .strip_prefix("data: ")
+        .expect("a data event");
+    serde_json::from_str(data).unwrap()
+}
+
+#[rstest]
+#[tokio::test]
+async fn handed_over_command_streams_its_output_from_before_and_after(
+    mut action_context: ActionContext,
+) {
+    let first_gate = make_fifo(&action_context, "first");
+    let second_gate = make_fifo(&action_context, "second");
+    let command = "echo before; cat first; echo after; cat second";
+    let (_, uri) = start_in_shell(&action_context, command).await;
+    let first = open_gate(first_gate).await;
+
+    let handed = hand_over(&action_context).await;
+    take_over(&mut action_context, &handed).await;
+    let router = action_context.router();
+    let mut events = get_run(&router, "/sessions/sample-session/commands/output/events")
+        .await
+        .into_body()
+        .into_data_stream();
+    let before = next_output(&mut events).await;
+    drop(first);
+    let after = next_output(&mut events).await;
+    drop(open_gate(second_gate).await);
+    get_run(&router, &uri).await;
+
+    let run_id = uri.rsplit('/').next().unwrap();
+    assert_eq!(
+        (before, after),
+        (
+            json!({"runId": run_id, "output": "before\n"}),
+            json!({"runId": run_id, "output": indoc! {"
+                before
+                after
+            "}}),
         ),
     );
 }

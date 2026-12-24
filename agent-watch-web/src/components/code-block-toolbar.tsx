@@ -9,8 +9,8 @@ export type CodeBlockRunState =
   | { status: 'idle' }
   // `cwd` is null until the server has answered.
   | { status: 'counting'; seconds: number; cwd: string | null }
-  | { status: 'running'; elapsedSeconds: number }
-  | { status: 'cancelling' }
+  | { status: 'running'; elapsedSeconds: number; output?: string }
+  | { status: 'cancelling'; output?: string }
   // `onShowOutput` is absent when the message of the result is not known.
   | {
       status: 'succeeded' | 'cancelled'
@@ -40,6 +40,13 @@ type EndedState = Exclude<
   CodeBlockRunState,
   { status: 'idle' | 'counting' | 'running' | 'cancelling' }
 >
+
+// Empty when there is nothing to show under the command.
+export function runOutput(state: CodeBlockRunState | undefined) {
+  return state?.status === 'running' || state?.status === 'cancelling'
+    ? (state.output ?? '')
+    : ''
+}
 
 export function formatRunningTime(seconds: number) {
   const pad = (value: number) => String(value).padStart(2, '0')

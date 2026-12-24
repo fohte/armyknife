@@ -8,7 +8,7 @@ export type RunningCommand = {
   cancelling: boolean
 }
 
-type CommandStart = {
+export type CommandStart = {
   sessionId: string
   messageText: string
   commands: readonly string[]
@@ -54,6 +54,8 @@ export function createCommandRunTracker() {
   let follow: ((run: RunningCommand) => void) | null = null
   // Kept after the runs end, so that a late list does not bring them back.
   const followed = new Set<string>()
+  // The latest run of each commands, kept after it leaves the list.
+  const runIds = new Map<string, string>()
   const starting: string[] = []
   const waiting = new Set<() => void>()
 
@@ -73,6 +75,7 @@ export function createCommandRunTracker() {
     ) {
       listed = runs
       receivedListCount += 1
+      for (const run of runs) runIds.set(startKey(run), run.runId)
       follow = onNewRun
       for (const check of waiting) check()
       followNewRuns()
@@ -82,9 +85,22 @@ export function createCommandRunTracker() {
     begin(start: CommandStart) {
       const key = startKey(start)
       starting.push(key)
+      runIds.delete(key)
       return (runId: string | null) => {
         starting.splice(starting.indexOf(key), 1)
-        if (runId !== null) followed.add(runId)
+        if (runId !== null) {
+          followed.add(runId)
+          runIds.set(key, runId)
+          for (const check of waiting) check()
+        } else if (!runIds.has(key)) {
+          // The start returned no run ID, so a listed run of the same
+          // commands is the one shown.
+          const run = listed.find((candidate) => startKey(candidate) === key)
+          if (run !== undefined) {
+            runIds.set(key, run.runId)
+            for (const check of waiting) check()
+          }
+        }
         followNewRuns()
       }
     },
@@ -101,6 +117,17 @@ export function createCommandRunTracker() {
         waiting.add(check)
         check()
       })
+    },
+    runId(start: CommandStart) {
+      return runIds.get(startKey(start))
+    },
+    // Calls `listener` when a list arrives or a start ends with a run. `begin`
+    // forgets the previous run without calling it.
+    subscribe(listener: () => void) {
+      waiting.add(listener)
+      return () => {
+        waiting.delete(listener)
+      }
     },
     // Calls `listener` with the run now and on every later list that has it,
     // until the returned function is called.

@@ -9,6 +9,7 @@ import {
   AsyncActionFeedbackProvider,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
+import { stubOutputSources } from '#command-outputs-fixtures.test'
 import type { RunningCommand } from '#command-runs'
 import type { CodeBlockRunState } from '#components/code-block-toolbar'
 import { CommandCode } from '#components/command-code'
@@ -35,6 +36,7 @@ let executions: ((response: Response) => void)[]
 let previewResponse: () => Response | Promise<Response>
 const interrupt = vi.fn()
 let feedback: ReturnType<typeof useOptionalAsyncActionFeedback>
+let sources: ReturnType<typeof stubOutputSources>
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -51,6 +53,7 @@ beforeEach(() => {
   executions = []
   previewResponse = () => json({ cwd: '~/src/example' })
   interrupt.mockReset()
+  sources = stubOutputSources()
   vi.stubGlobal(
     'fetch',
     vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -758,4 +761,62 @@ it('wraps a long command inside its button', () => {
     button.height > 2 * parseFloat(getComputedStyle(command()).lineHeight) - 1,
   )
   expect(seen).toEqual([true, true])
+})
+
+it('shows the output in the frame, connected only while the frame is open', async () => {
+  const output = () =>
+    document.querySelector('.command-output')?.textContent ?? null
+  const print = async () => {
+    act(() => {
+      sources.at(-1)?.send('run-1', 'first\n')
+    })
+    await flush()
+  }
+  const closed = () => sources.map((source) => source.closed)
+  render()
+  await click('.command-code')
+  await click('.command-frame-run')
+  await advance(3)
+  await print()
+  const seen: unknown[] = [output(), closed()]
+  await press('{Escape}')
+  await settle()
+  seen.push(output(), closed())
+  await click('.command-code')
+  await print()
+  seen.push(output(), closed())
+  await finish({ exitCode: 0, succeeded: true, timedOut: false })
+  seen.push(output(), closed())
+
+  expect(seen).toEqual([
+    'first\n',
+    [false],
+    null,
+    [true],
+    'first\n',
+    [true, false],
+    null,
+    [true, true],
+  ])
+})
+
+it('keeps the focus in the frame when the focused output goes away', async () => {
+  render()
+  await click('.command-code')
+  await click('.command-frame-run')
+  await advance(3)
+  act(() => {
+    sources.at(-1)?.send('run-1', 'first\n')
+  })
+  await flush()
+  act(() => {
+    element('.command-output').focus()
+  })
+  await finish({ exitCode: 0, succeeded: true, timedOut: false })
+  const seen: unknown[] = [focused()]
+  await press('{Escape}')
+  await settle()
+  seen.push(frame())
+
+  expect(seen).toEqual(['Show output', null])
 })

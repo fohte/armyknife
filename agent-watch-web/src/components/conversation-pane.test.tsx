@@ -7,8 +7,8 @@ import {
   useState,
 } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
 
 import {
   AsyncActionFeedbackProvider,
@@ -2095,11 +2095,21 @@ it('places the session ID copy action in the mobile menu', async () => {
 })
 
 it.each([
-  { description: 'desktop', isMobile: false },
-  { description: 'mobile', isMobile: true },
+  { description: 'desktop', isMobile: false, pinned: false },
+  { description: 'mobile', isMobile: true, pinned: false },
+  { description: 'a pinned column', isMobile: false, pinned: true },
 ])(
   'opens the Tasks section from the header count on $description',
-  async ({ isMobile }) => {
+  async ({ isMobile, pinned }) => {
+    if (pinned) {
+      const { innerWidth, innerHeight } = window
+      await page.viewport(1280, 800)
+      window.localStorage.setItem('agent-watch:session-info-pinned', 'true')
+      onTestFinished(async () => {
+        window.localStorage.removeItem('agent-watch:session-info-pinned')
+        await page.viewport(innerWidth, innerHeight)
+      })
+    }
     const primaryTask: SessionTask = {
       id: 'fixture-primary-task',
       number: 2048,
@@ -2205,6 +2215,8 @@ it.each([
       taskCount: container.querySelectorAll('.session-tasks-panel-list li')
         .length,
       headerPopover: document.body.querySelector('.session-task-links-menu'),
+      docked:
+        container.querySelector('.session-info-overlay[data-docked]') !== null,
       scrolls,
     })
     expect(snapshot()).toEqual({
@@ -2212,6 +2224,7 @@ it.each([
       sections: ['Pull requests 1', 'Running 1', 'Tasks 2'],
       taskCount: 2,
       headerPopover: null,
+      docked: pinned,
       scrolls: [{ section: 'Tasks 2', pullRequestRows: 1 }],
     })
   },
@@ -16624,7 +16637,27 @@ it('keeps the hovered session info while its merge confirmation is open', async 
   expect(snapshot()).toEqual({ confirmation: true, column: true })
 })
 
-it('closes only the session info on Escape while the pending list is open', async () => {
+it.each([
+  {
+    name: 'closes only an overlaid session info',
+    pinned: false,
+    escaped: { column: false, pendingPanel: true },
+  },
+  {
+    name: 'closes only the pending list with a pinned session info',
+    pinned: true,
+    escaped: { column: true, pendingPanel: false },
+  },
+])('$name on Escape inside the column', async ({ pinned, escaped }) => {
+  if (pinned) {
+    const { innerWidth, innerHeight } = window
+    await page.viewport(1280, 800)
+    window.localStorage.setItem('agent-watch:session-info-pinned', 'true')
+    onTestFinished(async () => {
+      window.localStorage.removeItem('agent-watch:session-info-pinned')
+      await page.viewport(innerWidth, innerHeight)
+    })
+  }
   const pendingCard: PendingCard = {
     sessionId: session.id,
     sessionTitle: session.title,
@@ -16673,8 +16706,10 @@ it('closes only the session info on Escape while the pending list is open', asyn
 
   act(() => {
     requireElement(
-      container.querySelector<HTMLButtonElement>('.session-info-dots'),
-    ).click()
+      container.querySelector<HTMLElement>(
+        pinned ? '.session-info' : '.session-info-dots',
+      ),
+    )[pinned ? 'focus' : 'click']()
   })
   const open = state()
   dispatchKeyInAct(document.activeElement ?? document.body, 'Escape')
@@ -16682,7 +16717,7 @@ it('closes only the session info on Escape while the pending list is open', asyn
   const snapshot = () => ({ open, escaped: state() })
   expect(snapshot()).toEqual({
     open: { column: true, pendingPanel: true },
-    escaped: { column: false, pendingPanel: true },
+    escaped,
   })
 })
 
