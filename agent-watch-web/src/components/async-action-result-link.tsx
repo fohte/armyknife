@@ -4,8 +4,7 @@ import { useContext, useEffect } from 'react'
 
 import type { AsyncActionResult } from '#async-action-model'
 import {
-  issueStates,
-  pullRequestStates,
+  githubItemState,
   unknownGithubState,
 } from '#components/item-reference-state'
 import { ReferenceIcon } from '#components/reference-icon'
@@ -25,12 +24,7 @@ export function AsyncActionResultLink({
     store?.request([reference])
   }, [store, reference])
   const item = lookup?.status === 'found' ? lookup.value : undefined
-  const state =
-    item === undefined
-      ? unknownGithubState
-      : item.kind === 'issue'
-        ? issueStates[item.state]
-        : pullRequestStates[item.state]
+  const state = item === undefined ? unknownGithubState : githubItemState(item)
   return (
     <a
       className="reference-link async-action-result-link"

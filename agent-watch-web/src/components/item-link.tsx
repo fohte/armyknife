@@ -6,6 +6,7 @@ import { cardKey, cardMessageId, type CardType } from '#card-references'
 import {
   cardKinds,
   cardState,
+  githubItemState,
   issueStates,
   pullRequestStates,
   taskCardIcon,
@@ -78,23 +79,16 @@ function describeTask(task: ReferencedTask): ItemView {
 }
 
 function describeGithubItem(item: ReferencedGithubItem): ItemView {
-  return item.kind === 'issue'
-    ? {
-        state: issueStates[item.state],
-        card: {
-          icon: issueStates.open.icon,
-          side: 'Issue',
-          title: item.title,
-        },
-      }
-    : {
-        state: pullRequestStates[item.state],
-        card: {
-          icon: pullRequestStates.open.icon,
-          side: 'Pull request',
-          title: item.title,
-        },
-      }
+  const { icon } = (item.kind === 'issue' ? issueStates : pullRequestStates)
+    .open
+  return {
+    state: githubItemState(item),
+    card: {
+      icon,
+      side: item.kind === 'issue' ? 'Issue' : 'Pull request',
+      title: item.title,
+    },
+  }
 }
 
 function CardOptions({ card }: { card: ReferencedCard }) {

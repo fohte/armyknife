@@ -73,6 +73,12 @@ export const pullRequestStates: Record<
   },
 }
 
+export function githubItemState(item: ReferencedGithubItem): ReferenceState {
+  return item.kind === 'issue'
+    ? issueStates[item.state]
+    : pullRequestStates[item.state]
+}
+
 export const cardKinds: Record<CardType, { icon: string; label: string }> = {
   proposal: {
     icon: 'M6 3v12M21 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM18 9a9 9 0 0 1-9 9',
