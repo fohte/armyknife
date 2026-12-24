@@ -28,6 +28,9 @@ export function createAsyncAction(
     ...(options.reviewDocumentAction === undefined
       ? {}
       : { reviewDocumentAction: options.reviewDocumentAction }),
+    ...(options.reviewDocumentId === undefined
+      ? {}
+      : { reviewDocumentId: options.reviewDocumentId }),
     ...(options.pullRequestNumber === undefined
       ? {}
       : { pullRequestNumber: options.pullRequestNumber }),

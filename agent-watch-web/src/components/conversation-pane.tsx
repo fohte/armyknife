@@ -219,6 +219,7 @@ export function ConversationPane({
     sessionInfoDotGroups,
     onRevealTasks,
     pullRequestListTarget,
+    onSelectDraft,
   } = useConversationPanels({
     session,
     sessionRefreshRevision: refreshKey,
@@ -248,6 +249,7 @@ export function ConversationPane({
     ...(onSessionTabRequestHandled === undefined
       ? {}
       : { onSessionTabRequestHandled }),
+    onSelectDraft,
     onOpenCrit,
     onOpenWebUi,
   })

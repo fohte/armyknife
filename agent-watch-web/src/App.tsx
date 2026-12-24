@@ -41,6 +41,7 @@ import { useInboxItemPane } from '#use-inbox-item-pane'
 import { useLaterDeadlineClock } from '#use-later-deadline-clock'
 import { useLaterSessionActions } from '#use-later-session-actions'
 import { useNewSession } from '#use-new-session'
+import { useOpenDraftNavigation } from '#use-open-draft-navigation'
 import { usePendingMergeRetryNavigation } from '#use-pending-merge-retry-navigation'
 import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
 import { useWaitPalette } from '#use-wait-palette'
@@ -374,6 +375,11 @@ function AppContent() {
     shownItem:
       inboxItemPane.pane?.type === 'item' ? inboxItemPane.pane.item : null,
     sessions: sessionsWithElapsedTime,
+    openSessionInInbox: openSessionFromNavigation,
+  })
+  useOpenDraftNavigation({
+    sessions: sessionsWithElapsedTime,
+    setSessionTabRequest,
     openSessionInInbox: openSessionFromNavigation,
   })
   return (

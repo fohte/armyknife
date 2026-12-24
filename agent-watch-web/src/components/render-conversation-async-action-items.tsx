@@ -10,6 +10,7 @@ export type ConversationActionHandlers = Pick<
   | 'reviewDiscardAgain'
   | 'openInTerminal'
   | 'openActivity'
+  | 'requestOpenDraft'
 >
 
 export function renderConversationAsyncActionItem({
@@ -51,6 +52,9 @@ export function renderConversationAsyncActionItem({
             },
             onRetry: () => {
               handlers.retry(action.id)
+            },
+            onOpenDraft: () => {
+              handlers.requestOpenDraft(action.id)
             },
           })}
     />

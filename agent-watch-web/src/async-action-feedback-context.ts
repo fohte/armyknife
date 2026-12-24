@@ -24,6 +24,7 @@ export type AsyncActionFeedbackValue = {
   pendingMergeRetryActionIds: readonly number[]
   pendingCommandOutputActionIds: readonly number[]
   activeMergeRetryConfirmationActionId: number | null
+  pendingOpenDraftActionId: number | null
   start: (options: StartAsyncActionOptions) => number
   recordUntilDoneActions: (
     records: readonly UntilDoneActionRecord[],
@@ -36,6 +37,8 @@ export type AsyncActionFeedbackValue = {
   finishMergeRetryConfirmation: (id: number) => void
   requestCommandOutput: (id: number) => void
   consumeCommandOutput: (id: number) => void
+  requestOpenDraft: (id: number) => void
+  consumeOpenDraft: () => void
   dismissToast: (id: number) => void
   cancel: (id: number) => void
   clearFinished: () => void

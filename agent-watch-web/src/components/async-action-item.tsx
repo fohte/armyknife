@@ -14,6 +14,7 @@ import {
 import { formatCloseFailureSummary } from '#async-action-close-summary'
 import { type AsyncAction } from '#async-action-feedback'
 import { AsyncActionCommandControls } from '#components/async-action-command-controls'
+import { AsyncActionDraftControls } from '#components/async-action-draft-controls'
 import { copyAsyncAction } from '#components/async-action-item-copy'
 import { AsyncActionItemUntilDone } from '#components/async-action-item-until-done'
 import { AsyncActionResultLink } from '#components/async-action-result-link'
@@ -35,6 +36,7 @@ type AsyncActionItemProps = {
   onCancel?: () => void
   onOpenSession?: () => void
   onCompareDraftConflict?: () => void
+  onOpenDraft?: () => void
 }
 
 function isUntilDoneAction(
@@ -58,6 +60,7 @@ export function AsyncActionItem({
   onCancel,
   onOpenSession,
   onCompareDraftConflict,
+  onOpenDraft,
 }: AsyncActionItemProps) {
   const text = copyAsyncAction(action)
   const changesRequested = action.changesRequested === true
@@ -206,15 +209,12 @@ export function AsyncActionItem({
             onShowOutput={onShowOutput}
           />
         ) : null}
-        {(action.status === 'prConflict' ||
-          action.status === 'draftConflict') &&
-        form === 'toast' ? (
-          <div className="async-action-controls">
-            <button type="button" onClick={onCompareDraftConflict}>
-              Compare
-            </button>
-          </div>
-        ) : null}
+        <AsyncActionDraftControls
+          status={action.status}
+          form={form}
+          onCompare={onCompareDraftConflict}
+          onOpenDraft={onOpenDraft}
+        />
         {showDiscardControls && form !== 'line' ? (
           <>
             <span className="async-action-control-caption">Close anyway</span>

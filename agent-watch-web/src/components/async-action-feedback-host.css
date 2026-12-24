@@ -200,6 +200,11 @@
   }
   .async-action-activity-list
     .async-action-item--row
+    .async-action-controls--open-draft {
+    align-self: stretch;
+  }
+  .async-action-activity-list
+    .async-action-item--row
     .async-action-controls--until-done-failed {
     display: grid;
     width: 100%;

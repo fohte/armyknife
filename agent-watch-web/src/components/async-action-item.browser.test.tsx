@@ -441,48 +441,53 @@ it.each([
   {
     status: 'editorUnsaved' as const,
     title: 'Did not create PR · editor has unsaved input',
+    buttons: [],
   },
   {
     status: 'editorUnresponsive' as const,
     title: 'Did not create PR · editor is not responding',
+    buttons: ['Open draft'],
   },
-])('offers neither Retry nor Compare for $status', ({ status, title }) => {
-  root = createRoot(container)
-  const action = {
-    id: 4,
-    kind: 'review_document',
-    sessionId: 'example-review-session',
-    sessionTitle: 'Review the notification route',
-    status,
-    reviewDocumentAction: 'Create PR',
-    createdAt: 1_799_000_000_007,
-  } satisfies AsyncAction
+])(
+  'offers neither Retry nor Compare for $status',
+  ({ status, title, buttons }) => {
+    root = createRoot(container)
+    const action = {
+      id: 4,
+      kind: 'review_document',
+      sessionId: 'example-review-session',
+      sessionTitle: 'Review the notification route',
+      status,
+      reviewDocumentAction: 'Create PR',
+      createdAt: 1_799_000_000_007,
+    } satisfies AsyncAction
 
-  act(() => {
-    root?.render(
-      <AsyncActionItem
-        action={action}
-        form="toast"
-        onRetry={() => undefined}
-        onCompareDraftConflict={() => undefined}
-      />,
-    )
-  })
+    act(() => {
+      root?.render(
+        <AsyncActionItem
+          action={action}
+          form="toast"
+          onRetry={() => undefined}
+          onCompareDraftConflict={() => undefined}
+        />,
+      )
+    })
 
-  const snapshot = () => ({
-    buttons: Array.from(
-      container.querySelectorAll('.async-action-controls button'),
-    ).map((button) => button.textContent),
-    content: Array.from(
-      container.querySelectorAll('.async-action-item-content > *'),
-      (child) => child.textContent,
-    ),
-  })
-  expect(snapshot()).toEqual({
-    buttons: [],
-    content: [title, 'Review the notification route'],
-  })
-})
+    const snapshot = () => ({
+      buttons: Array.from(
+        container.querySelectorAll('.async-action-controls button'),
+      ).map((button) => button.textContent),
+      content: Array.from(
+        container.querySelectorAll('.async-action-item-content > *'),
+        (child) => child.textContent,
+      ),
+    })
+    expect(snapshot()).toEqual({
+      buttons,
+      content: [title, 'Review the notification route', ...buttons],
+    })
+  },
+)
 
 it('shows restart-all success, partial failure, and request error in Activity', () => {
   const actions: AsyncAction[] = [

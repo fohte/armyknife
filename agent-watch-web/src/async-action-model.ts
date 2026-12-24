@@ -93,6 +93,7 @@ export type AsyncAction = {
   engine?: SessionEngine
   repo?: string
   reviewDocumentAction?: string
+  reviewDocumentId?: string
   result?: AsyncActionResult
   commandOutputIndex?: number
   // The session does not receive the result of the command.
@@ -217,6 +218,7 @@ type StartAsyncActionBaseOptions = {
   engine?: SessionEngine
   repo?: string
   reviewDocumentAction?: AsyncAction['reviewDocumentAction']
+  reviewDocumentId?: string
   pullRequestNumber?: number
   pullRequestOwner?: string
   pullRequestRepo?: string

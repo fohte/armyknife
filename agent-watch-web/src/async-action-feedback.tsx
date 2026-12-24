@@ -61,6 +61,9 @@ export function AsyncActionFeedbackProvider({
     activeMergeRetryConfirmationActionId,
     setActiveMergeRetryConfirmationActionId,
   ] = useState<number | null>(null)
+  const [pendingOpenDraftActionId, setPendingOpenDraftActionId] = useState<
+    number | null
+  >(null)
   const [selectedActionId, setSelectedActionId] = useState<number | null>(null)
   const [commandRuns] = useState(createCommandRunTracker)
   const nextId = useRef(0)
@@ -310,6 +313,18 @@ export function AsyncActionFeedbackProvider({
     )
   }, [])
 
+  const requestOpenDraft = useCallback(
+    (id: number) => {
+      setPendingOpenDraftActionId(id)
+      dismissToast(id)
+    },
+    [dismissToast],
+  )
+
+  const consumeOpenDraft = useCallback(() => {
+    setPendingOpenDraftActionId(null)
+  }, [])
+
   const clearFinished = useCallback(() => {
     const finished = new Set(
       actions
@@ -405,6 +420,7 @@ export function AsyncActionFeedbackProvider({
         pendingMergeRetryActionIds,
         pendingCommandOutputActionIds,
         activeMergeRetryConfirmationActionId,
+        pendingOpenDraftActionId,
         start,
         recordUntilDoneActions,
         retry,
@@ -414,6 +430,8 @@ export function AsyncActionFeedbackProvider({
         finishMergeRetryConfirmation,
         requestCommandOutput,
         consumeCommandOutput,
+        requestOpenDraft,
+        consumeOpenDraft,
         dismissToast,
         cancel,
         clearFinished,
@@ -448,6 +466,7 @@ export function AsyncActionFeedbackProvider({
         openSession={openSession}
         showCommandOutput={requestCommandOutput}
         openDraftConflict={openDraftConflict}
+        openDraft={requestOpenDraft}
       />
     </AsyncActionFeedbackContext.Provider>
   )

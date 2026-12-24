@@ -357,6 +357,7 @@ export function requestReviewDocumentAction(
   feedback.start({
     kind: 'review_document',
     reviewDocumentAction: directActionLabel(action, summary),
+    reviewDocumentId: document.id,
     sessionId,
     sessionTitle,
     ...(onOpenDraftConflict !== undefined ? { onOpenDraftConflict } : {}),
@@ -371,6 +372,7 @@ export function requestReviewDocumentAction(
     feedback.start({
       kind: 'review_document',
       reviewDocumentAction: actionFeedbackLabel(action, summary, actionLabel),
+      reviewDocumentId: document.id,
       sessionId,
       sessionTitle,
       // This starts after the response, but the line belongs where the user

@@ -11,6 +11,8 @@ export type SessionViewTab = {
 export type SessionTabReference = {
   sessionId: string
   tabId: string
+  // The draft to select in the `review-document` tab.
+  documentId?: string
 }
 
 type SessionViewTabsProps = {

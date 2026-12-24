@@ -1244,7 +1244,7 @@ export const UnsavedEditorInputRefusesCreatePr: Story = {
 }
 
 export const UnresponsiveEditorRefusesCreatePr: Story = {
-  name: 'The toast says the PR was not created because the editor is not responding.',
+  name: 'The toast says the PR was not created because the editor is not responding, and offers to open the draft.',
   args: {
     action: {
       id: 9,
@@ -1567,4 +1567,19 @@ export const WorkTypeClearInProgress: Story = {
     },
     form: 'row',
   },
+}
+
+const unresponsiveEditorAction: AsyncAction = {
+  id: 96,
+  kind: 'review_document',
+  sessionId: 'sample-session',
+  sessionTitle: 'Review the deployment plan',
+  status: 'editorUnresponsive',
+  reviewDocumentAction: 'Post comment',
+  createdAt: 1_800_000_000_000,
+}
+
+export const UnresponsiveEditorLine: Story = {
+  name: 'The conversation line offers to open the refused draft.',
+  args: { action: unresponsiveEditorAction, form: 'line' },
 }
