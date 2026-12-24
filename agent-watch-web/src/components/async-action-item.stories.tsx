@@ -823,6 +823,18 @@ export const PostedCommentRow: Story = {
   },
 }
 
+export const PostedCommentToastOnIPhone: Story = {
+  ...PostedCommentToast,
+  name: 'A posted comment links to the issue in an iPhone toast',
+  globals: { viewport: { value: 'mobile2' } },
+}
+
+export const PostedCommentRowOnIPhone: Story = {
+  ...PostedCommentRow,
+  name: 'A posted comment links to the issue in iPhone Activity',
+  globals: { viewport: { value: 'mobile2' } },
+}
+
 export const CreatedPullRequestRow: Story = {
   name: 'A created pull request is linked from Activity',
   decorators: [withGithubItem(resultPullRequest)],

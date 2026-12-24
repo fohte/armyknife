@@ -721,6 +721,82 @@ it('keeps the edits of a draft after leaving its conversation', async () => {
   expect((await titleBox()).value).toEqual('My title')
 })
 
+it('shows the title of the posted issue in the toast', async () => {
+  vi.stubGlobal('fetch', ((input, init) => {
+    const { pathname } = new URL(
+      input instanceof Request ? input.url : input,
+      'http://localhost',
+    )
+    if (pathname === '/api/references') {
+      return Promise.resolve(
+        json({
+          github: {
+            found: [
+              {
+                reference: 'example/service#12',
+                title: 'Limit the retries',
+                kind: 'issue',
+                state: 'open',
+              },
+            ],
+            failed: [],
+          },
+        }),
+      )
+    }
+    if (pathname.endsWith('/review-documents')) {
+      return Promise.resolve(
+        json([
+          {
+            id: 'sample-draft',
+            kind: 'issue_comment',
+            target: { repository: 'example/service', issueNumber: 12 },
+            canSave: true,
+            canFinish: true,
+          },
+        ]),
+      )
+    }
+    if (pathname.endsWith('/review-documents/sample-draft')) {
+      return Promise.resolve(
+        json({
+          id: 'sample-draft',
+          revision: 'sample-revision',
+          frontmatter: {},
+          body: 'Sample comment.',
+        }),
+      )
+    }
+    return fetchMock(input, init)
+  }) satisfies typeof fetch)
+  const url = 'https://github.com/example/service/issues/12#issuecomment-1'
+  respondToOperation = () => Promise.resolve(json({ url }))
+  await render([reviewSession(true)])
+  await click('Open drafts →')
+  await vi.waitFor(async () => {
+    await settle()
+    await click('Post comment')
+  })
+
+  // The conversation line links the item too.
+  const actual = () => {
+    const link = document.querySelector(
+      '.async-action-toast-stack a.async-action-result-link',
+    )
+    return {
+      said: link?.closest('strong')?.textContent,
+      href: link?.getAttribute('href'),
+    }
+  }
+  await vi.waitFor(async () => {
+    await settle()
+    expect(actual()).toEqual({
+      said: 'Posted comment on example/service#12 Limit the retries',
+      href: url,
+    })
+  })
+})
+
 it('keeps a reply draft while moving between items', async () => {
   await render([session('a', [1]), session('b', [1])])
   await fillReply('Retry the sample job')
