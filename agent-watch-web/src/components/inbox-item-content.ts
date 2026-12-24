@@ -46,12 +46,26 @@ function findCard(
       : kind === 'Approve' || kind === 'Plan'
         ? 'permission'
         : null
-  if (type === null || requestId === undefined) return null
+  // A question can wait without a permission request, and then has no ID.
+  if (type === null || (requestId === undefined && type !== 'question')) {
+    return null
+  }
   const index = conversation.messages.findLastIndex(
-    (message) => message.type === type && message.requestId === requestId,
+    (message) =>
+      message.type === type &&
+      (requestId === undefined || message.requestId === requestId),
   )
   const message = conversation.messages[index]
-  return message === undefined ? null : withImages(conversation, index, message)
+  if (
+    message === undefined ||
+    (requestId === undefined &&
+      message.type === 'question' &&
+      (message.cancelled === true ||
+        message.questions.some((question) => question.answer !== null)))
+  ) {
+    return null
+  }
+  return withImages(conversation, index, message)
 }
 
 export function findInboxItemContent(
