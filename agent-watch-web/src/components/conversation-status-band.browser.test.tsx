@@ -238,7 +238,7 @@ it('expands to every background task when the compact row is pressed', async () 
   expect(snapshot()).toEqual({
     expanded: 'false',
     details: [],
-    chevron: '›',
+    chevron: '▸',
   })
   await act(async () => userEvent.click(toggle))
   expect(snapshot()).toEqual({
@@ -253,7 +253,7 @@ it.each([
     name: 'collapsed',
     state: { kind: 'working', detail: null } as const,
     defaultExpanded: false,
-    chevron: '›',
+    chevron: '▸',
   },
   {
     name: 'expanded',
@@ -609,7 +609,7 @@ it('links the next waited target and lists all of them when opened', async () =>
     target: '_blank',
   }
   expect(snapshot()).toEqual({
-    text: 'Waiting·1 of 2 done·Resumes automaticallyexample/service#12 Bundle the sample retries›',
+    text: 'Waiting·1 of 2 done·Resumes automaticallyexample/service#12 Bundle the sample retries▸',
     links: [pendingLink],
   })
 
