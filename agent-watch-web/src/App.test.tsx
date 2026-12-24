@@ -1087,6 +1087,20 @@ it.each<{
   expect(readSessionTitles()).toEqual(expected)
 })
 
+it('unfolds Later when the URL opens a session with a Merge row', () => {
+  window.history.replaceState(null, '', '/?session=session-merge')
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [sessionWithPullRequest('later')],
+  })
+
+  expect(readSessionTitles()).toEqual([
+    'PR #12 Limit the retries',
+    'Wait for the merge',
+  ])
+})
+
 it('keeps Later folded when the app selects a Merge row by itself', () => {
   renderApp()
   publishSessions({

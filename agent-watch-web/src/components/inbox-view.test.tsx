@@ -1248,12 +1248,17 @@ it('leaves the wait result off the Merge row', () => {
     ],
   })
 
-  expect(
-    Array.from(
+  const snapshot = () => ({
+    titles: rowTitles(),
+    notes: Array.from(
       container.querySelectorAll('.inbox-item-note'),
       (note) => note.textContent,
     ),
-  ).toEqual([])
+  })
+  expect(snapshot()).toEqual({
+    titles: ['PR #12 Limit the retries'],
+    notes: [],
+  })
 })
 
 it('selects a clicked row by its session and item key', () => {
