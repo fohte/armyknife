@@ -594,8 +594,14 @@ async fn command_execution_delivers_output_when_queue_storage_fails(action_conte
 }
 
 #[rstest]
+#[case::partial_output("partial output", "partial output")]
+#[case::no_output("", "(empty)")]
 #[tokio::test]
-async fn timed_out_command_sends_partial_output_and_reports_timeout(action_context: ActionContext) {
+async fn timed_out_command_sends_its_output_and_reports_timeout(
+    #[case] output: &str,
+    #[case] output_block: &str,
+    action_context: ActionContext,
+) {
     let transcript_path = action_context.temp_dir.path().join("transcript.jsonl");
     let message = "Run `! printf safe` now.";
     let record = json!({
@@ -610,7 +616,7 @@ async fn timed_out_command_sends_partial_output_and_reports_timeout(action_conte
     action_context.save_session(&session);
     action_context.set_command_result(CommandResult {
         exit_code: 124,
-        output: "partial output".to_string(),
+        output: output.to_string(),
         timed_out: true,
     });
 
@@ -631,10 +637,11 @@ async fn timed_out_command_sends_partial_output_and_reports_timeout(action_conte
 
         Output:
         ```
-        partial output
+        {output}
         ```
     "#}
-    .replace("{cwd}", &cwd);
+    .replace("{cwd}", &cwd)
+    .replace("{output}", output_block);
 
     assert_eq!(
         body,
