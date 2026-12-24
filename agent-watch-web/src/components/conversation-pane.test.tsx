@@ -6029,7 +6029,11 @@ Output:
         },
         {
           url: '/api/sessions/sample-session/commands/execute',
-          body: { messageText: markdown, commands: ['printf safe'] },
+          body: {
+            messageText: markdown,
+            commands: ['printf safe'],
+            todo: { seq: 1, requiredCommands: [['printf safe']] },
+          },
         },
         { url: '/api/sessions/sample-session/commands/runs/run-1' },
       ],
