@@ -29,6 +29,7 @@ function render(rows: readonly MergeBandRow[]) {
     root?.render(
       <MergeBand
         rows={rows}
+        repo="example-org/example-service"
         isMobile={false}
         onMerge={onMerge}
         onRetry={onRetry}
@@ -128,6 +129,36 @@ it('shows each merge state with a control only when it can be acted on', () => {
   ])
 })
 
+it('links the number and title to the pull request, but not the failure reason', () => {
+  render([
+    { pullRequest, status: 'ready' },
+    {
+      pullRequest: { ...pullRequest, number: 43 },
+      status: 'mergeFailed',
+      error: 'The base branch changed.',
+    },
+  ])
+
+  const links = () =>
+    Array.from(container.querySelectorAll('a'), (link) => ({
+      text: link.textContent,
+      href: link.getAttribute('href'),
+      target: link.target,
+    }))
+  expect(links()).toEqual([
+    {
+      text: '#42 Show delivery status in the session header',
+      href: 'https://github.com/example-org/example-service/pull/42',
+      target: '_blank',
+    },
+    {
+      text: '#43',
+      href: 'https://github.com/example-org/example-service/pull/43',
+      target: '_blank',
+    },
+  ])
+})
+
 it('sends the selected pull request to the matching action', () => {
   const onMerge = vi.fn()
   const onRetry = vi.fn()
@@ -141,6 +172,7 @@ it('sends the selected pull request to the matching action', () => {
             status: 'mergeFailed',
           },
         ]}
+        repo="example-org/example-service"
         isMobile={false}
         onMerge={onMerge}
         onRetry={onRetry}

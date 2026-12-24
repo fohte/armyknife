@@ -60,8 +60,13 @@
   white-space: nowrap;
 }
 
+.merge-band-link {
+  color: inherit;
+  text-decoration: underline dotted var(--aw-text-muted);
+  text-underline-offset: 4px;
+}
+
 .merge-band-number {
-  color: var(--aw-text-secondary);
   font-family: var(--font-mono);
 }
 
@@ -93,7 +98,14 @@
 
 .merge-band.is-mobile .merge-band-detail {
   max-width: 100%;
+  /* Makes room for the link's tap target inside the clipped box without changing the row height. */
+  margin-block: -12px;
+  padding-block: 12px;
   font-size: 12.5px;
+}
+
+.merge-band.is-mobile .merge-band-link {
+  padding-block: 12px;
 }
 
 .merge-band.is-mobile .pr-merge-entry.is-band {
