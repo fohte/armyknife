@@ -238,17 +238,8 @@ async fn command_result_names_a_directory_under_home_from_the_home(action_contex
     })
     .await;
 
-    let messages: Vec<Value> = action_context
-        .runtime
-        .calls
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|call| call["kind"] == "message")
-        .map(|call| call["content"].clone())
-        .collect();
     assert_eq!(
-        messages,
+        sent_messages(&action_context),
         vec![json!(indoc! {"
             Command exited with code 0 in ~/workspace.
 
@@ -260,7 +251,8 @@ async fn command_result_names_a_directory_under_home_from_the_home(action_contex
             Output:
             ```
             fixture output
-            ```"})],
+            ```
+            <!-- armyknife-queued-prompt-id:<message-id> -->"})],
     );
 }
 
