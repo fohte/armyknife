@@ -320,7 +320,14 @@ it('shows a command result as a frame whose lines open and close', async () => {
   expect(await toggledStates()).toEqual([closed, opened, closed])
 })
 
-it('links the to-do of a command result and looks it up', () => {
+// The result of a command run from a to-do, in a conversation that knows it.
+function renderTodoResult({
+  isMobile = false,
+  onSelectCard = () => {},
+}: {
+  isMobile?: boolean
+  onSelectCard?: () => void
+} = {}) {
   const stores = createReferencedItemStores()
   const card = {
     status: 'found' as const,
@@ -343,14 +350,23 @@ it('links the to-do of a command result and looks it up', () => {
   act(() => {
     root?.render(
       <ReferencedItemsContext.Provider value={items}>
-        <MarkdownSessionLinksProvider sessions={[]}>
+        <MarkdownSessionLinksProvider sessions={[]} onSelectCard={onSelectCard}>
           <ReferenceWriter.Provider value="sample-session">
-            <UserWithContent message={{ type: 'user', text }} now={now} />
+            <UserWithContent
+              message={{ type: 'user', text }}
+              now={now}
+              isMobile={isMobile}
+            />
           </ReferenceWriter.Provider>
         </MarkdownSessionLinksProvider>
       </ReferencedItemsContext.Provider>,
     )
   })
+  return { request }
+}
+
+it('links the to-do of a command result and looks it up', () => {
+  const { request } = renderTodoResult()
 
   const actual = () => {
     const line = container.querySelector('.command-result-todo')
@@ -364,6 +380,32 @@ it('links the to-do of a command result and looks it up', () => {
     text: 'todo-3Run the checks · now done',
     href: '?session=sample-session&message=todo-3',
     requested: [[['sample-session/todo-3']]],
+  })
+})
+
+it('shows the to-do of a command result in a sheet on a tap on a phone', async () => {
+  const onSelectCard = vi.fn()
+  renderTodoResult({ isMobile: true, onSelectCard })
+  const link = container.querySelector('.command-result-todo a')
+
+  if (link !== null) await act(async () => userEvent.click(link))
+
+  const actual = () => {
+    const sheet = document.querySelector('[role="dialog"]')
+    return {
+      sheet: sheet?.getAttribute('aria-label'),
+      title: sheet?.querySelector('.reference-card-title')?.textContent,
+      href: sheet
+        ?.querySelector('.reference-card-action > a')
+        ?.getAttribute('href'),
+      selected: onSelectCard.mock.calls,
+    }
+  }
+  expect(actual()).toEqual({
+    sheet: 'Reference',
+    title: 'Run the checks',
+    href: '?session=sample-session&message=todo-3',
+    selected: [],
   })
 })
 
