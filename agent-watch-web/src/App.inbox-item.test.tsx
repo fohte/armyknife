@@ -1010,22 +1010,98 @@ describe('on a phone', () => {
       (button) => button.textContent === 'Mark done',
     )
     if (done === undefined) throw new Error('Button not found: Mark done')
+    const composer = getComputedStyle(
+      element('.inbox-item-pane .conversation-composer'),
+    ).display
     await act(async () => {
       await userEvent.click(done)
     })
     await settle()
 
     const actual = () => ({
+      composer,
       sent: operations.length,
-      composer: getComputedStyle(
-        element('.inbox-item-pane .conversation-composer'),
-      ).display,
       error: text('.inbox-item-pane-footer .conversation-error[role="alert"]'),
     })
     expect(actual()).toEqual({
-      sent: 1,
       composer: 'none',
+      sent: 1,
       error: 'Sample failure',
     })
+  })
+
+  it('moves to the next item, not the first, when the session ends', async () => {
+    await render([session('a', [1]), session('b', [1]), session('c', [1])])
+    await clickRow('item')
+    await clickElement(element('button[aria-label="Next item"]'))
+    await publish([session('a', [1]), session('c', [1])])
+
+    expect(readPhone()).toEqual(phoneItem('c', '2 of 2'))
+  })
+
+  it('indents a question card like the rest of the item', async () => {
+    chatMessages = [
+      {
+        type: 'question',
+        requestId: 'sample-request',
+        questions: [
+          {
+            question: 'Which sample region?',
+            choices: [{ label: 'East', description: 'The first region' }],
+            multi_select: true,
+            answer: null,
+          },
+        ],
+      },
+    ]
+    await render([askingSession('sample-request')])
+    await clickRow('item')
+
+    const indents = () => ({
+      heading: getComputedStyle(element('.chat-question-prompt h3')).marginLeft,
+      hint: getComputedStyle(element('.chat-question-multi-select'))
+        .paddingLeft,
+      choice: getComputedStyle(element('.chat-question-choice-content'))
+        .paddingLeft,
+      description: getComputedStyle(
+        element('.chat-question-choice-description'),
+      ).paddingLeft,
+    })
+    expect(indents()).toEqual({
+      heading: '14px',
+      hint: '14px',
+      choice: '14px',
+      description: '14px',
+    })
+  })
+
+  it('indents a permission card like the rest of the item', async () => {
+    chatMessages = [
+      {
+        type: 'permission',
+        requestId: 'sample-request',
+        tool: 'Bash',
+        description: 'Run the sample script',
+      },
+    ]
+    await render([
+      {
+        ...session('a', []),
+        kind: 'Approve',
+        waitingItems: [
+          {
+            kind: 'Approve',
+            since: '2020-01-01T00:00:00.000Z',
+            title: 'Allow the sample script',
+            requestId: 'sample-request',
+          },
+        ],
+      },
+    ])
+    await clickRow('item')
+
+    expect(
+      getComputedStyle(element('.chat-permission-card > p')).paddingLeft,
+    ).toBe('14px')
   })
 })

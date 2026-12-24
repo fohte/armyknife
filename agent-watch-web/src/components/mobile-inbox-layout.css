@@ -208,7 +208,7 @@
   transition: clip-path 160ms ease;
 }
 
-.inbox-row-swipe-actions > button {
+.inbox-row-swipe-actions > button[data-slot='button'] {
   display: flex;
   width: 88px;
   height: 100%;

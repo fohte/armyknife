@@ -250,3 +250,23 @@
 .inbox-item-pane[data-typing='card'] .conversation-composer {
   display: none;
 }
+
+/* The question and permission cards indent their text by the desktop's 16px. */
+.inbox-item-pane[data-mobile='true']
+  .inbox-item-pane-card
+  :is(
+    .chat-question-text,
+    .chat-question-multi-select,
+    .chat-question-choice-description,
+    .chat-question-send-error,
+    .chat-question-answer,
+    .chat-permission-card > p,
+    .permission-tool-activity,
+    .conversation-terminal-fallback
+  ) {
+  padding-inline: 14px;
+}
+
+.inbox-item-pane[data-mobile='true'] .chat-question-prompt h3 {
+  margin-inline: 14px;
+}

@@ -418,3 +418,12 @@ it.each([
   }
   expect(rowBackground()).toBe(background)
 })
+
+it('keeps the size of the swipe button inside the shell', () => {
+  // The shell sets the size of every button inside it.
+  container.className = 'agent-watch-shell'
+  renderRow(true)
+
+  const close = container.querySelector('.inbox-row-swipe-actions button')
+  expect(close === null ? null : getComputedStyle(close).fontSize).toBe('13px')
+})

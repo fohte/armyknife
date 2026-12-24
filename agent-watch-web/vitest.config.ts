@@ -45,6 +45,7 @@ const appTestFiles = [
   'src/components/new-session-panel.browser.test.tsx',
   'src/components/mobile-navigation-actions.browser.test.tsx',
   'src/components/inbox-session-list-item.browser.test.tsx',
+  'src/components/session-row-actions-sheet.browser.test.tsx',
   'src/components/mobile-sheet.browser.test.tsx',
   'src/components/inline-command.browser.test.tsx',
   'src/components/pending-cards.browser.test.tsx',
