@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1238](https://github.com/fohte/armyknife/compare/v0.1.1237...v0.1.1238) (2026-12-24)
+
+
+### Features
+
+* **watch-web:** open the refused draft from its notice ([#3099](https://github.com/fohte/armyknife/issues/3099)) ([0adacf7](https://github.com/fohte/armyknife/commit/0adacf78507df70d57197d6094da11606cbc3275))
+
 ## [0.1.1237](https://github.com/fohte/armyknife/compare/v0.1.1236...v0.1.1237) (2026-12-24)
 
 
