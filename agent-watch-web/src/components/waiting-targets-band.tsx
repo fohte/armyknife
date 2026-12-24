@@ -2,10 +2,16 @@ import '#components/waiting-targets-band.css'
 import '#components/reference-link.css'
 
 import { Button } from '@fohte/ui/button'
-import { Hourglass } from 'lucide-react'
+import { Check, Diff, Hourglass, X } from 'lucide-react'
 import { useId, useState } from 'react'
 
-import { pullRequestStates, taskStates } from '#components/item-reference-state'
+import {
+  issueStates,
+  pullRequestStates,
+  taskStates,
+  unknownGithubState,
+  unknownTaskState,
+} from '#components/item-reference-state'
 import { ReferenceIcon, type ReferenceState } from '#components/reference-icon'
 import type { UntilDoneTarget } from '#types'
 import {
@@ -14,21 +20,42 @@ import {
   untilDoneTargetRepository,
 } from '#until-done-presentation'
 
-// Callers must not pass issues, failed targets, or changes-requested pull
-// requests.
-function waitLabel(target: UntilDoneTarget) {
-  const done = target.state === 'resolved'
+// How a target settled without meeting what it was waited for, if it did.
+function failure(target: UntilDoneTarget) {
+  if (target.condition === 'changes_requested') return 'Changes requested'
+  if (target.state !== 'failed') return null
+  // Only a pull request can be closed without merging.
+  return target.kind === 'github_pull_request' &&
+    target.condition !== 'not_found'
+    ? 'Closed without merging'
+    : 'Not found'
+}
+
+function conditionLabels(target: UntilDoneTarget) {
   if (target.kind === 'tq_task') {
-    return done ? 'Completed' : 'Waiting for completion'
+    return { waiting: 'Waiting for completion', done: 'Completed' }
   }
-  if (target.condition === 'approved') {
-    return done ? 'Approved' : 'Waiting for approval'
+  if (target.kind === 'github_issue') {
+    return { waiting: 'Waiting for close', done: 'Closed' }
   }
-  return done ? 'Merged' : 'Waiting for merge'
+  return target.condition === 'approved'
+    ? { waiting: 'Waiting for approval', done: 'Approved' }
+    : { waiting: 'Waiting for merge', done: 'Merged' }
+}
+
+function waitLabel(target: UntilDoneTarget) {
+  const failed = failure(target)
+  if (failed !== null) return failed
+  const labels = conditionLabels(target)
+  return target.state === 'waiting' ? labels.waiting : labels.done
 }
 
 function targetState(target: UntilDoneTarget): ReferenceState {
-  const done = target.state === 'resolved'
+  const failed = failure(target)
+  if (failed === 'Not found') {
+    return target.kind === 'tq_task' ? unknownTaskState : unknownGithubState
+  }
+  const done = target.state === 'resolved' && failed === null
   if (target.kind === 'tq_task') {
     return {
       icon: taskStates.todo.icon,
@@ -36,20 +63,32 @@ function targetState(target: UntilDoneTarget): ReferenceState {
       label: done ? 'Completed' : 'To do',
     }
   }
+  if (target.kind === 'github_issue') {
+    return done ? issueStates.closed : issueStates.open
+  }
+  if (failed === 'Closed without merging') return pullRequestStates.closed
   return done && target.condition !== 'approved'
     ? pullRequestStates.merged
     : pullRequestStates.open
 }
 
-function TargetLink({ target }: { target: UntilDoneTarget }) {
+function TargetLink({
+  target,
+  isMuted = false,
+}: {
+  target: UntilDoneTarget
+  isMuted?: boolean
+}) {
   const state = targetState(target)
   const reference = untilDoneTargetReference(target)
   const repository = untilDoneTargetRepository(target)
   const identifier =
-    repository === null ? reference : reference.replace(/^PR /, repository)
+    repository === null
+      ? reference
+      : reference.replace(/^(?:PR|issue) /, repository)
   return (
     <a
-      className={`reference-link waiting-targets-band-link${target.state === 'resolved' ? ' is-done' : ''}`}
+      className={`reference-link waiting-targets-band-link${isMuted ? ' is-muted' : ''}`}
       href={untilDoneTargetHref(target)}
       target="_blank"
       rel="noopener noreferrer"
@@ -86,10 +125,32 @@ export function WaitingTargetsBand({
 }) {
   const [isExpanded, setIsExpanded] = useState(defaultExpanded)
   const listId = useId()
-  const remaining = targets.filter((target) => target.state !== 'resolved')
-  const next = remaining[0]
+  const remaining = targets.filter((target) => target.state === 'waiting')
+  const allDone = remaining.length === 0
+  const failed = allDone
+    ? targets.find((target) => failure(target) !== null)
+    : undefined
+  // The second line links what is still waited on, or else what failed.
+  const linked = !allDone
+    ? remaining
+    : failed === undefined
+      ? targets
+      : [failed, ...targets.filter((target) => target !== failed)]
+  const next = linked[0]
   const many = targets.length > 1
+  const single = many ? undefined : next
   const isOpen = many && isExpanded
+  const progress = `${String(targets.length - remaining.length)} of ${String(targets.length)} done`
+  const HeadIcon = !allDone
+    ? Hourglass
+    : failed === undefined
+      ? Check
+      : failed.condition === 'changes_requested'
+        ? Diff
+        : X
+  const resumes = allDone ? 'Resuming automatically' : 'Resumes automatically'
+  // The mobile head has no room for both the progress and the resume note.
+  const resumesInHead = !isMobile || !many || allDone
 
   return (
     <section
@@ -100,33 +161,47 @@ export function WaitingTargetsBand({
       <div className="waiting-targets-band-row">
         <div className="waiting-targets-band-copy">
           <div className="waiting-targets-band-head">
-            <Hourglass aria-hidden="true" size={isMobile ? 16 : 14} />
-            <strong>
-              {many || next === undefined ? 'Waiting' : waitLabel(next)}
+            <HeadIcon
+              className={
+                !allDone ? '' : failed === undefined ? 'is-done' : 'is-failed'
+              }
+              aria-hidden="true"
+              size={isMobile ? 16 : 14}
+            />
+            <strong
+              className={
+                single !== undefined && failure(single) !== null
+                  ? 'is-failed'
+                  : undefined
+              }
+            >
+              {single !== undefined
+                ? waitLabel(single)
+                : allDone
+                  ? progress
+                  : 'Waiting'}
             </strong>
-            {many ? (
+            {many && !allDone ? (
               <>
                 <Separator />
                 <span className="waiting-targets-band-progress">
-                  {`${String(targets.length - remaining.length)} of ${String(targets.length)} done`}
+                  {progress}
                 </span>
               </>
             ) : null}
-            {isMobile && many ? null : (
+            {resumesInHead ? (
               <>
                 <Separator />
-                <span className="waiting-targets-band-resumes">
-                  Resumes automatically
-                </span>
+                <span className="waiting-targets-band-resumes">{resumes}</span>
               </>
-            )}
+            ) : null}
           </div>
           {isOpen || next === undefined ? null : (
             <div className="waiting-targets-band-next">
               <TargetLink target={next} />
-              {remaining.length > 1 ? (
+              {linked.length > 1 ? (
                 <span className="waiting-targets-band-more">
-                  {`+${String(remaining.length - 1)}`}
+                  {`+${String(linked.length - 1)}`}
                 </span>
               ) : null}
             </div>
@@ -155,22 +230,25 @@ export function WaitingTargetsBand({
               // One pull request can be waited on for its merge and its approval.
               <li key={`${target.id} ${String(index)}`}>
                 <span className="waiting-targets-band-item">
-                  <TargetLink target={target} />
+                  <TargetLink
+                    target={target}
+                    isMuted={target.state !== 'waiting'}
+                  />
                 </span>
                 {isMobile ? null : <Separator />}
                 <span
-                  className={`waiting-targets-band-wait${target.state === 'resolved' ? ' is-done' : ''}`}
+                  className={`waiting-targets-band-wait${failure(target) !== null ? ' is-failed' : target.state === 'resolved' ? ' is-done' : ''}`}
                 >
                   {waitLabel(target)}
                 </span>
               </li>
             ))}
           </ul>
-          {isMobile ? (
+          {resumesInHead ? null : (
             <p className="waiting-targets-band-foot">
-              Resumes automatically when all are done
+              {`${resumes} when all are done`}
             </p>
-          ) : null}
+          )}
         </div>
       ) : null}
     </section>

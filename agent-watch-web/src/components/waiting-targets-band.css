@@ -86,7 +86,7 @@
   white-space: nowrap;
 }
 
-.waiting-targets-band a.waiting-targets-band-link.is-done {
+.waiting-targets-band a.waiting-targets-band-link.is-muted {
   color: var(--aw-text-muted);
 }
 
@@ -131,8 +131,15 @@
   font-size: 12px;
 }
 
+.waiting-targets-band-head svg.is-done,
 .waiting-targets-band-wait.is-done {
   color: var(--aw-color-success);
+}
+
+.waiting-targets-band-head svg.is-failed,
+.waiting-targets-band-head strong.is-failed,
+.waiting-targets-band-wait.is-failed {
+  color: var(--aw-color-error);
 }
 
 .waiting-targets-band-foot {

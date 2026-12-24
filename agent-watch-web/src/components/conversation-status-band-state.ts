@@ -29,23 +29,15 @@ export type ConversationStatusBandState = {
   targets?: readonly UntilDoneTarget[]
 }
 
-// Returns undefined when the targets band cannot represent the wait, so that the
-// band with the agent's note is shown instead.
+// Returns undefined when the band with the agent's note is to be shown instead.
 function presentableWaitTargets(
   session: Session,
   backgroundTasks: readonly BackgroundTask[],
 ) {
   const targets = session.agentWait?.targets ?? []
-  const presentable =
-    backgroundTasks.length === 0 &&
-    targets.some((target) => target.state === 'waiting') &&
-    targets.every(
-      (target) =>
-        target.kind !== 'github_issue' &&
-        target.state !== 'failed' &&
-        target.condition !== 'changes_requested',
-    )
-  return presentable ? targets : undefined
+  return targets.length > 0 && backgroundTasks.length === 0
+    ? targets
+    : undefined
 }
 
 function pendingQuestion(messages: readonly ChatItem[]) {

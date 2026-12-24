@@ -20,7 +20,8 @@ export function isUntilDoneTarget(value: unknown): value is UntilDoneTarget {
     (value['condition'] === undefined ||
       value['condition'] === 'merged' ||
       value['condition'] === 'approved' ||
-      value['condition'] === 'changes_requested')
+      value['condition'] === 'changes_requested' ||
+      value['condition'] === 'not_found')
   )
 }
 

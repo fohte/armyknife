@@ -620,30 +620,18 @@ const doneTarget: UntilDoneTarget = { ...waitTarget, state: 'resolved' }
 
 it.each([
   { name: 'one pending target', targets: [waitTarget], shown: true },
-  {
-    name: 'a pending and a done target',
-    targets: [doneTarget, waitTarget],
-    shown: true,
-  },
-  { name: 'only done targets', targets: [doneTarget], shown: false },
+  { name: 'only done targets', targets: [doneTarget], shown: true },
   {
     name: 'a failed target',
-    targets: [waitTarget, { ...waitTarget, state: 'failed' as const }],
-    shown: false,
-  },
-  {
-    name: 'a target with changes requested',
-    targets: [
-      waitTarget,
-      { ...doneTarget, condition: 'changes_requested' as const },
-    ],
-    shown: false,
+    targets: [{ ...waitTarget, state: 'failed' as const }],
+    shown: true,
   },
   {
     name: 'an issue',
-    targets: [waitTarget, { ...waitTarget, kind: 'github_issue' as const }],
-    shown: false,
+    targets: [{ ...waitTarget, kind: 'github_issue' as const }],
+    shown: true,
   },
+  { name: 'no target', targets: [], shown: false },
   {
     name: 'background tasks',
     targets: [waitTarget],

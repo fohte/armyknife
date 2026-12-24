@@ -630,6 +630,112 @@ it('links the next waited target and lists all of them when opened', async () =>
   })
 })
 
+const settledPullRequest = {
+  id: 'fixture-pull-request',
+  kind: 'github_pull_request' as const,
+  reference: 'https://github.com/example/service/pull/12',
+  title: 'Bundle the sample retries',
+  url: 'https://github.com/example/service/pull/12',
+  state: 'resolved' as const,
+  condition: 'merged' as const,
+}
+const pullRequestLink = 'example/service#12 Bundle the sample retries'
+
+it.each([
+  {
+    name: 'a merged pull request',
+    targets: [settledPullRequest],
+    text: `Merged·Resuming automatically${pullRequestLink}`,
+    icon: 'lucide lucide-check is-done',
+    states: ['Merged'],
+  },
+  {
+    name: 'a pull request with changes requested',
+    targets: [
+      { ...settledPullRequest, condition: 'changes_requested' as const },
+    ],
+    text: `Changes requested·Resuming automatically${pullRequestLink}`,
+    icon: 'lucide lucide-diff is-failed',
+    states: ['Open'],
+  },
+  {
+    name: 'a pull request closed without merging',
+    targets: [{ ...settledPullRequest, state: 'failed' as const }],
+    text: `Closed without merging·Resuming automatically${pullRequestLink}`,
+    icon: 'lucide lucide-x is-failed',
+    states: ['Closed'],
+  },
+  {
+    name: 'a pull request that was not found',
+    targets: [
+      {
+        ...settledPullRequest,
+        state: 'failed' as const,
+        condition: 'not_found' as const,
+      },
+    ],
+    text: `Not found·Resuming automatically${pullRequestLink}`,
+    icon: 'lucide lucide-x is-failed',
+    states: ['GitHub'],
+  },
+  {
+    name: 'a closed issue',
+    targets: [
+      {
+        id: 'fixture-issue',
+        kind: 'github_issue' as const,
+        reference: 'https://github.com/example/service/issues/5',
+        title: 'Sample retries never stop',
+        url: 'https://github.com/example/service/issues/5',
+        state: 'resolved' as const,
+      },
+    ],
+    text: 'Closed·Resuming automaticallyexample/service#5 Sample retries never stop',
+    icon: 'lucide lucide-check is-done',
+    states: ['Closed'],
+  },
+  {
+    name: 'two settled targets of which the second failed',
+    targets: [
+      settledPullRequest,
+      {
+        id: 'fixture-task',
+        kind: 'tq_task' as const,
+        reference: '34',
+        title: 'Read the sample retry limit',
+        url: null,
+        state: 'failed' as const,
+      },
+    ],
+    text: '2 of 2 done·Resuming automaticallytq-34 Read the sample retry limit+1›',
+    icon: 'lucide lucide-x is-failed',
+    states: ['tq task'],
+  },
+])('shows the result of $name', ({ targets, text, icon, states }) => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{ kind: 'waiting', detail: null, targets }}
+        elapsedSeconds={0}
+        activeTool={undefined}
+        backgroundTasks={[]}
+      />,
+    )
+  })
+
+  const snapshot = () => ({
+    text: container.textContent,
+    icon: container
+      .querySelector('.waiting-targets-band-head svg')
+      ?.getAttribute('class'),
+    states: Array.from(container.querySelectorAll('a svg'), (svg) =>
+      svg.getAttribute('aria-label'),
+    ),
+  })
+  expect(snapshot()).toEqual({ text, icon, states })
+})
+
 it.each([
   {
     name: 'pull request',
