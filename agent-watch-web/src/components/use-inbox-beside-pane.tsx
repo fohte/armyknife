@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react'
 
 import { InboxEmptyPane } from '#components/inbox-empty-pane'
 import { InboxItemPane } from '#components/inbox-item-pane'
@@ -36,14 +36,33 @@ export function useInboxBesidePane({
 }) {
   const contentRef = useRef<HTMLDivElement>(null)
   const itemTitleRef = useRef<HTMLHeadingElement>(null)
-  // Read while rendering, before the commit removes the previous item's content.
-  const focusWasInPane =
-    contentRef.current?.contains(document.activeElement) === true
-  useLayoutEffect(() => {
-    if (itemPane?.type === 'item' && itemPane.advanced && focusWasInPane) {
-      itemTitleRef.current?.focus()
+  // Tracked from events: a button that disables itself while sending drops the
+  // focus before the item leaves.
+  const focusInPaneRef = useRef(false)
+  useEffect(() => {
+    const track = (event: Event) => {
+      focusInPaneRef.current =
+        event.target instanceof Node &&
+        contentRef.current?.contains(event.target) === true
     }
-  })
+    document.addEventListener('focusin', track, true)
+    document.addEventListener('pointerdown', track, true)
+    return () => {
+      document.removeEventListener('focusin', track, true)
+      document.removeEventListener('pointerdown', track, true)
+    }
+  }, [])
+  const itemKey = itemPane?.type === 'item' ? itemPane.item.key : null
+  const advanced = itemPane?.type === 'item' && itemPane.advanced
+  const shownKeyRef = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (shownKeyRef.current === itemKey) return
+    shownKeyRef.current = itemKey
+    if (advanced && focusInPaneRef.current) itemTitleRef.current?.focus()
+    // What was focused in the previous item does not carry over.
+    focusInPaneRef.current =
+      contentRef.current?.contains(document.activeElement) === true
+  }, [advanced, itemKey])
 
   let besidePane: ReactNode = null
   if (itemPane?.type === 'empty') {
