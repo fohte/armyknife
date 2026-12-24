@@ -107,6 +107,11 @@ async function click(selector: string) {
 }
 
 const HEREDOC_COMMAND = 'cat <<EOF > sample.txt\nhello\nEOF'
+const UNFINISHED_HEREDOC = ['```', '! cat <<EOF > sample.txt', 'hello', '```']
+
+const todoRequiring = (...requiredCommands: string[][]) => ({
+  todo: { seq: 1, requiredCommands },
+})
 
 it.each([
   {
@@ -127,7 +132,7 @@ it.each([
     ].join('\n'),
     buttons: ['.code-block-run-button'],
     command: HEREDOC_COMMAND,
-    requiredCommands: [[HEREDOC_COMMAND], ['echo done']],
+    sent: todoRequiring([HEREDOC_COMMAND], ['echo done']),
   },
   {
     name: 'a code block rather than a command of the explanation',
@@ -140,16 +145,32 @@ it.each([
     ].join('\n'),
     buttons: ['.code-block-run-button'],
     command: 'git push',
-    requiredCommands: [['git push']],
+    sent: todoRequiring(['git push']),
   },
   {
     name: 'inline commands when there is nothing else',
     body: 'Run `git push --tags`, then `echo done`.',
     buttons: ['.command-code', '.command-frame-run'],
     command: 'git push --tags',
-    requiredCommands: [['git push --tags'], ['echo done']],
+    sent: todoRequiring(['git push --tags'], ['echo done']),
   },
-])('requires $name', async ({ body, buttons, command, requiredCommands }) => {
+  {
+    name: 'nothing when a marked block has no button, beside a command of the explanation',
+    body: [...UNFINISHED_HEREDOC, '', 'Check it with `git status -s`.'].join(
+      '\n',
+    ),
+    buttons: ['.command-code', '.command-frame-run'],
+    command: 'git status -s',
+    sent: {},
+  },
+  {
+    name: 'nothing when a marked block has no button, beside one that has',
+    body: ['```', '! echo done', '```', '', ...UNFINISHED_HEREDOC].join('\n'),
+    buttons: ['.code-block-run-button'],
+    command: 'echo done',
+    sent: {},
+  },
+])('requires $name', async ({ body, buttons, command, sent }) => {
   mount(
     <MarkdownMessage sessionId="sample-session" todoSeq={1}>
       {body}
@@ -163,7 +184,7 @@ it.each([
     {
       messageText: body,
       commands: [command],
-      todo: { seq: 1, requiredCommands },
+      ...sent,
     },
   ])
 })

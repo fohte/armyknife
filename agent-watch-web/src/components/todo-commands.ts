@@ -60,8 +60,14 @@ function requiredCommands(
 ): string[][] {
   const blocks = codes.filter(({ block }) => block)
   const inline = codes.filter(({ block }) => !block)
+  const markedBlocks = blocks.map(({ code }) =>
+    markedCommands(code.split(/\r?\n/)),
+  )
+  // A block with marked lines but no button still asks for something, which
+  // running the other commands would not do.
+  if (markedBlocks.some((commands) => commands?.length === 0)) return []
   const marked = [
-    ...blocks.map(({ code }) => markedCommands(code.split(/\r?\n/)) ?? []),
+    ...markedBlocks.map((commands) => commands ?? []),
     // Without the list of the shell, only marked inline code is a command.
     ...inline.map(({ code }) => asCommands(inlineCommand(code, null))),
   ].filter(hasCommands)

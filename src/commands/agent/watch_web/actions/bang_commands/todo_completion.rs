@@ -26,7 +26,7 @@ pub(super) async fn ensure_open(
         Ok(())
     } else {
         Err(ApiError::conflict(
-            "the to-do is closed or its text has changed; reload it before running",
+            "the to-do is closed or its text has changed",
         ))
     }
 }

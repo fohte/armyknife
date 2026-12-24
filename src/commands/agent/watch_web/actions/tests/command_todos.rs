@@ -11,6 +11,7 @@ use super::{
     start_command,
 };
 use crate::commands::agent::store::{self, TodoResolution};
+use crate::commands::agent::types::SessionStatus;
 use crate::commands::agent::watch_web::actions::CommandResult;
 use crate::commands::agent::watch_web::actions::tests::{ActionContext, action_context, post};
 
@@ -187,7 +188,7 @@ async fn command_of_a_closed_or_changed_todo_is_not_run(
             (
                 StatusCode::CONFLICT,
                 json!({
-                    "error": "the to-do is closed or its text has changed; reload it before running",
+                    "error": "the to-do is closed or its text has changed",
                 }),
             ),
             0,
@@ -281,6 +282,42 @@ async fn result_is_delivered_when_the_todo_cannot_be_saved(action_context: Actio
     assert_eq!(
         (resolution(&action_context), message_calls(&action_context)),
         (None, 1),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn todo_is_done_when_the_result_cannot_be_delivered(action_context: ActionContext) {
+    save_todo(&action_context);
+    let router = action_context.router();
+    let (command_started, release_command) = action_context.block_next_command();
+    let uri = start_command(
+        &router,
+        todo_request(BODY, "printf first", &["printf first"]),
+    )
+    .await;
+    command_started.await.unwrap();
+
+    let mut session = save_command_session(&action_context, BODY);
+    session.status = SessionStatus::Ended;
+    action_context.save_session(&session);
+    let _ = release_command.send(());
+    let response = response_parts(get_run(&router, &uri).await).await;
+
+    assert_eq!(
+        (
+            response,
+            resolution(&action_context),
+            message_calls(&action_context),
+        ),
+        (
+            (
+                StatusCode::OK,
+                json!({"status": "failed", "error": "session has ended"}),
+            ),
+            DONE,
+            0,
+        ),
     );
 }
 
