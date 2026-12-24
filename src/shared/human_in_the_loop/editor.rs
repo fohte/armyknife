@@ -608,6 +608,8 @@ mod tests {
     #[test]
     #[ignore = "spawned as a review editor by the tests below"]
     fn editor_worker() {
+        // A test that never sends the exit code then fails instead of hanging.
+        let _deadline = super::super::TestWorkerDeadline::new(Duration::from_secs(30));
         let mut code = [0_u8];
         std::io::stdin()
             .read_exact(&mut code)
