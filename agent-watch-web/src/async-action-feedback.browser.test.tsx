@@ -856,7 +856,14 @@ it('reports a review document action through failure, retry, and success', async
     toast: textContent('.async-action-toast-stack'),
   }
   await act(async () => {
-    completions[1]?.({ status: 'reviewDocumentActionSucceeded' })
+    completions[1]?.({
+      status: 'reviewDocumentActionSucceeded',
+      result: {
+        did: 'Updated',
+        reference: 'sample-org/example-service#73',
+        url: 'https://github.com/sample-org/example-service/pull/73',
+      },
+    })
     await Promise.resolve()
   })
 
@@ -864,7 +871,13 @@ it('reports a review document action through failure, retry, and success', async
     running,
     failed,
     retrying,
-    succeeded: textContent('output'),
+    succeeded: {
+      status: textContent('output'),
+      toast: textContent('.async-action-toast-stack'),
+      href: container
+        .querySelector('.async-action-toast-stack a')
+        ?.getAttribute('href'),
+    },
     calls: run.mock.calls.length,
   })
   expect(snapshot()).toEqual({
@@ -883,7 +896,11 @@ it('reports a review document action through failure, retry, and success', async
       status: '["reviewDocumentActionRunning"]',
       toast: 'Update PR #73 in progressReview the example comment',
     },
-    succeeded: '["reviewDocumentActionSucceeded"]',
+    succeeded: {
+      status: '["reviewDocumentActionSucceeded"]',
+      toast: 'Updated sample-org/example-service#73Review the example comment',
+      href: 'https://github.com/sample-org/example-service/pull/73',
+    },
     calls: 2,
   })
 })
