@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1225](https://github.com/fohte/armyknife/compare/v0.1.1224...v0.1.1225) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** cancel a running command ([#3058](https://github.com/fohte/armyknife/issues/3058)) ([0bf4e2e](https://github.com/fohte/armyknife/commit/0bf4e2ed89adf084f9ecf130f36005994539ae53))
+
+## [0.1.1224](https://github.com/fohte/armyknife/compare/v0.1.1223...v0.1.1224) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** remove working and waiting sessions from the Inbox ([#3057](https://github.com/fohte/armyknife/issues/3057)) ([6b8f52f](https://github.com/fohte/armyknife/commit/6b8f52fe828603f2d240e4186f166c90a3180dfc))
+
 ## [0.1.1223](https://github.com/fohte/armyknife/compare/v0.1.1222...v0.1.1223) (2026-12-24)
 
 

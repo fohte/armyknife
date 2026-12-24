@@ -9,6 +9,8 @@ export type AsyncActionStatus =
   | 'draftConflict'
   | 'editorUnsaved'
   | 'runningCommand'
+  | 'cancellingCommand'
+  | 'cancelledCommand'
   | 'ranCommand'
   | 'commandFailed'
   | 'commandTimedOut'
@@ -139,7 +141,7 @@ export type AsyncActionOutcome =
   | { status: 'draftConflict'; message: string }
   | { status: 'editorUnsaved' }
   | {
-      status: 'ranCommand' | 'commandTimedOut'
+      status: 'ranCommand' | 'commandTimedOut' | 'cancelledCommand'
       commandOutputIndex?: number
     }
   | {
@@ -213,7 +215,13 @@ type StartAsyncActionBaseOptions = {
   runningTitle?: string
   createdAt?: number
   showToast?: boolean
-  run: () => Promise<AsyncActionOutcome>
+  // `setCancelling` switches a running command between running and cancelling.
+  run: (
+    setCancelling: (cancelling: boolean) => void,
+  ) => Promise<AsyncActionOutcome>
+  // Passing it also lets the toast leave while the action runs, and come back
+  // with the result.
+  onCancel?: () => void
   onRetry?: (retry: () => void, actionId: number) => void
   onCloseKeepWorktree?: () => void
   onOpenInTerminal?: () => void
@@ -259,6 +267,10 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
   )
 }
 
+export function hasShowOutputButton(status: AsyncActionStatus) {
+  return status === 'commandFailed' || status === 'commandTimedOut'
+}
+
 export function isAsyncActionRunningStatus(status: AsyncActionStatus) {
   return (
     status === 'merging' ||
@@ -268,6 +280,7 @@ export function isAsyncActionRunningStatus(status: AsyncActionStatus) {
     status === 'retryingResume' ||
     status === 'undeliveredMessageActionRunning' ||
     status === 'runningCommand' ||
+    status === 'cancellingCommand' ||
     status === 'reviewDocumentActionRunning' ||
     status === 'launching' ||
     status === 'untilDoneNotifying' ||

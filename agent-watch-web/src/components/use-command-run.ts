@@ -40,6 +40,8 @@ export function useCommandRun({
   const runButtonRef = useRef<HTMLButtonElement>(null)
   const cancelButtonRef = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
+  // The code block toolbar whose Copy takes the focus of a count that ended.
+  const endedToolbar = useRef<Element | null>(null)
 
   const stopCounting = () => {
     window.clearInterval(timer.current)
@@ -71,7 +73,13 @@ export function useCommandRun({
         return
       }
       countId.current += 1
-      onCountEnd?.(document.activeElement === cancelButtonRef.current)
+      const cancelHadFocus = document.activeElement === cancelButtonRef.current
+      // A key pressed late must not reach the Cancel of the running command.
+      if (cancelHadFocus) {
+        endedToolbar.current =
+          cancelButtonRef.current?.closest('.syntax-code-block-toolbar') ?? null
+      }
+      onCountEnd?.(cancelHadFocus)
       stopCounting()
       execute(request, context)
     }, 1_000)
@@ -119,6 +127,10 @@ export function useCommandRun({
       restoreFocus.current = false
       runButtonRef.current?.focus()
     }
+    endedToolbar.current
+      ?.querySelector<HTMLElement>('.syntax-code-block-copy-button')
+      ?.focus({ preventScroll: true })
+    endedToolbar.current = null
     return undefined
   }, [isCounting])
 
@@ -153,6 +165,7 @@ export function useCommandRun({
       }
     }
     if (feedback === null || action === undefined) return { status: 'idle' }
+    if (action.status === 'cancellingCommand') return { status: 'cancelling' }
     const output =
       action.commandOutputIndex === undefined
         ? {}
@@ -168,6 +181,9 @@ export function useCommandRun({
     if (action.status === 'commandTimedOut') {
       return { status: 'timedOut', ...output }
     }
+    if (action.status === 'cancelledCommand') {
+      return { status: 'cancelled', ...output }
+    }
     // A failure without an exit code is left to the toast.
     return action.status === 'commandFailed' && action.exitCode !== undefined
       ? { status: 'failed', exitCode: action.exitCode, ...output }
@@ -178,6 +194,9 @@ export function useCommandRun({
     state: runState(),
     start,
     cancel,
+    stop: () => {
+      if (action !== undefined) feedback?.cancel(action.id)
+    },
     runButtonRef,
     cancelButtonRef,
   }

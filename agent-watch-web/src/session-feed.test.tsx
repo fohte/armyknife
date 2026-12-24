@@ -117,6 +117,7 @@ it('forwards the list of running commands', () => {
     messageText: 'Run `! echo first` now.',
     commands: ['echo first'],
     startedAt: 1_000,
+    cancelling: false,
   }
   source.emit('command-runs', JSON.stringify([running]))
   source.emit('command-runs', 'not JSON')

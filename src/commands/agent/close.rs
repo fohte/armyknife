@@ -37,7 +37,7 @@ use crate::shared::env_var::EnvVars;
 use crate::shared::file_lock::LockedFile;
 use crate::shared::worktree_delete;
 
-const SIGTERM_GRACE_PERIOD: Duration = Duration::from_secs(5);
+pub(super) const SIGTERM_GRACE_PERIOD: Duration = Duration::from_secs(5);
 const DEFAULT_AUTO_PAUSE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 pub(crate) async fn close_from_watch_web(

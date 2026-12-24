@@ -535,6 +535,7 @@ mod tests {
             message_text: "Run `! printf safe`.".to_string(),
             commands: vec!["printf safe".to_string()],
             started_at: 1_000,
+            cancelling: false,
         }]);
         let body = Sse::new(event_stream(
             "fixture-server-instance".to_string(),
@@ -574,7 +575,7 @@ mod tests {
                 .to_string(),
                 indoc! {r#"
                     event: command-runs
-                    data: [{"runId":"run-1","sessionId":"sample-session","sessionTitle":"Sample session","messageText":"Run `! printf safe`.","commands":["printf safe"],"startedAt":1000}]
+                    data: [{"runId":"run-1","sessionId":"sample-session","sessionTitle":"Sample session","messageText":"Run `! printf safe`.","commands":["printf safe"],"startedAt":1000,"cancelling":false}]
 
                 "#}
                 .to_string(),

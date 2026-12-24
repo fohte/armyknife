@@ -3,18 +3,23 @@ import { err, ok, Result, ResultAsync } from 'neverthrow'
 import { jsonFromResponse, requestBufferedResponse } from '#api-requests'
 import type { CommandRunTracker } from '#command-runs'
 import type { useSessionOperations } from '#session-operation-context'
+import { requestPostJson } from '#session-operation-http'
 import { createSessionOperation } from '#session-operations'
 
-export type CommandExecution = {
-  exitCode: number
-  succeeded: boolean
-  timedOut: boolean
-}
+export type CommandExecution =
+  | { cancelled: true }
+  | { exitCode: number; succeeded: boolean; timedOut: boolean }
 
 type RunState =
   | { status: 'running' }
-  | ({ status: 'finished' } & CommandExecution)
+  | {
+      status: 'finished'
+      exitCode: number
+      succeeded: boolean
+      timedOut: boolean
+    }
   | { status: 'failed'; error: string }
+  | { status: 'cancelled' }
 
 const MAX_NETWORK_FAILURES = 30
 const RETRY_DELAY_MS = 1000
@@ -27,6 +32,7 @@ function isRunState(value: unknown): value is RunState {
   if (!isRecord(value)) return false
   switch (value['status']) {
     case 'running':
+    case 'cancelled':
       return true
     case 'finished':
       return (
@@ -43,6 +49,10 @@ function isRunState(value: unknown): value is RunState {
 
 function invalidResponse() {
   return new Error('The server returned an invalid response')
+}
+
+function runUrl(sessionId: string, runId: string) {
+  return `/api/sessions/${encodeURIComponent(sessionId)}/commands/runs/${encodeURIComponent(runId)}`
 }
 
 // The server holds each request until the command finishes or a while passes.
@@ -70,7 +80,7 @@ async function waitForRun(
   runId: string,
   seenList: number,
 ): Promise<Result<CommandExecution, Error>> {
-  const url = `/api/sessions/${encodeURIComponent(sessionId)}/commands/runs/${encodeURIComponent(runId)}`
+  const url = runUrl(sessionId, runId)
   let seen = seenList
   for (;;) {
     const state = await fetchRunState(url)
@@ -78,6 +88,7 @@ async function waitForRun(
     if (state.value.status === 'failed') {
       return err(new Error(state.value.error))
     }
+    if (state.value.status === 'cancelled') return ok({ cancelled: true })
     if (state.value.status === 'finished') {
       const { exitCode, succeeded, timedOut } = state.value
       return ok({ exitCode, succeeded, timedOut })
@@ -94,6 +105,7 @@ export function executeCommands(
     messageText: string
     commands: readonly string[]
   },
+  onStarted?: (runId: string) => void,
 ): ResultAsync<CommandExecution, Error> {
   const { sessionId, messageText, commands } = request
   const execute = async (): Promise<Result<CommandExecution, Error>> => {
@@ -113,6 +125,7 @@ export function executeCommands(
     begun(runId)
     if (started.isErr()) return err(started.error)
     if (runId === null) return err(invalidResponse())
+    onStarted?.(runId)
     return waitForRun(tracker, sessionId, runId, 0)
   }
   return new ResultAsync(execute())
@@ -127,4 +140,56 @@ export function followCommandRun(
   const follow = async () =>
     waitForRun(tracker, sessionId, runId, await tracker.unlisted(runId, 0))
   return new ResultAsync(follow())
+}
+
+/**
+ * Cancel of one run. It may be pressed before the run ID is known, and the run
+ * may be cancelled from another page.
+ */
+export function createCommandCancel(
+  tracker: CommandRunTracker,
+  sessionId: string,
+  onChange: (cancelling: boolean) => void,
+) {
+  let runId: string | null = null
+  let pressed = false
+  let listed = false
+  let shown = false
+  let unwatch = () => {}
+
+  const report = () => {
+    if (shown === (pressed || listed)) return
+    shown = pressed || listed
+    onChange(shown)
+  }
+  const send = async (id: string) => {
+    const sent = await requestPostJson(
+      `${runUrl(sessionId, id)}/cancel`,
+      isRecord,
+    )
+    if (sent.isOk()) return
+    console.warn('Failed to cancel the command', sent.error)
+    pressed = false
+    report()
+  }
+
+  return {
+    cancel: () => {
+      if (shown) return
+      pressed = true
+      report()
+      if (runId !== null) void send(runId)
+    },
+    started: (id: string) => {
+      runId = id
+      unwatch = tracker.watch(id, (run) => {
+        listed = run.cancelling
+        report()
+      })
+      if (pressed) void send(id)
+    },
+    ended: () => {
+      unwatch()
+    },
+  }
 }

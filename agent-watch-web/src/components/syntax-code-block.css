@@ -76,6 +76,11 @@
   font-weight: 700;
 }
 
+.syntax-code-block-actions .code-block-stop-button {
+  color: var(--aw-text-primary);
+  font-weight: 700;
+}
+
 .syntax-code-block-actions .code-block-count {
   padding: 0 6px;
   color: var(--aw-text-primary);
@@ -83,6 +88,10 @@
 
 .syntax-code-block-actions .code-block-running {
   color: var(--aw-color-working);
+}
+
+.syntax-code-block-actions .code-block-running[data-status='cancelling'] {
+  color: var(--aw-text-muted);
 }
 
 .code-block-running svg {
@@ -102,6 +111,10 @@
 
 .syntax-code-block-actions .code-block-result[data-status='succeeded'] {
   color: var(--aw-color-success);
+}
+
+.syntax-code-block-actions .code-block-result[data-status='cancelled'] {
+  color: var(--aw-text-muted);
 }
 
 button.code-block-result > span {

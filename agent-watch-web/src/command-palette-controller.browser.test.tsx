@@ -220,7 +220,7 @@ it('checks restart targets before posting the selected live sessions', async () 
         restartAllApi={restartAllApi}
         startAsyncAction={(options) => {
           startedActions.push(options)
-          actionRuns.push(options.run())
+          actionRuns.push(options.run(() => undefined))
           return 0
         }}
       />,
@@ -372,7 +372,7 @@ it('updates stopped sessions only while the choice is on for this dialog', async
     currentController().confirmRestartAll()
   })
   await act(async () => {
-    await startedActions[0]?.run()
+    await startedActions[0]?.run(() => undefined)
   })
 
   const snapshot = () => ({
@@ -463,7 +463,7 @@ it('refreshes the selected engine preview and posts only its targets', async () 
   if (action === undefined)
     throw new Error('Expected a started Activity action')
   await act(async () => {
-    await action.run()
+    await action.run(() => undefined)
   })
 
   expect(previewRequests).toEqual([undefined, 'claude'])
@@ -697,7 +697,7 @@ it('starts cancellation of scheduled restarts as an Activity action', async () =
   const action = startedActions[0]
   if (action === undefined)
     throw new Error('Expected a started Activity action')
-  await expect(action.run()).resolves.toEqual({
+  await expect(action.run(() => undefined)).resolves.toEqual({
     status: 'cancelAllRestartsPartial',
     message: 'Canceled 1 scheduled restart · Failed 1',
     error: 'session-b: Session is unavailable.',
@@ -730,7 +730,7 @@ it('records request errors for restart and cancellation in Activity', async () =
         restartAllApi={restartAllApi}
         startAsyncAction={(options) => {
           startedActions.push(options)
-          actionRuns.push(options.run())
+          actionRuns.push(options.run(() => undefined))
           return 0
         }}
       />,

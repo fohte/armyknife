@@ -2,6 +2,7 @@ import '#components/async-action-item.css'
 
 import {
   AlertCircle,
+  Ban,
   Check,
   Clock3,
   Diff,
@@ -12,6 +13,7 @@ import {
 
 import { formatCloseFailureSummary } from '#async-action-close-summary'
 import { type AsyncAction } from '#async-action-feedback'
+import { AsyncActionCommandControls } from '#components/async-action-command-controls'
 import { copyAsyncAction } from '#components/async-action-item-copy'
 import { AsyncActionItemUntilDone } from '#components/async-action-item-until-done'
 import { CloseChecksList } from '#components/close-checks-list'
@@ -29,6 +31,7 @@ type AsyncActionItemProps = {
   onReviewDiscardAgain?: () => void
   onOpenInTerminal?: () => void
   onShowOutput?: () => void
+  onCancel?: () => void
   onOpenSession?: () => void
   onCompareDraftConflict?: () => void
 }
@@ -51,6 +54,7 @@ export function AsyncActionItem({
   onReviewDiscardAgain,
   onOpenInTerminal,
   onShowOutput,
+  onCancel,
   onOpenSession,
   onCompareDraftConflict,
 }: AsyncActionItemProps) {
@@ -60,15 +64,17 @@ export function AsyncActionItem({
     ? Diff
     : action.status === 'commandTimedOut'
       ? Clock3
-      : text.icon === 'running'
-        ? LoaderCircle
-        : text.icon === 'success'
-          ? Check
-          : text.icon === 'queued'
-            ? Clock3
-            : text.icon === 'failure'
-              ? AlertCircle
-              : Check
+      : action.status === 'cancelledCommand'
+        ? Ban
+        : text.icon === 'running'
+          ? LoaderCircle
+          : text.icon === 'success'
+            ? Check
+            : text.icon === 'queued'
+              ? Clock3
+              : text.icon === 'failure'
+                ? AlertCircle
+                : Check
   const isFailure = text.icon === 'failure'
   const isRunning = text.icon === 'running'
   const isQueue = text.icon === 'queued'
@@ -191,12 +197,12 @@ export function AsyncActionItem({
         action.checks !== undefined ? (
           <CloseChecksList checks={action.checks} />
         ) : null}
-        {canShowCommandOutput && form === 'toast' ? (
-          <div className="async-action-controls async-action-controls--command-output">
-            <button type="button" onClick={onShowOutput}>
-              Show output
-            </button>
-          </div>
+        {action.kind === 'command' && form !== 'line' ? (
+          <AsyncActionCommandControls
+            status={action.status}
+            onCancel={onCancel}
+            onShowOutput={onShowOutput}
+          />
         ) : null}
         {(action.status === 'prConflict' ||
           action.status === 'draftConflict') &&
@@ -349,13 +355,6 @@ export function AsyncActionItem({
                 Details
               </button>
             ) : null}
-          </div>
-        ) : null}
-        {canShowCommandOutput && form === 'row' ? (
-          <div className="async-action-controls async-action-controls--command-output">
-            <button type="button" onClick={onShowOutput}>
-              Show output
-            </button>
           </div>
         ) : null}
         {action.kind === 'launch' &&

@@ -549,6 +549,7 @@ mod tests {
             _cwd: &Path,
             _command: &str,
             _timeout: std::time::Duration,
+            _control: &std::sync::Arc<crate::commands::agent::watch_web::actions::CommandControl>,
         ) -> anyhow::Result<CommandResult> {
             Ok(CommandResult {
                 exit_code: 0,

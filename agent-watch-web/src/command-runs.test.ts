@@ -22,6 +22,7 @@ const runningCommand: RunningCommand = {
   runId: 'run-1',
   sessionTitle: 'Sample session',
   startedAt: 1_000,
+  cancelling: false,
 }
 
 function harness() {

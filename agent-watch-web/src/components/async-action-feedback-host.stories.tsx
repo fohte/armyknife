@@ -392,6 +392,7 @@ const meta = {
     selectedActionId: null,
     retry: () => undefined,
     dismissToast: () => undefined,
+    cancel: () => undefined,
     clearFinished: () => undefined,
     openActivity: () => undefined,
     closeActivity: () => undefined,

@@ -67,6 +67,7 @@ beforeEach(() => {
       if (url.endsWith('/commands/execute')) {
         return Promise.resolve(json({ runId: 'run-1' }))
       }
+      if (url.endsWith('/cancel')) return Promise.resolve(json({}))
       if (url.includes('/commands/runs/')) {
         return new Promise<Response>((resolve) => {
           executions.push(resolve)
@@ -306,7 +307,7 @@ it('counts down, runs, keeps the result after leaving, and runs again', async ()
     'in ~/src/exampleRuns in 2 sCancel',
     'the command',
     '! echo first, running',
-    'in ~/src/exampleRunning 0:00Copy',
+    'in ~/src/exampleRunning 0:00CancelCopy',
     '! echo first, ran',
     'RanShow outputRun againCopy',
     '! echo first, ran',
@@ -339,6 +340,7 @@ it('shows a command that another page started, also when retried', async () => {
     messageText: MESSAGE,
     commands: ['echo first'],
     startedAt: Date.now() - 65_000,
+    cancelling: false,
   }
   const show = (runs: RunningCommand[]) => {
     mount(
@@ -377,7 +379,7 @@ it('shows a command that another page started, also when retried', async () => {
     [{ status: 'runningCommand', createdAt: running.startedAt }],
     [],
     [],
-    'in ~/src/exampleRunning 1:05Copy',
+    'in ~/src/exampleRunning 1:05CancelCopy',
     '! echo first, exit 1',
     '! echo first, ran',
     [{ status: 'ranCommand', createdAt: running.startedAt }],
@@ -387,6 +389,48 @@ it('shows a command that another page started, also when retried', async () => {
       'commands/execute',
       'commands/runs/run-1',
     ],
+  ])
+})
+
+it('cancels a command that another page started', async () => {
+  const running: RunningCommand = {
+    runId: 'run-1',
+    sessionId: 'sample-session',
+    sessionTitle: 'Sample session',
+    messageText: MESSAGE,
+    commands: ['echo first'],
+    startedAt: Date.now(),
+    cancelling: false,
+  }
+  const show = (runs: RunningCommand[]) => {
+    mount(
+      <>
+        <MarkdownSessionLinksProvider sessions={[]} isMobile={false}>
+          <MarkdownMessage sessionId="sample-session">
+            {MESSAGE}
+          </MarkdownMessage>
+        </MarkdownSessionLinksProvider>
+        <RunList runs={runs} />
+      </>,
+    )
+  }
+
+  show([running])
+  await flush()
+  await click('.command-code')
+  await click('.command-frame-stop')
+  const seen: unknown[] = [frame(), focused()]
+  show([])
+  await flush()
+  await finish({ status: 'cancelled' })
+  seen.push(frame(), label(), urls())
+
+  expect(seen).toEqual([
+    'in ~/src/exampleCancelling…Copy',
+    'Copy',
+    'CancelledRun againCopy',
+    '! echo first, cancelled',
+    ['commands/preview', 'commands/runs/run-1/cancel', 'commands/runs/run-1'],
   ])
 })
 
@@ -400,6 +444,11 @@ it.each([
     name: 'a timeout',
     result: { exitCode: 124, succeeded: false, timedOut: true },
     expected: '! echo first, timed out',
+  },
+  {
+    name: 'a cancelled run',
+    result: { status: 'cancelled' },
+    expected: '! echo first, cancelled',
   },
 ])('marks $name on the command', async ({ result, expected }) => {
   render()
@@ -515,8 +564,38 @@ it('keeps a command running after the sheet is closed', async () => {
   await finish({ exitCode: 0, succeeded: true, timedOut: false })
 
   const seen: unknown[] = []
-  seen.push(frame(), label())
-  expect(seen).toEqual([null, '! echo first, ran'])
+  seen.push(frame(), label(), urls())
+  expect(seen).toEqual([
+    null,
+    '! echo first, ran',
+    [
+      'commands/preview',
+      'commands/preview',
+      'commands/execute',
+      'commands/runs/run-1',
+    ],
+  ])
+})
+
+it('keeps a command running when Escape closes its frame', async () => {
+  render()
+  await click('.command-code')
+  await click('.command-frame-run')
+  await advance(3)
+  await press('{Escape}')
+  await settle()
+
+  const snapshot = () => ({ frame: frame(), label: label(), urls: urls() })
+  expect(snapshot()).toEqual({
+    frame: null,
+    label: '! echo first, running',
+    urls: [
+      'commands/preview',
+      'commands/preview',
+      'commands/execute',
+      'commands/runs/run-1',
+    ],
+  })
 })
 
 // A question with a command in its choice.
@@ -644,6 +723,7 @@ it('keeps the width of a command in every state', () => {
     { status: 'succeeded' },
     { status: 'failed', exitCode: 1 },
     { status: 'timedOut' },
+    { status: 'cancelled' },
   ]
   mount(
     states.map((state) => (

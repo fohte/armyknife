@@ -8,6 +8,7 @@ const run = (state: CodeBlockRunState) => ({
   state,
   onRun: () => undefined,
   onCancel: () => undefined,
+  onStop: () => undefined,
 })
 
 const meta = {
@@ -63,14 +64,36 @@ export const IPhoneCounting: Story = {
 }
 
 export const Running: Story = {
-  name: 'The frame shows the elapsed time while the command runs',
+  name: 'The frame shows the elapsed time and Cancel while the command runs',
   args: { run: run({ status: 'running', elapsedSeconds: 2 }) },
 }
 
 export const IPhoneRunning: Story = {
   ...Running,
   ...phone,
-  name: 'The sheet shows the elapsed time while the command runs',
+  name: 'The sheet shows the elapsed time and Cancel while the command runs',
+}
+
+export const Cancelling: Story = {
+  name: 'The frame shows that the command is being cancelled',
+  args: { run: run({ status: 'cancelling' }) },
+}
+
+export const IPhoneCancelling: Story = {
+  ...Cancelling,
+  ...phone,
+  name: 'The sheet shows that the command is being cancelled',
+}
+
+export const Cancelled: Story = {
+  name: 'The frame of a cancelled command offers its output and another run',
+  args: { run: run({ status: 'cancelled', onShowOutput: () => undefined }) },
+}
+
+export const IPhoneCancelled: Story = {
+  ...Cancelled,
+  ...phone,
+  name: 'The sheet of a cancelled command offers its output and another run',
 }
 
 export const Succeeded: Story = {

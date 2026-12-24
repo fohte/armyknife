@@ -24,7 +24,7 @@ export function useAsyncActionStarter(onProviderError: (error: Error) => void) {
     ({ start }) => start,
     (error) => (options: StartAsyncActionOptions) => {
       onProviderError(error)
-      void options.run()
+      void options.run(() => undefined)
       return -1
     },
   )

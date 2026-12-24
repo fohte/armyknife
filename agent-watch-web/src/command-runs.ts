@@ -5,6 +5,7 @@ export type RunningCommand = {
   messageText: string
   commands: string[]
   startedAt: number
+  cancelling: boolean
 }
 
 type CommandStart = {
@@ -36,7 +37,9 @@ export function isRunningCommands(value: unknown): value is RunningCommand[] {
         Array.isArray(run.commands) &&
         run.commands.every((command) => typeof command === 'string') &&
         'startedAt' in run &&
-        typeof run.startedAt === 'number',
+        typeof run.startedAt === 'number' &&
+        'cancelling' in run &&
+        typeof run.cancelling === 'boolean',
     )
   )
 }
@@ -98,6 +101,19 @@ export function createCommandRunTracker() {
         waiting.add(check)
         check()
       })
+    },
+    // Calls `listener` with the run now and on every later list that has it,
+    // until the returned function is called.
+    watch(runId: string, listener: (run: RunningCommand) => void) {
+      const check = () => {
+        const run = listed.find((candidate) => candidate.runId === runId)
+        if (run !== undefined) listener(run)
+      }
+      waiting.add(check)
+      check()
+      return () => {
+        waiting.delete(check)
+      }
     },
   }
 }

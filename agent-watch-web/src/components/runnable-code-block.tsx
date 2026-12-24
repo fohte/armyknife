@@ -22,9 +22,8 @@ export function RunnableCodeBlock({
 }: RunnableCodeBlockProps) {
   const shellCommands = useShellCommands(language === undefined)
   const commands = codeBlockCommands(code, language, shellCommands)
-  const { state, start, cancel, runButtonRef, cancelButtonRef } = useCommandRun(
-    { commands, context },
-  )
+  const { state, start, cancel, stop, runButtonRef, cancelButtonRef } =
+    useCommandRun({ commands, context })
 
   return (
     <SyntaxCodeBlock
@@ -39,6 +38,7 @@ export function RunnableCodeBlock({
               state,
               onRun: start,
               onCancel: cancel,
+              onStop: stop,
               runButtonRef,
               cancelButtonRef,
             },
