@@ -285,7 +285,8 @@ async fn deliver(
     Ok(RunStatus::Finished {
         exit_code: result.exit_code,
         succeeded: result.exit_code == 0,
-        // Pages loaded before an update reject a response without `timedOut`.
+        // Pages loaded while commands had a time limit reject a response without `timedOut`.
+        // Remove once no such page can still be open.
         timed_out: false,
     })
 }
