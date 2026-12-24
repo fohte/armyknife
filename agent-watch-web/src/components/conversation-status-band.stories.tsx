@@ -277,6 +277,19 @@ export const TheWaitingReasonIsExpanded: Story = {
   },
 }
 
+const linkedReason =
+  'Waiting for the checks of https://example.com/example/service/pull/12 to pass before asking for a review'
+
+export const TheWaitingReasonLinksAPage: Story = {
+  name: 'A link in the external work reason stays on the one truncated line',
+  args: { state: state('waiting', linkedReason) },
+}
+
+export const TheExpandedWaitingReasonLinksAPage: Story = {
+  name: 'A link in the full external work reason has taller lines',
+  args: { state: state('waiting', linkedReason), defaultExpanded: true },
+}
+
 export const IdleSessionsHaveNoBand: Story = {
   name: 'The idle session has no status band',
   args: { state: null },

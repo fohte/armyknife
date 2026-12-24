@@ -28,7 +28,8 @@
   align-items: center;
 }
 
-.conversation-status-band-toggle[data-slot='button'] {
+.conversation-status-band-row {
+  position: relative;
   display: flex;
   width: 100%;
   min-width: 0;
@@ -37,17 +38,11 @@
   align-items: center;
   gap: 8px;
   padding: 0 max(24px, calc((100% - 712px) / 2));
-  border: 0;
-  border-radius: 0;
-  background: transparent;
   color: var(--aw-text-primary);
-  font: inherit;
-  text-align: left;
   white-space: nowrap;
 }
 
-.conversation-status-band-compact-main
-  .conversation-status-band-toggle[data-slot='button'] {
+.conversation-status-band-compact-main .conversation-status-band-row {
   width: auto;
   flex: 1;
 }
@@ -56,8 +51,21 @@
   margin-right: max(24px, calc((100% - 712px) / 2));
 }
 
-.conversation-status-band-toggle[data-slot='button']:hover {
+.conversation-status-band-row:hover {
   background: color-mix(in srgb, var(--aw-text-primary) 5%, transparent);
+}
+
+/* Covers the row behind the links, which are stacked above it. */
+.conversation-status-band-toggle[data-slot='button'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .conversation-status-band-dot {
@@ -89,11 +97,22 @@
 
 .conversation-status-band-inline-detail {
   min-width: 0;
+  /* Keeps the focus outline of a link from being clipped. */
+  padding: 4px;
+  margin: -4px;
   flex: 1;
   overflow: hidden;
   color: var(--aw-text-muted);
   font-size: 12px;
   text-overflow: ellipsis;
+}
+
+.conversation-status-band--compact .markdown-message.markdown-title a {
+  position: relative;
+  z-index: 1;
+  color: var(--aw-text-primary);
+  text-decoration: underline dotted var(--aw-text-muted);
+  text-underline-offset: 4px;
 }
 
 .conversation-status-band-inline-detail.is-monospace {
@@ -106,8 +125,8 @@
   color: var(--aw-text-muted);
 }
 
-.conversation-status-band--question .conversation-status-band-toggle,
-.conversation-status-band--permission .conversation-status-band-toggle,
+.conversation-status-band--question .conversation-status-band-row,
+.conversation-status-band--permission .conversation-status-band-row,
 .conversation-status-band--question .conversation-status-band-inline-detail,
 .conversation-status-band--permission .conversation-status-band-inline-detail,
 .conversation-status-band--question .conversation-status-band-chevron,
@@ -116,9 +135,15 @@
 }
 
 .conversation-status-band-expanded {
+  --conversation-status-band-indent: 15px;
+
   display: grid;
   gap: 4px;
-  padding: 0 24px 10px max(39px, calc((100% - 712px) / 2 + 15px));
+  padding: 0 24px 10px
+    max(
+      calc(24px + var(--conversation-status-band-indent)),
+      calc((100% - 712px) / 2 + var(--conversation-status-band-indent))
+    );
   color: var(--aw-text-body);
   font-size: 12px;
 }
@@ -126,6 +151,23 @@
 .conversation-status-band-expanded p {
   overflow-wrap: anywhere;
   margin: 0;
+}
+
+/* Aligned with the label, which follows the hourglass. */
+.conversation-status-band--waiting .conversation-status-band-expanded {
+  --conversation-status-band-indent: 22px;
+}
+
+.conversation-status-band--waiting .conversation-status-band-expanded,
+.conversation-status-band--background-tasks .conversation-status-band-expanded {
+  line-height: 1.4;
+}
+
+/* Leaves room between the underlines of wrapped links. */
+.conversation-status-band--waiting .conversation-status-band-expanded:has(a),
+.conversation-status-band--background-tasks
+  .conversation-status-band-expanded:has(a) {
+  line-height: 1.8;
 }
 
 .conversation-status-band--review .conversation-status-band-main {
@@ -272,10 +314,10 @@
   font-size: 14px;
 }
 
-.conversation-status-band--compact.is-mobile .conversation-status-band-toggle,
+.conversation-status-band--compact.is-mobile .conversation-status-band-row,
 .conversation-pane[data-mobile='true']
   .conversation-status-band--compact
-  .conversation-status-band-toggle {
+  .conversation-status-band-row {
   min-height: 43px;
   padding: 0 12px;
 }
@@ -296,14 +338,32 @@
 .conversation-pane[data-mobile='true']
   .conversation-status-band--compact
   .conversation-status-band-inline-detail {
+  padding-block: 12px;
+  margin-block: -12px;
   font-size: 12.5px;
+}
+
+/* Extends the tap area without moving the surrounding rows. */
+.conversation-status-band--compact.is-mobile .markdown-message.markdown-title a,
+.conversation-pane[data-mobile='true']
+  .conversation-status-band--compact
+  .markdown-message.markdown-title
+  a {
+  padding: 12px 0;
 }
 
 .conversation-status-band--compact.is-mobile .conversation-status-band-expanded,
 .conversation-pane[data-mobile='true']
   .conversation-status-band--compact
   .conversation-status-band-expanded {
-  padding: 0 12px 10px 27px;
+  padding: 0 12px 10px calc(12px + var(--conversation-status-band-indent));
+}
+
+.conversation-status-band--waiting.is-mobile .conversation-status-band-expanded,
+.conversation-pane[data-mobile='true']
+  .conversation-status-band--waiting
+  .conversation-status-band-expanded {
+  --conversation-status-band-indent: 24px;
 }
 
 @media (max-width: 640px) {
@@ -337,7 +397,7 @@
     font-size: 14px;
   }
 
-  .conversation-status-band--compact .conversation-status-band-toggle {
+  .conversation-status-band--compact .conversation-status-band-row {
     min-height: 43px;
     padding: 0 12px;
   }
@@ -355,10 +415,20 @@
   }
 
   .conversation-status-band--compact .conversation-status-band-inline-detail {
+    padding-block: 12px;
+    margin-block: -12px;
     font-size: 12.5px;
   }
 
+  .conversation-status-band--compact .markdown-message.markdown-title a {
+    padding: 12px 0;
+  }
+
   .conversation-status-band--compact .conversation-status-band-expanded {
-    padding: 0 12px 10px 27px;
+    padding: 0 12px 10px calc(12px + var(--conversation-status-band-indent));
+  }
+
+  .conversation-status-band--waiting .conversation-status-band-expanded {
+    --conversation-status-band-indent: 24px;
   }
 }
