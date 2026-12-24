@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1231](https://github.com/fohte/armyknife/compare/v0.1.1230...v0.1.1231) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** open Inbox items on iPhone ([#3076](https://github.com/fohte/armyknife/issues/3076)) ([f2fa5b3](https://github.com/fohte/armyknife/commit/f2fa5b3659d6d53ad97a282431295794fa9638fc))
+
 ## [0.1.1230](https://github.com/fohte/armyknife/compare/v0.1.1229...v0.1.1230) (2026-12-24)
 
 
