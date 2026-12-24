@@ -3839,14 +3839,15 @@ it.each([
 ])('$name by ⌘.', ({ wide, fullScreen, before, after }) => {
   wideViewportMatches = wide
   window.localStorage.setItem('agent-watch:session-info-pinned', 'true')
+  renderApp()
   if (fullScreen) {
     // Stands in for the full screen web UI, which the shortcut looks for.
+    // Appended after the first render, which empties the container.
     const webUi = document.createElement('div')
     webUi.className = 'web-ui-pane'
     webUi.dataset['fullScreen'] = 'true'
     container.append(webUi)
   }
-  renderApp()
   publishSessions({
     revision: 1,
     sessions: [session('session-review', 'Review the retry policy')],
