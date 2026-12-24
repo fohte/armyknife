@@ -1182,21 +1182,23 @@ it.each([
     open: () => Promise.resolve(),
     leave: () => press('j'),
     retriedScreen: itemScreen(mergeTitle, null),
+    leftScreen: itemScreen('Check a 1', '1 of 1'),
+    passedScreen: itemScreen('Check a 1', '2 of 2'),
   },
   {
     name: 'the conversation',
     open: () => click('Open conversation ↗'),
-    // A desktop shows the conversation without the Inbox list, and the switch
-    // may return to the item it was opened from.
-    leave: async () => {
-      await clickElement(element('.view-switch-button'))
-      await press('j')
-    },
+    leave: () =>
+      clickElement(
+        element('.repository-nav .nav-row-button:has([title="Session a"])'),
+      ),
     retriedScreen: conversationScreen('Session m'),
+    leftScreen: conversationScreen('Session a'),
+    passedScreen: conversationScreen('Session a'),
   },
 ])(
   'drops a notification retry on $name while the pull request cannot merge',
-  async ({ open, leave, retriedScreen }) => {
+  async ({ open, leave, retriedScreen, leftScreen, passedScreen }) => {
     respondToOperation = staleHead
     await render([newestMergeSession(), session('a', [1])])
     await confirmMerge()
@@ -1225,8 +1227,8 @@ it.each([
     })
     expect(screens()).toEqual({
       retried: { ...retriedScreen, dialog: null },
-      left: { ...itemScreen('Check a 1', '1 of 1'), dialog: null },
-      passed: { ...itemScreen('Check a 1', '2 of 2'), dialog: null },
+      left: { ...leftScreen, dialog: null },
+      passed: { ...passedScreen, dialog: null },
       operations: [mergeRequest('m')],
     })
   },
