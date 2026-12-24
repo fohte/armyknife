@@ -3,6 +3,7 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use super::super::wait::Progress;
 use crate::infra::github::PrNumberQuery;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,12 +18,39 @@ pub struct AgentStatus {
     pub wait: Option<AgentWait>,
 }
 
+impl AgentStatus {
+    /// The status without what was observed of its targets. Agents must only be given this,
+    /// as anyone who can open an issue can write its title.
+    pub fn without_observed(&self) -> Self {
+        let mut status = self.clone();
+        if let Some(wait) = status.wait.as_mut() {
+            wait.observed.clear();
+        }
+        status
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentWait {
     pub targets: Vec<WaitTarget>,
+    /// What was last learned of the target at the same index. Records can lack it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observed: Vec<ObservedTarget>,
     /// Whether the message saying that the wait settled has been saved for delivery.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub notified: bool,
+}
+
+/// What a lookup last learned of one target.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservedTarget {
+    #[serde(default)]
+    pub progress: Progress,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The UUID of a tq task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
 }
 
 /// One thing a session waits on.
@@ -138,6 +166,18 @@ mod tests {
                         number: 1,
                     },
                     WaitTarget::TqTask { number: 2 },
+                ],
+                observed: vec![
+                    ObservedTarget {
+                        progress: Progress::Approved,
+                        title: Some("Sample change".to_string()),
+                        task_id: None,
+                    },
+                    ObservedTarget {
+                        progress: Progress::Pending,
+                        title: Some("Sample task".to_string()),
+                        task_id: Some("sample-task-id".to_string()),
+                    },
                 ],
                 notified: true,
             }),

@@ -55,6 +55,60 @@ function documentDescription(summary: ReviewDocumentSummary) {
   }
 }
 
+function targetLink({ kind, target }: ReviewDocumentSummary) {
+  const { repository, issueNumber, pullRequestNumber } = target
+  if (repository === undefined || kind === 'draft') return null
+  if (kind === 'issue_comment' || kind === 'issue_body') {
+    return issueNumber === undefined
+      ? null
+      : {
+          text: `#${String(issueNumber)}`,
+          href: `https://github.com/${repository}/issues/${String(issueNumber)}`,
+          label: 'Open issue on GitHub',
+        }
+  }
+  return pullRequestNumber === undefined
+    ? null
+    : {
+        text: `PR #${String(pullRequestNumber)}`,
+        href: `https://github.com/${repository}/pull/${String(pullRequestNumber)}`,
+        label: 'Open PR on GitHub',
+      }
+}
+
+function Target({ summary }: { summary: ReviewDocumentSummary }) {
+  const link = targetLink(summary)
+  if (link === null) {
+    return (
+      <span className="review-document-target">
+        <span>{targetLabel(summary)}</span>
+      </span>
+    )
+  }
+  const { repository, branch } = summary.target
+  // The literal spaces keep the words apart in the text content, where the flex gap does not exist.
+  return (
+    <span className="review-document-target">
+      <span>{repository}</span>{' '}
+      <a
+        className="review-document-target-link"
+        href={link.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={link.label}
+      >
+        {link.text}
+      </a>
+      {summary.kind === 'pr_draft' && branch !== undefined ? (
+        <>
+          {' '}
+          <span className="review-document-target-branch">· {branch}</span>
+        </>
+      ) : null}
+    </span>
+  )
+}
+
 function OpenedAt({ startedAt }: { startedAt: number }) {
   const now = usePageClockTime(60_000, startedAt)
   return (
@@ -82,9 +136,7 @@ export function ReviewDocumentNavigation({
         <header className="review-document-header">
           <div className="review-document-heading-context">
             <span className="review-document-kind">{kindLabel(summary)}</span>
-            <span className="review-document-target">
-              {targetLabel(summary)}
-            </span>
+            <Target summary={summary} />
             {summary.startedAt === undefined ? null : (
               <OpenedAt startedAt={summary.startedAt} />
             )}

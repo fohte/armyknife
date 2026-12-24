@@ -114,7 +114,10 @@ impl Peer {
             label: session.label.clone(),
             status: session.status.display_name(),
             work_type: session.work_type.clone(),
-            agent_status: session.agent_status.clone(),
+            agent_status: session
+                .agent_status
+                .as_ref()
+                .map(AgentStatus::without_observed),
             pane_id: session.tmux_info.as_ref().map(|t| t.pane_id.clone()),
             engine: session.engine,
         }
@@ -287,7 +290,9 @@ mod tests {
     use std::path::PathBuf;
 
     use crate::commands::agent::store;
-    use crate::commands::agent::types::{SessionStatus, TmuxInfo};
+    use crate::commands::agent::types::{
+        AgentWait, ObservedTarget, SessionStatus, TmuxInfo, WaitTarget,
+    };
 
     fn session(session_id: &str, cwd: &str, ancestor_session_ids: Vec<String>) -> Session {
         Session {
@@ -417,6 +422,34 @@ mod tests {
                 },
                 "pane_id": null,
                 "engine": "claude",
+            }),
+        );
+    }
+
+    #[test]
+    fn peer_json_leaves_out_what_was_observed_of_wait_targets() {
+        let mut session = session("status-session", "/repo", vec![]);
+        session.agent_status = Some(AgentStatus {
+            kind: "external_wait".to_string(),
+            note: "waiting for a task".to_string(),
+            set_at: None,
+            wait: Some(AgentWait {
+                targets: vec![WaitTarget::TqTask { number: 2 }],
+                observed: vec![ObservedTarget {
+                    title: Some("Sample task".to_string()),
+                    ..ObservedTarget::default()
+                }],
+                notified: false,
+            }),
+        });
+
+        assert_eq!(
+            serde_json::to_value(Peer::from_session(&session, &HashMap::new()))
+                .expect("peer should serialize")["agent_status"],
+            serde_json::json!({
+                "kind": "external_wait",
+                "note": "waiting for a task",
+                "wait": { "targets": [{ "type": "tq_task", "number": 2 }] },
             }),
         );
     }

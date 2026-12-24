@@ -49,6 +49,8 @@ The command fails without saving the status when a target cannot be read, every 
 
 A session with targets is not closed when its own pull request merges, whether by sweep, `a gh pr-merge` or watch-web's Merge button.
 
+The title and state of each target are saved when the wait is set and refreshed by sweep's [wait checks](sweep.md#resident-process), keeping what was last known of a target that cannot be read. The watch-web session list returns them while the session is stopped on the wait. Agents are not given them, neither by `a agent peer list` nor in the message that resumes a session.
+
 ### Stop hook instruction
 
 `agent.stop_hook_instruction` can return a reminder when a Stop event has no recognized stop reason and at least one status name is configured. For example, the instruction can ask the agent to summarize its result and set an appropriate status before stopping.

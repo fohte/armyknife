@@ -66,6 +66,7 @@ export function finishAsyncAction(
     status: outcome.status,
     completedAt,
   }
+  if ('result' in outcome) next.result = outcome.result
   if ('message' in outcome) next.message = outcome.message
   if ('title' in outcome) {
     next.title = outcome.title

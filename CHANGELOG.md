@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.1235](https://github.com/fohte/armyknife/compare/v0.1.1234...v0.1.1235) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** link the draft target number to GitHub ([#3088](https://github.com/fohte/armyknife/issues/3088)) ([fc17485](https://github.com/fohte/armyknife/commit/fc174856f85bf6ec33391c943e596f94dac5fe9c))
+* **agent-watch-web:** return what a waiting session waits for ([#3090](https://github.com/fohte/armyknife/issues/3090)) ([518a9ad](https://github.com/fohte/armyknife/commit/518a9adebdd1f0ceabb5ca10a99adae04a171c99))
+
+## [0.1.1234](https://github.com/fohte/armyknife/compare/v0.1.1233...v0.1.1234) (2026-12-24)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** keep draft edits across session switches ([#3089](https://github.com/fohte/armyknife/issues/3089)) ([8a9c2b5](https://github.com/fohte/armyknife/commit/8a9c2b55e9c821577b5590fa7a03d68d51738d0f))
+
 ## [0.1.1233](https://github.com/fohte/armyknife/compare/v0.1.1232...v0.1.1233) (2026-12-24)
 
 

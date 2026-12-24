@@ -6,8 +6,8 @@ import { latestReviewDocumentState } from '#components/review-document-latest-ve
 import {
   hasUnsavedReviewDocumentChanges,
   type ReviewDocumentState,
-  type ReviewDocumentStates,
 } from '#components/review-document-operation'
+import { useSessionReviewDocuments } from '#components/review-document-store'
 
 type UseReviewDocumentLoaderOptions = {
   sessionId: string
@@ -24,12 +24,16 @@ export function useReviewDocumentLoader({
   selectedDocumentId,
   active,
 }: UseReviewDocumentLoaderOptions) {
-  const [states, setStates] = useState<ReviewDocumentStates>({})
+  const {
+    states,
+    setStates,
+    requestIds,
+    inFlightReads,
+    refreshCounts,
+    setRefreshCounts,
+  } = useSessionReviewDocuments(sessionId)
   const [retryCounts, setRetryCounts] = useState<Record<string, number>>({})
-  const [refreshCounts, setRefreshCounts] = useState<Record<string, number>>({})
   const requestedDocuments = useRef(new Map<string, string>())
-  const requestIds = useRef(new Map<string, number>())
-  const inFlightReads = useRef(new Map<string, Set<number>>())
   const retryCount =
     selectedDocumentId === null ? 0 : (retryCounts[selectedDocumentId] ?? 0)
   const refreshCount =
@@ -53,7 +57,7 @@ export function useReviewDocumentLoader({
     })
   }
   const invalidateReads = (documentId: string) => {
-    if ((inFlightReads.current.get(documentId)?.size ?? 0) > 0) {
+    if ((inFlightReads.get(documentId)?.size ?? 0) > 0) {
       setStates((current) => {
         const state = current[documentId]
         return state === undefined || state.sessionId !== sessionId
@@ -64,11 +68,8 @@ export function useReviewDocumentLoader({
             }
       })
     }
-    requestIds.current.set(
-      documentId,
-      (requestIds.current.get(documentId) ?? 0) + 1,
-    )
-    inFlightReads.current.delete(documentId)
+    requestIds.set(documentId, (requestIds.get(documentId) ?? 0) + 1)
+    inFlightReads.delete(documentId)
   }
   const refreshSelectedDocument = useCallback(() => {
     if (selectedDocumentId === null) return
@@ -78,10 +79,10 @@ export function useReviewDocumentLoader({
     }))
   }, [selectedDocumentId])
   const finishRead = (documentId: string, requestId: number) => {
-    const requests = inFlightReads.current.get(documentId)
+    const requests = inFlightReads.get(documentId)
     if (requests === undefined) return
     requests.delete(requestId)
-    if (requests.size === 0) inFlightReads.current.delete(documentId)
+    if (requests.size === 0) inFlightReads.delete(documentId)
   }
 
   useEffect(() => {
@@ -101,11 +102,11 @@ export function useReviewDocumentLoader({
     if (requestedDocuments.current.get(selectedDocumentId) === requestKey)
       return
     requestedDocuments.current.set(selectedDocumentId, requestKey)
-    const requestId = (requestIds.current.get(selectedDocumentId) ?? 0) + 1
-    requestIds.current.set(selectedDocumentId, requestId)
-    const requests = inFlightReads.current.get(selectedDocumentId) ?? new Set()
+    const requestId = (requestIds.get(selectedDocumentId) ?? 0) + 1
+    requestIds.set(selectedDocumentId, requestId)
+    const requests = inFlightReads.get(selectedDocumentId) ?? new Set()
     requests.add(requestId)
-    inFlightReads.current.set(selectedDocumentId, requests)
+    inFlightReads.set(selectedDocumentId, requests)
     setStates((current) => {
       const state = current[selectedDocumentId]
       return {
@@ -150,7 +151,7 @@ export function useReviewDocumentLoader({
       (document) => {
         finishRead(selectedDocumentId, requestId)
         setStates((current) => {
-          if (requestIds.current.get(selectedDocumentId) !== requestId) {
+          if (requestIds.get(selectedDocumentId) !== requestId) {
             return current
           }
           const currentState = current[document.id]
@@ -247,7 +248,7 @@ export function useReviewDocumentLoader({
       (error) => {
         finishRead(selectedDocumentId, requestId)
         setStates((current) => {
-          if (requestIds.current.get(selectedDocumentId) !== requestId) {
+          if (requestIds.get(selectedDocumentId) !== requestId) {
             return current
           }
           const currentState = current[selectedDocumentId]

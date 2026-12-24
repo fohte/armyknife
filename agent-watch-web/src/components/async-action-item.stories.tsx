@@ -1,9 +1,15 @@
 import '#components/async-action-feedback-host.css'
 
-import type { Meta, StoryObj } from '@storybook/react-vite'
+import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
 import type { AsyncAction } from '#async-action-feedback'
 import { AsyncActionItem } from '#components/async-action-item'
+import {
+  resultFor,
+  resultIssue,
+  resultPullRequest,
+  withGithubItem,
+} from '#components/async-action-result-fixtures.test'
 import type { CodeBlockRunState } from '#components/code-block-toolbar'
 import { CommandCode } from '#components/command-code'
 import { UserWithContent } from '#components/user-with-content'
@@ -770,13 +776,101 @@ export const ReviewDocumentPostIsInProgress: Story = {
 }
 
 export const ReviewDocumentPostSucceeded: Story = {
-  name: 'A posted issue comment shows a success action',
+  name: 'A post whose response has no URL names the button and has no link',
   args: {
     form: 'toast',
     action: {
       ...reviewDocumentAction,
       status: 'reviewDocumentActionSucceeded',
     },
+  },
+}
+
+function succeededAction(did: string, item: typeof resultIssue) {
+  return {
+    ...reviewDocumentAction,
+    status: 'reviewDocumentActionSucceeded' as const,
+    result: resultFor(did, item),
+  }
+}
+
+export const PostedCommentToast: Story = {
+  name: 'A posted comment links to the issue in the toast',
+  decorators: [withGithubItem(resultIssue)],
+  args: {
+    form: 'toast',
+    action: succeededAction('Posted comment on', resultIssue),
+  },
+}
+
+export const PostedCommentLine: Story = {
+  name: 'A posted comment links to the issue in the conversation line',
+  decorators: [withGithubItem(resultIssue)],
+  args: {
+    form: 'line',
+    time: '12:31',
+    action: succeededAction('Posted comment on', resultIssue),
+  },
+}
+
+// The Activity list is what puts the time at the right of a row.
+const inActivityList: Decorator = (Story) => (
+  <div className="async-action-activity-list">
+    <div>
+      <Story />
+    </div>
+  </div>
+)
+
+export const PostedCommentRow: Story = {
+  name: 'A posted comment links to the issue in Activity',
+  decorators: [inActivityList, withGithubItem(resultIssue)],
+  args: {
+    form: 'row',
+    time: '12:31',
+    action: succeededAction('Posted comment on', resultIssue),
+  },
+}
+
+export const PostedCommentToastOnIPhone: Story = {
+  ...PostedCommentToast,
+  name: 'A posted comment links to the issue in an iPhone toast',
+  globals: { viewport: { value: 'mobile2' } },
+}
+
+export const PostedCommentRowOnIPhone: Story = {
+  ...PostedCommentRow,
+  name: 'A posted comment links to the issue in iPhone Activity',
+  globals: { viewport: { value: 'mobile2' } },
+}
+
+export const CreatedPullRequestRow: Story = {
+  name: 'A created pull request is linked from Activity',
+  decorators: [inActivityList, withGithubItem(resultPullRequest)],
+  args: {
+    form: 'row',
+    time: '12:18',
+    action: succeededAction('Created', resultPullRequest),
+  },
+}
+
+export const UpdatedIssueRow: Story = {
+  name: 'An updated issue is linked from Activity',
+  decorators: [inActivityList, withGithubItem(resultIssue)],
+  args: {
+    form: 'row',
+    time: '12:05',
+    action: succeededAction('Updated', resultIssue),
+  },
+}
+
+export const PostedRepliesRow: Story = {
+  name: 'Posted replies link to the pull request from Activity',
+  decorators: [inActivityList, withGithubItem(resultPullRequest)],
+  args: {
+    form: 'row',
+    time: '11:52',
+    action: succeededAction('Posted replies on', resultPullRequest),
   },
 }
 

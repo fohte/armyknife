@@ -52,6 +52,13 @@
   color: var(--aw-text-primary);
   font-size: 13px;
 }
+.async-action-result-link {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.async-action-result-reference {
+  white-space: nowrap;
+}
 .async-action-session-link {
   min-width: 0;
   max-width: 100%;
@@ -330,6 +337,10 @@
 @media (max-width: 700px) {
   .async-action-item--toast {
     padding-right: 0;
+  }
+  /* A taller tap target that leaves the line height as it is. */
+  .async-action-result-link {
+    padding: 6px 0;
   }
   .async-action-controls {
     display: grid;

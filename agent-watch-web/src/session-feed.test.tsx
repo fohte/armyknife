@@ -659,6 +659,12 @@ const invalidSessionCases: {
     },
   },
   {
+    name: 'an agent wait target with an unsupported state',
+    overrides: {
+      agentWait: { targets: [{ ...untilDoneTarget, state: 'completed' }] },
+    },
+  },
+  {
     name: 'a non-array waiting item list',
     overrides: { waitingItems: 'Question' },
   },
@@ -754,6 +760,10 @@ it.each([
   {
     name: 'an idle state without targets',
     fields: { untilDone: { waiting: false, targets: [] } },
+  },
+  {
+    name: 'the targets of an agent wait',
+    fields: { agentWait: { targets: [untilDoneTarget] } },
   },
   {
     name: 'open review document IDs',

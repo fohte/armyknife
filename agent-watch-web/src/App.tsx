@@ -11,6 +11,7 @@ import {
   AgentUsageProvider,
   useAgentUsageContext,
 } from '#components/agent-usage-context'
+import { ReviewDocumentStoreProvider } from '#components/review-document-store'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import {
   createSessionElapsedStore,
@@ -45,16 +46,22 @@ import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
 import { useWaitPalette } from '#use-wait-palette'
 
 export function App() {
+  const [referencedItems] = useState(createReferencedItemStores)
   return (
-    <AsyncActionFeedbackProvider>
-      <SessionOperationProvider>
-        <SessionConversationCacheProvider>
-          <AgentUsageProvider>
-            <AppContent />
-          </AgentUsageProvider>
-        </SessionConversationCacheProvider>
-      </SessionOperationProvider>
-    </AsyncActionFeedbackProvider>
+    // Outside the feedback provider, whose toasts and Activity link to items.
+    <ReferencedItemsContext.Provider value={referencedItems}>
+      <AsyncActionFeedbackProvider>
+        <SessionOperationProvider>
+          <SessionConversationCacheProvider>
+            <ReviewDocumentStoreProvider>
+              <AgentUsageProvider>
+                <AppContent />
+              </AgentUsageProvider>
+            </ReviewDocumentStoreProvider>
+          </SessionConversationCacheProvider>
+        </SessionOperationProvider>
+      </AsyncActionFeedbackProvider>
+    </ReferencedItemsContext.Provider>
   )
 }
 
@@ -66,7 +73,6 @@ function AppContent() {
   const { isMobile } = useMobileLayout()
   const [sessions, setSessions] = useState<Session[]>([])
   const [sessionElapsedStore] = useState(createSessionElapsedStore)
-  const [referencedItems] = useState(createReferencedItemStores)
   const {
     pendingOperations,
     optimisticSessions,
@@ -373,123 +379,121 @@ function AppContent() {
   return (
     <SessionElapsedStoreProvider store={sessionElapsedStore}>
       <ReferencedSessionsContext.Provider value={referencedSessions}>
-        <ReferencedItemsContext.Provider value={referencedItems}>
-          <AppWorkspace
-            state={{
-              isMobile,
-              view,
-              selectedId,
-              selectedGroupId,
-              listSelection: inboxItemPane.listSelection,
-              itemPane: inboxItemPane.pane,
-              messageId,
-              linkedMessageRequestId,
-              selectedSession,
-              showMobileConversation,
-              conversationOpen,
-              newSessionMode,
-              mobileNavOpen,
-              sessions: sessionsWithElapsedTime,
-              inboxSessions,
-              sessionRefreshRevisions: sessionRevisions,
-              sessionsReceivedAt,
-              loaded,
-              error,
-              inboxFilterQuery,
-              inboxSort: inboxSort.sort,
-              inboxSortStorageAvailable: inboxSort.storageAvailable,
-              laterExpanded,
-              collapsedLaterGroupIds,
-              doneExpanded,
-              sessionInfoOpen,
-              sessionTabRequest,
-              pendingLaunch,
-              projects,
-              focusedProjectName,
-              hideQuietProjects,
-              inboxItemCount,
-              composerFocusRequest,
-              laterSession,
-              waitPaletteOpen,
-              waitPalette,
-              waitPaletteSubmissionError,
-              laterTimes,
-              laterTimesError,
-              laterMutationPending,
-              commandPaletteOpen,
-              recentSessionIds,
-              pendingFocusSessionId,
-              closeConfirmationSession,
-              closeConfirmationChildren,
-              discardConfirmation,
-              restartAllDialogState,
-            }}
-            updateNoticeVersion={
-              availableVersion === dismissedVersion ? null : availableVersion
-            }
-            actions={{
-              setInboxFilterQuery,
-              setInboxSort: inboxSort.setSort,
-              setLaterExpanded,
-              toggleLaterGroup,
-              setDoneExpanded,
-              setMobileNavOpen,
-              setSessionInfoOpen,
-              setSessionTabRequest,
-              setHideQuietProjects,
-              setCommandPaletteOpen,
-              setFocusedProjectName,
-              onStart: startSessionLaunch,
-              toggleSessionInfo,
-              toggleToday,
-              selectInboxSavedView,
-              setSelectedInboxRow,
-              openSessionFromNavigation,
-              openMessageFromNavigation,
-              openMobilePalette,
-              openNewSession,
-              closeNewSession,
-              openConversation,
-              openSessionInInbox,
-              closeDoneSessions: (doneSessions) => {
-                void closeDoneSessions(doneSessions)
-              },
-              closeDoneSession,
-              requestCloseSession,
-              cancelCloseConfirmation,
-              confirmCloseSession,
-              cancelDiscardConfirmation,
-              confirmDiscardChanges,
-              onLater: openLater,
-              closeLater,
-              closeWaitPalette,
-              laterSubmissionInFlight,
-              submitLater,
-              submitBackNow,
-              openWaitPalette,
-              submitWaitForTargets,
-              dispatchSessionOperation,
-              restartSession,
-              selectSession,
-              orderedSessions,
-              onBack: backToInbox,
-              onComposerFocusRequestHandled: handleComposerFocusRequest,
-              focusSession,
-              runPaletteCommand,
-              cancelRestartAllDialog,
-              changeRestartAllEngine,
-              changeRestartAllUpdateToLatestModel,
-              confirmRestartAll,
-              navigate,
-              clearLinkedMessage,
-              closeMobileNav,
-              dismissUpdateNotice: setDismissedVersion,
-            }}
-            savedViews={savedViews}
-            newSession={newSession}
-            paletteShortcut={getCommandPaletteShortcut(navigator.platform)}
-          />
-        </ReferencedItemsContext.Provider>
+        <AppWorkspace
+          state={{
+            isMobile,
+            view,
+            selectedId,
+            selectedGroupId,
+            listSelection: inboxItemPane.listSelection,
+            itemPane: inboxItemPane.pane,
+            messageId,
+            linkedMessageRequestId,
+            selectedSession,
+            showMobileConversation,
+            conversationOpen,
+            newSessionMode,
+            mobileNavOpen,
+            sessions: sessionsWithElapsedTime,
+            inboxSessions,
+            sessionRefreshRevisions: sessionRevisions,
+            sessionsReceivedAt,
+            loaded,
+            error,
+            inboxFilterQuery,
+            inboxSort: inboxSort.sort,
+            inboxSortStorageAvailable: inboxSort.storageAvailable,
+            laterExpanded,
+            collapsedLaterGroupIds,
+            doneExpanded,
+            sessionInfoOpen,
+            sessionTabRequest,
+            pendingLaunch,
+            projects,
+            focusedProjectName,
+            hideQuietProjects,
+            inboxItemCount,
+            composerFocusRequest,
+            laterSession,
+            waitPaletteOpen,
+            waitPalette,
+            waitPaletteSubmissionError,
+            laterTimes,
+            laterTimesError,
+            laterMutationPending,
+            commandPaletteOpen,
+            recentSessionIds,
+            pendingFocusSessionId,
+            closeConfirmationSession,
+            closeConfirmationChildren,
+            discardConfirmation,
+            restartAllDialogState,
+          }}
+          updateNoticeVersion={
+            availableVersion === dismissedVersion ? null : availableVersion
+          }
+          actions={{
+            setInboxFilterQuery,
+            setInboxSort: inboxSort.setSort,
+            setLaterExpanded,
+            toggleLaterGroup,
+            setDoneExpanded,
+            setMobileNavOpen,
+            setSessionInfoOpen,
+            setSessionTabRequest,
+            setHideQuietProjects,
+            setCommandPaletteOpen,
+            setFocusedProjectName,
+            onStart: startSessionLaunch,
+            toggleSessionInfo,
+            toggleToday,
+            selectInboxSavedView,
+            setSelectedInboxRow,
+            openSessionFromNavigation,
+            openMessageFromNavigation,
+            openMobilePalette,
+            openNewSession,
+            closeNewSession,
+            openConversation,
+            openSessionInInbox,
+            closeDoneSessions: (doneSessions) => {
+              void closeDoneSessions(doneSessions)
+            },
+            closeDoneSession,
+            requestCloseSession,
+            cancelCloseConfirmation,
+            confirmCloseSession,
+            cancelDiscardConfirmation,
+            confirmDiscardChanges,
+            onLater: openLater,
+            closeLater,
+            closeWaitPalette,
+            laterSubmissionInFlight,
+            submitLater,
+            submitBackNow,
+            openWaitPalette,
+            submitWaitForTargets,
+            dispatchSessionOperation,
+            restartSession,
+            selectSession,
+            orderedSessions,
+            onBack: backToInbox,
+            onComposerFocusRequestHandled: handleComposerFocusRequest,
+            focusSession,
+            runPaletteCommand,
+            cancelRestartAllDialog,
+            changeRestartAllEngine,
+            changeRestartAllUpdateToLatestModel,
+            confirmRestartAll,
+            navigate,
+            clearLinkedMessage,
+            closeMobileNav,
+            dismissUpdateNotice: setDismissedVersion,
+          }}
+          savedViews={savedViews}
+          newSession={newSession}
+          paletteShortcut={getCommandPaletteShortcut(navigator.platform)}
+        />
       </ReferencedSessionsContext.Provider>
     </SessionElapsedStoreProvider>
   )

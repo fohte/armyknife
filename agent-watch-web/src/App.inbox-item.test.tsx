@@ -244,6 +244,33 @@ const fetchMock: typeof fetch = (input, init) => {
   return new Promise<Response>(() => undefined)
 }
 
+// Answers the reads of one review document, and leaves the rest to `fallback`.
+function reviewDraftFetch(
+  summary: { kind: string; target: object },
+  content: { frontmatter: object; body: string },
+  fallback: typeof fetch = fetchMock,
+): typeof fetch {
+  return (input, init) => {
+    const { pathname } = new URL(
+      input instanceof Request ? input.url : input,
+      'http://localhost',
+    )
+    if (pathname.endsWith('/review-documents')) {
+      return Promise.resolve(
+        json([
+          { id: 'sample-draft', canSave: true, canFinish: true, ...summary },
+        ]),
+      )
+    }
+    if (pathname.endsWith('/review-documents/sample-draft')) {
+      return Promise.resolve(
+        json({ id: 'sample-draft', revision: 'sample-revision', ...content }),
+      )
+    }
+    return fallback(input, init)
+  }
+}
+
 async function settle() {
   await act(async () => {
     for (let index = 0; index < 3; index += 1) {
@@ -665,6 +692,96 @@ it.each([
     })
   },
 )
+
+it('keeps the edits of a draft after leaving its conversation', async () => {
+  vi.stubGlobal(
+    'fetch',
+    reviewDraftFetch(
+      {
+        kind: 'pr_draft',
+        target: { repository: 'example/service', branch: 'feature/sample' },
+      },
+      { frontmatter: { title: 'Original title' }, body: 'Sample body.' },
+    ),
+  )
+  const titleBox = () =>
+    vi.waitFor(async () => {
+      await settle()
+      const textarea = container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )
+      if (textarea === null) throw new Error('Draft title not found')
+      return textarea
+    })
+  await render([reviewSession(true)])
+  await click('Open drafts →')
+  const title = await titleBox()
+  await act(async () => {
+    await userEvent.fill(title, 'My title')
+  })
+  await clickElement(element('.view-switch-button'))
+  await click('Open drafts →')
+
+  expect((await titleBox()).value).toEqual('My title')
+})
+
+it('shows the title of the posted issue in the toast', async () => {
+  const references: typeof fetch = (input, init) =>
+    input === '/api/references'
+      ? Promise.resolve(
+          json({
+            github: {
+              found: [
+                {
+                  reference: 'example/service#12',
+                  title: 'Limit the retries',
+                  kind: 'issue',
+                  state: 'open',
+                },
+              ],
+              failed: [],
+            },
+          }),
+        )
+      : fetchMock(input, init)
+  vi.stubGlobal(
+    'fetch',
+    reviewDraftFetch(
+      {
+        kind: 'issue_comment',
+        target: { repository: 'example/service', issueNumber: 12 },
+      },
+      { frontmatter: {}, body: 'Sample comment.' },
+      references,
+    ),
+  )
+  const url = 'https://github.com/example/service/issues/12#issuecomment-1'
+  respondToOperation = () => Promise.resolve(json({ url }))
+  await render([reviewSession(true)])
+  await click('Open drafts →')
+  await vi.waitFor(async () => {
+    await settle()
+    await click('Post comment')
+  })
+
+  // The conversation line links the item too.
+  const actual = () => {
+    const link = document.querySelector(
+      '.async-action-toast-stack a.async-action-result-link',
+    )
+    return {
+      said: link?.closest('strong')?.textContent,
+      href: link?.getAttribute('href'),
+    }
+  }
+  await vi.waitFor(async () => {
+    await settle()
+    expect(actual()).toEqual({
+      said: 'Posted comment on example/service#12 Limit the retries',
+      href: url,
+    })
+  })
+})
 
 it('keeps a reply draft while moving between items', async () => {
   await render([session('a', [1]), session('b', [1])])

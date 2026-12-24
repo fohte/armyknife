@@ -4,7 +4,7 @@ use anyhow::{Result, anyhow, bail};
 use chrono::{DateTime, Utc};
 use lazy_regex::{regex, regex_captures};
 
-use super::super::types::WaitTarget;
+use super::super::types::{AgentWait, ObservedTarget, WaitTarget};
 use super::super::wait::{Lookup, Progress, StateSource, is_over};
 use crate::infra::github::{IssueOrPrKind, PrNumberQuery};
 
@@ -101,14 +101,14 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
-/// The targets to save and what the agent should be told about them, or why
-/// waiting on them would be wrong.
+/// The wait to save and what the agent should be told about it, or why waiting
+/// would be wrong.
 pub(super) async fn resolve(
     until: &[String],
     until_approved: &[String],
     created_pr_urls: &[String],
     source: &impl StateSource,
-) -> Result<(Vec<WaitTarget>, Option<String>)> {
+) -> Result<(AgentWait, Option<String>)> {
     let requested = until
         .iter()
         .map(|value| parse_until(value).map(|requested| (value, requested)))
@@ -133,9 +133,19 @@ pub(super) async fn resolve(
         .into_iter()
         .map(|(value, requested)| target_of(value, requested, &lookup))
         .collect::<Result<Vec<_>>>()?;
-    reject_unwaitable(&targets, &lookup)?;
+    let progress = reject_unwaitable(&targets, &lookup)?;
     let notice = standing_changes_notice(&targets, &lookup, created_pr_urls);
-    Ok((targets, notice))
+    let observed = targets
+        .iter()
+        .zip(progress)
+        .map(|(target, progress)| lookup.observe(target, progress, &ObservedTarget::default()))
+        .collect();
+    let wait = AgentWait {
+        targets,
+        observed,
+        notified: false,
+    };
+    Ok((wait, notice))
 }
 
 /// Changes requested before the wait do not end it, so the agent may have
@@ -220,7 +230,7 @@ fn target_of(value: &str, requested: Requested, lookup: &Lookup) -> Result<WaitT
 }
 
 /// Fails when a target can no longer settle, or when all have settled already.
-fn reject_unwaitable(targets: &[WaitTarget], lookup: &Lookup) -> Result<()> {
+fn reject_unwaitable(targets: &[WaitTarget], lookup: &Lookup) -> Result<Vec<Progress>> {
     let progress = targets
         .iter()
         .map(|target| lookup.progress(target, None, &[]))
@@ -245,7 +255,7 @@ fn reject_unwaitable(targets: &[WaitTarget], lookup: &Lookup) -> Result<()> {
             .join(", ");
         bail!("nothing to wait for: {results}; continue your work instead of waiting");
     }
-    Ok(())
+    Ok(progress)
 }
 
 #[cfg(test)]
@@ -255,7 +265,8 @@ mod tests {
     use rstest::rstest;
 
     use super::super::super::wait::testing::{
-        FakeSource, approved_pull_request, issue, merge_target, pull_request, query,
+        FakeSource, approved_pull_request, issue, merge_target, observed, pull_request, query,
+        tq_task,
     };
     use super::*;
     use crate::infra::github::IssueOrPrState;
@@ -274,8 +285,8 @@ mod tests {
                 (query(6), approved_pull_request()),
             ]),
             tasks: HashMap::from([
-                (1, Some("todo".to_string())),
-                (2, Some("completed".to_string())),
+                (1, tq_task(1, "todo")),
+                (2, tq_task(2, "completed")),
                 (3, None),
             ]),
         })
@@ -288,7 +299,7 @@ mod tests {
     async fn resolved(until: &[&str], until_approved: &[&str]) -> Result<Vec<WaitTarget>, String> {
         resolve(&strings(until), &strings(until_approved), &[], &source())
             .await
-            .map(|(targets, _)| targets)
+            .map(|(wait, _)| wait.targets)
             .map_err(|error| error.to_string())
     }
 
@@ -322,6 +333,28 @@ mod tests {
                     owner: "example-org".to_string(),
                     repo: "sample".to_string(),
                     number: 1,
+                },
+            ]),
+        );
+    }
+
+    #[tokio::test]
+    async fn keeps_what_the_lookup_learned_of_each_target() {
+        let targets = strings(&["example-org/sample#3", "tq-1"]);
+
+        let actual = resolve(&targets, &[], &[], &source())
+            .await
+            .map(|(wait, _)| wait.observed)
+            .map_err(|error| error.to_string());
+
+        assert_eq!(
+            actual,
+            Ok(vec![
+                observed(Progress::Merged),
+                ObservedTarget {
+                    progress: Progress::Pending,
+                    title: Some("Sample task".to_string()),
+                    task_id: Some("sample-task-1".to_string()),
                 },
             ]),
         );
