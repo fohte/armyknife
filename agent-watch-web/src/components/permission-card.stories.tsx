@@ -83,6 +83,18 @@ export const FileReadShowsDescription: Story = {
   },
 }
 
+export const LongTargetWithoutSpacesWraps: Story = {
+  name: 'A long target without spaces wraps inside the card',
+  args: {
+    message: {
+      type: 'permission',
+      requestId: 'permission-request-long-target-example',
+      tool: `mcp__sample__run({"value":"${'sample'.repeat(30)}"})`,
+      description: `mcp__sample__run: {"value":"${'sample'.repeat(30)}"}`,
+    },
+  },
+}
+
 export const GroupedActivityShowsPendingToolWithoutStatus: Story = {
   name: 'Grouped pending activity does not show a success status',
   args: {

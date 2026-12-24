@@ -3452,13 +3452,12 @@ mod tests {
     }
 
     #[rstest]
-    #[case::plain(false, false, "Subagent fixture-agent: Bash(run fixture)")]
-    #[case::compressed(true, false, "Subagent fixture-agent: Bash(run fixture)")]
-    #[case::malformed_compressed(true, true, "Subagent fixture-agent: Bash")]
-    fn subagent_permission_matches_an_unresolved_tool_use_from_its_transcript(
+    #[case::plain(false, false)]
+    #[case::compressed(true, false)]
+    #[case::malformed_compressed(true, true)]
+    fn subagent_permission_card_shows_its_target_with_any_transcript(
         #[case] compressed: bool,
         #[case] malformed: bool,
-        #[case] expected_tool: &str,
     ) {
         let directory = tempfile::tempdir().unwrap();
         let transcript_suffix = if compressed { ".jsonl.zst" } else { ".jsonl" };
@@ -3523,9 +3522,59 @@ mod tests {
             .map(|conversation| conversation.messages),
             Some(vec![ChatItem::Permission {
                 request_id: Some("permission-request-subagent".to_string()),
-                tool: expected_tool.to_string(),
+                tool: "Subagent fixture-agent: Bash(run fixture)".to_string(),
                 description: "Waiting for permission approval.".to_string(),
                 command: Some("run fixture".to_string()),
+            }]),
+        );
+    }
+
+    #[rstest]
+    #[case::skill("Skill", json!({"skill": "fixture-skill"}), "Skill(fixture-skill)")]
+    #[case::unknown_input(
+        "mcp__fixture__run",
+        json!({"limit": 1}),
+        r#"mcp__fixture__run({"limit":1})"#
+    )]
+    fn pending_permission_card_shows_what_is_being_allowed(
+        #[case] tool_name: &'static str,
+        #[case] tool_input: serde_json::Value,
+        #[case] expected_tool: &str,
+    ) {
+        let mut session = stored_session();
+        session.pending_permission_agent_ids = BTreeSet::from([MAIN_THREAD_AGENT_KEY.to_string()]);
+        session.pending_permission_request_ids = BTreeMap::from([(
+            MAIN_THREAD_AGENT_KEY.to_string(),
+            "permission-request-main".to_string(),
+        )]);
+        let loaders = RouteLoaders::new(
+            |_| Ok(Vec::new()),
+            |_| Ok(Vec::new()),
+            |_, _| Ok(()),
+            |_| Ok(Vec::new()),
+        )
+        .with_permission_request_data_loader(move |_, _| {
+            Ok(Some(PermissionRequestData {
+                tool_name: Some(tool_name.to_string()),
+                tool_input: tool_input.clone(),
+                pending: true,
+            }))
+        });
+
+        assert_eq!(
+            load_conversation_with_queued_prompts(
+                "fixture-session",
+                |id| Ok((id == "fixture-session").then(|| session.clone())),
+                |_| Ok(None),
+                &loaders,
+            )
+            .unwrap()
+            .map(|conversation| conversation.messages),
+            Some(vec![ChatItem::Permission {
+                request_id: Some("permission-request-main".to_string()),
+                tool: expected_tool.to_string(),
+                description: "Waiting for permission".to_string(),
+                command: None,
             }]),
         );
     }

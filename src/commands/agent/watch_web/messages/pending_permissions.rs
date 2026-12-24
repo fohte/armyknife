@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::parser::cards::{CardKind, TimedCard};
-use super::parser::claude;
+use super::parser::{claude, operation_target, truncated_preview};
 use super::questions::question_item_from_input;
 use super::subagent_reports;
 use super::{ChatItem, RouteLoaders};
@@ -113,12 +113,7 @@ pub(super) fn collect_pending_permission_cards(
             ),
             None => fallback_bash_command
                 .filter(|_| fallback_command.is_none())
-                .map(|command| {
-                    format!(
-                        "Command preview: {}",
-                        permission_request_command_preview(command)
-                    )
-                })
+                .map(|command| format!("Command preview: {}", truncated_preview(command)))
                 .unwrap_or_else(|| "Waiting for permission".to_string()),
         };
         cards.push(TimedCard::new(
@@ -162,25 +157,19 @@ pub(super) fn collect_pending_permission_cards(
             }
             continue;
         }
-        let (matched_tool, created_at) = if session.engine == Engine::Claude
+        let created_at = if session.engine == Engine::Claude
             && let Some(data) = permission_data.as_ref()
             && data.tool_name.is_some()
             && let Some(parent_transcript_path) = session.transcript_path.as_deref()
         {
-            matching_subagent_permission_tool_use(parent_transcript_path, agent_id, data)
+            matching_subagent_permission_started_at(parent_transcript_path, agent_id, data)
         } else {
-            (false, None)
+            None
         };
-        let tool = if matched_tool {
-            permission_data
-                .as_ref()
-                .and_then(permission_request_pending_tool)
-        } else {
-            permission_data
-                .as_ref()
-                .and_then(|data| data.tool_name.clone())
-        }
-        .unwrap_or_else(|| "Permission required".to_string());
+        let tool = permission_data
+            .as_ref()
+            .and_then(permission_request_pending_tool)
+            .unwrap_or_else(|| "Permission required".to_string());
         let command = permission_data.as_ref().and_then(|data| {
             permission_request_command(data.tool_name.as_deref(), Some(&data.tool_input))
         });
@@ -221,44 +210,39 @@ fn bash_command_from_current_tool(current_tool: &str) -> Option<&str> {
 
 fn permission_request_pending_tool(data: &PermissionRequestData) -> Option<String> {
     let tool_name = data.tool_name.as_deref()?;
-    let detail = tool_input_detail(&data.tool_input);
+    let detail = operation_target(tool_name, Some(&data.tool_input));
     Some(match detail {
         Some(detail) => format!("{tool_name}({detail})"),
         None => tool_name.to_string(),
     })
 }
 
-fn matching_subagent_permission_tool_use(
+fn matching_subagent_permission_started_at(
     parent_transcript_path: &Path,
     agent_id: &str,
     permission: &PermissionRequestData,
-) -> (bool, Option<DateTime<Utc>>) {
-    let Some(path) = subagent_reports::transcript_path_for_agent(parent_transcript_path, agent_id)
-    else {
-        return (false, None);
-    };
+) -> Option<DateTime<Utc>> {
+    let path = subagent_reports::transcript_path_for_agent(parent_transcript_path, agent_id)?;
     let reader = match open_seekable_transcript(&path) {
-        Ok(Some(reader)) => reader,
-        Ok(None) => return (false, None),
+        Ok(reader) => reader?,
         Err(error) => {
             tracing::warn!(
                 path = %path.display(),
                 %error,
                 "failed to open subagent permission transcript"
             );
-            return (false, None);
+            return None;
         }
     };
     match claude::matching_pending_tool_use(reader, permission) {
-        Ok(Some(matched)) => (true, matched.started_at),
-        Ok(None) => (false, None),
+        Ok(matched) => matched?.started_at,
         Err(error) => {
             tracing::warn!(
                 path = %path.display(),
                 %error,
                 "failed to match subagent permission transcript"
             );
-            (false, None)
+            None
         }
     }
 }
@@ -282,17 +266,7 @@ pub(in crate::commands::agent::watch_web) fn permission_request_command_summary(
     let command = tool_input
         .and_then(|input| input.get("command"))
         .and_then(Value::as_str)?;
-    Some(permission_request_command_preview(command))
-}
-
-fn permission_request_command_preview(command: &str) -> String {
-    let mut chars = command.chars();
-    let preview = chars.by_ref().take(200).collect::<String>();
-    if chars.next().is_some() {
-        format!("{preview}…")
-    } else {
-        preview
-    }
+    Some(truncated_preview(command))
 }
 
 pub(in crate::commands::agent::watch_web) fn permission_request_description(
@@ -321,12 +295,6 @@ fn permission_denied_input_summary(tool_name: &str, input: &Value) -> String {
     .map(str::to_string)
     .unwrap_or_else(|| serde_json::to_string(input).unwrap_or_else(|_| "{}".to_string()));
     detail.chars().take(200).collect()
-}
-
-fn tool_input_detail(tool_input: &Value) -> Option<&str> {
-    ["command", "file_path", "pattern"]
-        .into_iter()
-        .find_map(|key| tool_input.get(key).and_then(Value::as_str))
 }
 
 trait SeekableBufRead: BufRead + Seek {}
