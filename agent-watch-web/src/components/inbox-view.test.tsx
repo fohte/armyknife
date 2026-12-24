@@ -1160,6 +1160,102 @@ it('selects one item of a session, and none without its key', () => {
   ])
 })
 
+const pullRequestsToMerge: NonNullable<Session['pullRequests']> = [
+  {
+    number: 12,
+    state: 'Open',
+    owner: 'sample-org',
+    repo: 'service',
+    title: 'Limit the retries',
+    readyToMergeSince: since,
+  },
+]
+
+it.each<{ section: string; owner: Session; rowGroupId: string | null }>([
+  {
+    section: 'Done',
+    owner: { ...waitingSession('sample-pr'), category: 'done' },
+    rowGroupId: null,
+  },
+  {
+    section: 'ungrouped Later',
+    owner: laterSessionWithWait(
+      'sample-pr',
+      'Wait for the integration check',
+      [],
+    ),
+    rowGroupId: null,
+  },
+  {
+    section: 'grouped Later',
+    owner: laterSessionWithWait('sample-pr', 'Wait for the integration check', [
+      {
+        id: 'sample-target',
+        kind: 'tq_task',
+        reference: 'sample-target',
+        title: 'Sample task',
+        url: null,
+        state: 'waiting',
+      },
+    ]),
+    rowGroupId: 'sample-target',
+  },
+])(
+  'marks either the Merge row or the $section row of its session',
+  ({ owner, rowGroupId }) => {
+    const sessionsToRender = [{ ...owner, pullRequests: pullRequestsToMerge }]
+    const selectedTitles = (selectedGroupId: string | null) => {
+      renderInbox({
+        sessions: sessionsToRender,
+        selectedId: owner.id,
+        selectedGroupId,
+      })
+      const titles = Array.from(
+        container.querySelectorAll(
+          '[aria-current="true"] :is(.inbox-item-title, .session-title)',
+        ),
+        (title) => title.textContent,
+      )
+      act(() => root?.unmount())
+      root = null
+      return titles
+    }
+    const itemKeys = listInboxItems(sessionsToRender).map(({ key }) => key)
+
+    expect([...itemKeys, rowGroupId].map(selectedTitles)).toEqual([
+      ['PR #12 Limit the retries'],
+      ['Wait for the integration check'],
+    ])
+  },
+)
+
+it('leaves the wait result off the Merge row', () => {
+  renderInbox({
+    sessions: [
+      {
+        ...waitingSession('sample-pr'),
+        category: 'needs_action',
+        untilDoneNeedsAction: true,
+        untilDoneResult: {
+          outcome: 'failed',
+          taskId: 'sample-wait',
+          targets: [],
+          occurredAt: since,
+          reason: 'The sample request was closed without merging.',
+        },
+        pullRequests: pullRequestsToMerge,
+      },
+    ],
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.inbox-item-note'),
+      (note) => note.textContent,
+    ),
+  ).toEqual([])
+})
+
 it('selects a clicked row by its session and item key', () => {
   const listed = sessionsWithItems()
   const onSelect = vi.fn()
