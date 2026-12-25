@@ -36,11 +36,6 @@
   cursor: pointer;
 }
 
-/* Keeps the whole focus ring of a button at the edge of the screen. */
-.own-message-band button:focus-visible {
-  outline-offset: -2px;
-}
-
 .own-message-band-go {
   display: flex;
   min-width: 0;

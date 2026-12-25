@@ -139,6 +139,7 @@
   .merge-band-line,
   .waiting-targets-band-toggle,
   .conversation-load-older,
+  .own-message-band button,
   .mobile-conversation-back,
   .chat-question-choices [data-slot='button'],
   .web-ui-pane-full-screen,

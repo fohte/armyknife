@@ -303,6 +303,16 @@ function disabledArrows() {
   )
 }
 
+function focusLook(selector: string) {
+  const button = find(selector)
+  const style = getComputedStyle(button)
+  return {
+    focused: document.activeElement === button,
+    outline: style.outlineStyle,
+    background: style.backgroundColor,
+  }
+}
+
 function highlighted() {
   return Array.from(
     container.querySelectorAll<HTMLElement>('[data-own-message-highlighted]'),
@@ -748,6 +758,18 @@ it('shows the message before the linked window, not one after it', async () => {
   await nextFrames()
 
   expect(band()).toEqual(earlierBand)
+})
+
+it('lights up a button of the band reached by Tab instead of ringing it', async () => {
+  await render({ ownMessageSource: listSource(messages, []) })
+  find(go).focus()
+  await act(() => userEvent.tab())
+
+  expect(focusLook(previousArrow)).toEqual({
+    focused: true,
+    outline: 'none',
+    background: 'rgb(63, 63, 70)',
+  })
 })
 
 it('steps between your messages and disables the arrow at the end', async () => {
