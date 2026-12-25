@@ -3,6 +3,7 @@ import '#components/conversation-pane-view.css'
 import '#components/pending-cards.css'
 import '#components/mobile-conversation-layout.css'
 import '#components/inbox-item-pane.css'
+import '#components/conversation-keyboard.css'
 
 import { Button } from '@fohte/ui/button'
 import { type ComponentProps, type ReactNode, type Ref, useRef } from 'react'
@@ -20,11 +21,12 @@ import { pullRequestUrl } from '#components/session-pull-request-list'
 import { SettledBand } from '#components/settled-band'
 import { SettledCardContext } from '#components/settled-card-context'
 import type { SettledOutcome } from '#components/settled-outcome'
-import { useKeyboardDismiss } from '#components/use-keyboard-dismiss'
 import {
-  keepFieldFocused,
-  useRevealedField,
-} from '#components/use-pending-cards-layout'
+  type ConversationKeyboard,
+  keepCardFieldFocused,
+} from '#components/use-conversation-keyboard'
+import { useKeyboardDismiss } from '#components/use-keyboard-dismiss'
+import { useRevealedField } from '#components/use-pending-cards-layout'
 import { WaitingDuration } from '#components/waiting-duration'
 import {
   type InboxItem,
@@ -32,7 +34,7 @@ import {
   inboxItemWaitingSince,
   inboxKindLabel,
 } from '#inbox-items'
-import { useFocusedTextFieldWithin } from '#mobile-layout'
+import { useFocusedTextField } from '#mobile-layout'
 import type { ChatItem } from '#types'
 
 type RowProps = ComponentProps<typeof ConversationMessageRow>
@@ -72,6 +74,8 @@ export type InboxItemPaneViewProps = {
   restartBand?: ReactNode
   // The reply box, or what takes its place.
   footer: ReactNode
+  // Stands for the focused phone field, for states that need the keyboard up.
+  defaultTypingIn?: ConversationKeyboard
   fileDropActive?: boolean
   dragHandlers?: Pick<
     ComponentProps<'section'>,
@@ -97,6 +101,7 @@ export function InboxItemPaneView({
   titleRef,
   restartBand,
   footer,
+  defaultTypingIn,
   fileDropActive = false,
   dragHandlers = {},
 }: InboxItemPaneViewProps) {
@@ -106,8 +111,16 @@ export function InboxItemPaneView({
   const isError = waiting.kind === 'Error'
   const isMobile = onBack !== undefined
   const scrollRef = useRef<HTMLDivElement>(null)
-  const typing = useFocusedTextFieldWithin(isMobile, scrollRef)
-  useRevealedField(scrollRef, typing)
+  const footerRef = useRef<HTMLDivElement>(null)
+  const focused = useFocusedTextField(
+    isMobile,
+    (field): ConversationKeyboard | null => {
+      if (footerRef.current?.contains(field) === true) return 'reply'
+      return scrollRef.current?.contains(field) === true ? 'card' : null
+    },
+  )
+  const keyboard = defaultTypingIn ?? focused
+  useRevealedField(scrollRef, keyboard === 'card')
   const keyboardDismiss = useKeyboardDismiss(isMobile)
 
   const row = (
@@ -155,7 +168,7 @@ export function InboxItemPaneView({
       className="conversation-pane inbox-item-pane"
       aria-label={title}
       data-mobile={isMobile ? 'true' : undefined}
-      data-typing={typing ? 'card' : undefined}
+      data-keyboard={keyboard ?? undefined}
       data-settled={settled === null ? undefined : 'true'}
       {...dragHandlers}
       {...keyboardDismiss}
@@ -211,7 +224,7 @@ export function InboxItemPaneView({
         className="inbox-item-pane-scroll"
         key={item.key}
         ref={scrollRef}
-        onMouseDown={typing ? keepFieldFocused : undefined}
+        onMouseDown={keyboard === 'card' ? keepCardFieldFocused : undefined}
       >
         <div className={`inbox-item-pane-body${isError ? ' is-error' : ''}`}>
           <ReferenceWriter.Provider value={session.id}>
@@ -309,7 +322,9 @@ export function InboxItemPaneView({
       </div>
       {restartBand}
       {settled === null ? null : <SettledBand outcome={settled} />}
-      <div className="inbox-item-pane-footer">{footer}</div>
+      <div className="inbox-item-pane-footer" ref={footerRef}>
+        {footer}
+      </div>
     </section>
   )
 }

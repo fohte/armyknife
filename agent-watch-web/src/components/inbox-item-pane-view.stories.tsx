@@ -294,11 +294,10 @@ export const Settled: Story = {
   },
 }
 
-const onPhone: Story['args'] = {
-  onBack: () => undefined,
-  footer: (
+function phoneComposer(draft: string) {
+  return (
     <MessageComposer
-      draft=""
+      draft={draft}
       placeholder="Reply to this session"
       disabled={false}
       isSending={false}
@@ -313,7 +312,12 @@ const onPhone: Story['args'] = {
       onSend={() => undefined}
       onInterrupt={() => undefined}
     />
-  ),
+  )
+}
+
+const onPhone: Story['args'] = {
+  onBack: () => undefined,
+  footer: phoneComposer(''),
 }
 
 function restartBand(isMobile: boolean) {
@@ -347,18 +351,26 @@ export const RestartPending: Story = {
 }
 
 // Inside the app shell, whose button styles the phone sizes have to beat.
-const phoneDecorators: Story['decorators'] = [
-  (Story) => (
-    <div
-      className="agent-watch-shell story-mobile-layout"
-      data-layout="mobile"
-      data-mobile-screen="item"
-      style={{ width: 390, height: 800 }}
-    >
-      <Story />
-    </div>
-  ),
-]
+function phoneFrame(height: number): NonNullable<Story['decorators']> {
+  return [
+    (Story) => (
+      <div
+        className="agent-watch-shell story-mobile-layout"
+        data-layout="mobile"
+        data-mobile-screen="item"
+        style={{ width: 390, height }}
+      >
+        <Story />
+      </div>
+    ),
+  ]
+}
+
+const phoneDecorators = phoneFrame(800)
+// The height left above the keyboard.
+const typingDecorators = phoneFrame(508)
+
+const typedReply = 'Also send it to the person on call at night.'
 
 export const PhoneQuestion: Story = {
   name: 'On a phone, a question has a back button above tall choices',
@@ -412,4 +424,33 @@ export const PhoneRestartPending: Story = {
   name: 'On a phone, a pending restart spans the screen above the reply box',
   args: { ...CritReview.args, ...onPhone, restartBand: restartBand(true) },
   decorators: phoneDecorators,
+}
+
+export const PhoneReplying: Story = {
+  name: 'On a phone, only the item and the reply stay while the reply is typed',
+  args: {
+    ...Proposal.args,
+    ...onPhone,
+    footer: phoneComposer(typedReply),
+    restartBand: restartBand(true),
+    defaultTypingIn: 'reply',
+  },
+  decorators: typingDecorators,
+}
+
+export const PhoneSettledWhileReplying: Story = {
+  name: 'On a phone, an item settled while the reply is typed keeps its result and Next item',
+  args: {
+    ...Settled.args,
+    ...onPhone,
+    footer: phoneComposer(typedReply),
+    defaultTypingIn: 'reply',
+  },
+  decorators: typingDecorators,
+}
+
+export const PhoneCommenting: Story = {
+  name: 'On a phone, a comment of a card is typed without the reply box',
+  args: { ...Todo.args, ...onPhone, defaultTypingIn: 'card' },
+  decorators: typingDecorators,
 }

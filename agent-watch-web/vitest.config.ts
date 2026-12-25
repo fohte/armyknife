@@ -58,6 +58,7 @@ const appTestFiles = [
   'src/components/conversation-pane-view.browser.test.tsx',
   'src/components/conversation-pane-view-keyboard.browser.test.tsx',
   'src/components/conversation-pane-view-reply-height.browser.test.tsx',
+  'src/components/inbox-item-pane-view-keyboard.browser.test.tsx',
   'src/components/conversation-pane-view-pending-list.browser.test.tsx',
   'src/components/inbox-filter-dialog.browser.test.tsx',
   'src/components/inbox-filter-saved-views.test.tsx',
