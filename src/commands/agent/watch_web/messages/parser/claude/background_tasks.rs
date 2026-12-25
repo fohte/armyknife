@@ -226,6 +226,13 @@ fn is_background_tool(name: &str, input: Option<&Value>, record: &Value) -> bool
             .and_then(|input| input.get("run_in_background"))
             .and_then(Value::as_bool)
             == Some(true))
+        // A Bash command moved to the background by its timeout has no
+        // `run_in_background` input; only its structured result tells.
+        || (name == "Bash"
+            && record
+                .get("toolUseResult")
+                .and_then(|result| result.get("backgroundTaskId"))
+                .is_some_and(Value::is_string))
         || (name == "Agent" && is_async_agent_result(record.get("toolUseResult")))
 }
 
@@ -346,6 +353,50 @@ mod tests {
             )
             .unwrap(),
             (background_bash_messages(), expected_tasks),
+        );
+    }
+
+    #[rstest]
+    fn lists_bash_tasks_moved_to_background_by_timeout(
+        timed_out_bash_transcript: String,
+        running_background_task: BackgroundTask,
+    ) {
+        assert_eq!(
+            parse_with_background_tasks_and_peer_out_messages(
+                Cursor::new(timed_out_bash_transcript),
+                None,
+                None,
+                None,
+                timestamp("2026-01-01T00:01:30Z"),
+                &[],
+            )
+            .unwrap(),
+            (background_bash_messages(), vec![running_background_task]),
+        );
+    }
+
+    #[rstest]
+    fn completion_notification_removes_timed_out_bash_task(timed_out_bash_transcript: String) {
+        let notification = json!({
+            "uuid": "fixture-notification-row",
+            "parentUuid": "fixture-disconnected-parent-row",
+            "type": "user",
+            "origin": {"kind": "task-notification"},
+            "message": {"content": "<task-notification><task-id>fixture-task-id</task-id><status>completed</status></task-notification>"},
+        });
+        let mut expected_messages = background_bash_messages();
+        expected_messages.push(ChatItem::Event {
+            kind: super::super::super::super::EventKind::System,
+            text: "Background task fixture-task-id completed".to_string(),
+            timestamp: None,
+            failed: false,
+        });
+
+        assert_notification_transcript(
+            timed_out_bash_transcript,
+            notification,
+            expected_messages,
+            Vec::new(),
         );
     }
 
@@ -996,6 +1047,16 @@ mod tests {
             {"uuid":"fixture-prompt-row","parentUuid":null,"type":"user","message":{"content":"Watch the fixture build."}}
             {"uuid":"fixture-bash-call-row","parentUuid":"fixture-prompt-row","type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","id":"fixture-bash-tool-use-id","name":"Bash","input":{"command":"watch fixture build","description":"Watch the synthetic build","run_in_background":true}}]}}
             {"uuid":"fixture-bash-result-row","parentUuid":"fixture-bash-call-row","type":"user","sourceToolAssistantUUID":"fixture-bash-call-row","toolUseResult":{},"message":{"content":[{"type":"tool_result","tool_use_id":"fixture-bash-tool-use-id","content":"Command running in background with ID: fixture-task-id. Output is being written to: /fixture/task-output.log"}]}}
+        "#}
+        .to_string()
+    }
+
+    #[fixture]
+    fn timed_out_bash_transcript() -> String {
+        indoc! {r#"
+            {"uuid":"fixture-prompt-row","parentUuid":null,"type":"user","message":{"content":"Watch the fixture build."}}
+            {"uuid":"fixture-bash-call-row","parentUuid":"fixture-prompt-row","type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","id":"fixture-bash-tool-use-id","name":"Bash","input":{"command":"watch fixture build","description":"Watch the synthetic build"}}]}}
+            {"uuid":"fixture-bash-result-row","parentUuid":"fixture-bash-call-row","type":"user","sourceToolAssistantUUID":"fixture-bash-call-row","toolUseResult":{"backgroundTaskId":"fixture-task-id","timedOutAfterMs":3000},"message":{"content":[{"type":"tool_result","tool_use_id":"fixture-bash-tool-use-id","content":"Command did not complete within its 3s timeout and was moved to the background (ID: fixture-task-id). Output is being written to: /fixture/task-output.log"}]}}
         "#}
         .to_string()
     }
