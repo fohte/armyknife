@@ -22,11 +22,16 @@ pub(crate) struct WatchWebQueuedPrompt {
 }
 
 impl WatchWebQueuedPrompt {
-    /// Whether the server has kept the message back, so no transcript holds it.
+    /// Whether no transcript will show the message as delivered, because the server kept it back
+    /// or it was cancelled.
     pub(crate) fn is_held_back(&self) -> bool {
         matches!(
             self.hold,
-            Some(WatchWebPromptHold::Held | WatchWebPromptHold::Undelivered)
+            Some(
+                WatchWebPromptHold::Held
+                    | WatchWebPromptHold::Undelivered
+                    | WatchWebPromptHold::Cancelled
+            )
         )
     }
 }
@@ -323,14 +328,7 @@ pub(crate) fn watch_web_queued_prompts(
     }
 
     let connection = open_connection(sessions_dir)?;
-    watch_web_queued_prompts_from_connection(&connection, session_id)
-}
-
-pub(super) fn watch_web_queued_prompts_from_connection(
-    connection: &Connection,
-    session_id: &str,
-) -> Result<Vec<WatchWebQueuedPrompt>> {
-    query_queued_prompts(connection, session_id, false)
+    query_queued_prompts(&connection, session_id, false)
 }
 
 pub(super) fn query_queued_prompts(
@@ -372,6 +370,7 @@ pub(super) fn query_queued_prompts(
                 sent_at,
                 hold_state,
             ) = row?;
+            let hold = WatchWebPromptHold::from_db_value(hold_state)?;
             Ok(WatchWebQueuedPrompt {
                 id,
                 message_id,
@@ -381,10 +380,12 @@ pub(super) fn query_queued_prompts(
                     .map(|data| serde_json::from_str(&data))
                     .transpose()?,
                 attachments: serde_json::from_str(&attachments)?,
-                resolved,
+                // Nothing waits on a cancelled message, though cancelling leaves the column
+                // unset.
+                resolved: resolved || hold == Some(WatchWebPromptHold::Cancelled),
                 receiver_pid,
                 sent_at: DateTime::parse_from_rfc3339(&sent_at)?.with_timezone(&Utc),
-                hold: WatchWebPromptHold::from_db_value(hold_state)?,
+                hold,
             })
         })
         .collect::<Result<Vec<_>>>()?;
