@@ -473,12 +473,20 @@ it.each([
     ids: ['first', 'second'],
     buttons: [[], ['Send all 2 now']],
   },
-])('offers the buttons of $name', async ({ engine, ids, buttons }) => {
+  {
+    name: 'queued messages followed by one waiting for idle',
+    engine: 'claude' as const,
+    ids: ['first', 'second'],
+    waiting: [heldMessage],
+    buttons: [['Cancel'], ['Send all 2 now', 'Cancel'], ['Send now', 'Cancel']],
+  },
+])('offers the buttons of $name', async ({ engine, ids, waiting, buttons }) => {
   await renderPane(
     // Input typed in the terminal has no ID and is not counted.
     () => [
       { type: 'queued_user', content: [{ type: 'text', text: 'typed' }] },
       ...ids.map(queuedMessage),
+      ...(waiting ?? []),
     ],
     cancelledResponse,
     { ...session, engine },
@@ -490,11 +498,15 @@ it.each([
 
 it('sends all queued messages and disables their buttons meanwhile', async () => {
   const urls: string[] = []
+  let resolveSend: (response: Response) => void = () => undefined
+  const send = new Promise<Response>((resolve) => {
+    resolveSend = resolve
+  })
   await renderPane(
     () => ['first', 'second'].map(queuedMessage),
     (url) => {
       urls.push(url)
-      return new Promise<Response>(() => undefined)
+      return send
     },
   )
   await waitFor(() => document.querySelector('.chat-held-actions') !== null)
@@ -510,5 +522,55 @@ it('sends all queued messages and disables their buttons meanwhile', async () =>
       ['Cancel (disabled)'],
       ['Send all 2 now (disabled)', 'Cancel (disabled)'],
     ],
+  })
+  // A send left pending would hold back the updates of the following tests.
+  await act(async () => {
+    resolveSend(jsonResponse({ ok: true }))
+    await send
+  })
+})
+
+it('does not bring back a message cancelled before its send has finished', async () => {
+  let listed: ChatItem[] = []
+  let sentId = ''
+  let resolveSend: (response: Response) => void = () => undefined
+  const send = new Promise<Response>((resolve) => {
+    resolveSend = resolve
+  })
+  const reopen = await renderPane(
+    () => listed,
+    (url, body) => {
+      if (url.endsWith('/messages')) {
+        if (typeof body === 'object' && body !== null && 'messageId' in body) {
+          sentId = String(body.messageId)
+        }
+        return send
+      }
+      listed = []
+      return jsonResponse({ ok: true, content: 'A message', attachments: [] })
+    },
+  )
+  await act(async () => userEvent.fill(replyField(), 'A message'))
+  await act(async () => userEvent.keyboard('{Enter}'))
+  await waitFor(() => sentId !== '')
+  listed = [queuedMessage(sentId)]
+  reopen()
+  await waitFor(
+    () => document.querySelector('.chat-held-cancel:enabled') !== null,
+  )
+
+  await act(async () => userEvent.click(find('.chat-held-cancel')))
+  await waitFor(
+    () => document.querySelector('.async-action-item--success') !== null,
+  )
+
+  const snapshot = () => ({
+    rows: rowButtons(),
+    draft: replyField().value,
+  })
+  expect(snapshot()).toEqual({ rows: [], draft: 'A message' })
+  await act(async () => {
+    resolveSend(jsonResponse({ ok: true, queuedPromptId: sentId }))
+    await send
   })
 })
