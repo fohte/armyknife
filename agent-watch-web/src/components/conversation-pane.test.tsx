@@ -687,6 +687,7 @@ function LinkedMessageHighlightHarness({
     },
     messages,
     scrollRef,
+    placeOwnMessage: () => undefined,
   })
   return (
     <div ref={scrollRef}>
@@ -7659,8 +7660,8 @@ it('jumps between own messages with Alt-arrow shortcuts', () => {
     ],
     scrollTargets: [earlierMessage, laterMessage],
     scrollOptions: [
-      { block: 'center', behavior: 'instant' },
-      { block: 'center', behavior: 'instant' },
+      { block: 'start', behavior: 'instant' },
+      { block: 'start', behavior: 'instant' },
     ],
     highlightedMessages: [false, false, true],
     defaultPrevented: [true, true],
@@ -8660,7 +8661,7 @@ it('shows a row without a timestamp once after a page of the gap ends on it', as
   })
 })
 
-it('keeps every message when the linked page is cut while the gap is being read', async () => {
+it('keeps every message when the linked page is cut before the gap is read', async () => {
   keepGapUnread()
   // Two different rows that look the same end the linked page and head the
   // latest side.
@@ -8672,39 +8673,21 @@ it('keeps every message when the linked page is cut while the gap is being read'
     pagesLength: 305,
     rows: { 105: untimedRow, 205: untimedRow },
   })
-  let releaseLatest: () => void = () => undefined
-  const latestHeld = new Promise<void>((resolve) => {
-    releaseLatest = resolve
-  })
-  let releaseFirstRead: () => void = () => undefined
-  const firstReadHeld = new Promise<void>((resolve) => {
-    releaseFirstRead = resolve
-  })
+  const latest = holdLatestSide(server)
   let reads = 0
   await renderLatestOwnMessage(
     (url) => {
-      const response = server(url)
-      if (response === undefined) return response
-      if (url.includes('/messages?limit=')) {
-        return latestHeld.then(() => response)
-      }
-      if (!isGapRead(url)) return response
-      reads += 1
-      return reads === 1 ? firstReadHeld.then(() => response) : response
+      if (isGapRead(url)) reads += 1
+      return latest.respond(url)
     },
     'fixture-message-85',
     'fixture-message-85',
   )
 
   scrollMessageGapIntoView()
-  await waitForState(() => reads === 1)
   const readsBeforeLatest = reads
-  releaseLatest()
+  await latest.release()
   await waitForState(() => renderedMessageIds().includes('fixture-message-304'))
-  await act(async () => {
-    releaseFirstRead()
-    await new Promise((resolve) => window.setTimeout(resolve, 10))
-  })
   await readGapToEnd()
 
   const actual = () => ({
@@ -8713,12 +8696,252 @@ it('keeps every message when the linked page is cut while the gap is being read'
     rows: container.querySelectorAll('.chat-event').length,
   })
   expect(actual()).toEqual({
-    readsBeforeLatest: 1,
+    readsBeforeLatest: 0,
     ids: fixtureMessageIds([65, 104], [106, 204], [206, 304]),
     gap: null,
     rows: 2,
   })
 })
+
+// Answers the first pages and the refreshes of the latest side only once
+// released, while every other request is answered as usual.
+function holdLatestSide(
+  server: (url: string) => Promise<Response> | undefined,
+) {
+  let resolve: () => void = () => undefined
+  const released = new Promise<void>((settle) => {
+    resolve = settle
+  })
+  return {
+    respond: (url: string) => {
+      const response = server(url)
+      const isLatestSide =
+        url.includes('/messages?limit=') ||
+        (url.includes('/messages?from=') && !url.includes('&limit='))
+      return isLatestSide && response !== undefined
+        ? released.then(() => response)
+        : response
+    },
+    release: async () => {
+      await act(async () => {
+        resolve()
+        await new Promise((done) => window.setTimeout(done, 20))
+      })
+    },
+  }
+}
+
+// Reports every observed element as being on screen.
+function stubVisibleIntersectionObserver() {
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      private readonly callback: (
+        entries: { isIntersecting: boolean }[],
+      ) => void
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+        this.callback = callback
+      }
+      observe() {
+        this.callback([{ isIntersecting: true }])
+      }
+      disconnect() {
+        return undefined
+      }
+    },
+  )
+}
+
+it('reads the gap on screen without scrolling once the latest side arrives', async () => {
+  keepGapUnread()
+  const latest = holdLatestSide(
+    conversationServer({ engine: 'claude', own: [299], pagesLength: 300 }),
+  )
+  await renderLatestOwnMessage(
+    latest.respond,
+    'fixture-message-60',
+    'fixture-message-60',
+  )
+  stubVisibleIntersectionObserver()
+
+  await latest.release()
+  await waitForState(
+    () => container.querySelector('.conversation-message-gap') === null,
+  )
+
+  expect(loadedMessages()).toEqual({
+    ids: fixtureMessageIds([40, 299]),
+    gap: null,
+  })
+})
+
+it.each([
+  { conversation: 'not loaded yet', linkedOnLoading: true },
+  { conversation: 'already loaded', linkedOnLoading: false },
+])(
+  'counts the gap after an older page that arrives before the latest side of a conversation $conversation',
+  async ({ linkedOnLoading }) => {
+    keepGapUnread()
+    const latest = holdLatestSide(
+      conversationServer({
+        engine: 'claude',
+        own: [90, 299],
+        pagesLength: 300,
+        olderLength: 20,
+      }),
+    )
+    if (linkedOnLoading) {
+      await renderLatestOwnMessage(
+        latest.respond,
+        'fixture-message-90',
+        'fixture-message-90',
+      )
+    } else {
+      // The first page is answered, and the refresh of the jump is held.
+      await renderLatestOwnMessage(
+        (url) =>
+          url.includes('/messages?limit=')
+            ? conversationServer({ engine: 'claude', own: [90, 299] })(url)
+            : latest.respond(url),
+        undefined,
+        'fixture-message-299',
+      )
+      dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+      await waitForState(() =>
+        renderedMessageIds().includes('fixture-message-90'),
+      )
+    }
+
+    loadOlderMessages()
+    await waitForState(() =>
+      renderedMessageIds().includes('fixture-message-50'),
+    )
+    const beforeLatest = loadedMessages()
+    await latest.release()
+    await waitForState(() =>
+      renderedMessageIds().includes('fixture-message-299'),
+    )
+    const opened = loadedMessages()
+    await readGapToEnd()
+
+    const actual = () => ({ beforeLatest, opened, read: loadedMessages() })
+    const gap = '89 messages not loaded'
+    const ids = fixtureMessageIds([50, 110], [200, 299])
+    expect(actual()).toEqual({
+      beforeLatest: {
+        ids: linkedOnLoading ? fixtureMessageIds([50, 110]) : ids,
+        gap,
+      },
+      opened: { ids, gap },
+      read: { ids: fixtureMessageIds([50, 299]), gap: null },
+    })
+  },
+)
+
+// Fails the first page of the latest side, so that a linked window opens alone,
+// and holds the retry that follows until released.
+function failFirstLatestPage(
+  server: (url: string) => Promise<Response> | undefined,
+) {
+  const latest = holdLatestSide(server)
+  let failed = false
+  return {
+    respond: (url: string) => {
+      if (failed || !url.includes('/messages?limit=')) {
+        return latest.respond(url)
+      }
+      failed = true
+      return Promise.resolve(jsonResponse({ error: 'fixture_failure' }, 500))
+    },
+    release: latest.release,
+  }
+}
+
+it('reads the gap only once the latest side loads after failing', async () => {
+  keepGapUnread()
+  const server = failFirstLatestPage(
+    conversationServer({ engine: 'claude', own: [299], pagesLength: 300 }),
+  )
+  let reads = 0
+  await renderLatestOwnMessage(
+    (url) => {
+      if (isGapRead(url)) reads += 1
+      return server.respond(url)
+    },
+    'fixture-message-60',
+    'fixture-message-60',
+  )
+  await waitForState(() => alertText() !== null)
+  scrollMessageGapIntoView()
+  const readsBeforeLatest = reads
+
+  await server.release()
+  await waitForState(() => renderedMessageIds().includes('fixture-message-299'))
+  await readGapToEnd()
+
+  const actual = () => ({ readsBeforeLatest, ...loadedMessages() })
+  expect(actual()).toEqual({
+    readsBeforeLatest: 0,
+    ids: fixtureMessageIds([40, 299]),
+    gap: null,
+  })
+})
+
+it('keeps the error of the latest side when an older linked page arrives', async () => {
+  keepGapUnread()
+  const server = failFirstLatestPage(
+    conversationServer({ engine: 'claude', own: [299], olderLength: 20 }),
+  )
+  await renderLatestOwnMessage(
+    server.respond,
+    'fixture-message-60',
+    'fixture-message-60',
+  )
+  await waitForState(() => alertText() !== null)
+
+  loadOlderMessages()
+  await waitForState(() => renderedMessageIds().includes('fixture-message-20'))
+
+  const actual = () => ({ ids: renderedMessageIds(), alert: alertText() })
+  expect(actual()).toEqual({
+    ids: fixtureMessageIds([20, 80]),
+    alert: 'fixture_failure',
+  })
+})
+
+it.each([
+  { place: 'the linked page', linked: 185, first: 145 },
+  { place: 'the linked message', linked: 250, first: 180 },
+])(
+  'shows rows once when the latest side loads into $place after failing',
+  async ({ linked, first }) => {
+    keepGapUnread()
+    const server = failFirstLatestPage(
+      conversationServer({
+        engine: 'claude',
+        own: [299],
+        olderLength: 20,
+        latestOlderLength: 20,
+      }),
+    )
+    const linkedId = `fixture-message-${String(linked)}`
+    await renderLatestOwnMessage(server.respond, linkedId, linkedId)
+
+    await server.release()
+    await waitForState(() =>
+      renderedMessageIds().includes('fixture-message-299'),
+    )
+    loadOlderMessages()
+    await waitForState(() =>
+      renderedMessageIds().includes(`fixture-message-${String(first)}`),
+    )
+
+    expect(loadedMessages()).toEqual({
+      ids: fixtureMessageIds([first, 299]),
+      gap: null,
+    })
+  },
+)
 
 it('reads on past a page of the gap that holds only rows equal to the latest ones', async () => {
   keepGapUnread()

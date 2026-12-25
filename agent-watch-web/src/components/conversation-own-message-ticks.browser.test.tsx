@@ -632,13 +632,13 @@ it('moves to a queued message while a linked window is open', async () => {
 })
 
 it('counts Alt-Arrow moves from the message pressed', async () => {
-  // All of yours stay on the screen, so the move does not start from the first.
+  // All of yours end the conversation, so they stay on the screen after the move
+  // and it does not start from the first.
   const shown = [
     ...replies,
     ownMessage('first', 'First request'),
     ownMessage('second', 'Second request'),
     ownMessage('third', 'Third request'),
-    ...replies,
   ]
   await render({
     messages: shown,
