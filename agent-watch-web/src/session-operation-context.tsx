@@ -16,6 +16,7 @@ import {
   sessionOperationKey,
   submitSessionOperation,
 } from '#session-operations'
+import { countItemInputs, markItemInputsSent } from '#use-typing-in-item'
 
 type RunOptions = {
   optimisticDispatchers?: readonly ((operation: SessionOperation) => void)[]
@@ -126,6 +127,7 @@ function useOperationRunner(): SessionOperationContextValue {
           dispatch(operation)
         })
       })
+      const sentInputs = countItemInputs()
       const result = await submitSessionOperation(operation)
       if (result.isErr()) {
         clearConfirmationTimeout(key)
@@ -159,6 +161,7 @@ function useOperationRunner(): SessionOperationContextValue {
         return result
       }
       if (SETTLING_OPERATIONS.has(operation.type)) {
+        markItemInputsSent(sentInputs)
         setSucceededCounts((current) =>
           new Map(current).set(
             operation.sessionId,

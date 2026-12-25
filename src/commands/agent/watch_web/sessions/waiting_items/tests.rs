@@ -253,3 +253,53 @@ fn builds_items_from_proposals_and_unfolded_todos() {
         ] }),
     );
 }
+
+#[rstest]
+fn builds_unlisted_items_from_folded_todos() {
+    let todo = |seq, title: &str, folded| IncompleteAgentTodo {
+        session_id: "fixture-session".to_owned(),
+        seq,
+        title: title.to_owned(),
+        detail: None,
+        folded,
+        added_folded: false,
+        created_at: DateTime::UNIX_EPOCH,
+    };
+
+    let items =
+        folded_todo_waiting_items(&[todo(2, "Folded todo", true), todo(3, "Sample todo", false)]);
+
+    assert_eq!(
+        serde_json::to_value(items).unwrap(),
+        json!({ "fixture-session": [
+            { "kind": "Todo", "since": "1970-01-01T00:00:00Z", "title": "Folded todo", "seq": 2 },
+        ] }),
+    );
+}
+
+#[rstest]
+#[case::review_waiting_while_the_session_works(
+    reviewing_session(SessionStatus::Running),
+    json!([{ "kind": "Review", "since": "1970-01-01T00:16:40Z" }]),
+)]
+#[case::review_listed_while_the_session_waits(
+    reviewing_session(SessionStatus::WaitingInput),
+    json!([]),
+)]
+#[case::review_finished(
+    Session {
+        crit_not_waiting_urls: ["https://crit.example/review/1".to_owned()].into(),
+        ..reviewing_session(SessionStatus::Running)
+    },
+    json!([]),
+)]
+fn keeps_a_crit_review_left_out_of_the_list(#[case] session: Session, #[case] expected: Value) {
+    let items = unlisted_waiting_items(
+        &session,
+        session.display_status(),
+        Utc.timestamp_opt(1_000, 0).unwrap(),
+        &[],
+    );
+
+    assert_eq!(serde_json::to_value(items).unwrap(), expected);
+}

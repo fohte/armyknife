@@ -7,12 +7,10 @@ export function InboxItemMerge({
   session,
   pullRequest,
   isMobile,
-  onMergeStart,
 }: {
   session: Session
   pullRequest: PullRequest
   isMobile: boolean
-  onMergeStart: () => void
 }) {
   const merge = usePullRequestMerge({
     session,
@@ -33,7 +31,6 @@ export function InboxItemMerge({
         }}
         onRetry={() => {
           if (action?.status !== 'mergeFailed') return
-          onMergeStart()
           merge.retryMerge(action.id)
         }}
       />
@@ -45,10 +42,7 @@ export function InboxItemMerge({
           merging={merge.isMerging(merge.mergeTarget)}
           mobile={isMobile}
           onCancel={merge.closeMergeConfirmation}
-          onConfirm={() => {
-            onMergeStart()
-            merge.confirmMerge()
-          }}
+          onConfirm={merge.confirmMerge}
         />
       ) : null}
     </>

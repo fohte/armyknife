@@ -149,6 +149,15 @@ function session(
   }
 }
 
+// Left out of the Inbox list by its category, while it still waits.
+function waitingSession(
+  id: string,
+  title: string,
+  category: Session['category'],
+): Session {
+  return { ...session(id, title), category, kind: null }
+}
+
 function untilDoneResult(
   outcome: UntilDoneResult['outcome'],
   occurredAt: string,
@@ -1550,7 +1559,7 @@ it.each(['in_progress', 'waiting'] as const)(
       revision: 2,
       sessions: [
         session('session-a', 'First session'),
-        session('session-b', 'Second session', category),
+        waitingSession('session-b', 'Second session', category),
       ],
     })
     const listed = readSessionTitles()
@@ -1582,7 +1591,7 @@ it.each(['j', 'k'])(
     })
     publishSessions({
       revision: 2,
-      sessions: [session('session-a', 'First session', 'in_progress')],
+      sessions: [waitingSession('session-a', 'First session', 'in_progress')],
     })
     act(() => {
       dispatchKey(window, key)

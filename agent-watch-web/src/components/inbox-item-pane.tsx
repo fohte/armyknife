@@ -32,8 +32,6 @@ export type InboxItemPaneProps = {
   onPrevious?: (() => void) | undefined
   onNext?: (() => void) | undefined
   onBack?: InboxItemPaneViewProps['onBack']
-  // A merge was started from this screen for the shown item.
-  onMergeStart: () => void
   notice?: ReactNode
   refreshKey: number
   titleRef?: Ref<HTMLHeadingElement>
@@ -57,7 +55,6 @@ export function InboxItemPane({
   onPrevious,
   onNext,
   onBack,
-  onMergeStart,
   notice,
   refreshKey,
   titleRef,
@@ -206,7 +203,6 @@ export function InboxItemPane({
               session={current.session}
               pullRequest={current.pullRequest}
               isMobile={isMobile}
-              onMergeStart={onMergeStart}
             />
           )
         }

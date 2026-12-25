@@ -94,6 +94,7 @@ type Case = {
   // Rows the list holds beside its items.
   otherRows?: SessionNavigationRow[]
   picksFirst?: boolean
+  settled?: boolean
 }
 
 function resolve({
@@ -104,6 +105,7 @@ function resolve({
   sessionIds = ['a', 'b', 'c', 'later'],
   otherRows = [],
   picksFirst = true,
+  settled = false,
 }: Case) {
   const items = keys.map(item)
   return outcome(
@@ -116,6 +118,7 @@ function resolve({
       selectedRow: typeof selected === 'object' ? selected : null,
       open: open ?? null,
       succeededCount: () => succeeded,
+      openSettled: settled,
       picksFirst,
     }),
   )
@@ -222,11 +225,19 @@ describe('resolveInboxPane', () => {
       expected: { type: 'empty' },
     },
     {
-      name: 'keeps an item that left while its answer is sent or has failed',
+      name: 'keeps an item that left the list without being settled',
       keys: ['b:1'],
       selected: row('a:1'),
       open: opened('a:1', ['a:1', 'b:1']),
       expected: left('a:1'),
+    },
+    {
+      name: 'moves on from a settled item',
+      keys: ['b:1'],
+      selected: row('a:1'),
+      open: opened('a:1', ['a:1', 'b:1']),
+      settled: true,
+      expected: advanced('b:1'),
     },
     {
       name: 'keeps an answered item that is still listed',

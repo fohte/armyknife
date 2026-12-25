@@ -8,7 +8,7 @@ import {
   type OpenInboxItem,
   resolveInboxPane,
 } from '#inbox-item-selection'
-import type { InboxItem } from '#inbox-items'
+import { type InboxItem, stillWaitsFor } from '#inbox-items'
 import {
   findItemPullRequest,
   findMergeAction,
@@ -18,6 +18,7 @@ import type { useSessionHistory } from '#session-history'
 import type { SessionNavigationRow } from '#session-navigation'
 import { useSessionOperations } from '#session-operation-context'
 import type { Session } from '#types'
+import { useTypingInItem } from '#use-typing-in-item'
 
 type SelectedRow = { sessionId: string; groupId: string | null }
 
@@ -29,7 +30,6 @@ export type InboxItemPaneState =
       onPrevious: (() => void) | undefined
       onNext: (() => void) | undefined
       advanced: boolean
-      onMergeStart: () => void
       // Set on a phone, where the item is a screen of its own.
       onBack?: (() => void) | undefined
     }
@@ -72,12 +72,13 @@ export function useInboxItemPane({
   const { succeededCounts } = useSessionOperations()
   const openRef = useRef<OpenInboxItem | null>(null)
   const actions = useOptionalAsyncActionFeedback()?.actions ?? []
-  // The items a merge was started for from their own screen.
-  const mergeStartedRef = useRef(new Set<string>())
-  const mergedFromScreen = (item: InboxItem) => {
+  const typing = useTypingInItem()
+  // Whether nothing is left to do for the item, wherever that was done.
+  const isSettled = (item: InboxItem) => {
     const { key, session, pullRequest } = item
-    if (pullRequest === undefined || !mergeStartedRef.current.has(key)) {
-      return false
+    if (pullRequest === undefined) {
+      const current = sessions.find(({ id }) => id === session.id)
+      return current !== undefined && !stillWaitsFor(current, key)
     }
     const latest = findItemPullRequest(sessions, item)?.pullRequest
     const status = findMergeAction(
@@ -86,10 +87,9 @@ export function useInboxItemPane({
       latest?.headSha,
     )?.status
     return (
+      latest?.state === 'Merged' ||
       status === 'merged' ||
-      status === 'alreadyMerged' ||
-      // A merge queue merges it later.
-      (status === 'queued' && latest?.state === 'Merged')
+      status === 'alreadyMerged'
     )
   }
   const decision: InboxPaneDecision | null = active
@@ -100,9 +100,12 @@ export function useInboxItemPane({
         selectedId,
         selectedRow,
         open: openRef.current,
-        openMerged:
-          openRef.current !== null && mergedFromScreen(openRef.current.item),
+        openSettled:
+          typing === 'none' &&
+          openRef.current !== null &&
+          isSettled(openRef.current.item),
         succeededCount: (sessionId) => succeededCounts.get(sessionId) ?? 0,
+        typingSinceSend: typing === 'typed',
         picksFirst: phoneBack === undefined,
       })
     : null
@@ -175,9 +178,6 @@ export function useInboxItemPane({
               open(next)
             },
       advanced: decision.advanced,
-      onMergeStart: () => {
-        mergeStartedRef.current.add(item.key)
-      },
       onBack: phoneBack,
     }
     listSelection = decision.listed

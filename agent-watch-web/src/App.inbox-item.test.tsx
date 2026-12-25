@@ -118,6 +118,16 @@ function askedQuestion(requestId?: string): ChatItem {
   }
 }
 
+function waitingFor(
+  waiting: Omit<NonNullable<Session['waitingItems']>[number], 'since'>,
+): Session {
+  return {
+    ...session('a', []),
+    kind: waiting.kind,
+    waitingItems: [{ since: '2020-01-01T00:00:00.000Z', ...waiting }],
+  }
+}
+
 function reviewSession(document: boolean): Session {
   const since = '2020-01-01T00:00:00.000Z'
   return {
@@ -478,7 +488,88 @@ it('opens the first item and moves to the next one once the answered item leaves
   expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
 })
 
-it('waits for the answer to succeed before leaving an item that already left the list', async () => {
+it('leaves a settled item without waiting for the answer to it', async () => {
+  respondToOperation = () => new Promise(() => undefined)
+  await render([session('a', [1]), session('b', [1])])
+  await click('Mark done')
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
+})
+
+it.each([
+  {
+    name: 'a to-do done while its session still waits',
+    before: session('a', [1, 2]),
+    after: session('a', [2]),
+    next: itemScreen('Check a 2', '1 of 2'),
+  },
+  {
+    name: 'a question answered while its session resumed',
+    before: askingSession('sample-request'),
+    after: session('a', [], 'in_progress'),
+    next: itemScreen('Check b 1', '1 of 1'),
+  },
+  {
+    name: 'a review finished while its session resumed',
+    before: reviewSession(false),
+    after: session('a', [], 'in_progress'),
+    next: itemScreen('Check b 1', '1 of 1'),
+  },
+  {
+    name: 'a proposal answered elsewhere',
+    before: waitingFor({ kind: 'Proposal', seq: 1, title: 'Pick a sample' }),
+    after: session('a', [], 'in_progress'),
+    next: itemScreen('Check b 1', '1 of 1'),
+  },
+  {
+    name: 'a permission approved elsewhere',
+    before: waitingFor({
+      kind: 'Approve',
+      requestId: 'sample-request',
+      tool: 'Bash',
+    }),
+    after: session('a', [], 'in_progress'),
+    next: itemScreen('Check b 1', '1 of 1'),
+  },
+])('opens the next item after $name', async ({ before, after, next }) => {
+  await render([before, session('b', [1])])
+  await publish([after, session('b', [1])])
+
+  expect(readScreen()).toEqual(next)
+})
+
+it.each([
+  {
+    name: 'a review still waiting while its session resumed',
+    before: reviewSession(false),
+    title: 'crit のレビュー',
+  },
+  {
+    name: 'a to-do folded while it is open',
+    before: session('a', [1]),
+    title: 'Check a 1',
+  },
+])('keeps $name until it is settled', async ({ before, title }) => {
+  await render([before, session('b', [1])])
+  await publish([
+    {
+      ...session('a', [], 'in_progress'),
+      unlistedWaitingItems: before.waitingItems ?? [],
+    },
+    session('b', [1]),
+  ])
+  const unlisted = readScreen()
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  const screens = () => ({ unlisted, settled: readScreen() })
+  expect(screens()).toEqual({
+    unlisted: itemScreen(title, null),
+    settled: itemScreen('Check b 1', '1 of 1'),
+  })
+})
+
+it('waits for the answer to succeed before leaving an item put off elsewhere', async () => {
   let succeed: () => void = () => undefined
   respondToOperation = () =>
     new Promise((resolve) => {
@@ -488,19 +579,22 @@ it('waits for the answer to succeed before leaving an item that already left the
     })
   await render([session('a', [1]), session('b', [1])])
   await click('Mark done')
-  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  await publish([session('a', [1], 'later'), session('b', [1])])
   const sending = readScreen()
   succeed()
   await settle()
 
-  expect(sending).toEqual(itemScreen('Check a 1', null))
-  expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
+  const screens = () => ({ sending, sent: readScreen() })
+  expect(screens()).toEqual({
+    sending: itemScreen('Check a 1', null),
+    sent: itemScreen('Check b 1', '1 of 1'),
+  })
 })
 
 it.each([
   {
     name: 'that left the list',
-    after: [session('a', [], 'in_progress'), session('b', [1])],
+    after: [session('a', [1], 'in_progress'), session('b', [1])],
     position: null,
   },
   {
@@ -547,9 +641,9 @@ it('does not carry a failure over to another item of the session', async () => {
   expect(readFailure()).toEqual(expectedOther)
 })
 
-it('keeps an item that left for another reason until moving on from it', async () => {
+it('keeps an item that left the list unsettled until moving on from it', async () => {
   await render([session('a', [1]), session('b', [1])])
-  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  await publish([session('a', [1], 'in_progress'), session('b', [1])])
   const left = readScreen()
   await press('j')
 
@@ -629,6 +723,159 @@ it('leaves the focus outside the item where it is when moving on', async () => {
     outsideFocused: true,
   })
 })
+
+const cardComment = '.inbox-item-pane .pending-card-body textarea'
+
+async function focus(selector: string) {
+  act(() => {
+    element(selector).focus()
+  })
+  await settle()
+}
+
+async function blur() {
+  act(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
+  })
+  await settle()
+}
+
+it.each([
+  {
+    name: 'the reply box',
+    waiting: session('a', [1]),
+    title: 'Check a 1',
+    field: '.inbox-item-pane textarea[aria-label="Message"]',
+  },
+  {
+    name: 'the comment of a card',
+    waiting: session('a', [1]),
+    title: 'Check a 1',
+    field: cardComment,
+  },
+  {
+    name: 'the free answer',
+    waiting: askingSession('sample-request'),
+    title: 'Which sample region?',
+    field: '.inbox-item-pane .chat-question-composer textarea',
+  },
+])(
+  'leaves a settled item only once $name loses the focus',
+  async ({ waiting, title, field }) => {
+    if (waiting.kind === 'Question') {
+      cardSeqs = []
+      chatMessages = [askedQuestion('sample-request')]
+    }
+    await render([waiting, session('b', [1])])
+    await focus(field)
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+    const typing = readScreen()
+    await blur()
+
+    const screens = () => ({ typing, left: readScreen() })
+    expect(screens()).toEqual({
+      typing: itemScreen(title, null),
+      left: itemScreen('Check b 1', '1 of 1'),
+    })
+  },
+)
+
+it('keeps a settled item while the focus moves to another of its fields', async () => {
+  await render([session('a', [1]), session('b', [1])])
+  await focus('.inbox-item-pane textarea[aria-label="Message"]')
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  await focus(cardComment)
+
+  expect(readScreen()).toEqual(itemScreen('Check a 1', null))
+})
+
+it('sends what is pressed on a settled item while a field has the focus', async () => {
+  await render([session('a', [1]), session('b', [1])])
+  await focus('.inbox-item-pane textarea[aria-label="Message"]')
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  const done = Array.from(container.querySelectorAll('button')).find(
+    (button) => button.textContent === 'Mark done',
+  )
+  if (done === undefined) throw new Error('Button not found: Mark done')
+  // Outside `act`, which would hold back rendering until the click ends.
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false)
+  await userEvent.click(done, { delay: 50 })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  await settle()
+
+  const actual = () => ({
+    ...readScreen(),
+    sent: operations.map(({ path }) => path),
+  })
+  expect(actual()).toEqual({
+    ...itemScreen('Check b 1', '1 of 1'),
+    sent: ['/api/sessions/a/todos/1/resolve'],
+  })
+})
+
+it.each([
+  {
+    name: 'leaves a settled item once a reply typed there is sent',
+    respond: () => Promise.resolve(json({})),
+    expected: itemScreen('Check b 1', '1 of 1'),
+  },
+  {
+    name: 'keeps a settled item whose reply failed while the field has the focus',
+    respond: failure,
+    expected: itemScreen('Check a 1', null),
+  },
+])('$name', async ({ respond, expected }) => {
+  respondToOperation = respond
+  await render([session('a', [1]), session('b', [1])])
+  await fillReply('Retry the sample job')
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  await act(async () => {
+    await userEvent.keyboard('{Enter}')
+  })
+  await settle()
+
+  expect(readScreen()).toEqual(expected)
+})
+
+it.each([
+  { name: 'after the reply is sent', typesWhileSending: false },
+  { name: 'while the reply is being sent', typesWhileSending: true },
+])(
+  'keeps a settled item while the next reply, typed $name, has the focus',
+  async ({ typesWhileSending }) => {
+    let succeed: () => void = () => undefined
+    respondToOperation = () =>
+      new Promise((resolve) => {
+        succeed = () => {
+          resolve(json({}))
+        }
+      })
+    const finishSending = async () => {
+      succeed()
+      await settle()
+    }
+    await render([session('a', [1]), session('b', [1])])
+    await fillReply('Retry the sample job')
+    await act(async () => {
+      await userEvent.keyboard('{Enter}')
+    })
+    await settle()
+    if (!typesWhileSending) await finishSending()
+    await fillReply('Then check the sample logs')
+    if (typesWhileSending) await finishSending()
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+    const typing = readScreen()
+    await blur()
+
+    const screens = () => ({ typing, left: readScreen() })
+    expect(screens()).toEqual({
+      typing: itemScreen('Check a 1', null),
+      left: itemScreen('Check b 1', '1 of 1'),
+    })
+  },
+)
 
 it('shows the empty screen until an item arrives', async () => {
   await render([session('a', [], 'in_progress')])
@@ -1248,7 +1495,7 @@ it('keeps an answered card on screen while its item is still listed', async () =
   })
 })
 
-it('shows a pull request to merge without a card, and keeps it once merged elsewhere', async () => {
+it('shows a pull request to merge without a card, and keeps it once no longer ready', async () => {
   await render([mergeSession()])
   const opened = readMergeItem()
   await clickRow('item')
@@ -1446,7 +1693,7 @@ it('retries a failed merge from the item', async () => {
   })
 })
 
-it("shows a merge pressed in another session's conversation, and stays on it", async () => {
+it("shows a merge pressed in another session's conversation, then moves on", async () => {
   const succeed = deferMerge()
   await render([newestMergeSession(), otherMergingSession()])
   await mergeFromOtherConversation()
@@ -1458,13 +1705,13 @@ it("shows a merge pressed in another session's conversation, and stays on it", a
   const screens = () => ({
     merging,
     merged,
-    left: readMergeControls(),
+    next: readScreen(),
     operations,
   })
   expect(screens()).toEqual({
     merging: mergeControls('Merging…', '1 of 2'),
     merged: mergeControls('✓ Merged', '1 of 2'),
-    left: mergeControls('✓ Merged', null),
+    next: itemScreen('Check p 1', '1 of 1'),
     operations: [mergeRequest('p')],
   })
 })
@@ -1652,12 +1899,14 @@ it.each([
   },
 )
 
+it('opens the next item once the pull request is merged elsewhere', async () => {
+  await render([newestMergeSession(), session('a', [1])])
+  await publish([mergeSession(false, { state: 'Merged' }), session('a', [1])])
+
+  expect(readScreen()).toEqual(itemScreen('Check a 1', '1 of 1'))
+})
+
 it.each([
-  {
-    name: 'merged elsewhere',
-    after: () => mergeSession(false, { state: 'Merged' }),
-    merge: '✓ Merged',
-  },
   {
     name: 'now in conflict',
     after: () => mergeSession(false, { mergeable: 'CONFLICTING' }),

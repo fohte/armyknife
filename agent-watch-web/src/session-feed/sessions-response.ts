@@ -117,9 +117,11 @@ export function isSession(value: unknown): value is Session {
     (value['vibeMode'] === undefined || isVibeMode(value['vibeMode'])) &&
     validPullRequest &&
     validPullRequests &&
-    (value['waitingItems'] === undefined ||
-      (Array.isArray(value['waitingItems']) &&
-        value['waitingItems'].every(isWaitingItem)))
+    [value['waitingItems'], value['unlistedWaitingItems']].every(
+      (items) =>
+        items === undefined ||
+        (Array.isArray(items) && items.every(isWaitingItem)),
+    )
   )
 }
 

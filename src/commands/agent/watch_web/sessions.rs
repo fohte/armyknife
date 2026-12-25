@@ -82,7 +82,8 @@ mod views;
 use self::views::{SessionViewDetails, check_interrupts, session_views};
 mod waiting_items;
 use self::waiting_items::{
-    WaitingContext, WaitingItem, load_permission_requests, stored_waiting_items, waiting_items,
+    WaitingContext, WaitingItem, folded_todo_waiting_items, load_permission_requests,
+    stored_waiting_items, unlisted_waiting_items, waiting_items,
 };
 mod referenced;
 pub(super) use self::referenced::ReferencedSessions;
@@ -284,6 +285,8 @@ pub(super) struct SessionView {
     review_document_ids: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     waiting_items: Vec<WaitingItem>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unlisted_waiting_items: Vec<WaitingItem>,
     // Side-table writes can change `/messages` without changing serialized session fields.
     #[serde(skip)]
     rev: i64,
@@ -332,6 +335,7 @@ pub(super) struct SessionSnapshot {
     folded_todo_summaries: HashMap<String, FoldedTodoSummary>,
     /// Waiting items that come from the session store.
     stored_waiting_items: HashMap<String, Vec<WaitingItem>>,
+    folded_todo_waiting_items: HashMap<String, Vec<WaitingItem>>,
     pending_card_revisions: HashMap<String, String>,
     agent_config: AgentConfig,
     vibe_config: Arc<Config>,
@@ -833,6 +837,7 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         unanswered_todo_titles,
         folded_todo_summaries,
         stored_waiting_items,
+        folded_todo_waiting_items: folded_todo_waiting_items(&incomplete_todos),
         pending_card_revisions,
         agent_config,
         vibe_config: Arc::new(config),
@@ -1097,6 +1102,7 @@ mod tests {
         unanswered_proposal_titles: HashMap<String, String>,
         unanswered_todo_titles: HashMap<String, String>,
         folded_todo_summaries: HashMap<String, FoldedTodoSummary>,
+        folded_todos: Vec<store::IncompleteAgentTodo>,
         pending_card_revisions: HashMap<String, String>,
         task_links: HashMap<String, Vec<LinkedSessionTask>>,
         task_updated_at: HashMap<String, DateTime<Utc>>,
@@ -1207,6 +1213,7 @@ mod tests {
                     stored_waiting_items(&proposals, &todos)?
                 },
                 folded_todo_summaries: self.folded_todo_summaries.clone(),
+                folded_todo_waiting_items: folded_todo_waiting_items(&self.folded_todos),
                 pending_card_revisions,
                 agent_config,
                 vibe_config: self.vibe_config.clone(),
@@ -1512,6 +1519,7 @@ mod tests {
             unanswered_proposal_titles: HashMap::new(),
             unanswered_todo_titles: HashMap::new(),
             folded_todo_summaries: HashMap::new(),
+            folded_todos: Vec::new(),
             pending_card_revisions: HashMap::new(),
             task_links: HashMap::from([
                 (
@@ -3819,12 +3827,20 @@ mod tests {
     }
 
     #[rstest]
+    #[case::still_waiting(false)]
+    #[case::finished(true)]
     #[tokio::test]
-    async fn sessions_feed_reports_completed_crit_review_while_todo_remains(
+    async fn sessions_feed_reports_crit_review_of_a_working_session_while_todo_remains(
         mut source: TestSessionSource,
+        #[case] review_finished: bool,
     ) {
         source.sessions[0].status = SessionStatus::Running;
         source.sessions[0].crit_urls = vec!["http://127.0.0.1:6000".to_string()];
+        if review_finished {
+            source.sessions[0]
+                .crit_not_waiting_urls
+                .insert("http://127.0.0.1:6000".to_string());
+        }
         source.unanswered_todo_titles.insert(
             "child-session".to_string(),
             "Check the sample page".to_string(),
@@ -3858,6 +3874,9 @@ mod tests {
         }]);
         expected["sessions"][0]["waitingItems"] =
             serde_json::json!([stored_waiting_item("Todo", "Check the sample page"),]);
+        if !review_finished {
+            expected["sessions"][0]["unlistedWaitingItems"] = waiting_since_last_activity("Review");
+        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3914,6 +3933,7 @@ mod tests {
                     "exposedUrl": "https://review.example.test/crit"
                 }
             ]);
+            expected["sessions"][0]["unlistedWaitingItems"] = waiting_since_last_activity("Review");
         }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
@@ -4536,6 +4556,15 @@ mod tests {
                 first_title: Some("Check the alert sound".to_string()),
             },
         );
+        source.folded_todos = vec![store::IncompleteAgentTodo {
+            session_id: "child-session".to_string(),
+            seq: 1,
+            title: "Check the alert sound".to_string(),
+            detail: None,
+            folded: true,
+            added_folded: false,
+            created_at: Utc.timestamp_opt(1_000, 0).unwrap(),
+        }];
 
         let mut expected = expected_response(
             "needs_action",
@@ -4563,6 +4592,8 @@ mod tests {
         expected["sessions"][0]["isWaitingForCritReview"] =
             serde_json::json!(is_waiting_for_crit_review);
         expected["sessions"][0]["waitingItems"] = waiting_since_last_activity(expected_kind);
+        expected["sessions"][0]["unlistedWaitingItems"] =
+            serde_json::json!([stored_waiting_item("Todo", "Check the alert sound")]);
         if status == SessionStatus::Failed {
             expected["sessions"][0]["waitingItems"][0]["title"] = serde_json::json!("last message");
         }

@@ -77,7 +77,24 @@ pub(super) fn stored_waiting_items(
             .or_default()
             .push(WaitingItem::proposal(*seq, proposal.title, *created_at));
     }
-    for todo in todos.iter().filter(|todo| !todo.folded) {
+    push_todos(&mut items, todos.iter().filter(|todo| !todo.folded));
+    Ok(items)
+}
+
+/// Items of the folded to-dos, by session ID.
+pub(super) fn folded_todo_waiting_items(
+    todos: &[IncompleteAgentTodo],
+) -> HashMap<String, Vec<WaitingItem>> {
+    let mut items = HashMap::new();
+    push_todos(&mut items, todos.iter().filter(|todo| todo.folded));
+    items
+}
+
+fn push_todos<'a>(
+    items: &mut HashMap<String, Vec<WaitingItem>>,
+    todos: impl Iterator<Item = &'a IncompleteAgentTodo>,
+) {
+    for todo in todos {
         items
             .entry(todo.session_id.clone())
             .or_default()
@@ -87,7 +104,6 @@ pub(super) fn stored_waiting_items(
                 todo.created_at,
             ));
     }
-    Ok(items)
 }
 
 /// Inputs of the pending permission requests, by request ID. One that cannot be read is left out.
@@ -156,6 +172,21 @@ pub(super) fn waiting_items(context: WaitingContext<'_>) -> Vec<WaitingItem> {
     }
     // Stable, so items that started together keep the order they were added in.
     items.sort_by_key(|item| item.since);
+    items
+}
+
+/// What the session still waits for although `waiting_items` leaves it out, so that an item already
+/// open on screen is not taken as settled.
+pub(super) fn unlisted_waiting_items(
+    session: &Session,
+    display_status: DisplayStatus,
+    last_activity_at: DateTime<Utc>,
+    folded_todos: &[WaitingItem],
+) -> Vec<WaitingItem> {
+    let mut items = folded_todos.to_vec();
+    if display_status != DisplayStatus::WaitingInput && session.is_waiting_for_crit_review() {
+        items.push(WaitingItem::new(SessionKind::Review, last_activity_at));
+    }
     items
 }
 
