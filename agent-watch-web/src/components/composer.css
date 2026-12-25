@@ -62,9 +62,13 @@
   height: 64px;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
-  overflow: hidden;
   border-radius: var(--aw-radius);
   background: var(--aw-bg-app);
+}
+
+/* Clipping an image preview would also clip the focus ring around it. */
+.composer-attachment-preview:has(> .composer-attachment-name) {
+  overflow: hidden;
 }
 
 .composer-attachment-image-trigger,
@@ -73,6 +77,11 @@
   height: 100%;
   border-radius: inherit;
   object-fit: cover;
+}
+
+/* Keeps the focus ring in view when focus scrolls the list. */
+.composer-attachment-image-trigger {
+  scroll-margin-block: 4px;
 }
 
 .composer-attachment-name {
@@ -225,6 +234,18 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 10px 15px 15px 10px;
+}
+
+/* Makes room for the focus ring below the last image without moving the images
+   or the textarea. `:where` keeps the specificity low enough for
+   new-session-panel.css, whose list clips nothing, to override this. */
+.composer-shell[data-mobile='true']
+  .composer-attachments:where(
+    :has(.composer-attachment-image-trigger:focus-visible)
+  ) {
+  position: relative;
+  top: 4px;
+  padding: 6px 15px 19px 10px;
 }
 
 .composer-shell[data-mobile='true'] .composer-attachment {
