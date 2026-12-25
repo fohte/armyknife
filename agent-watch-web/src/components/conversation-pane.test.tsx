@@ -10555,9 +10555,8 @@ it('keeps background tasks visible while the session waits for input', () => {
       container.querySelector(
         '.conversation-status-band--waiting .conversation-status-band-hourglass',
       ) !== null,
-    backgroundTasks: container.querySelector(
-      '.conversation-status-band-inline-detail',
-    )?.textContent,
+    backgroundTasks: container.querySelector('.conversation-status-band-counts')
+      ?.textContent,
     expanded: toggle.getAttribute('aria-expanded'),
   })
 
@@ -10572,10 +10571,12 @@ it('keeps background tasks visible while the session waits for input', () => {
   })
   expect(
     Array.from(
-      container.querySelectorAll('.conversation-status-band-expanded p'),
+      container.querySelectorAll(
+        '[aria-label="Full status details"] :is(p, li)',
+      ),
       (detail) => detail.textContent,
     ),
-  ).toEqual(['Watch the build pipeline · 2m 8s'])
+  ).toEqual(['Background tasks (1)', 'Watch the build pipeline·2m 8s'])
 })
 
 it('accepts classified messages and the active tool from messages endpoint', async () => {
@@ -10760,7 +10761,7 @@ it('shows running tasks in the desktop session info and keeps one dot per task',
     workingStatus: container.querySelector('.conversation-status-band-label')
       ?.textContent,
     backgroundTaskCount: container.querySelector(
-      '.conversation-status-band-inline-detail',
+      '.conversation-status-band-counts',
     )?.textContent,
     legacyTaskList:
       container.querySelector('.conversation-status-band-tasks') !== null,
@@ -10787,7 +10788,7 @@ it('shows running tasks in the desktop session info and keeps one dot per task',
         'cargo test -p fictional-crate2h 0m',
       ],
       workingStatus: 'Waiting',
-      backgroundTaskCount: 'Background tasks (2)',
+      backgroundTaskCount: 'Background tasks (1)·Subagents (1)',
       legacyTaskList: false,
     },
     closedDots: ['Running 2'],

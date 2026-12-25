@@ -59,6 +59,11 @@
   font-size: 12px;
 }
 
+.waiting-targets-band-task-count.is-below {
+  padding-left: var(--waiting-targets-band-indent);
+  white-space: nowrap;
+}
+
 .waiting-targets-band-separator {
   color: var(--aw-text-disabled);
 }

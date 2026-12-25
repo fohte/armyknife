@@ -399,3 +399,84 @@ export const ThePhoneCountsTheWorkBetweenTurns: Story = {
     ),
   ],
 }
+
+const phoneDecorators: Story['decorators'] = [
+  (Story) => (
+    <div style={{ width: '390px' }}>
+      <Story />
+    </div>
+  ),
+]
+
+const longReason =
+  'Waiting for an answer to the sample retention proposal before writing it to the settings file and updating the pull request'
+
+export const AWaitingReasonCountsALoneSubagent: Story = {
+  name: 'The cut waiting reason is followed by the count of a lone subagent',
+  args: {
+    state: state('waiting', longReason),
+    backgroundTasks: runningWork.slice(2),
+  },
+}
+
+export const AWaitingReasonCountsBothKinds: Story = {
+  name: 'The cut waiting reason is followed by both counts',
+  args: {
+    state: state('waiting', longReason),
+    backgroundTasks: runningWork,
+  },
+}
+
+export const AWaitingReasonListsWhatRuns: Story = {
+  name: 'The opened waiting band shows the whole reason above what runs',
+  args: { ...AWaitingReasonCountsBothKinds.args, defaultExpanded: true },
+}
+
+export const ThePhoneCountsBothKindsUnderAWaitingReason: Story = {
+  name: 'The phone band puts both counts under the waiting reason',
+  args: { ...AWaitingReasonCountsBothKinds.args, isMobile: true },
+  decorators: phoneDecorators,
+}
+
+export const ThePhoneListsWhatRunsUnderAWaitingReason: Story = {
+  name: 'The opened phone band lists what runs under the waiting reason',
+  args: { ...AWaitingReasonListsWhatRuns.args, isMobile: true },
+  decorators: phoneDecorators,
+}
+
+export const AWaitWithoutAReasonCountsBothKinds: Story = {
+  name: 'A wait without a reason shows both counts on the first line',
+  args: { state: state('waiting', null), backgroundTasks: runningWork },
+}
+
+export const TheCritReviewCountsBothKinds: Story = {
+  name: 'The Crit review button counts background tasks and a subagent',
+  args: {
+    state: state('crit-review', 'crit · PR #318'),
+    backgroundTasks: runningWork,
+  },
+}
+
+export const TheCritReviewCountsALoneSubagent: Story = {
+  name: 'The Crit review button counts a lone subagent as a subagent',
+  args: {
+    state: state('crit-review', 'crit · PR #318'),
+    backgroundTasks: runningWork.slice(2),
+  },
+}
+
+export const ThePhoneStacksBothKindsOnTheReviewButton: Story = {
+  name: 'The phone review band stacks both counts inside the button',
+  args: { ...TheCritReviewCountsBothKinds.args, isMobile: true },
+  decorators: phoneDecorators,
+}
+
+export const ThePhonePermissionStacksBothKinds: Story = {
+  name: 'The phone permission row stacks both counts inside the button',
+  args: {
+    state: state('permission', 'Bash  cargo run --package fictional'),
+    backgroundTasks: runningWork,
+    isMobile: true,
+  },
+  decorators: phoneDecorators,
+}

@@ -667,6 +667,13 @@ it.each([
     name: 'no target',
     category: 'in_progress' as const,
     targets: [],
+    expected: { kind: 'waiting', detail: 'Waiting for a sample check' },
+  },
+  {
+    name: 'neither a target nor a reason',
+    category: 'in_progress' as const,
+    targets: [],
+    waitingReason: null,
     expected: { kind: 'background-tasks', detail: 'Check the sample build' },
   },
   {
@@ -675,9 +682,20 @@ it.each([
     targets: [waitTarget],
     expected: { kind: 'background-tasks', detail: 'Check the sample build' },
   },
+  {
+    name: 'no target on a Later session',
+    category: 'later' as const,
+    targets: [],
+    expected: { kind: 'background-tasks', detail: 'Check the sample build' },
+  },
 ])(
   'maps a wait with $name and running background tasks to its band',
-  ({ category, targets, expected }) => {
+  ({
+    category,
+    targets,
+    waitingReason = 'Waiting for a sample check',
+    expected,
+  }) => {
     expect(
       getConversationStatusBandState({
         session: {
@@ -685,7 +703,7 @@ it.each([
           category,
           activityStatus: 'working',
           waitingForBackgroundTasks: true,
-          waitingReason: 'Waiting for a sample check',
+          waitingReason,
           agentWait: { targets },
         },
         messages: [],

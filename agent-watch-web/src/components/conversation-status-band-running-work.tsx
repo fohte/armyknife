@@ -33,12 +33,13 @@ export function RunningWorkCounts({
 
 export function RunningWorkDetails({
   id,
-  command,
+  lead,
   groups,
   describe = (text) => text,
 }: {
   id: string
-  command: ReactNode
+  // The command of a turn, or the reason of a wait.
+  lead: ReactNode
   groups: readonly RunningWorkGroup[]
   describe?: (text: string) => ReactNode
 }) {
@@ -48,8 +49,8 @@ export function RunningWorkDetails({
       id={id}
       aria-label="Full status details"
     >
-      {command == null || command === '' ? null : (
-        <p className="conversation-status-band-running-command">{command}</p>
+      {lead == null || lead === '' ? null : (
+        <p className="conversation-status-band-running-lead">{lead}</p>
       )}
       {groups.map(({ label, tasks }) => (
         <Fragment key={label}>

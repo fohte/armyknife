@@ -3,9 +3,13 @@ import '#components/reference-link.css'
 
 import { Button } from '@fohte/ui/button'
 import { Check, Diff, Hourglass, X } from 'lucide-react'
-import { useId, useState } from 'react'
+import { Fragment, useId, useState } from 'react'
 
 import { useBackgroundTaskElapsedSeconds } from '#components/background-task-elapsed-context'
+import {
+  groupRunningWork,
+  namedRunningWork,
+} from '#components/conversation-status-band-state'
 import { formatElapsedTime } from '#components/format-elapsed-time'
 import {
   issueStates,
@@ -155,8 +159,11 @@ export function WaitingTargetsBand({
   const next = linked[0]
   const many = targets.length > 1
   const single = many ? undefined : next
-  const hasTasks = backgroundTasks.length > 0
-  const taskCount = `Background tasks (${String(backgroundTasks.length)})`
+  const work = groupRunningWork(backgroundTasks)
+  const hasTasks = work.length > 0
+  const taskCount = namedRunningWork(work)
+  // The phone has no room for both counts on the first line.
+  const countsBelow = isMobile && work.length > 1
   const canOpen = many || hasTasks
   const isOpen = canOpen && isExpanded
   const progress = `${String(targets.length - remaining.length)} of ${String(targets.length)} done`
@@ -214,7 +221,7 @@ export function WaitingTargetsBand({
                 <span className="waiting-targets-band-resumes">{resumes}</span>
               </>
             ) : null}
-            {hasTasks ? (
+            {hasTasks && !countsBelow ? (
               <>
                 <Separator />
                 <span className="waiting-targets-band-task-count">
@@ -223,6 +230,11 @@ export function WaitingTargetsBand({
               </>
             ) : null}
           </div>
+          {countsBelow ? (
+            <div className="waiting-targets-band-task-count is-below">
+              {taskCount}
+            </div>
+          ) : null}
           {(many && isOpen) || next === undefined ? null : (
             <div className="waiting-targets-band-next">
               <TargetLink target={next} />
@@ -242,7 +254,7 @@ export function WaitingTargetsBand({
             aria-label={
               many
                 ? 'Show everything this session waits for'
-                : 'Show background tasks'
+                : 'Show what is running'
             }
             aria-expanded={isOpen}
             aria-controls={listId}
@@ -279,14 +291,18 @@ export function WaitingTargetsBand({
           ) : null}
           {hasTasks ? (
             <div className="waiting-targets-band-tasks">
-              {many ? (
-                <p className="waiting-targets-band-tasks-head">{taskCount}</p>
-              ) : null}
-              <ul>
-                {backgroundTasks.map((task) => (
-                  <TaskRow key={task.id} task={task} />
-                ))}
-              </ul>
+              {work.map(({ label, tasks }) => (
+                <Fragment key={label}>
+                  {many || work.length > 1 ? (
+                    <p className="waiting-targets-band-tasks-head">{label}</p>
+                  ) : null}
+                  <ul>
+                    {tasks.map((task) => (
+                      <TaskRow key={task.id} task={task} />
+                    ))}
+                  </ul>
+                </Fragment>
+              ))}
             </div>
           ) : null}
           {resumesInHead ? null : (

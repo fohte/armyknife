@@ -250,3 +250,36 @@ export const AllTargetsDoneWithTasksListedOnMobile: Story = {
     defaultExpanded: true,
   },
 }
+
+const subagent: BackgroundTask = {
+  id: 'fixture-subagent',
+  description: 'Survey the sample retry rules',
+  elapsedSeconds: 150,
+  kind: 'subagent',
+}
+const bothKinds = [...backgroundTasks, subagent]
+
+export const OneTargetWithASubagent: Story = {
+  name: 'The band counts a lone subagent while it waits for one pull request',
+  args: { targets: [merge], backgroundTasks: [subagent] },
+}
+
+export const OneTargetWithBothKinds: Story = {
+  name: 'The band counts both kinds while it waits for one pull request',
+  args: { targets: [merge], backgroundTasks: bothKinds },
+}
+
+export const OneTargetWithBothKindsListed: Story = {
+  name: 'The opened band heads each kind under the one pull request',
+  args: { ...OneTargetWithBothKinds.args, defaultExpanded: true },
+}
+
+export const OneTargetWithBothKindsOnMobile: Story = {
+  name: 'The mobile band puts both counts on the second line',
+  args: { ...OneTargetWithBothKinds.args, isMobile: true },
+}
+
+export const OneTargetWithBothKindsListedOnMobile: Story = {
+  name: 'The opened mobile band heads each kind under the one pull request',
+  args: { ...OneTargetWithBothKindsListed.args, isMobile: true },
+}

@@ -12,6 +12,7 @@ import {
 import {
   type ConversationStatusBandState,
   groupRunningWork,
+  namedRunningWork,
 } from '#components/conversation-status-band-state'
 import { formatElapsedTime } from '#components/format-elapsed-time'
 import { MarkdownMessage } from '#components/markdown-message'
@@ -110,27 +111,35 @@ export function ConversationStatusBand({
   const isWarning =
     isReview || state.kind === 'question' || state.kind === 'permission'
   const workByKind = groupRunningWork(backgroundTasks)
-  // A pending restart waits for all running work, so count it by kind.
-  // Between turns, a single kind keeps the usual line, which names the task.
+  // A turn shows its running work only while a pending restart waits for it.
   const runningWork =
-    restartPending &&
-    (state.kind === 'working' || state.kind === 'background-tasks')
+    state.kind === 'waiting' ||
+    state.kind === 'background-tasks' ||
+    (state.kind === 'working' && restartPending)
       ? workByKind
       : []
-  const showCounts = runningWork.length > (state.kind === 'working' ? 0 : 1)
+  const hasReason =
+    state.kind === 'waiting' && state.detail !== null && state.detail !== ''
+  // Whether the counts stand where the detail usually does. Between turns, a
+  // single kind keeps the usual line, which names the task.
+  const countsAsDetail =
+    state.kind === 'background-tasks'
+      ? runningWork.length > 1
+      : runningWork.length > 0 && !hasReason
+  // A reason keeps its place, and the counts follow it.
+  const reasonCounts = hasReason ? runningWork : []
+  // The phone has no room for both counts next to a reason.
+  const countsBelow = isMobile && reasonCounts.length > 1
+  const opensRunningWork = countsAsDetail || reasonCounts.length > 0
   const title =
     state.kind === 'working' ? (
-      showCounts && isMobile ? (
+      countsAsDetail && isMobile ? (
         statusLabels.working
       ) : (
         <WorkingTitle elapsedSeconds={elapsedSeconds} sessionId={sessionId} />
       )
     ) : state.kind === 'background-tasks' ? (
-      showCounts || workByKind.length === 1 ? (
-        workByKind[0]?.label
-      ) : (
-        `Background tasks (${String(backgroundTasks.length)})`
-      )
+      (workByKind[0]?.label ?? statusLabels[state.kind])
     ) : (
       statusLabels[state.kind]
     )
@@ -171,11 +180,7 @@ export function ConversationStatusBand({
           : state.detail === null || state.detail === ''
             ? state.detail
             : linkReferences(state.detail)
-  const inlineDetail =
-    state.kind === 'waiting' && detail == null && backgroundTasks.length > 0
-      ? `Background tasks (${String(backgroundTasks.length)})`
-      : detail
-  const hasInlineDetail = inlineDetail != null && inlineDetail !== ''
+  const hasInlineDetail = detail != null && detail !== ''
   const isCardReturn = state.kind === 'question' || state.kind === 'permission'
 
   if (isReview) {
@@ -257,23 +262,40 @@ export function ConversationStatusBand({
       <strong className="conversation-status-band-label" id={labelId}>
         {title}
       </strong>
-      {hasInlineDetail || showCounts ? (
+      {hasInlineDetail || countsAsDetail ? (
         <span className="conversation-status-band-separator" aria-hidden="true">
           ·
         </span>
       ) : null}
-      {showCounts ? (
+      {countsAsDetail ? (
         <RunningWorkCounts
-          groups={state.kind === 'working' ? runningWork : runningWork.slice(1)}
+          groups={
+            state.kind === 'background-tasks'
+              ? runningWork.slice(1)
+              : runningWork
+          }
         />
       ) : (
         <span
           className={`conversation-status-band-inline-detail${state.kind === 'working' || state.kind === 'permission' ? ' is-monospace' : ''}`}
           aria-hidden={hasInlineDetail ? undefined : true}
         >
-          {hasInlineDetail ? inlineDetail : null}
+          {hasInlineDetail ? detail : null}
         </span>
       )}
+      {reasonCounts.length > 0 && !countsBelow ? (
+        <>
+          <span
+            className="conversation-status-band-separator"
+            aria-hidden="true"
+          >
+            ·
+          </span>
+          <span className="conversation-status-band-reason-counts">
+            {namedRunningWork(reasonCounts)}
+          </span>
+        </>
+      ) : null}
       <span className="conversation-status-band-chevron" aria-hidden="true">
         {isCardReturn ? '↑' : isExpanded ? '▾' : '▸'}
       </span>
@@ -298,10 +320,15 @@ export function ConversationStatusBand({
         ) : (
           statusRow
         )}
-        {isExpanded && showCounts ? (
+        {countsBelow ? (
+          <p className="conversation-status-band-counts-below">
+            {namedRunningWork(reasonCounts)}
+          </p>
+        ) : null}
+        {isExpanded && opensRunningWork ? (
           <RunningWorkDetails
             id={detailsId}
-            command={state.kind === 'working' ? detail : null}
+            lead={state.kind === 'background-tasks' ? null : detail}
             groups={runningWork}
             describe={linkReferences}
           />
@@ -346,8 +373,13 @@ function BackgroundTaskDisclosure({
   return (
     <details className="conversation-status-band-tasks" open={defaultOpen}>
       <summary>
-        Background tasks ({String(tasks.length)}){' '}
-        <span aria-hidden="true">▾</span>
+        <RunningWorkCounts groups={groupRunningWork(tasks)} />
+        <span
+          className="conversation-status-band-tasks-chevron"
+          aria-hidden="true"
+        >
+          ▾
+        </span>
       </summary>
       <BackgroundTaskList tasks={tasks} />
     </details>
