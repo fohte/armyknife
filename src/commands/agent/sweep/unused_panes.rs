@@ -251,12 +251,13 @@ fn judge(
             .as_deref()
             .is_none_or(|socket| socket == pane.socket_path)
     };
+    // Sockets are not compared here: one server can be reached by paths that
+    // differ, such as through a symlink.
     let claimed = records.values().any(|record| {
         record.status != SessionStatus::Ended
             && record
                 .tmux_info
                 .as_ref()
-                .filter(on_this_server)
                 .is_some_and(|info| info.pane_id == pane_id)
     });
     if claimed {
