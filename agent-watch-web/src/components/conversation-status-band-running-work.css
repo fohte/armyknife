@@ -103,6 +103,7 @@
 }
 
 .conversation-status-band--waiting .conversation-status-band-running-lead {
+  padding-bottom: 10px;
   overflow-wrap: anywhere;
   line-height: 1.4;
 }
