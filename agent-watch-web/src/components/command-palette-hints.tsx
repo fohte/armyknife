@@ -4,26 +4,23 @@ type CommandPaletteHintsProps = {
   actionsOpen?: boolean
   selectedType?: PaletteItem['type'] | undefined
   picked?: boolean
-  openBesideModifier: string
+  modifierLabel: string
 }
 
 export function CommandPaletteHints({
   actionsOpen = false,
   selectedType,
   picked = false,
-  openBesideModifier,
+  modifierLabel,
 }: CommandPaletteHintsProps) {
   if (actionsOpen) {
     return (
       <footer className="command-palette-hints">
         <span>
-          <kbd>↵</kbd> Select
+          <kbd>↵</kbd> Run
         </span>
         <span>
           <kbd>←</kbd> Back
-        </span>
-        <span>
-          <kbd>↑↓</kbd> Navigate
         </span>
       </footer>
     )
@@ -42,7 +39,12 @@ export function CommandPaletteHints({
           </span>
           {selectedType === 'session' ? (
             <span>
-              <kbd>{openBesideModifier}↵</kbd> Open beside
+              <kbd>{modifierLabel}↵</kbd> Open beside
+            </span>
+          ) : null}
+          {selectedType === 'task' ? (
+            <span>
+              <kbd>{modifierLabel}↵</kbd> Open in tq
             </span>
           ) : null}
           <span>

@@ -195,7 +195,7 @@ export const PickedTaskOnAPhone: Story = {
 }
 
 export const BranchSearchShowsSessionActions: Story = {
-  name: 'The session action menu offers immediate and when-idle restarts',
+  name: 'The actions of a session lie over the list it was picked from',
   args: {
     initialQuery: 'feature/notification-rollout',
     initialActionItemId: 'session-review',
@@ -209,4 +209,32 @@ export const TerminalOpenRequestIsSending: Story = {
     initialActionItemId: 'session-review',
     pendingFocusSessionId: 'session-review',
   },
+}
+
+export const TaskActionsOverTheList: Story = {
+  name: 'The actions of a task lie over the list and offer Open in tq',
+  args: {
+    initialQuery: '#notification',
+    initialActionItemId: 'task:task-notifications',
+  },
+}
+
+export const TaskActionsOnAPhone: Story = {
+  name: 'On a phone the actions of a task lie over the list',
+  args: {
+    initialQuery: '#notification',
+    initialActionItemId: 'task:task-notifications',
+    mobile: true,
+  },
+  parameters: { viewport: { defaultViewport: 'mobile1' } },
+}
+
+export const SessionActionsOnAPhone: Story = {
+  name: 'On a phone every action of a session fits over the list',
+  args: {
+    initialQuery: 'feature/notification-rollout',
+    initialActionItemId: 'session-review',
+    mobile: true,
+  },
+  parameters: { viewport: { defaultViewport: 'mobile1' } },
 }

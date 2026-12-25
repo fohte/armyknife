@@ -35,6 +35,25 @@ const session = {
   },
 } satisfies Parameters<typeof getCommandPaletteActions>[0]
 
+const task = {
+  type: 'task',
+  id: 'task:paper-boat',
+  task: {
+    id: 'paper-boat',
+    number: 2048,
+    title: 'Fold a fleet of paper boats before the garden pond freezes over',
+    priority: 1,
+  },
+  sessions: [],
+} satisfies Parameters<typeof getCommandPaletteActions>[0]
+
+const command = {
+  type: 'command',
+  id: 'new-session',
+  label: 'New session',
+  description: 'Start Claude Code or Codex in a directory',
+} satisfies Parameters<typeof getCommandPaletteActions>[0]
+
 // The index of "Copy session ID" among the actions of a session.
 const COPY_INDEX = 3
 
@@ -44,6 +63,7 @@ const meta = {
     item: session,
     actions: getCommandPaletteActions(session, true),
     activeIndex: 0,
+    modifierLabel: '⌘',
     copyStatus: 'idle',
     onHover: () => undefined,
     onSelect: () => undefined,
@@ -67,6 +87,16 @@ export const Session: Story = {
 export const Project: Story = {
   name: 'A project offers to show its sessions',
   args: { item: project, actions: getCommandPaletteActions(project) },
+}
+
+export const Task: Story = {
+  name: 'A task opens in tq and its long name is cut short',
+  args: { item: task, actions: getCommandPaletteActions(task) },
+}
+
+export const Command: Story = {
+  name: 'A command offers to run',
+  args: { item: command, actions: getCommandPaletteActions(command) },
 }
 
 export const OpeningTerminal: Story = {

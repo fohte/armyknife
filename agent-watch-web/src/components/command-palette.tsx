@@ -13,22 +13,20 @@ import {
   getCommandPaletteModifierLabel,
   getCommandPaletteShortcut,
 } from '#command-palette-shortcut'
-import {
-  getCommandPaletteActions,
-  type PaletteAction,
-} from '#components/command-palette-actions'
+import { openTqTask } from '#components/command-palette-actions'
 import { CommandPaletteActionsMenu } from '#components/command-palette-actions-menu'
 import { CommandPaletteChip } from '#components/command-palette-chip'
 import { CommandPaletteHints } from '#components/command-palette-hints'
 import { CommandPaletteResults } from '#components/command-palette-results'
 import { isImeKey } from '#components/compose-keys'
 import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
-import { useCopySessionId } from '#components/use-copy-session-id'
-import { useRestartCapability } from '#components/use-restart-capability'
-import type { SessionOperation } from '#session-operation-types'
+import {
+  type CommandPaletteActionHandlers,
+  useCommandPaletteActionMenu,
+} from '#components/use-command-palette-action-menu'
 import type { Session } from '#types'
 
-type CommandPaletteProps = {
+type CommandPaletteProps = CommandPaletteActionHandlers & {
   sessions: readonly Session[]
   recentSessionIds: readonly string[]
   initialQuery?: string
@@ -37,16 +35,6 @@ type CommandPaletteProps = {
   initialPickedItemId?: string
   mobile?: boolean
   pendingFocusSessionId?: string | null
-  onClose: () => void
-  onCloseSession: (id: string) => void
-  onRestartSession: (
-    operation: Extract<SessionOperation, { type: 'restart' }>,
-  ) => void
-  onOpenSession: (id: string) => void
-  onOpenSessionBeside: (id: string) => void
-  onLater: (id: string) => void
-  onOpenInTerminal: (id: string) => void
-  onRunCommand: (command: Extract<PaletteItem, { type: 'command' }>) => void
 }
 
 // A task or project whose sessions the palette is listing. `back` is the list it
@@ -98,17 +86,6 @@ export function CommandPalette({
     picked === null ? initialScope : 'sessions',
   )
   const [activeIndex, setActiveIndex] = useState(0)
-  const [actionsFor, setActionsFor] = useState<PaletteItem | null>(
-    () =>
-      sessions
-        .filter((session) => session.id === initialActionItemId)
-        .map((session) => ({
-          type: 'session' as const,
-          id: session.id,
-          session,
-        }))[0] ?? null,
-  )
-  const [activeActionIndex, setActiveActionIndex] = useState(0)
   const [restartConfirmationSession, setRestartConfirmationSession] =
     useState<Session | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -120,16 +97,23 @@ export function CommandPalette({
     [picked, query, recentSessionIds, scope, sessions],
   )
   const items = groups.flatMap((group) => group.items)
-  const openBesideShortcut = getCommandPaletteShortcut(navigator.platform)
-  const openBesideModifier = getCommandPaletteModifierLabel(openBesideShortcut)
-  const canRestart = useRestartCapability(
-    actionsFor?.type === 'session' ? actionsFor.session.id : null,
-  )
-  const actions = getCommandPaletteActions(actionsFor, canRestart)
-  const action = actions[activeActionIndex]
-  const { status: copyStatus, copySessionId } = useCopySessionId(
-    actionsFor?.type === 'session' ? actionsFor.session.id : '',
-  )
+  const shortcut = getCommandPaletteShortcut(navigator.platform)
+  const modifierLabel = getCommandPaletteModifierLabel(shortcut)
+  const menu = useCommandPaletteActionMenu({
+    initialItem: items.find((item) => item.id === initialActionItemId) ?? null,
+    onShowSessions: activate,
+    onConfirmRestart: setRestartConfirmationSession,
+    handlers: {
+      onClose,
+      onCloseSession,
+      onRestartSession,
+      onOpenSession,
+      onOpenSessionBeside,
+      onLater,
+      onOpenInTerminal,
+      onRunCommand,
+    },
+  })
   const inputLabel =
     picked === null
       ? 'Jump to a session, tq task or project, or type > for commands'
@@ -141,7 +125,7 @@ export function CommandPalette({
 
   useEffect(() => {
     if (restartConfirmationSession !== null) return
-    if (actionsFor === null) {
+    if (menu.item === null) {
       inputRef.current?.focus()
       return
     }
@@ -150,11 +134,20 @@ export function CommandPalette({
         '[data-palette-action-active="true"] button',
       )
       ?.focus()
-  }, [actionsFor, activeActionIndex, restartConfirmationSession])
+  }, [menu.item, menu.activeIndex, restartConfirmationSession])
 
   useEffect(() => {
     setActiveIndex((index) => Math.min(index, Math.max(0, items.length - 1)))
   }, [items.length])
+
+  // The list stays behind the actions menu, so its selection follows the menu's
+  // row when a live update reorders the list.
+  useEffect(() => {
+    const index = groups
+      .flatMap((group) => group.items)
+      .findIndex((item) => item.id === menu.item?.id)
+    if (index >= 0) setActiveIndex(index)
+  }, [groups, menu.item])
 
   useEffect(() => {
     document
@@ -192,7 +185,7 @@ export function CommandPalette({
     )
       .flatMap((group) => group.items)
       .findIndex((item) => item.id === picked.item.id)
-    setActionsFor(null)
+    menu.close()
     setPicked(null)
     setQuery(query)
     setScope(scope)
@@ -200,67 +193,9 @@ export function CommandPalette({
     inputRef.current?.focus()
   }
 
-  function activateAction(action: PaletteAction | undefined) {
-    if (action === undefined || actionsFor === null) return
-    switch (action.id) {
-      case 'open':
-        if (actionsFor.type === 'session') onOpenSession(actionsFor.session.id)
-        setActionsFor(null)
-        return
-      case 'open-beside':
-        if (actionsFor.type === 'session') {
-          onOpenSessionBeside(actionsFor.session.id)
-        }
-        setActionsFor(null)
-        return
-      case 'later':
-        if (actionsFor.type === 'session') onLater(actionsFor.session.id)
-        setActionsFor(null)
-        return
-      case 'copy':
-        copySessionId()
-        return
-      case 'terminal':
-        if (actionsFor.type === 'session') {
-          onOpenInTerminal(actionsFor.session.id)
-        }
-        return
-      case 'close':
-        if (actionsFor.type === 'session') {
-          onCloseSession(actionsFor.session.id)
-        }
-        setActionsFor(null)
-        return
-      case 'restart':
-        if (actionsFor.type === 'session') {
-          setRestartConfirmationSession(actionsFor.session)
-        }
-        setActionsFor(null)
-        return
-      case 'restart-when-idle':
-        if (actionsFor.type === 'session') {
-          onRestartSession({
-            type: 'restart',
-            sessionId: actionsFor.session.id,
-            mode: 'whenIdle',
-          })
-        }
-        setActionsFor(null)
-        onClose()
-        return
-      case 'destination':
-        activate(actionsFor)
-        setActionsFor(null)
-        return
-      case 'command':
-        if (actionsFor.type === 'command') onRunCommand(actionsFor)
-        setActionsFor(null)
-    }
-  }
-
   function selectScope(nextScope: PaletteScope) {
     if (picked !== null && nextScope === 'sessions') return
-    setActionsFor(null)
+    menu.close()
     setPicked(null)
     setScope(nextScope)
     setQuery((current) => current.trimStart().replace(/^[#@>]\s*/, ''))
@@ -306,29 +241,10 @@ export function CommandPalette({
           event.stopPropagation()
         }}
         onKeyDown={(event) => {
-          if (actionsFor !== null) {
-            if (event.key === 'Escape' || event.key === 'ArrowLeft') {
-              event.preventDefault()
-              setActionsFor(null)
-              return
-            }
-            if (event.key === 'ArrowDown') {
-              event.preventDefault()
-              setActiveActionIndex((index) =>
-                Math.min(actions.length - 1, index + 1),
-              )
-              return
-            }
-            if (event.key === 'ArrowUp') {
-              event.preventDefault()
-              setActiveActionIndex((index) => Math.max(0, index - 1))
-              return
-            }
-            if (event.key === 'Enter') {
-              event.preventDefault()
-              activateAction(action)
-              return
-            }
+          const modKey = event[shortcut.modifier]
+          if (menu.handleKey(event.key, event.ctrlKey, modKey)) {
+            event.preventDefault()
+            return
           }
           if (event.key === 'Escape') {
             event.preventDefault()
@@ -336,7 +252,7 @@ export function CommandPalette({
           } else if (
             event.key === 'Backspace' &&
             picked !== null &&
-            actionsFor === null &&
+            menu.item === null &&
             query === '' &&
             !isImeKey(event)
           ) {
@@ -357,11 +273,11 @@ export function CommandPalette({
           } else if (event.key === 'Enter') {
             event.preventDefault()
             const item = items[activeIndex]
-            if (
-              item?.type === 'session' &&
-              event[openBesideShortcut.modifier]
-            ) {
+            if (modKey && item?.type === 'session') {
               onOpenSessionBeside(item.session.id)
+            } else if (modKey && item?.type === 'task') {
+              openTqTask(item.task.id)
+              onClose()
             } else {
               activate(item)
             }
@@ -376,10 +292,7 @@ export function CommandPalette({
             }
             event.preventDefault()
             const item = items[activeIndex]
-            if (item !== undefined) {
-              setActionsFor(item)
-              setActiveActionIndex(0)
-            }
+            if (item !== undefined) menu.open(item)
           } else if (event.key === 'Tab') {
             event.preventDefault()
             if (picked !== null) return
@@ -416,6 +329,7 @@ export function CommandPalette({
               if (prefix === '@') setScope('projects')
               if (prefix === '>') setScope('commands')
             }}
+            onMouseDown={menu.close}
             placeholder={inputLabel}
             value={query}
           />
@@ -452,31 +366,36 @@ export function CommandPalette({
           className="command-palette-results"
           role="listbox"
         >
-          {actionsFor !== null ? (
-            <CommandPaletteActionsMenu
-              item={actionsFor}
-              actions={actions}
-              activeIndex={activeActionIndex}
-              pendingFocusSessionId={pendingFocusSessionId}
-              copyStatus={copyStatus}
-              onHover={setActiveActionIndex}
-              onSelect={activateAction}
-            />
-          ) : (
-            <CommandPaletteResults
-              groups={groups}
-              activeIndex={activeIndex}
-              onHover={setActiveIndex}
-              onSelect={activate}
-            />
-          )}
+          <CommandPaletteResults
+            groups={groups}
+            activeIndex={activeIndex}
+            onHover={(index) => {
+              if (menu.item === null) setActiveIndex(index)
+            }}
+            onSelect={(item) => {
+              if (menu.item === null) activate(item)
+              else menu.close()
+            }}
+          />
         </div>
         <CommandPaletteHints
-          actionsOpen={actionsFor !== null}
+          actionsOpen={menu.item !== null}
           selectedType={items[activeIndex]?.type}
           picked={picked !== null}
-          openBesideModifier={openBesideModifier}
+          modifierLabel={modifierLabel}
         />
+        {menu.item === null ? null : (
+          <CommandPaletteActionsMenu
+            item={menu.item}
+            actions={menu.actions}
+            activeIndex={menu.activeIndex}
+            modifierLabel={modifierLabel}
+            pendingFocusSessionId={pendingFocusSessionId}
+            copyStatus={menu.copyStatus}
+            onHover={menu.hover}
+            onSelect={menu.run}
+          />
+        )}
       </section>
     </div>
   )

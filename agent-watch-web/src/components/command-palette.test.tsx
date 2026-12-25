@@ -391,7 +391,7 @@ it('uses a monochrome hourglass for Waiting sessions', () => {
   expect(snapshot()).toEqual({ paletteIcon: '⌛︎', icon: 'true' })
 })
 
-it('adds the task number to result rows but not action headings', async () => {
+it('names a task with its number in result rows and the actions menu', async () => {
   renderPalette({ initialQuery: '#notification' })
 
   expect(
@@ -404,14 +404,15 @@ it('adds the task number to result rows but not action headings', async () => {
   })
 
   const snapshot = () => ({
-    actionHeading: container.querySelector('[role="menu"] h2')?.textContent,
+    actionHeading: container.querySelector('.command-palette-actions-target')
+      ?.textContent,
     actionLabel: container
       .querySelector('[role="menu"]')
       ?.getAttribute('aria-label'),
   })
   expect(snapshot()).toEqual({
-    actionHeading: 'Improve notifications',
-    actionLabel: 'Improve notifications actions',
+    actionHeading: 'tq-42 Improve notifications',
+    actionLabel: 'tq-42 Improve notifications actions',
   })
 })
 
@@ -540,7 +541,7 @@ it.each([
     ],
     'command-palette-hint-legend',
   ],
-  ['actions', 'session-alerts', ['↵ Select', '← Back', '↑↓ Navigate'], ''],
+  ['actions', 'session-alerts', ['↵ Run', '← Back'], ''],
 ] as const)(
   'renders %s footer hints with the right alignment only on the legend',
   (_name, initialActionItemId, expectedHints, expectedLegendClass) => {
@@ -725,8 +726,8 @@ it('opens the highlighted actions when the query caret is at the end', async () 
       (item) => item.textContent,
     ),
   ).toEqual([
-    'Open session',
-    'Open beside',
+    'Open session↵',
+    `Open beside${openBesideModifier}↵`,
     'Later',
     'Copy session ID',
     'Open in terminal',
@@ -1070,8 +1071,8 @@ it('hides terminal action when the session has no terminal capability', () => {
       (item) => item.textContent,
     ),
   ).toEqual([
-    'Open session',
-    'Open beside',
+    'Open session↵',
+    `Open beside${openBesideModifier}↵`,
     'Later',
     'Copy session ID',
     'Close this session',
@@ -1175,6 +1176,7 @@ const taskList = {
   rows: ['> tq-42 Improve notifications', 'tq-57 Write the notification guide'],
   hints: [
     '↵ Show sessions',
+    `${openBesideModifier}↵ Open in tq`,
     '→ Actions',
     'Tab Scope',
     '# task · @ project · > command',
@@ -1216,21 +1218,22 @@ it.each([
   expect(paletteSnapshot()).toEqual(pickedTask)
 })
 
-it.each(['#notification', '@notification'])(
-  'offers only Show sessions in the actions of a %s result',
-  async (query) => {
-    renderPalette({ initialQuery: query })
+it.each([
+  ['#notification', ['Show sessions↵', `Open in tq${openBesideModifier}↵`]],
+  ['@notification', ['Show sessions↵']],
+  ['>Close all done', ['Run command↵']],
+])('offers the actions of a %s result', async (query, labels) => {
+  renderPalette({ initialQuery: query })
 
-    await openActionsMenu()
+  await openActionsMenu()
 
-    expect(
-      Array.from(
-        container.querySelectorAll('[role="menuitem"]'),
-        (item) => item.textContent,
-      ),
-    ).toEqual(['Show sessions'])
-  },
-)
+  expect(
+    Array.from(
+      container.querySelectorAll('[role="menuitem"]'),
+      (item) => item.textContent,
+    ),
+  ).toEqual(labels)
+})
 
 it('lists the sessions of a project with its name in the chip', async () => {
   renderPalette({ sessions: pickSessions })
@@ -1447,3 +1450,192 @@ it.each([
     expect(snapshot()).toEqual({ ...expected, menuOpen: false })
   },
 )
+
+const modEnter =
+  openBesideModifier === '⌘'
+    ? '{Meta>}{Enter}{/Meta}'
+    : '{Control>}{Enter}{/Control}'
+
+it.each([
+  ['the modifier and Enter on the row', () => pressKeys(modEnter)],
+  [
+    'the modifier and Enter in the actions menu',
+    async () => {
+      await openActionsMenu()
+      await pressKeys(modEnter)
+    },
+  ],
+  [
+    'Open in tq in the actions menu',
+    async () => {
+      await openActionsMenu()
+      await pressKeys('{ArrowDown}', '{Enter}')
+    },
+  ],
+])('opens a task in tq and closes with %s', async (_name, openInTq) => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const onClose = vi.fn()
+  renderPalette({ initialQuery: '#notification', onClose })
+
+  await openInTq()
+
+  const snapshot = () => ({
+    opened: open.mock.calls,
+    closed: onClose.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    opened: [
+      [
+        'https://tq.fohte.net/tasks/task-alerts',
+        '_blank',
+        'noopener,noreferrer',
+      ],
+    ],
+    closed: [[]],
+  })
+})
+
+// The list behind the menu, the menu, and where the keys go.
+function overlaySnapshot() {
+  return {
+    rows: Array.from(
+      container.querySelectorAll('[role="option"]'),
+      (row) =>
+        `${row.getAttribute('aria-selected') === 'true' ? '> ' : ''}${
+          row.querySelector('strong')?.textContent ?? ''
+        }`,
+    ),
+    action:
+      container.querySelector('[data-palette-action-active="true"] button')
+        ?.textContent ?? null,
+    value: paletteInput().value,
+    inputFocused: document.activeElement === paletteInput(),
+  }
+}
+
+const secondTask = {
+  rows: ['tq-42 Improve notifications', '> tq-57 Write the notification guide'],
+  value: '#notification',
+}
+
+async function openSecondTaskActions() {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+  await pressKeys('{ArrowDown}')
+  await openActionsMenu()
+}
+
+const showSessions = 'Show sessions↵'
+const openInTqAction = `Open in tq${openBesideModifier}↵`
+
+it.each([
+  ['no key', [], showSessions],
+  ['ArrowDown', ['{ArrowDown}'], openInTqAction],
+  ['Ctrl-n', ['{Control>}n{/Control}'], openInTqAction],
+  ['ArrowUp', ['{ArrowDown}', '{ArrowUp}'], showSessions],
+  ['Ctrl-p', ['{ArrowDown}', '{Control>}p{/Control}'], showSessions],
+  ['ArrowRight', ['{ArrowDown}', '{ArrowRight}'], openInTqAction],
+])('moves only within the actions with %s', async (_name, keys, action) => {
+  await openSecondTaskActions()
+
+  await pressKeys(...keys)
+
+  expect(overlaySnapshot()).toEqual({
+    ...secondTask,
+    action,
+    inputFocused: false,
+  })
+})
+
+it.each([
+  ['ArrowLeft', () => pressKeys('{ArrowLeft}')],
+  ['Escape', () => pressKeys('{Escape}')],
+  ['a press on the input', () => click('.command-palette-search input')],
+  ['a press on another row', () => click('[role="option"]')],
+])(
+  'closes only the actions menu and returns to the input with %s',
+  async (_name, close) => {
+    await openSecondTaskActions()
+
+    await close()
+
+    expect(overlaySnapshot()).toEqual({
+      ...secondTask,
+      action: null,
+      inputFocused: true,
+    })
+  },
+)
+
+it('keeps the selected row while the pointer moves over the list', async () => {
+  await openSecondTaskActions()
+  const firstRow = container.querySelector('[role="option"]')
+  if (firstRow === null) throw new Error('No rows were rendered')
+
+  await act(async () => {
+    await userEvent.hover(firstRow)
+  })
+
+  expect(overlaySnapshot()).toEqual({
+    ...secondTask,
+    action: showSessions,
+    inputFocused: false,
+  })
+})
+
+it('opens a session beside with the modifier and Enter from another action', async () => {
+  const onOpenSessionBeside = vi.fn<(id: string) => void>()
+  renderPalette({ onOpenSessionBeside })
+  await openActionsMenu()
+
+  await pressKeys('{ArrowDown}', '{ArrowDown}', modEnter)
+
+  expect(onOpenSessionBeside.mock.calls).toEqual([['session-alerts']])
+})
+
+it('runs the selected action with the modifier and Enter when no action has that key', async () => {
+  const onRunCommand =
+    vi.fn<NonNullable<ComponentProps<typeof CommandPalette>['onRunCommand']>>()
+  renderPalette({ initialQuery: '>Close all done', onRunCommand })
+  await openActionsMenu()
+
+  await pressKeys(modEnter)
+
+  expect(onRunCommand.mock.calls).toEqual([
+    [
+      {
+        type: 'command',
+        id: 'close-done',
+        label: 'Close all done',
+        description: 'Close every done session',
+      },
+    ],
+  ])
+})
+
+it('keeps the row of the actions menu selected when the list changes', async () => {
+  await openSecondTaskActions()
+  const earlier: Session = {
+    ...session,
+    id: 'session-rollout',
+    task: {
+      id: 'task-rollout',
+      number: 12,
+      title: 'Plan the notification rollout',
+      priority: 3,
+    },
+  }
+
+  renderPalette({ sessions: [earlier, ...pickSessions] })
+
+  expect(overlaySnapshot()).toEqual({
+    rows: [
+      'tq-12 Plan the notification rollout',
+      'tq-42 Improve notifications',
+      '> tq-57 Write the notification guide',
+    ],
+    action: showSessions,
+    value: '#notification',
+    inputFocused: false,
+  })
+})
