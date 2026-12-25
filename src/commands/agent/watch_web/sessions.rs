@@ -2530,12 +2530,12 @@ mod tests {
         source.all_sessions[0] = source.sessions[0].clone();
         source.web_states[0].later_until = None;
         let mut expected = expected_response(
-            "in_progress",
+            "waiting",
             None,
             true,
             ExpectedSessionDetails {
                 kind: None,
-                category_when_not_later: "in_progress",
+                category_when_not_later: "waiting",
                 is_paused: false,
                 unread: false,
                 crit_url: None,
@@ -2549,6 +2549,7 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
         expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
@@ -3038,7 +3039,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn session_tree_route_marks_stopped_sessions_with_pending_background_tasks_in_progress() {
+    async fn session_tree_route_marks_stopped_sessions_with_pending_background_tasks_waiting() {
         let mut source = source();
         source.all_sessions.truncate(1);
         source.all_sessions[0]
@@ -3062,7 +3063,7 @@ mod tests {
                         "workType": null,
                         "workTypeNavLabel": null,
                         "workTypeDisplay": null,
-                        "category": "in_progress",
+                        "category": "waiting",
                         "isActive": true,
                         "kind": null,
                         "title": "child title",
@@ -4976,6 +4977,41 @@ mod tests {
     }
 
     #[rstest]
+    #[tokio::test]
+    async fn stopped_later_session_with_pending_task_waits_when_not_later(
+        mut source: TestSessionSource,
+    ) {
+        source.sessions[0]
+            .pending_bg_task_ids
+            .insert("fixture-task-id".to_string());
+
+        let mut expected = expected_response(
+            "later",
+            Some("1970-01-01T01:18:20Z"),
+            true,
+            ExpectedSessionDetails {
+                kind: None,
+                category_when_not_later: "waiting",
+                is_paused: false,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
+        expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
     #[case::without_agent_status(None)]
     #[case::configured_done_with_pending_task(Some(AgentStatusState::Done))]
     #[case::waiting_with_background_task(Some(AgentStatusState::Waiting))]
@@ -5002,14 +5038,13 @@ mod tests {
         }
 
         let is_waiting = status_state == Some(AgentStatusState::Waiting);
-        let category = if is_waiting { "waiting" } else { "in_progress" };
         let mut expected = expected_response(
-            category,
+            "waiting",
             None,
             true,
             ExpectedSessionDetails {
                 kind: None,
-                category_when_not_later: category,
+                category_when_not_later: "waiting",
                 is_paused: false,
                 unread: false,
                 crit_url: None,

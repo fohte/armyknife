@@ -147,18 +147,7 @@ const statusCases: StatusCase[] = [
     input: {
       session: {
         ...session,
-        activityStatus: 'stopped' as const,
-        waitingForBackgroundTasks: true,
-      },
-      backgroundTasks,
-    },
-    expected: { kind: 'background-tasks', detail: 'Check the sample build' },
-  },
-  {
-    name: 'background tasks while working',
-    input: {
-      session: {
-        ...session,
+        category: 'waiting' as const,
         activityStatus: 'working' as const,
         waitingForBackgroundTasks: true,
       },
@@ -679,7 +668,7 @@ it.each([
   },
   {
     name: 'no registered wait',
-    category: 'in_progress' as const,
+    category: 'waiting' as const,
     activityStatus: 'working' as const,
     targets: [],
     waitingReason: null,

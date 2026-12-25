@@ -361,10 +361,7 @@ pub(super) async fn session_views<S: SessionSource>(
                 },
                 waiting_for_background_tasks: session.status == SessionStatus::Stopped
                     && has_running_background_task
-                    && matches!(
-                        category_when_not_later,
-                        SessionCategory::InProgress | SessionCategory::Waiting
-                    ),
+                    && category_when_not_later == SessionCategory::Waiting,
                 category_when_not_later,
                 updated_at: session.updated_at,
                 unread: display_status == DisplayStatus::UnreadStopped,
