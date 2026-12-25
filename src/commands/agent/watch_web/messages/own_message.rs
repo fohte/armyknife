@@ -333,6 +333,6 @@ mod tests {
     #[case::non_numeric_index("?before=first")]
     #[tokio::test]
     async fn rejects_an_invalid_query(#[case] query: &str) {
-        assert_eq!(get(query).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(get(query).await, (StatusCode::BAD_REQUEST, None));
     }
 }
