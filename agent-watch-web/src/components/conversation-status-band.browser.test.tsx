@@ -1534,7 +1534,7 @@ it.each([
     },
   },
   {
-    name: 'a reason and both kinds',
+    name: 'a reason and both kinds on a desktop',
     props: { detail: reason, backgroundTasks: runningWork, isMobile: false },
     expected: {
       line: ['', 'Waiting', '·', reason, '·', bothCounts, '▸'],
