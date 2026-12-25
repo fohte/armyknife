@@ -75,21 +75,18 @@ export function sharedHeadPosition(
   return sharedContentHeadPosition(page, latest)
 }
 
-// Whether `page` ends, from `position` on, with the messages that head `latest`.
-function overlapsFrom(
+// Where the longest run of rows that ends `page` and equals the rows heading
+// `latest` starts.
+function equalRowsPosition(
   page: ConversationResponse,
   latest: ConversationResponse,
-  position: number,
-): boolean {
-  if (position < page.start) return false
-  const overlap = page.messages.slice(position - page.start)
-  return (
-    overlap.length > 0 &&
-    overlap.every(
-      (message, index) =>
-        JSON.stringify(message) === JSON.stringify(latest.messages[index]),
-    )
+): number | undefined {
+  const rows = page.messages.map((message) => JSON.stringify(message))
+  const latestRows = latest.messages.map((message) => JSON.stringify(message))
+  const index = rows.findIndex((_, start) =>
+    rows.slice(start).every((row, offset) => row === latestRows[offset]),
   )
+  return index === -1 ? undefined : page.start + index
 }
 
 // The position of the first message of the latest side if both pages end at the
@@ -101,43 +98,31 @@ function countedHeadPosition(
   return transcriptEnd(page) - (transcriptEnd(latest) - latest.start)
 }
 
-// Like `sharedHeadPosition`, but also without a shared message.
-// `sameEpochPosition` is the one to keep when both count alike.
-export function latestHeadPosition(
-  page: ConversationResponse,
-  latest: ConversationResponse,
-  sameEpochPosition: number = latest.start,
-): number {
-  const sharedPosition = sharedHeadPosition(page, latest)
-  if (sharedPosition !== undefined) return sharedPosition
-  if (page.epoch === latest.epoch) return sameEpochPosition
-  // Matching their ends is inexact if the conversation grew in between, so leave
-  // at least one message unread: the page read for it shows where `latest` is.
-  return Math.max(
-    countedHeadPosition(page, latest),
-    page.start + page.messages.length + 1,
-  )
-}
-
-// Where to end the window around a linked message, and where the latest side
-// starts after it.
+// Where to end `page`, and where the latest side starts after it, also without a
+// shared message. `sameEpochPosition` is the start to keep when both count alike.
 export function placeLatestSide(
   page: ConversationResponse,
   latest: ConversationResponse,
+  sameEpochPosition: number = latest.start,
 ): { windowEnd: number; head: number } {
-  if (
-    page.epoch !== latest.epoch &&
-    sharedHeadPosition(page, latest) === undefined
-  ) {
-    const counted = countedHeadPosition(page, latest)
-    // Equal rows can still be different ones, such as a repeated hook event, so
-    // one message is left unread: the page read for it shows where `latest` is.
-    if (overlapsFrom(page, latest, counted)) {
-      return { windowEnd: counted, head: counted + 1 }
+  const at = (head: number) => ({ windowEnd: head, head })
+  const sharedPosition = sharedHeadPosition(page, latest)
+  if (sharedPosition !== undefined) return at(sharedPosition)
+  if (page.epoch === latest.epoch) return at(sameEpochPosition)
+  const counted = countedHeadPosition(page, latest)
+  const equalPosition = equalRowsPosition(page, latest)
+  // Equal rows can still be different ones, such as a repeated hook event, so
+  // they are left unread: the page read for them shows where `latest` is. A page
+  // that holds nothing else stays whole, or the same one would be read again.
+  if (equalPosition !== undefined && equalPosition > page.start) {
+    return {
+      windowEnd: equalPosition,
+      head: Math.max(counted, equalPosition + 1),
     }
   }
-  const head = latestHeadPosition(page, latest)
-  return { windowEnd: head, head }
+  // Matching their ends is inexact if the conversation grew in between, so leave
+  // at least one message unread: the page read for it shows where `latest` is.
+  return at(Math.max(counted, page.start + page.messages.length + 1))
 }
 
 // Drops the messages from `end` on, which leaves the conversation it counts to

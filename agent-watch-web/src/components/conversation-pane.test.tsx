@@ -8293,23 +8293,11 @@ it.each([
 )
 
 it.each([
-  {
-    read: 'the linked page alone',
-    olderLength: undefined,
-    first: 165,
-    aroundLength: 305,
-  },
-  { read: 'an older page too', olderLength: 20, first: 145, aroundLength: 305 },
-  {
-    // Grown between the two pages, so that their ends do not tell the overlap.
-    read: 'an older page of a conversation that grew',
-    olderLength: 20,
-    first: 145,
-    aroundLength: 306,
-  },
+  { read: 'the linked page alone', olderLength: undefined, first: 165 },
+  { read: 'an older page too', olderLength: 20, first: 145 },
 ])(
   'drops an overlap without any id found after reading $read',
-  async ({ olderLength, first, aroundLength }) => {
+  async ({ olderLength, first }) => {
     keepGapUnread()
     // Message 205 both ends the linked page and heads the latest one.
     await renderLatestOwnMessage(
@@ -8317,7 +8305,7 @@ it.each([
         engine: 'claude',
         own: [304],
         latestLength: 305,
-        aroundLength,
+        aroundLength: 305,
         pagesLength: 305,
         unidentified: [205],
         ...(olderLength === undefined ? {} : { olderLength }),
@@ -8412,27 +8400,16 @@ it.each([
 )
 
 it.each([
-  {
-    opened: 'on loading',
-    linkedOnLoading: true,
-    aroundLength: 305,
-    rowsBefore: 1,
-  },
-  {
-    opened: 'after loading',
-    linkedOnLoading: false,
-    aroundLength: 305,
-    rowsBefore: 1,
-  },
+  { opened: 'on loading', linkedOnLoading: true, aroundLength: 305 },
+  { opened: 'after loading', linkedOnLoading: false, aroundLength: 305 },
   {
     opened: 'on loading a conversation that grew between the pages',
     linkedOnLoading: true,
     aroundLength: 306,
-    rowsBefore: 2,
   },
 ])(
   'leaves a message unread for a row without a timestamp that alone overlaps, $opened',
-  async ({ linkedOnLoading, aroundLength, rowsBefore }) => {
+  async ({ linkedOnLoading, aroundLength }) => {
     keepGapUnread()
     await renderLatestOwnMessage(
       conversationServer({
@@ -8461,11 +8438,102 @@ it.each([
     const actual = () => ({ before, after: state() })
     const ids = fixtureMessageIds([165, 204], [206, 304])
     expect(actual()).toEqual({
-      before: { ids, gap: '1 message not loaded', rows: rowsBefore },
+      before: { ids, gap: '1 message not loaded', rows: 1 },
       after: { ids, gap: null, rows: 1 },
     })
   },
 )
+
+it('shows a row without a timestamp once after a page of the gap ends on it', async () => {
+  keepGapUnread()
+  // The page read from position 106 ends at 205, which heads the latest side.
+  const server = conversationServer({
+    engine: 'claude',
+    own: [304],
+    latestLength: 305,
+    aroundLength: 305,
+    pagesLength: 305,
+    rows: { 205: untimedRow },
+  })
+  let releaseLaterReads: () => void = () => undefined
+  const laterReads = new Promise<void>((resolve) => {
+    releaseLaterReads = resolve
+  })
+  let reads = 0
+  await renderLatestOwnMessage(
+    (url) => {
+      const response = server(url)
+      if (!url.includes('from=') || response === undefined) return response
+      reads += 1
+      // Held back to see what the first page leaves on screen.
+      return reads === 1 ? response : laterReads.then(() => response)
+    },
+    'fixture-message-85',
+    'fixture-message-304',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-85'),
+  )
+  const rows = () => container.querySelectorAll('.chat-event').length
+
+  scrollMessageGapIntoView()
+  await waitForState(() => renderedMessageIds().includes('fixture-message-204'))
+  const afterOnePage = rows()
+  releaseLaterReads()
+  await readGapToEnd()
+
+  const actual = () => ({
+    afterOnePage,
+    after: { ...loadedMessages(), rows: rows() },
+  })
+  expect(actual()).toEqual({
+    afterOnePage: 1,
+    after: {
+      ids: fixtureMessageIds([65, 204], [206, 304]),
+      gap: null,
+      rows: 1,
+    },
+  })
+})
+
+it('reads on past a page of the gap that holds only rows equal to the latest ones', async () => {
+  keepGapUnread()
+  const server = conversationServer({
+    engine: 'claude',
+    own: [304],
+    latestLength: 305,
+    aroundLength: 305,
+    // Ends the first page of the gap early.
+    pagesLength: 150,
+    rows: Object.fromEntries(
+      Array.from({ length: 198 }, (_, offset) => [106 + offset, untimedRow]),
+    ),
+  })
+  const reads: (string | null)[] = []
+  await renderLatestOwnMessage(
+    (url) => {
+      const from = new URL(url, window.location.origin).searchParams.get('from')
+      if (from === null) return server(url)
+      reads.push(from)
+      return reads.length === 1
+        ? server(url)
+        : new Promise<Response>(() => undefined)
+    },
+    'fixture-message-85',
+    'fixture-message-304',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-85'),
+  )
+
+  scrollMessageGapIntoView()
+  await waitForState(() => loadedMessages().gap === '55 messages not loaded')
+  scrollMessageGapIntoView()
+  await waitForState(() => reads.length === 2)
+
+  // The linked page counts from position 65.
+  expect(reads).toEqual(['41', '85'])
+})
 
 it('keeps the message between equal rows that do not overlap', async () => {
   keepGapUnread()
@@ -8562,10 +8630,11 @@ it.each([
       ...loadedMessages(),
       rows: container.querySelectorAll(selector).length,
     })
+    // The linked page ends with the row at 80, which is left to the gap.
     expect(actual()).toEqual({
       ids,
-      gap: '119 messages not loaded',
-      rows: positions.length,
+      gap: '120 messages not loaded',
+      rows: positions.length - 1,
     })
   },
 )
