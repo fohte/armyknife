@@ -97,3 +97,79 @@ it.each([
 
   expect(rowSnapshot()).toEqual(expected)
 })
+
+const phoneUsage: SessionUsage = {
+  ...usage,
+  model: 'Example Model',
+  effort: 'medium',
+  context: {
+    usedTokens: 84_300,
+    windowTokens: 200_000,
+    usedPercentage: 42,
+  },
+}
+
+const pendingStatus: WorkTypeStatus = { ...appliedStatus, status: 'pending' }
+
+const longName = 'a-name-far-longer-than-the-phone-screen-is-wide'.repeat(2)
+
+function phoneLayout() {
+  const row = container.querySelector('.session-usage-row')
+  const role = row?.querySelector('.persistent-work-type-trigger')
+  const values = row?.querySelector('.session-usage-values')
+  const percentage = row?.querySelector('.session-usage-percentage')
+  if (!row || !values || !percentage) return null
+  return {
+    valuesBelowRole:
+      role != null &&
+      values.getBoundingClientRect().top >= role.getBoundingClientRect().bottom,
+    percentageRightInset: Math.round(
+      row.getBoundingClientRect().right -
+        percentage.getBoundingClientRect().right,
+    ),
+    overflows: row.scrollWidth > row.clientWidth,
+  }
+}
+
+it.each([
+  {
+    name: 'keeps the role and the values on one phone line',
+    rowUsage: phoneUsage,
+    status: appliedStatus,
+    valuesBelowRole: false,
+  },
+  {
+    name: 'keeps the context used at the right edge without a model',
+    rowUsage: { ...phoneUsage, model: null },
+    status: null,
+    valuesBelowRole: false,
+  },
+  {
+    name: 'moves the values together to the next line after a role state',
+    rowUsage: phoneUsage,
+    status: pendingStatus,
+    valuesBelowRole: true,
+  },
+  {
+    name: 'keeps long role and model names inside the phone screen',
+    rowUsage: { ...phoneUsage, model: longName },
+    status: { ...pendingStatus, work_type: longName },
+    valuesBelowRole: true,
+  },
+])('$name', ({ rowUsage, status, valuesBelowRole }) => {
+  container.style.width = '390px'
+  // Fixes the text widths, which the design tokens would otherwise decide.
+  container.style.setProperty('--font-mono', 'monospace')
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionUsageRow isMobile usage={rowUsage} workTypeStatus={status} />,
+    )
+  })
+
+  expect(phoneLayout()).toEqual({
+    valuesBelowRole,
+    percentageRightInset: 16,
+    overflows: false,
+  })
+})
