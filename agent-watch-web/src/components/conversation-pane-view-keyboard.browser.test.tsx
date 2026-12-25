@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { ConversationPaneView } from '#components/conversation-pane-view'
+import { InboxItemPaneView } from '#components/inbox-item-pane-view'
+import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 import {
   sampleTodo,
   sessionWaitingForCritReview,
@@ -154,32 +156,35 @@ async function render(
   root ??= createRoot(container)
   act(() => {
     root?.render(
-      <ConversationPaneView
-        session={session}
-        sessions={[session]}
-        messages={messages}
-        pendingDescendantCards={[sampleTodo(session, 1)]}
-        actions={actions}
-        isMobile
-        loading={false}
-        error="Sample error"
-        workTypeStatus={{ ...workTypeStatus, session_id: session.id }}
-        mobileUpdateNotice={
-          <div className="update-notice">
-            <input aria-label="Header field" />
-          </div>
-        }
-        sessionTabs={[
-          { id: 'conversation', label: 'Conversation' },
-          { id: 'sample', label: 'Sample' },
-        ]}
-        sessionTabPanels={[
-          { id: 'sample', content: <input aria-label="Tab field" /> },
-        ]}
-        onAction={() => Promise.resolve(true)}
-        onSelectSession={() => undefined}
-        {...overrides}
-      />,
+      // Tells what the messages hold, such as a command, that this is a phone.
+      <MarkdownSessionLinksProvider sessions={[]} isMobile>
+        <ConversationPaneView
+          session={session}
+          sessions={[session]}
+          messages={messages}
+          pendingDescendantCards={[sampleTodo(session, 1)]}
+          actions={actions}
+          isMobile
+          loading={false}
+          error="Sample error"
+          workTypeStatus={{ ...workTypeStatus, session_id: session.id }}
+          mobileUpdateNotice={
+            <div className="update-notice">
+              <input aria-label="Header field" />
+            </div>
+          }
+          sessionTabs={[
+            { id: 'conversation', label: 'Conversation' },
+            { id: 'sample', label: 'Sample' },
+          ]}
+          sessionTabPanels={[
+            { id: 'sample', content: <input aria-label="Tab field" /> },
+          ]}
+          onAction={() => Promise.resolve(true)}
+          onSelectSession={() => undefined}
+          {...overrides}
+        />
+      </MarkdownSessionLinksProvider>,
     )
   })
   await nextFrames()
@@ -669,5 +674,513 @@ it.each([
       value: container.querySelector<HTMLTextAreaElement>(message)?.value,
     })
     expect(actual()).toEqual({ focused: true, value })
+  },
+)
+
+type Point = { x: number; y: number }
+
+function touch(
+  target: Element,
+  type: 'touchstart' | 'touchmove' | 'touchend',
+  points: readonly Point[],
+) {
+  const touches = points.map(
+    ({ x, y }, identifier) =>
+      new Touch({ identifier, target, clientX: x, clientY: y }),
+  )
+  let prevented = false
+  act(() => {
+    prevented = !target.dispatchEvent(
+      new TouchEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        touches,
+        changedTouches: touches,
+      }),
+    )
+  })
+  return prevented
+}
+
+// Whether the end of the swipe was prevented, which keeps a browser from making
+// a click of it.
+function swipe(target: Element, from: Point, ...moves: Point[]) {
+  touch(target, 'touchstart', [from])
+  for (const move of moves) touch(target, 'touchmove', [move])
+  return touch(target, 'touchend', [])
+}
+
+function focusedOn(selector: string) {
+  return document.activeElement === find(selector)
+}
+
+const lastMessage = () =>
+  Array.from(container.querySelectorAll('.message-actions p')).at(-1) ??
+  find('.conversation-scroll')
+const composerTop = () =>
+  find('.conversation-composer').getBoundingClientRect().top
+const paneBottom = () =>
+  find('.conversation-pane').getBoundingClientRect().bottom
+
+it.each([
+  { name: 'short of the reply box', dx: 0, past: -2, focused: true },
+  { name: 'at the reply box', dx: 0, past: 1, focused: false },
+  {
+    name: 'at the reply box, mostly sideways',
+    dx: 300,
+    past: 1,
+    focused: true,
+  },
+])(
+  'closes the keyboard by a swipe down the conversation that ends $name',
+  async ({ dx, past, focused }) => {
+    await render()
+    await focus(message)
+    const y = composerTop()
+    swipe(lastMessage(), { x: 20, y: y - 100 }, { x: 20 + dx, y: y + past })
+
+    expect(focusedOn(message)).toEqual(focused)
+  },
+)
+
+it.each([
+  { name: 'the field itself', from: comment },
+  { name: 'the rest of its item', from: '.pending-card-item-top' },
+])(
+  'closes the keyboard of a comment by a swipe from $name',
+  async ({ from }) => {
+    await render()
+    await openItem()
+    await focus(comment)
+    // The reply box is hidden, so the keyboard starts at the pane's bottom.
+    const y = paneBottom()
+    const states: boolean[] = []
+    touch(find(from), 'touchstart', [{ x: 20, y: y - 100 }])
+    touch(find(from), 'touchmove', [
+      { x: 20, y: from === comment ? y - 91 : y - 1 },
+    ])
+    states.push(focusedOn(comment))
+    touch(find(from), 'touchmove', [
+      { x: 20, y: from === comment ? y - 90 : y },
+    ])
+    states.push(focusedOn(comment))
+
+    expect(states).toEqual([true, false])
+  },
+)
+
+it('scrolls the text of the reply to its top before a swipe counts', async () => {
+  await render()
+  await focus(message)
+  await act(async () => {
+    await userEvent.fill(find(message), 'Sample line\n'.repeat(40))
+  })
+  const field = find(message)
+  field.scrollTop = 100
+  const states: boolean[] = [field.scrollTop > 0]
+  const move = (y: number) => {
+    touch(field, 'touchmove', [{ x: 20, y }])
+    states.push(focusedOn(message))
+  }
+  touch(field, 'touchstart', [{ x: 20, y: 100 }])
+  move(150)
+  field.scrollTop = 0
+  move(159)
+  move(160)
+
+  expect(states).toEqual([true, true, true, false])
+})
+
+function selectInReply(start: number, end: number) {
+  const field = find(message)
+  if (field instanceof HTMLTextAreaElement) field.setSelectionRange(start, end)
+}
+
+const keptSwipes: { name: string; gesture: () => void | Promise<void> }[] = [
+  {
+    name: 'starts after a long press',
+    gesture: async () => {
+      touch(find(message), 'touchstart', [{ x: 20, y: 100 }])
+      await new Promise((resolve) => setTimeout(resolve, 450))
+      touch(find(message), 'touchmove', [{ x: 20, y: 130 }])
+    },
+  },
+  {
+    name: 'moves the cursor',
+    gesture: () => {
+      touch(find(message), 'touchstart', [{ x: 20, y: 100 }])
+      selectInReply(0, 0)
+      touch(find(message), 'touchmove', [{ x: 20, y: 130 }])
+    },
+  },
+  {
+    name: 'is made while text is selected',
+    gesture: () => {
+      selectInReply(0, 3)
+      swipe(find(message), { x: 20, y: 100 }, { x: 20, y: 130 })
+    },
+  },
+  {
+    name: 'has two fingers',
+    gesture: () => {
+      const two = [
+        { x: 20, y: 100 },
+        { x: 60, y: 100 },
+      ]
+      touch(find(message), 'touchstart', two)
+      touch(find(message), 'touchmove', [
+        { x: 20, y: 130 },
+        { x: 60, y: 130 },
+      ])
+    },
+  },
+  {
+    name: 'starts on the skill candidates',
+    gesture: async () => {
+      await act(async () => {
+        await userEvent.fill(find(message), '/sam')
+      })
+      swipe(
+        find('.composer-skill-suggestions [role="option"]'),
+        { x: 20, y: 100 },
+        { x: 20, y: 130 },
+      )
+    },
+  },
+  {
+    name: 'gains a second finger on the way',
+    gesture: () => {
+      const field = find(message)
+      touch(field, 'touchstart', [{ x: 20, y: 100 }])
+      touch(field, 'touchmove', [{ x: 20, y: 105 }])
+      touch(field, 'touchstart', [
+        { x: 20, y: 105 },
+        { x: 60, y: 100 },
+      ])
+      touch(field, 'touchmove', [
+        { x: 20, y: 130 },
+        { x: 60, y: 130 },
+      ])
+    },
+  },
+]
+
+it.each(keptSwipes)(
+  'keeps the keyboard up on a swipe down that $name',
+  async ({ gesture }) => {
+    await render({
+      skills: [{ name: 'sample', description: 'A sample skill' }],
+    })
+    await click(message)
+    await act(async () => {
+      await userEvent.keyboard('Sample')
+    })
+    await gesture()
+
+    expect(focusedOn(message)).toEqual(true)
+  },
+)
+
+it('closes the keyboard by a slow swipe that starts to move at once', async () => {
+  await render()
+  await focus(message)
+  const y = composerTop()
+  const target = lastMessage()
+  touch(target, 'touchstart', [{ x: 20, y: y - 100 }])
+  touch(target, 'touchmove', [{ x: 20, y: y - 90 }])
+  await new Promise((resolve) => setTimeout(resolve, 450))
+  touch(target, 'touchmove', [{ x: 20, y: y + 1 }])
+
+  expect(focusedOn(message)).toEqual(false)
+})
+
+it('closes the keyboard only once in a swipe', async () => {
+  await render()
+  await focus(message)
+  const field = find(message)
+  const states: boolean[] = []
+  touch(field, 'touchstart', [{ x: 20, y: 100 }])
+  touch(field, 'touchmove', [{ x: 20, y: 130 }])
+  states.push(focusedOn(message))
+  await focus(message)
+  touch(field, 'touchmove', [{ x: 20, y: 160 }])
+  states.push(focusedOn(message))
+
+  expect(states).toEqual([false, true])
+})
+
+it('makes no click of the swipe that closed the keyboard, only of the next tap', async () => {
+  await render()
+  await focus(message)
+  const button = find('.conversation-composer [aria-label="Add attachment"]')
+  const closing = swipe(button, { x: 20, y: 100 }, { x: 20, y: 110 })
+  const next = swipe(button, { x: 20, y: 100 })
+
+  const actual = () => ({ closing, next })
+  expect(actual()).toEqual({ closing: true, next: false })
+})
+
+it('leaves a swipe down alone while nothing is typed', async () => {
+  await render()
+  const button = '.conversation-composer [aria-label="Add attachment"]'
+  await focus(button)
+  const y = composerTop()
+  const prevented = swipe(
+    lastMessage(),
+    { x: 20, y: y - 100 },
+    { x: 20, y: y + 1 },
+  )
+
+  const actual = () => ({ prevented, focused: focusedOn(button) })
+  expect(actual()).toEqual({ prevented: false, focused: true })
+})
+
+// A synthetic press moves no focus, so `held` says whether a browser would have
+// left it where it was.
+async function tap(target: Element, pointerType = 'touch') {
+  let held = false
+  await act(async () => {
+    target.dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, pointerType }),
+    )
+    held = !target.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true }),
+    )
+    for (const type of ['mouseup', 'click']) {
+      target.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true }),
+      )
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  await nextFrames()
+  return held
+}
+
+const menuOpen = () =>
+  container.querySelector('.message-actions[data-menu-open]') !== null
+
+it.each([
+  {
+    name: 'a tap on text while typing',
+    typing: true,
+    pointerType: 'touch',
+    expected: { held: true, focused: false, menu: false },
+  },
+  {
+    name: 'a tap on text while not typing',
+    typing: false,
+    pointerType: 'touch',
+    expected: { held: false, focused: false, menu: true },
+  },
+  {
+    name: 'a mouse press on text while typing',
+    typing: true,
+    pointerType: 'mouse',
+    expected: { held: false, focused: true, menu: true },
+  },
+])('handles $name', async ({ typing, pointerType, expected }) => {
+  await render()
+  if (typing) await focus(message)
+  const held = await tap(lastMessage(), pointerType)
+
+  const actual = () => ({
+    held,
+    focused: focusedOn(message),
+    menu: menuOpen(),
+  })
+  expect(actual()).toEqual(expected)
+})
+
+it.each([
+  { name: 'closes the keyboard', movesFocus: false, focused: 'none' },
+  { name: 'leaves the focus it moved', movesFocus: true, focused: 'other' },
+])(
+  'does what a tapped button does, then $name',
+  async ({ movesFocus, focused }) => {
+    const other = document.createElement('input')
+    document.body.append(other)
+    const onBackToLatest = vi.fn(() => {
+      if (movesFocus) other.focus()
+    })
+    await render({ linkedWindow: true, onBackToLatest })
+    await focus(message)
+    const held = await tap(find('.conversation-back-to-latest'))
+
+    const actual = () => ({
+      held,
+      calls: onBackToLatest.mock.calls.length,
+      focused:
+        document.activeElement === other
+          ? 'other'
+          : focusedOn(message)
+            ? 'message'
+            : 'none',
+    })
+    expect(actual()).toEqual({ held: true, calls: 1, focused })
+    other.remove()
+  },
+)
+
+const opensFromTap: {
+  name: string
+  added: ChatItem
+  trigger: string
+  opened: string
+  close: () => void
+}[] = [
+  {
+    name: 'an image',
+    added: {
+      type: 'user_with_content',
+      content: [
+        {
+          type: 'image',
+          source:
+            'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+          available: true,
+        },
+      ],
+    },
+    trigger: '.image-lightbox-trigger',
+    opened: '.image-lightbox-dialog',
+    close: () => {
+      document.querySelector<HTMLElement>('.image-lightbox-close')?.click()
+    },
+  },
+  {
+    name: 'the sheet of a command',
+    // With `!`, which needs no list of the shell commands from the server.
+    added: { type: 'assistant', text: 'Run `! echo sample` next.' },
+    trigger: '.command-code',
+    opened: '.mobile-sheet',
+    close: () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      )
+    },
+  },
+]
+
+it.each(opensFromTap)(
+  'gives the field no focus back once $name opened by a tap is closed',
+  async ({ added, trigger, opened, close }) => {
+    await render({ messages: [...messages, added] })
+    await focus(message)
+    await tap(find(trigger))
+    const isOpen = () => document.querySelector(opened) !== null
+    const before = isOpen()
+    act(close)
+    await nextFrames()
+
+    const actual = () => ({
+      before,
+      after: isOpen(),
+      focused: focusedOn(message),
+    })
+    expect(actual()).toEqual({ before: true, after: false, focused: false })
+  },
+)
+
+it.each([
+  {
+    name: 'a question of the conversation',
+    open: async () => {
+      await render({ messages: [...messages, question] })
+    },
+    field: answer,
+    target: '.chat-question-actions',
+  },
+  {
+    name: 'a pending card',
+    open: async () => {
+      await render()
+      await openItem()
+    },
+    field: comment,
+    target: '.pending-card-item-top',
+  },
+])(
+  'keeps the keyboard up on a tap inside the typed card, $name',
+  async ({ open, field, target }) => {
+    await open()
+    await focus(field)
+    await tap(find(target))
+
+    expect(focusedOn(field)).toEqual(true)
+  },
+)
+
+async function renderInboxItem() {
+  root ??= createRoot(container)
+  act(() => {
+    root?.render(
+      <InboxItemPaneView
+        item={{
+          key: 'sample-item',
+          session,
+          waiting: {
+            kind: 'Merge',
+            since: '2020-01-01T00:00:00.000Z',
+            title: 'Sample item',
+          },
+        }}
+        onBack={() => undefined}
+        position={null}
+        onOpenConversation={() => undefined}
+        onOpenReview={() => undefined}
+        content={{
+          card: { message: todo },
+          latestReply: null,
+        }}
+        cardProps={{
+          actions,
+          actionsReady: true,
+          openInTerminalStatus: null,
+          onAction: () => Promise.resolve(true),
+          onOpenInTerminal: () => undefined,
+          onSelectSession: () => undefined,
+        }}
+        footer={
+          <form className="conversation-composer">
+            <textarea aria-label="Message" />
+          </form>
+        }
+      />,
+    )
+  })
+  await nextFrames()
+}
+
+it.each([
+  { name: 'the reply', field: message, edge: composerTop },
+  { name: 'a comment', field: comment, edge: paneBottom },
+])(
+  'closes the keyboard of $name on an Inbox item by a swipe',
+  async ({ field, edge }) => {
+    await renderInboxItem()
+    await focus(field)
+    const y = edge()
+    swipe(
+      find('.inbox-item-pane-meta'),
+      { x: 20, y: y - 100 },
+      { x: 20, y: y + 1 },
+    )
+
+    expect(focusedOn(field)).toEqual(false)
+  },
+)
+
+it.each([
+  { name: 'outside', target: '.inbox-item-pane-meta', focused: false },
+  { name: 'inside', target: '.pending-card-body', focused: true },
+])(
+  'handles a tap $name the card being typed in on an Inbox item',
+  async ({ target, focused }) => {
+    await renderInboxItem()
+    await focus(comment)
+    await tap(find(target))
+
+    expect(focusedOn(comment)).toEqual(focused)
   },
 )

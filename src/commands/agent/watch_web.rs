@@ -3,6 +3,7 @@ mod approvals;
 mod assets;
 mod attachments;
 mod blockers;
+mod claude_defaults;
 mod cliproxyapi;
 mod codex_model_catalog;
 mod directories;

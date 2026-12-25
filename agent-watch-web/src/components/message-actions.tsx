@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { MessageActionsFeedback } from '#components/message-actions-feedback'
 import { useCopyToClipboard } from '#components/use-copy-to-clipboard'
+import { isKeyboardDismissTap } from '#components/use-keyboard-dismiss'
 
 type MessageActionsProps = {
   children: ReactNode
@@ -114,7 +115,7 @@ export function MessageActions({
       selectedAtPointerDown.current = false
       menuOpenAtPointerDown.current = false
       return
-    } else {
+    } else if (!isKeyboardDismissTap(event.nativeEvent)) {
       onMobileMessageTap?.(messageActionsIndex)
     }
     selectedAtPointerDown.current = false

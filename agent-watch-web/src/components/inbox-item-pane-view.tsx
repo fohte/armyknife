@@ -6,13 +6,7 @@ import '#components/inbox-item-pane.css'
 import '#components/conversation-keyboard.css'
 
 import { Button } from '@fohte/ui/button'
-import {
-  type ComponentProps,
-  type MouseEvent,
-  type ReactNode,
-  type Ref,
-  useRef,
-} from 'react'
+import { type ComponentProps, type ReactNode, type Ref, useRef } from 'react'
 
 import { ConversationMessageRow } from '#components/conversation-message-row'
 import { FileDropIndicator } from '#components/file-drop-indicator'
@@ -27,11 +21,12 @@ import { pullRequestUrl } from '#components/session-pull-request-list'
 import { SettledBand } from '#components/settled-band'
 import { SettledCardContext } from '#components/settled-card-context'
 import type { SettledOutcome } from '#components/settled-outcome'
-import type { ConversationKeyboard } from '#components/use-conversation-keyboard'
 import {
-  keepFieldFocused,
-  useRevealedField,
-} from '#components/use-pending-cards-layout'
+  type ConversationKeyboard,
+  keepCardFieldFocused,
+} from '#components/use-conversation-keyboard'
+import { useKeyboardDismiss } from '#components/use-keyboard-dismiss'
+import { useRevealedField } from '#components/use-pending-cards-layout'
 import { WaitingDuration } from '#components/waiting-duration'
 import {
   type InboxItem,
@@ -126,22 +121,7 @@ export function InboxItemPaneView({
   )
   const keyboard = defaultTypingIn ?? focused
   useRevealedField(scrollRef, keyboard === 'card')
-
-  // A press that closed the keyboard would bring the hidden rows back and move
-  // what is being pressed. Some parts of a card are clickable without being
-  // controls.
-  const keepKeyboard = (event: MouseEvent) => {
-    // While replying, a press on plain text still closes the keyboard.
-    if (
-      keyboard === 'card' ||
-      (event.target instanceof Element &&
-        event.target.closest(
-          'a, button, summary, label, input, .chat-proposal-option, .chat-question-choice-description',
-        ) !== null)
-    ) {
-      keepFieldFocused(event)
-    }
-  }
+  const keyboardDismiss = useKeyboardDismiss(isMobile)
 
   const row = (
     message: ChatItem,
@@ -191,6 +171,7 @@ export function InboxItemPaneView({
       data-keyboard={keyboard ?? undefined}
       data-settled={settled === null ? undefined : 'true'}
       {...dragHandlers}
+      {...keyboardDismiss}
     >
       {fileDropActive ? (
         <FileDropIndicator
@@ -243,7 +224,7 @@ export function InboxItemPaneView({
         className="inbox-item-pane-scroll"
         key={item.key}
         ref={scrollRef}
-        onMouseDown={keyboard === null ? undefined : keepKeyboard}
+        onMouseDown={keyboard === 'card' ? keepCardFieldFocused : undefined}
       >
         <div className={`inbox-item-pane-body${isError ? ' is-error' : ''}`}>
           <ReferenceWriter.Provider value={session.id}>
