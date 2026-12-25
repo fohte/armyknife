@@ -22735,3 +22735,77 @@ it('keeps an unsent proposal comment when its position changes after refresh', a
     requestCount: 4,
   })
 })
+
+it('asks again when the conversation is replaced while the list of own messages loads', async () => {
+  const replacedEpoch = 'fixture-reset-epoch'
+  const staleList = deferredResponse()
+  const { ownMessageRequests } = await renderLatestOwnMessage((url) => {
+    if (url === ownMessageListUrl) return staleList.response
+    if (url.includes('/own-messages?')) {
+      return Promise.resolve(jsonResponse(ownMessageList([20])))
+    }
+    if (url.includes('/messages?from=')) {
+      return Promise.resolve(
+        jsonResponse({
+          ...ownMessagePage(100, 'The replaced message.', 0, 0),
+          epoch: replacedEpoch,
+          epochReset: true,
+        }),
+      )
+    }
+    if (url.includes('around=fixture-own-20')) {
+      return Promise.resolve(
+        jsonResponse({
+          ...ownMessagePage(20, 'An early message.', 1, 79),
+          epoch: replacedEpoch,
+        }),
+      )
+    }
+    return undefined
+  })
+  renderPaneWithLink(undefined, 1)
+  await settle()
+
+  await staleList.resolve(ownMessageList([10]))
+  await settle()
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => highlightedMessageIds().length > 0)
+
+  const actual = () => ({
+    highlighted: highlightedMessageIds(),
+    ownMessageRequests: ownMessageRequests(),
+  })
+  expect(actual()).toEqual({
+    highlighted: ['fixture-own-20'],
+    ownMessageRequests: [
+      ownMessageListUrl,
+      `/api/sessions/sample-session/own-messages?before=100&epoch=${replacedEpoch}`,
+    ],
+  })
+})
+
+it('does not ask again for the list of own messages on a refresh after it failed', async () => {
+  const conversation = {
+    engine: 'codex' as const,
+    own: [10, 150, 299],
+    latestLength: 300,
+  }
+  const server = conversationServer(conversation)
+  const ownMessageRequests = stubConversation((url) =>
+    url.includes('/own-messages?')
+      ? Promise.resolve(jsonResponse({}, 500))
+      : server(url),
+  )
+  renderCachedPane()
+  await waitForMessagePage(() => true, 'fixture-message-299')
+  await settle()
+
+  conversation.latestLength = 310
+  renderCachedPane({ refreshKey: 1 })
+  await waitForMessagePage(() => true, 'fixture-message-309')
+  await settle()
+
+  expect(ownMessageRequests()).toEqual([
+    '/api/sessions/sample-session/own-messages?before=200',
+  ])
+})
