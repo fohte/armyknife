@@ -914,6 +914,22 @@ impl<'a> MockRepoContext<'a> {
             .await;
     }
 
+    /// Mock GET /repos/{owner}/{repo}/pulls returning a merged PR for a branch.
+    pub async fn list_pull_requests_with_merged(&self, head: &str) {
+        let owner = self.owner;
+        let repo = self.repo;
+        let mut pull_request = mock_pull_request(owner, repo, 16, "Merged change", "Body", head);
+        pull_request["state"] = json!("closed");
+        pull_request["merged_at"] = json!("2026-01-01T00:00:00Z");
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/{owner}/{repo}/pulls")))
+            .and(query_param("head", format!("{owner}:{head}")))
+            .and(query_param("state", "all"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([pull_request])))
+            .mount(self.server)
+            .await;
+    }
+
     /// Mock GET /repos/{owner}/{repo}/pulls returning an open PR for a branch.
     pub async fn list_open_pull_requests_with(
         &self,
