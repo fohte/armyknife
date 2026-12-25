@@ -120,14 +120,22 @@ describe('advanceOwnMessageList', () => {
     },
   )
 
-  it('asks for the list again when the messages were replaced', () => {
-    const previous = conversation(6, 10, claudeFrom(6))
+  it.each([
+    {
+      change: 'the messages were replaced',
+      next: conversation(0, 2, { ...claudeFrom(0), epochReset: true }),
+    },
+    {
+      change: 'more was dropped than was held',
+      next: conversation(15, 20, claudeFrom(6)),
+    },
+  ])('asks for the list again when $change', ({ next }) => {
+    const list = {
+      head: 6,
+      prefix: [],
+      conversation: conversation(6, 10, claudeFrom(6)),
+    }
 
-    expect(
-      advanceOwnMessageList(
-        { head: 6, prefix: [], conversation: previous },
-        conversation(0, 2, { ...claudeFrom(0), epochReset: true }),
-      ),
-    ).toEqual(null)
+    expect(advanceOwnMessageList(list, next)).toEqual(null)
   })
 })

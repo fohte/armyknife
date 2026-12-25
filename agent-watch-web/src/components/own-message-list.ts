@@ -81,6 +81,8 @@ export function advanceOwnMessageList(
       : (sharedHeadPosition({ ...previous, start: list.head }, next) ??
         list.head + previous.messages.length - next.messages.length)
   if (head === list.head) return { ...list, conversation: next }
+  // Messages that arrived and were dropped since `previous` were never held.
+  if (head - list.head > previous.messages.length) return null
   const prefix =
     head < list.head
       ? list.prefix.filter((entry) => entry.index < head)
