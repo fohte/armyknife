@@ -7,11 +7,12 @@ import { isConversationAtBottom } from '#components/conversation-scroll-anchor'
 // a change.
 export function useAwayFromLatest(
   scrollRef: { current: HTMLDivElement | null },
-  beforeChange?: (away: boolean, scroll: HTMLDivElement) => void,
+  // Runs on every measurement, changed or not, before the value renders.
+  onMeasure?: (away: boolean, scroll: HTMLDivElement) => void,
 ) {
   const [away, setAway] = useState(false)
-  const beforeChangeRef = useRef(beforeChange)
-  beforeChangeRef.current = beforeChange
+  const onMeasureRef = useRef(onMeasure)
+  onMeasureRef.current = onMeasure
 
   // Must stay a passive effect: its observers then run after the ones that keep
   // the conversation at the bottom, which layout effects create.
@@ -26,7 +27,7 @@ export function useAwayFromLatest(
     }
     const update = () => {
       const next = !isConversationAtBottom(scroll)
-      beforeChangeRef.current?.(next, scroll)
+      onMeasureRef.current?.(next, scroll)
       // A later render would let this frame paint a position measured before
       // the conversation moved back to the bottom.
       flushSync(() => {
