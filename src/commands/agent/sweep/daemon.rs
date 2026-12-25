@@ -263,7 +263,7 @@ fn check_codex_turns(sessions_dir: &Path, dry_run: bool, config: &Config, ids: &
             sessions_dir,
             &LiveTmuxStatusSyncer,
             dry_run,
-            super::configured_pause_timeout(config),
+            super::orphan_timeout(config),
             &config.agent,
             Some(ids),
         ),

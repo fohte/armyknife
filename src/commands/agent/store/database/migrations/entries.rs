@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 52] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 53] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -497,8 +497,8 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 52] = [
         "ALTER TABLE watch_web_session_state
          ADD COLUMN leftover_processes TEXT;",
     ),
-    // The panes of sessions already paused when this is applied are left alone
-    // until they leave `paused`.
+    // Databases have applied this, so it stays although the next entry drops
+    // everything it creates.
     MigrationEntry::new(
         "create_agent_pane_release_exemption",
         "CREATE TABLE agent_pane_release_exemption (
@@ -520,5 +520,11 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 52] = [
             BEGIN
                 DELETE FROM agent_pane_release_exemption WHERE session_id = OLD.session_id;
             END;",
+    ),
+    MigrationEntry::new(
+        "drop_agent_pane_release_exemption",
+        "DROP TRIGGER agent_pane_release_exemption_leave_paused;
+        DROP TRIGGER agent_pane_release_exemption_delete_session;
+        DROP TABLE agent_pane_release_exemption;",
     ),
 ];

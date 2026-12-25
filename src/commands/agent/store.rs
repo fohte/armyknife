@@ -35,7 +35,6 @@ pub(crate) use database::WatchWebReadStore;
 pub(crate) use database::WithdrawalReason;
 pub(crate) use database::check_unreported_stop;
 pub(crate) use database::open_connection;
-pub(crate) use database::pane_release_exemptions as pane_release_exemptions_from;
 pub(crate) use database::pending_watch_web_restart_when_idle_session_ids as pending_watch_web_restart_when_idle_session_ids_from;
 pub(crate) use database::set_watch_web_compacting;
 pub(crate) use database::set_watch_web_leftover_processes;

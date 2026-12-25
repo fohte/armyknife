@@ -22,7 +22,6 @@ mod initialization;
 mod migration;
 mod migrations;
 mod one_time_permissions;
-mod pane_release;
 mod peer_out_messages;
 mod permission_denied;
 mod permission_requests;
@@ -55,7 +54,6 @@ pub(crate) use one_time_permissions::{
     consume_permission_retry_approval, insert_permission_retry_approval,
     revoke_permission_retry_approval,
 };
-pub(crate) use pane_release::pane_release_exemptions;
 pub(crate) use peer_out_messages::WatchWebPeerOutMessage;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered,

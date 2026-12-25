@@ -129,11 +129,10 @@ fn is_shell_histdb_sqlite3(snapshot: &ProcessSnapshot, pid: u32, comm: &str) -> 
     let Some(command_line) = snapshot.command_line(pid) else {
         return false;
     };
-    is_histdb_query(command_line.split_whitespace().skip(1))
-}
-
-/// Whether a shell's `sqlite3` with these arguments is its history plugin's.
-pub(crate) fn is_histdb_query<'a>(mut args: impl Iterator<Item = &'a str>) -> bool {
+    let mut args = command_line.split_whitespace();
+    let Some(_executable) = args.next() else {
+        return false;
+    };
     args.next() == Some("-batch") && args.next() == Some("-noheader")
 }
 
