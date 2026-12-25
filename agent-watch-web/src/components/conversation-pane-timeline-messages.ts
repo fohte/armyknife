@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { cloneElement, isValidElement, type ReactNode } from 'react'
 
 import type { ChatItem } from '#types'
 
@@ -53,6 +53,22 @@ function mergeConversationTimelineMessages(
     .toSorted((left, right) => (left.index ?? 0) - (right.index ?? 0))
 }
 
+// Each range numbers its own repeated messages, so the same text without an id
+// gets the same key in two of them, and React then leaves stale rows behind.
+function withUniqueKey(
+  message: ConversationTimelineMessage,
+  seenKeys: Set<string>,
+): ConversationTimelineMessage {
+  const { element } = message
+  if (!isValidElement(element) || element.key === null) return message
+  let key = element.key
+  while (seenKeys.has(key)) key = `${key}:again`
+  seenKeys.add(key)
+  return key === element.key
+    ? message
+    : { ...message, element: cloneElement(element, { key }) }
+}
+
 export function createConversationTimelineGroups({
   conversation,
   newer,
@@ -83,14 +99,21 @@ export function createConversationTimelineGroups({
   const linkedWindowTimelineMessages =
     createConversationTimelineMessages(linkedWindow)
   const gapTimelineMessages = createConversationTimelineMessages(newer)
+  const seenKeys = new Set<string>()
+  const uniquelyKeyed = (messages: readonly ConversationTimelineMessage[]) =>
+    messages.map((message) => withUniqueKey(message, seenKeys))
   return {
-    conversation: linkedWindowActive
-      ? linkedWindowTimelineMessages
-      : latestTimelineMessages,
+    conversation: uniquelyKeyed(
+      linkedWindowActive
+        ? linkedWindowTimelineMessages
+        : latestTimelineMessages,
+    ),
     newer: linkedWindowActive
-      ? mergeConversationTimelineMessages(
-          gapTimelineMessages,
-          shiftedLatestMessages,
+      ? uniquelyKeyed(
+          mergeConversationTimelineMessages(
+            gapTimelineMessages,
+            shiftedLatestMessages,
+          ),
         )
       : [],
     gapCount: linkedWindowActive
