@@ -29,8 +29,6 @@ struct ClaudePostToolUseInput {
 struct BashToolInput {
     #[serde(default)]
     command: String,
-    #[serde(default)]
-    run_in_background: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -74,7 +72,7 @@ fn check_task(
     sessions_dir: impl FnOnce() -> Result<PathBuf>,
     wait: impl FnOnce(Duration),
 ) -> Result<Option<String>> {
-    if input.tool_name.as_deref() != Some("Bash") || !input.tool_input.run_in_background {
+    if input.tool_name.as_deref() != Some("Bash") {
         return Ok(None);
     }
     let Some(task_id) = input.tool_response.background_task_id.as_deref() else {
@@ -103,7 +101,7 @@ mod tests {
 
     use indoc::indoc;
     use rstest::{fixture, rstest};
-    use serde_json::json;
+    use serde_json::{Value, json};
     use tempfile::TempDir;
 
     use super::*;
@@ -125,17 +123,12 @@ mod tests {
         })
     }
 
-    fn hook_input(command: &str, run_in_background: bool) -> ClaudePostToolUseInput {
+    fn hook_input(tool_input: Value, tool_response: Value) -> ClaudePostToolUseInput {
         serde_json::from_value(json!({
             "session_id": "fixture-session",
             "tool_name": "Bash",
-            "tool_input": {
-                "command": command,
-                "run_in_background": run_in_background,
-            },
-            "tool_response": {
-                "backgroundTaskId": "fixture-task-id",
-            },
+            "tool_input": tool_input,
+            "tool_response": tool_response,
         }))
         .expect("hook input should deserialize")
     }
@@ -162,16 +155,26 @@ mod tests {
     }
 
     #[rstest]
+    #[case::requested_in_background(
+        json!({"command": "sample-command --watch", "run_in_background": true}),
+        json!({"backgroundTaskId": "fixture-task-id"}),
+    )]
+    #[case::moved_to_background_on_timeout(
+        json!({"command": "sample-command --watch"}),
+        json!({"backgroundTaskId": "fixture-task-id", "timedOutAfterMs": 120000}),
+    )]
     fn pending_background_bash_writes_the_message_and_returns_exit_code_2(
+        sessions_dir: TempDir,
         settings: ReminderSettings,
+        #[case] tool_input: Value,
+        #[case] tool_response: Value,
     ) {
-        let sessions_dir = sessions_dir();
         save_session(sessions_dir.path(), true);
         let wait_duration = Cell::new(None);
         let mut stderr = Vec::new();
 
         let exit_code = run_with(
-            &hook_input("sample-command --watch", true),
+            &hook_input(tool_input, tool_response),
             &settings,
             || Ok(sessions_dir.path().to_path_buf()),
             |duration| wait_duration.set(Some(duration)),
@@ -194,20 +197,20 @@ mod tests {
     }
 
     #[rstest]
-    #[case::foreground_bash(false, "sample-command --watch")]
-    #[case::excluded_command(true, "sample-review --wait")]
+    #[case::no_background_task("sample-command --watch", json!({}))]
+    #[case::excluded_command("sample-review --wait", json!({"backgroundTaskId": "fixture-task-id"}))]
     fn skipped_commands_return_without_waiting(
         sessions_dir: TempDir,
         settings: ReminderSettings,
-        #[case] run_in_background: bool,
         #[case] command: &str,
+        #[case] tool_response: Value,
     ) {
         save_session(sessions_dir.path(), true);
         let waits = Cell::new(0);
         let mut stderr = Vec::new();
 
         let actual = run_with(
-            &hook_input(command, run_in_background),
+            &hook_input(json!({"command": command}), tool_response),
             &settings,
             || Ok(sessions_dir.path().to_path_buf()),
             |_| waits.set(waits.get() + 1),
@@ -227,7 +230,10 @@ mod tests {
         let waits = Cell::new(0);
 
         let actual = check_task(
-            &hook_input("sample-command --watch", true),
+            &hook_input(
+                json!({"command": "sample-command --watch"}),
+                json!({"backgroundTaskId": "fixture-task-id"}),
+            ),
             &settings,
             || Ok(sessions_dir.path().to_path_buf()),
             |duration| {
@@ -250,7 +256,7 @@ mod tests {
             {
               "session_id": "fixture-session",
               "tool_name": "Bash",
-              "tool_input": {"command": "sample-command", "run_in_background": true},
+              "tool_input": {"command": "sample-command"},
               "tool_response": {"backgroundTaskId": "fixture-task-id"}
             }
         "#})
@@ -261,14 +267,12 @@ mod tests {
                 input.session_id.as_str(),
                 input.tool_name.as_deref(),
                 input.tool_input.command.as_str(),
-                input.tool_input.run_in_background,
                 input.tool_response.background_task_id.as_deref(),
             ),
             (
                 "fixture-session",
                 Some("Bash"),
                 "sample-command",
-                true,
                 Some("fixture-task-id"),
             )
         );

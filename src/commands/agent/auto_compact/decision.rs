@@ -28,8 +28,8 @@ pub enum CompactDecision {
     /// either the user resumed work or another worker handled the session.
     NotStopped,
     /// Session is Stopped but has at least one background task in flight --
-    /// either a Bash `run_in_background: true` command or a Task-tool
-    /// subagent launched the same way. Compacting would SIGTERM the live
+    /// either a background Bash command or a Task-tool subagent launched
+    /// in the background. Compacting would SIGTERM the live
     /// `claude` and kill it with the rest. Workers scheduled by an earlier
     /// turn (before the launch) reach this branch because the post-launch
     /// synthetic Stop suppresses the spawn of a *new* worker but cannot
