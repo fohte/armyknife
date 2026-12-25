@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1251](https://github.com/fohte/armyknife/compare/v0.1.1250...v0.1.1251) (2026-12-25)
+
+
+### Bug Fixes
+
+* **watch-web:** read the correct output path of background tasks ([#3139](https://github.com/fohte/armyknife/issues/3139)) ([4dba9db](https://github.com/fohte/armyknife/commit/4dba9dbebd9d447befda382d953d45f1f62bbecc))
+
 ## [0.1.1250](https://github.com/fohte/armyknife/compare/v0.1.1249...v0.1.1250) (2026-12-25)
 
 
