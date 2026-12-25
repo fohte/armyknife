@@ -5001,13 +5001,15 @@ mod tests {
                 .insert(status_kind.to_string(), AgentStatusConfig { state });
         }
 
+        let is_waiting = status_state == Some(AgentStatusState::Waiting);
+        let category = if is_waiting { "waiting" } else { "in_progress" };
         let mut expected = expected_response(
-            "in_progress",
+            category,
             None,
             true,
             ExpectedSessionDetails {
                 kind: None,
-                category_when_not_later: "in_progress",
+                category_when_not_later: category,
                 is_paused: false,
                 unread: false,
                 crit_url: None,
@@ -5021,9 +5023,10 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
+        expected["sessions"][0]["activityStatus"] =
+            serde_json::json!(if is_waiting { "waiting" } else { "working" });
         expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
-        if status_state == Some(AgentStatusState::Waiting) {
+        if is_waiting {
             expected["sessions"][0]["waitingReason"] =
                 serde_json::json!("The synthetic task is complete.");
         }
@@ -5032,11 +5035,19 @@ mod tests {
     }
 
     #[rstest]
+    #[case::without_background_task(false)]
+    #[case::with_background_task(true)]
     #[tokio::test]
     async fn sessions_route_omits_the_wait_of_a_session_that_runs_again(
         mut source: TestSessionSource,
+        #[case] has_background_task: bool,
     ) {
         source.sessions[0].status = SessionStatus::Running;
+        if has_background_task {
+            source.sessions[0]
+                .pending_bg_task_ids
+                .insert("fixture-task-id".to_string());
+        }
         source.sessions[0].agent_status = Some(AgentStatus {
             kind: "external_wait".to_string(),
             note: "waiting for an external build".to_string(),
@@ -5079,14 +5090,15 @@ mod tests {
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
 
-    #[rstest]
-    #[case::without_targets(None, None)]
-    #[case::with_targets_already_notified(
+    fn tq_task_wait() -> Option<AgentWait> {
         Some(AgentWait {
             targets: vec![WaitTarget::TqTask { number: 2 }],
             observed: Vec::new(),
             notified: true,
-        }),
+        })
+    }
+
+    fn tq_task_wait_view() -> Option<serde_json::Value> {
         Some(serde_json::json!({
             "targets": [{
                 "id": "2",
@@ -5097,14 +5109,25 @@ mod tests {
                 "state": "waiting",
             }],
         }))
-    )]
+    }
+
+    #[rstest]
+    #[case::without_targets(None, None, false)]
+    #[case::with_targets_already_notified(tq_task_wait(), tq_task_wait_view(), false)]
+    #[case::with_a_background_task(tq_task_wait(), tq_task_wait_view(), true)]
     #[tokio::test]
     async fn sessions_route_exposes_what_a_stopped_waiting_session_waits_for(
         mut source: TestSessionSource,
         #[case] wait: Option<AgentWait>,
         #[case] agent_wait: Option<serde_json::Value>,
+        #[case] has_background_task: bool,
     ) {
         source.sessions[0].status = SessionStatus::Stopped;
+        if has_background_task {
+            source.sessions[0]
+                .pending_bg_task_ids
+                .insert("fixture-task-id".to_string());
+        }
         source.sessions[0].agent_status = Some(AgentStatus {
             kind: "external_wait".to_string(),
             note: "waiting for an external build".to_string(),
@@ -5124,10 +5147,10 @@ mod tests {
             None,
             true,
             ExpectedSessionDetails {
-                kind: Some("Stopped"),
+                kind: (!has_background_task).then_some("Stopped"),
                 category_when_not_later: "waiting",
                 is_paused: false,
-                unread: true,
+                unread: !has_background_task,
                 crit_url: None,
             },
             ExpectedSessionResponse {
@@ -5142,6 +5165,9 @@ mod tests {
         expected["sessions"][0]["activityStatus"] = serde_json::json!("waiting");
         expected["sessions"][0]["waitingReason"] =
             serde_json::json!("waiting for an external build");
+        if has_background_task {
+            expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
+        }
         if let Some(agent_wait) = agent_wait {
             expected["sessions"][0]["agentWait"] = agent_wait;
         }

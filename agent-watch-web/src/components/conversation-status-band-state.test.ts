@@ -655,7 +655,7 @@ it.each([
 it.each([
   {
     name: 'targets',
-    category: 'in_progress' as const,
+    category: 'waiting' as const,
     targets: [waitTarget],
     expected: {
       kind: 'waiting',
@@ -665,13 +665,21 @@ it.each([
   },
   {
     name: 'no target',
-    category: 'in_progress' as const,
+    category: 'waiting' as const,
     targets: [],
     expected: { kind: 'waiting', detail: 'Waiting for a sample check' },
   },
   {
     name: 'neither a target nor a reason',
+    category: 'waiting' as const,
+    targets: [],
+    waitingReason: null,
+    expected: { kind: 'waiting', detail: null },
+  },
+  {
+    name: 'no registered wait',
     category: 'in_progress' as const,
+    activityStatus: 'working' as const,
     targets: [],
     waitingReason: null,
     expected: { kind: 'background-tasks', detail: 'Check the sample build' },
@@ -692,6 +700,7 @@ it.each([
   'maps a wait with $name and running background tasks to its band',
   ({
     category,
+    activityStatus = 'waiting',
     targets,
     waitingReason = 'Waiting for a sample check',
     expected,
@@ -701,7 +710,7 @@ it.each([
         session: {
           ...session,
           category,
-          activityStatus: 'working',
+          activityStatus,
           waitingForBackgroundTasks: true,
           waitingReason,
           agentWait: { targets },

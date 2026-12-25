@@ -101,8 +101,7 @@ export function getConversationStatusBandState({
   const isWaitingForBackgroundTasks = session.waitingForBackgroundTasks === true
   const isWaitingForUser = session.category === 'needs_action'
   const isWaitingForExternalWork =
-    (session.category === 'waiting' || session.category === 'in_progress') &&
-    session.activityStatus === 'waiting'
+    session.category === 'waiting' && session.activityStatus === 'waiting'
   const isWorking =
     session.category === 'in_progress' &&
     !isWaitingForBackgroundTasks &&
@@ -155,13 +154,8 @@ export function getConversationStatusBandState({
   }
 
   const targets = session.agentWait?.targets ?? []
-  // A session that waits is sent as in progress while a background task runs.
-  const isWaitingWithBackgroundTasks =
-    isWaitingForBackgroundTasks &&
-    session.category === 'in_progress' &&
-    (targets.length > 0 || session.waitingReason != null)
 
-  if (isWaitingForBackgroundTasks && !isWaitingWithBackgroundTasks) {
+  if (isWaitingForBackgroundTasks && !isWaitingForExternalWork) {
     return {
       kind: 'background-tasks',
       detail:
@@ -169,7 +163,7 @@ export function getConversationStatusBandState({
     }
   }
 
-  if (isWaitingForExternalWork || isWaitingWithBackgroundTasks) {
+  if (isWaitingForExternalWork) {
     return {
       kind: 'waiting',
       detail: session.waitingReason ?? session.preview,
