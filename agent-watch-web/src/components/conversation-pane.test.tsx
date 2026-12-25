@@ -8873,22 +8873,31 @@ it('reads the gap only once the latest side loads after failing', async () => {
   })
 })
 
-it('shows rows once when the latest side loads into the linked page after failing', async () => {
-  keepGapUnread()
-  await renderLatestOwnMessage(
-    failFirstLatestPage(conversationServer({ engine: 'claude', own: [299] })),
-    'fixture-message-185',
-    'fixture-message-185',
-  )
+it.each([
+  { place: 'the linked page', linked: 185, first: 165 },
+  { place: 'the linked message', linked: 250, first: 200 },
+])(
+  'shows rows once when the latest side loads into $place after failing',
+  async ({ linked, first }) => {
+    keepGapUnread()
+    const linkedId = `fixture-message-${String(linked)}`
+    await renderLatestOwnMessage(
+      failFirstLatestPage(conversationServer({ engine: 'claude', own: [299] })),
+      linkedId,
+      linkedId,
+    )
 
-  renderPaneWithLink('fixture-message-185', 1)
-  await waitForState(() => renderedMessageIds().includes('fixture-message-299'))
+    renderPaneWithLink(linkedId, 1)
+    await waitForState(() =>
+      renderedMessageIds().includes('fixture-message-299'),
+    )
 
-  expect(loadedMessages()).toEqual({
-    ids: fixtureMessageIds([165, 299]),
-    gap: null,
-  })
-})
+    expect(loadedMessages()).toEqual({
+      ids: fixtureMessageIds([first, 299]),
+      gap: null,
+    })
+  },
+)
 
 it('reads on past a page of the gap that holds only rows equal to the latest ones', async () => {
   keepGapUnread()
