@@ -11211,8 +11211,7 @@ it('shows the left-out header items in the phone sheet and opens the parent from
         observedAt: '2026-12-01T10:42:00.000Z',
       },
     ],
-    quota: [],
-    cliproxyApi: null,
+    quotas: { claude: null, codex: null },
   }
   vi.stubGlobal(
     'fetch',
