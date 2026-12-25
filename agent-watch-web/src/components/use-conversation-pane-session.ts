@@ -43,6 +43,7 @@ export function useConversationPaneSession({
     ...(linkedMessage === null || onLinkedMessageMissing === undefined
       ? {}
       : { onLinkedMessageMissing }),
+    dropLinkedMessageJump: linkedMessage?.onLookupFailed,
     refreshKey,
     pendingOperations,
     confirm,

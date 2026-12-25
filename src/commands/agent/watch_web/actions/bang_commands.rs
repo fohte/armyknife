@@ -32,6 +32,7 @@ pub(super) use process::execute_command;
 #[cfg(test)]
 pub(super) use process::run_command;
 use result_message::command_result_message;
+pub(in crate::commands::agent::watch_web) use result_message::is_command_result_message;
 use runs::{ActiveRun, AdoptedRun, Cancel, HandedOverRun, NewRun, RunStatus, TodoTarget};
 pub(in crate::commands::agent::watch_web) use runs::{
     CommandRuns, RunningCommand, finished_runs_path, running_runs_path,

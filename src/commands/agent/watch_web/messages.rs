@@ -24,6 +24,7 @@ mod file_events;
 mod incremental;
 mod items;
 mod messages_api;
+mod own_message;
 mod parser;
 mod pending_cards;
 mod pending_permissions;

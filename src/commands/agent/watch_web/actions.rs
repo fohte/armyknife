@@ -61,7 +61,7 @@ pub(super) use api_error::ApiError;
 #[cfg(test)]
 pub(super) use bang_commands::CommandControl;
 pub(super) use bang_commands::{
-    CommandRuns, RunningCommand, finished_runs_path, running_runs_path,
+    CommandRuns, RunningCommand, finished_runs_path, is_command_result_message, running_runs_path,
 };
 use interrupt_locks::InterruptLocks;
 use keyed_mutex_registry::KeyedMutexRegistry;

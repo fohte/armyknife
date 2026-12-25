@@ -3,6 +3,7 @@ import {
   type ReactNode,
   StrictMode,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -7630,6 +7631,1271 @@ it('jumps between own messages with Alt-arrow shortcuts', () => {
     highlightedMessages: [false, false, true],
     defaultPrevented: [true, true],
   })
+})
+
+const unloadedOwnEpoch = 'fixture-own-epoch'
+
+function ownMessagePage(
+  start: number,
+  text: string,
+  replies: number,
+  newerCount: number,
+) {
+  return {
+    ...messagesResponse(
+      [
+        { type: 'user', id: `fixture-own-${String(start)}`, text },
+        ...Array.from({ length: replies }, (_, offset) => ({
+          type: 'assistant' as const,
+          id: `fixture-reply-${String(start + offset + 1)}`,
+          text: 'A reply.',
+        })),
+      ],
+      [],
+      { start, total: 101, epoch: unloadedOwnEpoch },
+    ),
+    newerCount,
+  }
+}
+
+function PaneWithLink({
+  linkedMessageId,
+  refreshKey,
+}: {
+  linkedMessageId?: string
+  refreshKey: number
+}) {
+  const [id, setId] = useState(linkedMessageId)
+  // A link that arrives while the pane is mounted.
+  useEffect(() => {
+    if (linkedMessageId !== undefined) setId(linkedMessageId)
+  }, [linkedMessageId])
+  const linkedMessage = useMemo(
+    () =>
+      id === undefined
+        ? null
+        : {
+            id,
+            onConsumed: () => {
+              setId(undefined)
+            },
+          },
+    [id],
+  )
+  return (
+    <ConversationPane
+      session={session}
+      refreshKey={refreshKey}
+      sessionTreeRefreshKey={0}
+      linkedMessage={linkedMessage}
+      onSelectSession={() => undefined}
+    />
+  )
+}
+
+function deferredResponse() {
+  let resolve: (body: unknown, status?: number) => void = () => undefined
+  const response = new Promise<Response>((settle) => {
+    resolve = (body, status) => {
+      settle(jsonResponse(body, status))
+    }
+  })
+  return {
+    response,
+    resolve: async (body: unknown, status?: number) => {
+      await act(async () => {
+        resolve(body, status)
+        await new Promise((done) => window.setTimeout(done, 20))
+      })
+    },
+  }
+}
+
+function renderPaneWithLink(
+  linkedMessageId: string | undefined,
+  refreshKey = 0,
+) {
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <PaneWithLink
+          refreshKey={refreshKey}
+          {...(linkedMessageId === undefined ? {} : { linkedMessageId })}
+        />
+      </SessionOperationProvider>,
+    )
+  })
+}
+
+async function renderLatestOwnMessage(
+  respond: (url: string) => Promise<Response> | undefined,
+  linkedMessageId?: string,
+  latestMessageId = 'fixture-own-100',
+) {
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    const response = respond(url)
+    if (response !== undefined) return response
+    // Pages read while scrolling never arrive, so that the positions stay.
+    if (url.includes('&limit=')) return new Promise<Response>(() => undefined)
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(100, 'The latest message.', 0, 0)),
+      )
+    }
+    return Promise.resolve(
+      jsonResponse(url.endsWith('/actions') ? actions : {}),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  renderPaneWithLink(linkedMessageId)
+  await waitForMessagePage(() => true, latestMessageId)
+  return {
+    aroundRequests: () =>
+      fetcher.mock.calls
+        .map(([input]) => requestUrl(input))
+        .filter((url) => url.includes('around=')),
+    ownMessageRequests: () =>
+      fetcher.mock.calls
+        .map(([input]) => requestUrl(input))
+        .filter((url) => url.includes('/own-message')),
+  }
+}
+
+function renderedMessageIds(selector = '[data-message-id]') {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(selector),
+    (element) => element.dataset['messageId'],
+  )
+}
+
+it('walks through own messages that are not loaded with Alt-arrow shortcuts', async () => {
+  let resolveSecondWindow: (response: Response) => void = () => undefined
+  const secondWindow = new Promise<Response>((resolve) => {
+    resolveSecondWindow = resolve
+  })
+  const { ownMessageRequests } = await renderLatestOwnMessage((url) => {
+    if (url.includes('/own-message?before=100&')) {
+      return Promise.resolve(jsonResponse({ messageId: 'fixture-own-10' }))
+    }
+    if (url.includes('/own-message?after=12&')) {
+      return Promise.resolve(jsonResponse({ messageId: 'fixture-own-60' }))
+    }
+    if (url.includes('around=fixture-own-10')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
+      )
+    }
+    if (url.includes('around=fixture-own-60')) return secondWindow
+    return undefined
+  })
+  const highlighted = () =>
+    renderedMessageIds('[data-conversation-message-highlighted="true"]')
+
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => highlighted().includes('fixture-own-10'))
+  const earlier = {
+    messages: renderedMessageIds(),
+    highlighted: highlighted(),
+  }
+  dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
+  await waitForState(() => ownMessageRequests().length === 2)
+  const whileFetching = renderedMessageIds()
+  const repeated = dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
+  await act(async () => {
+    resolveSecondWindow(
+      jsonResponse(ownMessagePage(60, 'A middle message.', 1, 39)),
+    )
+    await secondWindow
+  })
+  await waitForState(() => highlighted().includes('fixture-own-60'))
+
+  const actual = () => ({
+    earlier,
+    whileFetching,
+    repeatedPrevented: repeated.defaultPrevented,
+    later: { messages: renderedMessageIds(), highlighted: highlighted() },
+    ownMessageRequests: ownMessageRequests(),
+  })
+  expect(actual()).toEqual({
+    earlier: {
+      messages: ['fixture-own-10', 'fixture-reply-11', 'fixture-own-100'],
+      highlighted: ['fixture-own-10'],
+    },
+    whileFetching: ['fixture-own-10', 'fixture-reply-11', 'fixture-own-100'],
+    repeatedPrevented: true,
+    later: {
+      messages: ['fixture-own-60', 'fixture-reply-61', 'fixture-own-100'],
+      highlighted: ['fixture-own-60'],
+    },
+    ownMessageRequests: [
+      `/api/sessions/sample-session/own-message?before=100&epoch=${unloadedOwnEpoch}`,
+      `/api/sessions/sample-session/own-message?after=12&epoch=${unloadedOwnEpoch}`,
+    ],
+  })
+})
+
+function highlightedMessageIds() {
+  return renderedMessageIds('[data-conversation-message-highlighted="true"]')
+}
+
+it('asks from the start of the open window for an earlier own message', async () => {
+  const { ownMessageRequests } = await renderLatestOwnMessage((url) => {
+    if (url.includes('/own-message?before=100&')) {
+      return Promise.resolve(jsonResponse({ messageId: 'fixture-own-10' }))
+    }
+    if (url.includes('/own-message?before=10&')) {
+      return Promise.resolve(jsonResponse({ messageId: 'fixture-own-3' }))
+    }
+    if (url.includes('around=fixture-own-10')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
+      )
+    }
+    if (url.includes('around=fixture-own-3')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(3, 'The first message.', 1, 96)),
+      )
+    }
+    return undefined
+  })
+
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-3'))
+
+  const actual = () => ({
+    highlighted: highlightedMessageIds(),
+    ownMessageRequests: ownMessageRequests(),
+  })
+  expect(actual()).toEqual({
+    highlighted: ['fixture-own-3'],
+    ownMessageRequests: [
+      `/api/sessions/sample-session/own-message?before=100&epoch=${unloadedOwnEpoch}`,
+      `/api/sessions/sample-session/own-message?before=10&epoch=${unloadedOwnEpoch}`,
+    ],
+  })
+})
+
+function alertText() {
+  return container.querySelector('[role="alert"]')?.textContent ?? null
+}
+
+type Engine = 'claude' | 'codex'
+
+// Answers as the server does for one conversation. A Claude session counts
+// positions from the head of the epoch of each page, a Codex session counts
+// those of the latest side from the start of the conversation.
+// The lengths are read on each request, so that a test can let it grow.
+function conversationServer(conversation: {
+  engine: Engine
+  own: number[]
+  latestLength?: number
+  aroundLength?: number
+  pagesLength?: number
+  // Positions of the messages that carry no id.
+  unidentified?: number[]
+  // How many messages the older page of a linked window brings.
+  olderLength?: number
+  // Positions of tool summaries, all with the same content.
+  toolSummaries?: number[]
+}) {
+  const { engine, own, unidentified = [], toolSummaries = [] } = conversation
+  const id = (position: number) => `fixture-message-${String(position)}`
+  // The messages in `[first, end)` of a conversation of `length` messages, as
+  // counted from `head`.
+  const page = ({
+    head,
+    first,
+    end,
+    length,
+    epoch,
+  }: {
+    head: number
+    first: number
+    end: number
+    length: number
+    epoch?: string
+  }) =>
+    messagesResponse(
+      Array.from({ length: end - first }, (_, offset): ChatItem => {
+        const position = first + offset
+        const text = `Message ${String(position)}.`
+        if (unidentified.includes(position)) return { type: 'narration', text }
+        if (toolSummaries.includes(position)) {
+          return {
+            type: 'tool_summary',
+            summary: 'Shell ×1',
+            operations: [
+              { tool: 'exec', target: 'node fixture.js', failed: false },
+            ],
+          }
+        }
+        return {
+          type: own.includes(position) ? 'user' : 'assistant',
+          id: id(position),
+          text,
+        }
+      }),
+      [],
+      {
+        start: first - head,
+        total: length - head,
+        ...(epoch === undefined ? {} : { epoch, olderCursor: epoch }),
+      },
+    )
+  const respond = (url: string) => {
+    const { latestLength = 300, aroundLength = 300, pagesLength } = conversation
+    const { pathname, searchParams } = new URL(url, window.location.origin)
+    const epoch = searchParams.get('epoch') ?? undefined
+    const head = Number(epoch?.split('-')[1] ?? 0)
+    if (pathname.endsWith('/own-message')) {
+      const before = searchParams.get('before')
+      const found =
+        before === null
+          ? own.find(
+              (position) =>
+                position >= head + Number(searchParams.get('after')),
+            )
+          : own.findLast((position) => position < head + Number(before))
+      return { messageId: found === undefined ? null : id(found) }
+    }
+    if (!pathname.endsWith('/messages')) return undefined
+    const around = searchParams.get('around')
+    if (around !== null) {
+      const position = Number(around.split('-')[2])
+      const first = Math.max(0, position - 20)
+      const end = Math.min(aroundLength, position + 21)
+      return {
+        ...page({
+          head: first,
+          first,
+          end,
+          length: aroundLength,
+          epoch: `around-${String(first)}`,
+        }),
+        newerCount: aroundLength - end,
+      }
+    }
+    const from = searchParams.get('from')
+    const limit = searchParams.get('limit')
+    // A refresh carries `olderCursor` too.
+    if (
+      from === null &&
+      (searchParams.has('before') || searchParams.has('olderCursor'))
+    ) {
+      const { olderLength } = conversation
+      // Older pages arrive only when the test gives them a length.
+      if (olderLength === undefined || epoch?.startsWith('around-') !== true) {
+        return undefined
+      }
+      const first = head - olderLength
+      return {
+        ...page({
+          head: first,
+          first,
+          end: head,
+          length: aroundLength,
+          epoch: `around-${String(first)}`,
+        }),
+        olderCursor: undefined,
+      }
+    }
+    if (from !== null && limit !== null) {
+      // Pages of the gap arrive only when the test gives them a length.
+      if (pagesLength === undefined) return undefined
+      const first = head + Number(from)
+      const end = Math.min(pagesLength, first + Number(limit))
+      return page({
+        head,
+        first,
+        end,
+        length: pagesLength,
+        ...(epoch === undefined ? {} : { epoch }),
+      })
+    }
+    if (from !== null) {
+      return page({
+        head,
+        first: head + Number(from),
+        end: latestLength,
+        length: latestLength,
+        ...(epoch === undefined ? {} : { epoch }),
+      })
+    }
+    if (limit === null) return undefined
+    const first = latestLength - Number(limit)
+    return page({
+      first,
+      end: latestLength,
+      length: latestLength,
+      ...(engine === 'claude'
+        ? { head: first, epoch: `latest-${String(first)}` }
+        : { head: 0 }),
+    })
+  }
+  return (url: string) => {
+    const body = respond(url)
+    return body === undefined ? undefined : Promise.resolve(jsonResponse(body))
+  }
+}
+
+function fixtureMessageIds(...ranges: [first: number, last: number][]) {
+  return ranges.flatMap(([first, last]) =>
+    Array.from(
+      { length: last - first + 1 },
+      (_, offset) => `fixture-message-${String(first + offset)}`,
+    ),
+  )
+}
+
+function loadedMessages() {
+  return {
+    ids: renderedMessageIds(),
+    gap:
+      container.querySelector('.conversation-message-gap-count')?.textContent ??
+      null,
+  }
+}
+
+// Keeps the gap away from the viewport, so that the pane does not read it.
+function keepGapUnread() {
+  vi.spyOn(
+    HTMLDivElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLDivElement) {
+    return this.classList.contains('conversation-message-gap')
+      ? new DOMRect(0, 100_000)
+      : Element.prototype.getBoundingClientRect.call(this)
+  })
+}
+
+async function jumpToOwnMessage(
+  key: 'ArrowUp' | 'ArrowDown',
+  position: number,
+) {
+  const id = `fixture-message-${String(position)}`
+  dispatchKeyInAct(window, key, { altKey: true })
+  await waitForState(() => highlightedMessageIds().includes(id))
+  return { highlighted: highlightedMessageIds(), ...loadedMessages() }
+}
+
+it.each([
+  { engine: 'claude' as const, firstQuery: 'before=0&epoch=latest-200' },
+  { engine: 'codex' as const, firstQuery: 'before=200' },
+])(
+  'jumps between unloaded own messages of a $engine session',
+  async ({ engine, firstQuery }) => {
+    keepGapUnread()
+    const { ownMessageRequests } = await renderLatestOwnMessage(
+      conversationServer({ engine, own: [60, 90, 299] }),
+      undefined,
+      'fixture-message-299',
+    )
+
+    const steps = [
+      await jumpToOwnMessage('ArrowUp', 90),
+      await jumpToOwnMessage('ArrowUp', 60),
+      await jumpToOwnMessage('ArrowDown', 90),
+    ]
+
+    const actual = () => ({ steps, requests: ownMessageRequests() })
+    const around90 = {
+      highlighted: ['fixture-message-90'],
+      ids: fixtureMessageIds([70, 110], [200, 299]),
+      gap: '89 messages not loaded',
+    }
+    expect(actual()).toEqual({
+      steps: [
+        around90,
+        {
+          highlighted: ['fixture-message-60'],
+          ids: fixtureMessageIds([40, 80], [200, 299]),
+          gap: '119 messages not loaded',
+        },
+        around90,
+      ],
+      requests: [
+        `/api/sessions/sample-session/own-message?${firstQuery}`,
+        '/api/sessions/sample-session/own-message?before=0&epoch=around-70',
+        '/api/sessions/sample-session/own-message?after=41&epoch=around-40',
+      ],
+    })
+  },
+)
+
+it('keeps the gap when messages arrive while a linked page is fetched', async () => {
+  keepGapUnread()
+  const conversation = {
+    engine: 'claude' as const,
+    own: [90, 299],
+    latestLength: 300,
+  }
+  await renderLatestOwnMessage(
+    conversationServer(conversation),
+    undefined,
+    'fixture-message-299',
+  )
+  conversation.latestLength = 310
+
+  await jumpToOwnMessage('ArrowUp', 90)
+
+  expect(loadedMessages()).toEqual({
+    ids: fixtureMessageIds([70, 110], [200, 309]),
+    gap: '89 messages not loaded',
+  })
+})
+
+it('counts the gap against the latest messages that have arrived since', async () => {
+  keepGapUnread()
+  const conversation = {
+    engine: 'claude' as const,
+    own: [60, 299],
+    latestLength: 300,
+    pagesLength: 310,
+  }
+  await renderLatestOwnMessage(
+    conversationServer(conversation),
+    undefined,
+    'fixture-message-299',
+  )
+  await jumpToOwnMessage('ArrowUp', 60)
+  conversation.latestLength = 310
+  renderPaneWithLink(undefined, 1)
+  await waitForMessagePage(() => true, 'fixture-message-309')
+
+  const gap = requireElement(
+    container.querySelector<HTMLElement>('.conversation-message-gap'),
+  )
+  scrollMessageGapIntoView()
+  // Reads one page only.
+  Object.defineProperty(gap, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => new DOMRect(0, 100_000),
+  })
+  await waitForMessagePage(() => true, 'fixture-message-180')
+
+  expect(loadedMessages()).toEqual({
+    ids: fixtureMessageIds([40, 180], [200, 309]),
+    gap: '19 messages not loaded',
+  })
+})
+
+it('opens a Claude session at a linked message far from the latest ones', async () => {
+  keepGapUnread()
+  await renderLatestOwnMessage(
+    conversationServer({ engine: 'claude', own: [299] }),
+    'fixture-message-60',
+    'fixture-message-299',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-60'),
+  )
+
+  expect(loadedMessages()).toEqual({
+    ids: fixtureMessageIds([40, 80], [200, 299]),
+    gap: '119 messages not loaded',
+  })
+})
+
+it('joins the messages of a Claude session that overlap the latest ones', async () => {
+  await renderLatestOwnMessage(
+    conversationServer({ engine: 'claude', own: [190, 299] }),
+    undefined,
+    'fixture-message-299',
+  )
+
+  await jumpToOwnMessage('ArrowUp', 190)
+
+  expect(loadedMessages()).toEqual({
+    ids: fixtureMessageIds([170, 299]),
+    gap: null,
+  })
+})
+
+// Reads the gap a page at a time, as scrolling to it does.
+async function readGapToEnd() {
+  // The count of the gap is hidden while a page of it is loading.
+  const gapClosed = () =>
+    container.querySelector('.conversation-message-gap') === null
+  for (let page = 0; page < 3 && !gapClosed(); page += 1) {
+    const before = renderedMessageIds().length
+    scrollMessageGapIntoView()
+    await waitForState(
+      () => gapClosed() || renderedMessageIds().length !== before,
+    )
+  }
+}
+
+it.each([
+  {
+    conversation: 'the latest page is longer',
+    linked: 60,
+    latestLength: 310,
+    aroundLength: 300,
+    first: 40,
+    last: 309,
+  },
+  {
+    conversation: 'the linked page is longer',
+    linked: 60,
+    latestLength: 300,
+    aroundLength: 310,
+    first: 40,
+    last: 299,
+  },
+  {
+    conversation: 'the latest page has grown past a linked page next to it',
+    linked: 185,
+    latestLength: 310,
+    aroundLength: 300,
+    first: 165,
+    last: 309,
+  },
+])(
+  'reads the gap without losing or repeating messages when $conversation',
+  async ({ linked, latestLength, aroundLength, first, last }) => {
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [last],
+        latestLength,
+        aroundLength,
+        pagesLength: 310,
+      }),
+      `fixture-message-${String(linked)}`,
+      `fixture-message-${String(last)}`,
+    )
+    await waitForState(() =>
+      highlightedMessageIds().includes(`fixture-message-${String(linked)}`),
+    )
+
+    await readGapToEnd()
+
+    expect(loadedMessages()).toEqual({
+      ids: fixtureMessageIds([first, last]),
+      gap: null,
+    })
+  },
+)
+
+it.each([
+  { read: 'the linked page alone', olderLength: undefined, first: 165 },
+  { read: 'an older page too', olderLength: 20, first: 145 },
+])(
+  'drops an overlap without any id found after reading $read',
+  async ({ olderLength, first }) => {
+    keepGapUnread()
+    // Message 205 both ends the linked page and heads the latest one.
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [304],
+        latestLength: 305,
+        aroundLength: 305,
+        pagesLength: 305,
+        unidentified: [205],
+        ...(olderLength === undefined ? {} : { olderLength }),
+      }),
+      'fixture-message-185',
+      'fixture-message-304',
+    )
+    await waitForState(() =>
+      highlightedMessageIds().includes('fixture-message-185'),
+    )
+    if (olderLength !== undefined) {
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>('.conversation-load-older')
+          ?.click()
+      })
+      await waitForState(() =>
+        renderedMessageIds().includes(`fixture-message-${String(first)}`),
+      )
+    }
+
+    await readGapToEnd()
+
+    const actual = () => ({
+      ...loadedMessages(),
+      unidentified: container.querySelectorAll('.chat-narration-message')
+        .length,
+    })
+    expect(actual()).toEqual({
+      ids: fixtureMessageIds([first, 204], [206, 304]),
+      gap: null,
+      unidentified: 1,
+    })
+  },
+)
+
+it('keeps an opened tool summary open when the gap brings an identical one', async () => {
+  keepGapUnread()
+  await renderLatestOwnMessage(
+    conversationServer({
+      engine: 'claude',
+      own: [299],
+      pagesLength: 300,
+      toolSummaries: [170, 250],
+    }),
+    'fixture-message-145',
+    'fixture-message-299',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-145'),
+  )
+  await act(async () =>
+    userEvent.click(
+      requireElement(
+        container.querySelector<HTMLElement>('.chat-tool-summary summary'),
+      ),
+    ),
+  )
+  await waitForState(
+    () => container.querySelector('.chat-tool-summary-collapse') !== null,
+  )
+
+  await readGapToEnd()
+
+  const openStates = () =>
+    Array.from(
+      container.querySelectorAll<HTMLDetailsElement>('.chat-tool-summary'),
+      (summary) => summary.open,
+    )
+  expect(openStates()).toEqual([false, true])
+})
+
+it.each([
+  {
+    opener: 'a link',
+    linkedMessageId: 'fixture-own-10',
+    notice: 'Could not open the linked message. Reopen the link to retry.',
+  },
+  {
+    opener: 'Alt-ArrowUp',
+    linkedMessageId: undefined,
+    notice: 'Request failed (500)',
+  },
+])(
+  'opens an own message on Alt-ArrowUp after $opener failed to open one',
+  async ({ linkedMessageId, notice }) => {
+    let failures = 1
+    await renderLatestOwnMessage((url) => {
+      if (url.includes('/own-message?')) {
+        return Promise.resolve(jsonResponse({ messageId: 'fixture-own-10' }))
+      }
+      if (url.includes('around=fixture-own-10')) {
+        if (failures > 0) {
+          failures -= 1
+          return Promise.resolve(jsonResponse({}, 500))
+        }
+        return Promise.resolve(
+          jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
+        )
+      }
+      return undefined
+    }, linkedMessageId)
+    if (linkedMessageId === undefined) {
+      dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    }
+    await waitForState(() => alertText() === notice)
+    // Long enough for the refresh that follows a dropped jump.
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50))
+    })
+    const failed = alertText()
+
+    dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    await waitForState(
+      () =>
+        highlightedMessageIds().includes('fixture-own-10') &&
+        alertText() === null,
+    )
+
+    const actual = () => ({
+      failed,
+      highlighted: highlightedMessageIds(),
+      alert: alertText(),
+    })
+    expect(actual()).toEqual({
+      failed: notice,
+      highlighted: ['fixture-own-10'],
+      alert: null,
+    })
+  },
+)
+
+it('opens an own message again after reading on has dropped it', async () => {
+  const total = { total: 1001, epoch: unloadedOwnEpoch }
+  let gapRead = false
+  const { aroundRequests } = await renderLatestOwnMessage(
+    (url) => {
+      if (url.includes('/own-message?')) {
+        return Promise.resolve(jsonResponse({ messageId: 'fixture-own-10' }))
+      }
+      if (url.includes('around=fixture-own-10')) {
+        return Promise.resolve(
+          jsonResponse({
+            ...messagesResponse(
+              [{ type: 'user', id: 'fixture-own-10', text: 'An early one.' }],
+              [],
+              { start: 10, ...total },
+            ),
+            newerCount: 990,
+          }),
+        )
+      }
+      // More than the gap and the window hold, so the window drops its start.
+      // Once only: scrolling to the reopened message reads the gap again,
+      // which would drop it again.
+      if (url.includes('from=11&limit=') && !gapRead) {
+        gapRead = true
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(
+              Array.from({ length: 600 }, (_, offset) => ({
+                type: 'assistant' as const,
+                id: `fixture-gap-${String(11 + offset)}`,
+                text: 'A reply.',
+              })),
+              [],
+              { start: 11, ...total },
+            ),
+          ),
+        )
+      }
+      if (url.includes('&limit=')) return undefined
+      if (url.includes('/messages?')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(
+              [{ type: 'user', id: 'fixture-own-1000', text: 'The latest.' }],
+              [],
+              { start: 1000, ...total },
+            ),
+          ),
+        )
+      }
+      return undefined
+    },
+    undefined,
+    'fixture-own-1000',
+  )
+  const ownMessage = (id: string) =>
+    container.querySelector<HTMLElement>(`[data-message-id="${id}"]`)
+
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
+  scrollMessageGapIntoView()
+  await waitForState(() => ownMessage('fixture-own-10') === null)
+  mockConversationMessageBounds(
+    requireElement(
+      container.querySelector<HTMLElement>('.conversation-scroll'),
+    ),
+    [
+      requireElement(
+        container.querySelector<HTMLElement>('.conversation-message-gap'),
+      ),
+      requireElement(ownMessage('fixture-own-1000')),
+    ],
+    [
+      { top: 150, height: 50 },
+      { top: 500, height: 30 },
+    ],
+  )
+
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
+
+  const actual = () => ({
+    highlighted: highlightedMessageIds(),
+    aroundRequests: aroundRequests(),
+  })
+  expect(actual()).toEqual({
+    highlighted: ['fixture-own-10'],
+    aroundRequests: [
+      '/api/sessions/sample-session/messages?around=fixture-own-10',
+      '/api/sessions/sample-session/messages?around=fixture-own-10',
+    ],
+  })
+})
+
+it.each([
+  {
+    name: 'from the latest side, past the gap',
+    key: 'ArrowUp',
+    gap: { top: 150, height: 50 },
+    latest: { top: 200, height: 30 },
+    query: 'before=100',
+  },
+  {
+    name: 'up, with only the gap on screen',
+    key: 'ArrowUp',
+    gap: { top: 200, height: 50 },
+    latest: { top: 500, height: 30 },
+    query: 'before=100',
+  },
+  {
+    name: 'down, with only the gap on screen',
+    key: 'ArrowDown',
+    gap: { top: 200, height: 50 },
+    latest: { top: 500, height: 30 },
+    query: 'after=12',
+  },
+])(
+  'does not skip an own message inside the gap: $name',
+  async ({ key, gap, latest, query }) => {
+    const answers = ['fixture-own-10', 'fixture-own-60']
+    const { ownMessageRequests } = await renderLatestOwnMessage((url) => {
+      if (url.includes('/own-message?')) {
+        return Promise.resolve(
+          jsonResponse({ messageId: answers.shift() ?? null }),
+        )
+      }
+      if (url.includes('around=fixture-own-10')) {
+        return Promise.resolve(
+          jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
+        )
+      }
+      if (url.includes('around=fixture-own-60')) {
+        return Promise.resolve(
+          jsonResponse(ownMessagePage(60, 'A middle message.', 1, 39)),
+        )
+      }
+      return undefined
+    })
+    dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
+    mockConversationMessageBounds(
+      requireElement(
+        container.querySelector<HTMLElement>('.conversation-scroll'),
+      ),
+      [
+        '[data-message-id="fixture-own-10"]',
+        '.conversation-message-gap',
+        '[data-message-id="fixture-own-100"]',
+      ].map((selector) =>
+        requireElement(container.querySelector<HTMLElement>(selector)),
+      ),
+      [{ top: 40, height: 30 }, gap, latest],
+    )
+
+    dispatchKeyInAct(window, key, { altKey: true })
+    await waitForState(() => highlightedMessageIds().includes('fixture-own-60'))
+
+    const actual = () => ({
+      highlighted: highlightedMessageIds(),
+      ownMessageRequests: ownMessageRequests(),
+    })
+    expect(actual()).toEqual({
+      highlighted: ['fixture-own-60'],
+      ownMessageRequests: [
+        `/api/sessions/sample-session/own-message?before=100&epoch=${unloadedOwnEpoch}`,
+        `/api/sessions/sample-session/own-message?${query}&epoch=${unloadedOwnEpoch}`,
+      ],
+    })
+  },
+)
+
+const thirdMessagePage = ownMessagePage(3, 'The first message.', 1, 96)
+
+it.each([
+  {
+    waitingFor: 'the window of a jump',
+    linkedMessageId: undefined,
+    slow: 'around=fixture-own-3',
+    answer: thirdMessagePage,
+  },
+  {
+    waitingFor: 'the window of a link',
+    linkedMessageId: 'fixture-own-3',
+    slow: 'around=fixture-own-3',
+    answer: thirdMessagePage,
+  },
+  {
+    waitingFor: 'the id of an own message',
+    linkedMessageId: undefined,
+    slow: '/own-message?before=10&',
+    answer: { messageId: 'fixture-own-3' },
+  },
+])(
+  'keeps Back to latest when pressed while waiting for $waitingFor',
+  async ({ linkedMessageId, slow, answer }) => {
+    const late = deferredResponse()
+    let asked = false
+    await renderLatestOwnMessage((url) => {
+      if (url.includes(slow)) {
+        asked = true
+        return late.response
+      }
+      if (url.includes('/own-message?')) {
+        return Promise.resolve(
+          jsonResponse({
+            messageId: url.includes('before=100&')
+              ? 'fixture-own-10'
+              : 'fixture-own-3',
+          }),
+        )
+      }
+      if (url.includes('around=fixture-own-10')) {
+        return Promise.resolve(
+          jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
+        )
+      }
+      if (url.includes('around=fixture-own-3')) {
+        return Promise.resolve(jsonResponse(thirdMessagePage))
+      }
+      return undefined
+    })
+    dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
+    if (linkedMessageId === undefined) {
+      dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    } else {
+      renderPaneWithLink(linkedMessageId)
+    }
+    await waitForState(() => asked)
+
+    await act(async () =>
+      userEvent.click(
+        requireElement(
+          Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Back to latest ↓',
+          ) ?? null,
+        ),
+      ),
+    )
+    await late.resolve(answer)
+
+    const actual = () => ({
+      messages: renderedMessageIds(),
+      alert: alertText(),
+    })
+    expect(actual()).toEqual({ messages: ['fixture-own-100'], alert: null })
+  },
+)
+
+it.each([
+  { target: 'another message', id: 'fixture-own-5', start: 5 },
+  { target: 'the same message', id: 'fixture-own-3', start: 3 },
+])(
+  'moves to $target although the window given up on fails to load',
+  async ({ id, start }) => {
+    const late = deferredResponse()
+    const answers = ['fixture-own-10', 'fixture-own-3', id]
+    let slowAsked = false
+    const { ownMessageRequests } = await renderLatestOwnMessage((url) => {
+      if (url.includes('/own-message?')) {
+        return Promise.resolve(
+          jsonResponse({ messageId: answers.shift() ?? null }),
+        )
+      }
+      if (url.includes('around=fixture-own-10')) {
+        return Promise.resolve(
+          jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
+        )
+      }
+      if (url.includes('around=fixture-own-3') && !slowAsked) {
+        slowAsked = true
+        return late.response
+      }
+      if (url.includes(`around=${id}`)) {
+        return Promise.resolve(
+          jsonResponse(ownMessagePage(start, 'The target.', 1, 99 - start)),
+        )
+      }
+      return undefined
+    })
+    dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
+    dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    await waitForState(() => slowAsked)
+    await act(async () =>
+      userEvent.click(
+        requireElement(
+          Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Back to latest ↓',
+          ) ?? null,
+        ),
+      ),
+    )
+    dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    await waitForState(() => ownMessageRequests().length === 3)
+    // The new jump has to be set before the old window fails.
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 20))
+    })
+
+    await late.resolve({}, 500)
+    await waitForState(() => highlightedMessageIds().includes(id))
+
+    const actual = () => ({
+      highlighted: highlightedMessageIds(),
+      alert: alertText(),
+    })
+    expect(actual()).toEqual({ highlighted: [id], alert: null })
+  },
+)
+
+it('drops the answer to Alt-ArrowUp while a link is opening', async () => {
+  const ownMessage = deferredResponse()
+  const linkedWindow = deferredResponse()
+  const { aroundRequests } = await renderLatestOwnMessage((url) => {
+    if (url.includes('/own-message?')) return ownMessage.response
+    if (url.includes('around=fixture-own-3')) return linkedWindow.response
+    return undefined
+  })
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  renderPaneWithLink('fixture-own-3')
+
+  await ownMessage.resolve({ messageId: 'fixture-own-10' })
+  await linkedWindow.resolve(ownMessagePage(3, 'The first message.', 1, 96))
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-3'))
+
+  const actual = () => ({
+    highlighted: highlightedMessageIds(),
+    aroundRequests: aroundRequests(),
+  })
+  expect(actual()).toEqual({
+    highlighted: ['fixture-own-3'],
+    aroundRequests: [
+      '/api/sessions/sample-session/messages?around=fixture-own-3',
+    ],
+  })
+})
+
+it('moves to a queued message past the gap that the server does not count', async () => {
+  const { ownMessageRequests } = await renderLatestOwnMessage(
+    (url) => {
+      if (url.includes('/own-message?before=100&')) {
+        return Promise.resolve(jsonResponse({ messageId: 'fixture-own-10' }))
+      }
+      if (url.includes('/own-message?after=12&')) {
+        return Promise.resolve(jsonResponse({ messageId: null }))
+      }
+      if (url.includes('around=fixture-own-10')) {
+        return Promise.resolve(
+          jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
+        )
+      }
+      if (url.includes('/messages?') && !url.includes('&limit=')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(
+              [
+                {
+                  type: 'assistant',
+                  id: 'fixture-reply-100',
+                  text: 'The latest reply.',
+                },
+                {
+                  type: 'queued_user',
+                  content: [{ type: 'text', text: 'A queued message.' }],
+                },
+              ],
+              [],
+              // The server counts the queued message in the total.
+              { start: 100, total: 102, epoch: unloadedOwnEpoch },
+            ),
+          ),
+        )
+      }
+      return undefined
+    },
+    undefined,
+    'fixture-reply-100',
+  )
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
+  const movedTexts = () =>
+    Array.from(
+      container.querySelectorAll(
+        '[data-own-message-highlighted="true"] .markdown-message',
+      ),
+      (element) => element.textContent,
+    )
+
+  dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
+  await waitForState(() => movedTexts().length > 0)
+
+  const actual = () => ({
+    movedTexts: movedTexts(),
+    ownMessageRequests: ownMessageRequests(),
+  })
+  expect(actual()).toEqual({
+    movedTexts: ['A queued message.'],
+    ownMessageRequests: [
+      `/api/sessions/sample-session/own-message?before=100&epoch=${unloadedOwnEpoch}`,
+      `/api/sessions/sample-session/own-message?after=12&epoch=${unloadedOwnEpoch}`,
+    ],
+  })
+})
+
+it('stays put on Alt-ArrowUp when no earlier own message exists', async () => {
+  const { ownMessageRequests } = await renderLatestOwnMessage((url) =>
+    url.includes('/own-message?')
+      ? Promise.resolve(jsonResponse({ messageId: null }))
+      : undefined,
+  )
+  const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+
+  await act(async () => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true }),
+    )
+    await new Promise((resolve) => window.setTimeout(resolve, 10))
+  })
+
+  const actual = () => ({
+    messages: renderedMessageIds(),
+    ownMessageRequests: ownMessageRequests(),
+    scrollTargets: scrollIntoView.mock.contexts,
+  })
+  expect(actual()).toEqual({
+    messages: ['fixture-own-100'],
+    ownMessageRequests: [
+      `/api/sessions/sample-session/own-message?before=100&epoch=${unloadedOwnEpoch}`,
+    ],
+    scrollTargets: [],
+  })
+})
+
+it('moves on from an own message that shares the screen with the previous one', () => {
+  renderView(
+    vi.fn(() => Promise.resolve(true)),
+    session,
+    undefined,
+    [
+      { type: 'user', text: 'First message.' },
+      { type: 'user', text: 'Second message.' },
+      { type: 'user', text: 'Third message.' },
+    ],
+  )
+  const ownMessages = Array.from(
+    container.querySelectorAll<HTMLElement>('[data-own-message="true"]'),
+  )
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  mockConversationMessageBounds(
+    requireElement(
+      container.querySelector<HTMLElement>('.conversation-scroll'),
+    ),
+    ownMessages,
+    [
+      { top: 120, height: 30 },
+      { top: 200, height: 30 },
+      { top: 500, height: 30 },
+    ],
+  )
+
+  dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
+  dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
+
+  expect(scrollIntoView.mock.contexts).toEqual([ownMessages[1], ownMessages[2]])
 })
 
 it('opens one message toolbar from the keyboard-focused conversation with arrow keys', async () => {
