@@ -370,6 +370,7 @@ pub(super) fn query_queued_prompts(
                 sent_at,
                 hold_state,
             ) = row?;
+            let hold = WatchWebPromptHold::from_db_value(hold_state)?;
             Ok(WatchWebQueuedPrompt {
                 id,
                 message_id,
@@ -379,10 +380,12 @@ pub(super) fn query_queued_prompts(
                     .map(|data| serde_json::from_str(&data))
                     .transpose()?,
                 attachments: serde_json::from_str(&attachments)?,
-                resolved,
+                // Nothing waits on a cancelled message, and an older watch-web cancels
+                // without setting the column.
+                resolved: resolved || hold == Some(WatchWebPromptHold::Cancelled),
                 receiver_pid,
                 sent_at: DateTime::parse_from_rfc3339(&sent_at)?.with_timezone(&Utc),
-                hold: WatchWebPromptHold::from_db_value(hold_state)?,
+                hold,
             })
         })
         .collect::<Result<Vec<_>>>()?;

@@ -107,7 +107,7 @@ pub(crate) fn finish(
 /// Cancels a held message. Also `true` when it was already cancelled.
 pub(crate) fn cancel(sessions_dir: &Path, session_id: &str, id: i64) -> Result<bool> {
     let updated = connection(sessions_dir, session_id)?.execute(
-        "UPDATE watch_web_queued_prompt SET hold_state = 'cancelled', resolved = 1
+        "UPDATE watch_web_queued_prompt SET hold_state = 'cancelled'
          WHERE session_id = ?1 AND id = ?2 AND hold_state IN ('held', 'cancelled')",
         params![session_id, id],
     )?;
@@ -119,7 +119,7 @@ pub(crate) fn cancel(sessions_dir: &Path, session_id: &str, id: i64) -> Result<b
 pub(crate) fn cancel_handed_over(sessions_dir: &Path, session_id: &str, id: i64) -> Result<bool> {
     let updated = connection(sessions_dir, session_id)?.execute(
         "UPDATE watch_web_queued_prompt
-         SET hold_state = 'cancelled', resolved = 1, awaiting_turn = 0
+         SET hold_state = 'cancelled', awaiting_turn = 0
          WHERE session_id = ?1 AND id = ?2 AND read_by_agent = 0
              AND (hold_state = 'cancelled' OR (hold_state IS NULL AND resolved = 0))",
         params![session_id, id],
