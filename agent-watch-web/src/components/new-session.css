@@ -131,6 +131,11 @@
   background: var(--aw-bg-scrim);
 }
 
+/* The dialog is shaded to its edges, or the search focus ring shows outside. */
+.new-session-picker .new-session-drop-target {
+  box-shadow: 0 0 0 8px var(--aw-bg-scrim-overlay);
+}
+
 .new-session-picker {
   --file-drop-indicator-inset: 8px;
 

@@ -34,6 +34,14 @@ export const PaletteDialog: Story = {
 }
 
 export const FileDrop: Story = {
-  name: 'The palette dialog shows where dragged images will go',
+  name: 'The palette dialog shows where dragged images will go over the form',
   args: { fileDropActive: true },
+}
+
+export const FileDropWhileSearching: Story = {
+  name: 'The palette dialog shows where dragged images will go over the directory search',
+  args: {
+    fileDropActive: true,
+    state: createNewSessionStoryState({ selectedDirectory: null }),
+  },
 }
