@@ -4575,6 +4575,7 @@ mod tests {
         let tail_epoch = initial.2["epoch"].as_str().unwrap();
         let around =
             message_response_with_query(&full_router, "?around=fixture-old-message-60").await;
+        message_response_with_query(&tail_router, "?around=fixture-old-message-60").await;
         let query = query
             .replace("{old_epoch}", around.2["epoch"].as_str().unwrap())
             .replace("{tail_epoch}", tail_epoch);
@@ -4582,6 +4583,8 @@ mod tests {
         let tail_first = message_response_with_query(&tail_router, &query).await;
         let tail_parser_after_request =
             parser_state(&tail_cache).map(|(_, tail_window)| tail_window);
+        // Assembling the conversation again would turn this into `Unchanged`.
+        let full_history_parser_after_request = parser_state(&full_history_cache);
 
         records.push(record("fixture-appended-message", parent_uuid.as_deref()));
         write_transcript(&records);
@@ -4597,6 +4600,7 @@ mod tests {
                 tail_second,
                 tail_refresh,
                 tail_parser_after_request,
+                full_history_parser_after_request,
                 parser_state(&full_history_cache),
                 parser_state(&tail_cache),
             ),
@@ -4605,6 +4609,7 @@ mod tests {
                 full_second,
                 full_refresh,
                 Some(true),
+                Some((TranscriptChange::Rewritten, false)),
                 Some((TranscriptChange::Appended, false)),
                 Some((TranscriptChange::Appended, true)),
             ),
