@@ -346,6 +346,10 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
               onDismiss={onDismissLinkedMessageMissing}
             />
           ) : null}
+          <ConversationOwnMessageBand
+            scrollRef={conversationScrollRef}
+            hidden={keyboard !== null}
+          />
           <ConversationTimeline
             actions={actionFeedback?.actions ?? []}
             hasActiveTool={activeTool != null}
@@ -381,10 +385,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
             {...(actionFeedback === null
               ? {}
               : { actionHandlers: actionFeedback })}
-          />
-          <ConversationOwnMessageBand
-            scrollRef={conversationScrollRef}
-            hidden={keyboard !== null}
           />
           {linkedWindow ? (
             <Button

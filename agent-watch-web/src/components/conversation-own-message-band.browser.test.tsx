@@ -3,9 +3,13 @@ import '#index.css'
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
 
 import { ConversationPaneView } from '#components/conversation-pane-view'
-import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
+import {
+  sampleTodo,
+  sessionWaitingForCritReview,
+} from '#components/pending-cards-fixtures.test'
 import type { ChatItem, Session } from '#types'
 
 let container: HTMLDivElement
@@ -208,8 +212,12 @@ it('shows your message that comes after the messages not loaded yet', async () =
   expect(band()).toEqual(secondBand)
 })
 
-it('scrolls the conversation by the wheel over the band', async () => {
-  await render()
+it('treats the wheel over the band as the wheel over the conversation', async () => {
+  const onDismiss = vi.fn()
+  await render({
+    linkedMessageMissing: true,
+    onDismissLinkedMessageMissing: onDismiss,
+  })
   const scroll = find('.conversation-scroll')
   const before = scroll.scrollTop
   act(() => {
@@ -219,7 +227,11 @@ it('scrolls the conversation by the wheel over the band', async () => {
   })
   await nextFrames()
 
-  expect(Math.round(before - scroll.scrollTop)).toEqual(100)
+  const actual = () => ({
+    scrolled: Math.round(before - scroll.scrollTop),
+    dismissed: onDismiss.mock.calls.length,
+  })
+  expect(actual()).toEqual({ scrolled: 100, dismissed: 1 })
 })
 
 it('brings your message to the middle when the band is pressed', async () => {
@@ -241,7 +253,8 @@ it('brings your message to the middle when the band is pressed', async () => {
     band: band(),
     focused: document.activeElement === find('.conversation-scroll'),
   })
-  expect(actual()).toEqual({ offCenter: 0, band: null, focused: true })
+  // The message before it is now the hidden one.
+  expect(actual()).toEqual({ offCenter: 0, band: firstBand, focused: true })
 })
 
 it('hides while the iPhone keyboard is open', async () => {
@@ -288,4 +301,133 @@ it('scrolls a focused link out from under the band', async () => {
     find(link).getBoundingClientRect().top >=
       find('.own-message-band').getBoundingClientRect().bottom - 1,
   ).toEqual(true)
+})
+
+it('hides while the iPhone keyboard is open for a card', async () => {
+  await render({
+    isMobile: true,
+    messages: [
+      ...messages,
+      {
+        type: 'todo',
+        seq: 8,
+        title: 'Sample task',
+        detail: null,
+        completed: false,
+        resolution: null,
+        comment: null,
+      },
+    ],
+  })
+  const reading = band()
+  act(() => {
+    find('.chat-todo-comment').focus()
+  })
+  await nextFrames()
+
+  const actual = () => ({
+    reading,
+    keyboard: find('.conversation-pane').dataset['keyboard'],
+    typing: band(),
+  })
+  expect(actual()).toEqual({
+    reading: secondBand,
+    keyboard: 'card',
+    typing: null,
+  })
+})
+
+it('follows a message that grows and shrinks without a scroll', async () => {
+  await render()
+  find('.conversation-scroll').style.overflowAnchor = 'none'
+  await scrollTo(second, 'bottom', -1)
+  const before = band()
+  const message = find(second)
+  act(() => {
+    message.style.height = `${String(message.offsetHeight + 40)}px`
+  })
+  await nextFrames()
+  const grown = band()
+  act(() => {
+    message.style.height = ''
+  })
+  await nextFrames()
+
+  const actual = () => ({ before, grown, shrunk: band() })
+  expect(actual()).toEqual({
+    before: secondBand,
+    grown: null,
+    shrunk: secondBand,
+  })
+})
+
+it('keeps the start of a message folded again below the band', async () => {
+  const long = Array.from(
+    { length: 30 },
+    (_, index) => `Sample line ${String(index + 1)}`,
+  ).join('\n\n')
+  await render({
+    messages: [
+      ownMessage('first', 'First request'),
+      ...replies,
+      ownMessage('second', long),
+      ...replies,
+    ],
+  })
+  const toggle = `${second} .folded-user-text-toggle`
+  act(() => {
+    find(toggle).click()
+  })
+  await nextFrames()
+  await scrollTo(second, 'bottom', 300)
+  act(() => {
+    find(toggle).click()
+  })
+  await nextFrames()
+
+  const actual = () => ({
+    below:
+      find(second).getBoundingClientRect().top >=
+      find('.own-message-band').getBoundingClientRect().bottom - 1,
+    band: band(),
+  })
+  expect(actual()).toEqual({ below: true, band: firstBand })
+})
+
+// What a press at the middle height of the band, at `x`, lands on.
+function atBandHeight(x: number) {
+  const box = find('.own-message-band').getBoundingClientRect()
+  return document.elementFromPoint(x, box.top + box.height / 2)
+}
+
+it('stays under the menu of the header', async () => {
+  await render()
+  await act(async () => {
+    await userEvent.click(find('.conversation-more'))
+  })
+  await nextFrames()
+  const menu = document.querySelector('.conversation-actions-menu')
+  const box = menu?.getBoundingClientRect()
+
+  expect(
+    box !== undefined &&
+      atBandHeight(box.left + box.width / 2)?.closest(
+        '.conversation-actions-menu',
+      ) === menu,
+  ).toEqual(true)
+})
+
+it('stays under the pending cards that cover the conversation', async () => {
+  container.style.height = '400px'
+  await render({
+    pendingDescendantCards: [
+      sampleTodo(session, 1, { detail: 'Sample detail\n\n'.repeat(60) }),
+    ],
+  })
+  act(() => {
+    find('.pending-cards-line').click()
+  })
+  await nextFrames()
+
+  expect(atBandHeight(200)?.closest('.pending-cards') != null).toEqual(true)
 })

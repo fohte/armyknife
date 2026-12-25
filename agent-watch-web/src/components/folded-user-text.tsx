@@ -161,8 +161,15 @@ export function FoldedUserText({
     const message = buttonRef.current?.closest('.chat-user-group')
     const scroller = scrollerOfMessage()
     if (!message || !scroller) return
+    // The band of an earlier message lies over the top of the conversation.
+    const bandHeight =
+      Number.parseFloat(
+        getComputedStyle(message).getPropertyValue('--own-message-band-height'),
+      ) || 0
     const hidden =
-      message.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      message.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top -
+      bandHeight
     if (hidden < 0) scroller.scrollTop += hidden
   }
 

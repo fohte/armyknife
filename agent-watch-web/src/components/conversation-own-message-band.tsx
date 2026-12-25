@@ -56,9 +56,7 @@ function useHiddenOwnMessage(scrollRef: {
     ) {
       return
     }
-    let frame: number | undefined
     const update = () => {
-      frame = undefined
       const element = findHiddenOwnMessage(scroll)
       const next =
         element === null
@@ -78,11 +76,8 @@ function useHiddenOwnMessage(scrollRef: {
           : next,
       )
     }
-    const schedule = () => {
-      frame ??= window.requestAnimationFrame(update)
-    }
 
-    const resizeObserver = new ResizeObserver(schedule)
+    const resizeObserver = new ResizeObserver(update)
     resizeObserver.observe(scroll)
     for (const child of scroll.children) resizeObserver.observe(child)
     const mutationObserver = new MutationObserver((records) => {
@@ -95,21 +90,20 @@ function useHiddenOwnMessage(scrollRef: {
           if (node instanceof Element) resizeObserver.observe(node)
         }
       }
-      schedule()
+      update()
     })
     mutationObserver.observe(scroll, {
       childList: true,
       subtree: true,
       characterData: true,
     })
-    scroll.addEventListener('scroll', schedule, { passive: true })
-    schedule()
+    scroll.addEventListener('scroll', update, { passive: true })
+    update()
 
     return () => {
-      scroll.removeEventListener('scroll', schedule)
+      scroll.removeEventListener('scroll', update)
       mutationObserver.disconnect()
       resizeObserver.disconnect()
-      if (frame !== undefined) window.cancelAnimationFrame(frame)
     }
   }, [scrollRef])
 
@@ -131,15 +125,20 @@ export function ConversationOwnMessageBand({
     <OwnMessageBand
       time={message.time}
       text={message.text}
-      onWheel={(deltaY) => {
-        scrollRef.current?.scrollBy({ top: deltaY })
+      onWheel={(event) => {
+        const scroll = scrollRef.current
+        // Ctrl with the wheel zooms the page.
+        if (scroll === null || event.ctrlKey) return
+        // The listeners of the scroll container have to see the wheel too.
+        scroll.dispatchEvent(new WheelEvent('wheel', event))
+        scroll.scrollBy({ top: event.deltaY })
       }}
       onSelect={() => {
         message.element.scrollIntoView({
           block: 'center',
           behavior: 'instant',
         })
-        // The band goes away with its button, which would drop the focus.
+        // The band may go away with its button, which would drop the focus.
         scrollRef.current?.focus({ preventScroll: true })
       }}
     />

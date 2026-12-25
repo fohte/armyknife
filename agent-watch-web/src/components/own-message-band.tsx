@@ -4,7 +4,7 @@ type OwnMessageBandProps = {
   time: string | null
   text: string
   onSelect: () => void
-  onWheel: (deltaY: number) => void
+  onWheel: (event: WheelEvent) => void
 }
 
 export function OwnMessageBand({
@@ -18,7 +18,7 @@ export function OwnMessageBand({
       className="own-message-band"
       // The band is outside the scroll container, which the wheel would miss.
       onWheel={(event) => {
-        onWheel(event.deltaY)
+        onWheel(event.nativeEvent)
       }}
     >
       <button

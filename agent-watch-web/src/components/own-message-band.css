@@ -62,8 +62,15 @@
   top: calc(var(--own-message-band-height) + 12px);
 }
 
-/* Keeps an element focused by Tab from scrolling in under the band. */
-.conversation-scroll
+/* Keeps the menus of the header and the pending cards above the band. */
+.conversation-timeline-area {
+  isolation: isolate;
+}
+
+/* Keeps an element focused by Tab from scrolling in under the band. Without
+   the band, the margin would push fields out of a short conversation. */
+.conversation-timeline-area:has(> .own-message-band)
+  .conversation-scroll
   :is(a, button, input, textarea, select, summary, [tabindex]) {
   scroll-margin-top: var(--own-message-band-height);
 }

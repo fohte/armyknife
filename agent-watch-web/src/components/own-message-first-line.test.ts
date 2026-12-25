@@ -17,6 +17,19 @@ describe('ownMessageFirstLine', () => {
       expected: 'First line',
     },
     {
+      name: 'a reply to a quote',
+      message: {
+        type: 'user' as const,
+        text: '> Quoted line\n\n  > Another\nDo it this way',
+      },
+      expected: 'Do it this way',
+    },
+    {
+      name: 'only a quote',
+      message: { type: 'user' as const, text: '\n> Quoted line' },
+      expected: '> Quoted line',
+    },
+    {
       name: 'text after an image',
       message: {
         type: 'user_with_content' as const,
