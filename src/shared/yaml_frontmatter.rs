@@ -3,6 +3,7 @@
 //! All helpers operate on the leading `---\n...\n---\n?` block only and
 //! tolerate both LF and CRLF on the delimiters.
 
+use indoc::formatdoc;
 use lazy_regex::regex_captures;
 use regex::Regex;
 
@@ -45,6 +46,40 @@ pub fn reset_bool_fields(content: &str, fields: &[&str]) -> String {
     result.push_str(&new_fm);
     result.push_str(&content[body_offset..]);
     result
+}
+
+/// Set a top-level string field in the leading frontmatter block, leaving every
+/// other byte as it is. A block is prepended when the content has none.
+pub fn set_string_field(content: &str, key: &str, value: &str) -> serde_yaml::Result<String> {
+    let line = format!("{key}: {}", serde_yaml::to_string(value)?.trim_end());
+    let Some((fm_block, _yaml, body_offset)) = split_frontmatter(content) else {
+        return Ok(formatdoc! {"
+            ---
+            {line}
+            ---
+            {content}"});
+    };
+
+    let pattern = format!(r"(?m)^{}:[^\r\n]*", regex::escape(key));
+    #[expect(
+        clippy::unwrap_used,
+        reason = "pattern is built from escaped literals and a known-valid regex skeleton"
+    )]
+    let re = Regex::new(&pattern).unwrap();
+    let new_fm = if re.is_match(fm_block) {
+        re.replace(fm_block, regex::NoExpand(&line))
+    } else {
+        let newline = if fm_block.starts_with("---\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        fm_block
+            .replacen(newline, &format!("{newline}{line}{newline}"), 1)
+            .into()
+    };
+
+    Ok(format!("{new_fm}{}", &content[body_offset..]))
 }
 
 #[cfg(test)]
@@ -174,5 +209,78 @@ mod tests {
         #[case] expected: &str,
     ) {
         assert_eq!(reset_bool_fields(input, fields), expected);
+    }
+
+    #[rstest]
+    #[case::adds(
+        indoc! {"
+            ---
+            title: T
+            nested:
+              base: kept
+            ---
+            base: in body
+        "},
+        "feature/lower",
+        indoc! {"
+            ---
+            base: feature/lower
+            title: T
+            nested:
+              base: kept
+            ---
+            base: in body
+        "}
+    )]
+    #[case::replaces(
+        indoc! {"
+            ---
+            title: T
+            base: old
+            ---
+            body
+        "},
+        "feature/lower",
+        indoc! {"
+            ---
+            title: T
+            base: feature/lower
+            ---
+            body
+        "}
+    )]
+    #[case::crlf(
+        concat!("---\r\n", "title: T\r\n", "---\r\n", "body\r\n"),
+        "lower",
+        concat!("---\r\n", "base: lower\r\n", "title: T\r\n", "---\r\n", "body\r\n")
+    )]
+    #[case::quotes_yaml_keyword(
+        indoc! {"
+            ---
+            base: old
+            ---
+        "},
+        "true",
+        indoc! {"
+            ---
+            base: 'true'
+            ---
+        "}
+    )]
+    #[case::no_frontmatter(
+        "body only\n",
+        "lower",
+        indoc! {"
+            ---
+            base: lower
+            ---
+            body only
+        "}
+    )]
+    fn test_set_string_field(#[case] input: &str, #[case] value: &str, #[case] expected: &str) {
+        assert_eq!(
+            set_string_field(input, "base", value).expect("value should serialize"),
+            expected,
+        );
     }
 }

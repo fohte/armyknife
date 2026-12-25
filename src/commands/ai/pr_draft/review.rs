@@ -16,6 +16,10 @@ use crate::shared::human_in_the_loop::{
 pub struct ReviewArgs {
     /// Path to the draft file (auto-detected if not specified)
     pub filepath: Option<PathBuf>,
+
+    /// Base branch for the PR, recorded in the draft for `submit` to use
+    #[arg(long)]
+    pub base: Option<String>,
 }
 
 /// Internal command to complete the review process after Neovim exits.
@@ -128,6 +132,9 @@ fn run_impl(args: &ReviewArgs, run_hook: HookRunner<'_>) -> anyhow::Result<()> {
     // needs title + body) and the post-review steps comparison (which only
     // needs frontmatter).
     let mut before = DraftFile::from_path(draft_path.clone())?;
+    if let Some(base) = &args.base {
+        before.record_base(base)?;
+    }
 
     // Fire pre-pr-review before opening the editor so user-defined lints
     // surface here (where the user is about to edit the file) rather than
@@ -390,6 +397,7 @@ mod tests {
 
             let args = ReviewArgs {
                 filepath: Some(draft_path.clone()),
+                base: None,
             };
             let err = run_impl(&args, &hook).expect_err("hook bail must abort run_impl");
             assert_eq!(err.to_string(), "stop after hook");
@@ -417,9 +425,119 @@ mod tests {
 
             let args = ReviewArgs {
                 filepath: Some(draft_path.clone()),
+                base: None,
             };
             let err = run_impl(&args, &hook).expect_err("hook failure must propagate");
             assert_eq!(err.to_string(), "nope");
+
+            let _ = fs::remove_file(&draft_path);
+        });
+    }
+
+    #[rstest::rstest]
+    #[case::adds(
+        "repo_review_base_add",
+        indoc! {"
+            ---
+            title: T
+            custom: kept
+            steps:
+              submit: false
+            ---
+            body
+        "},
+        Some("feature/lower"),
+        indoc! {"
+            ---
+            base: feature/lower
+            title: T
+            custom: kept
+            steps:
+              submit: false
+            ---
+            body
+        "}
+    )]
+    #[case::replaces(
+        "repo_review_base_replace",
+        indoc! {"
+            ---
+            title: T
+            base: feature/old
+            ---
+            body
+        "},
+        Some("feature/lower"),
+        indoc! {"
+            ---
+            title: T
+            base: feature/lower
+            ---
+            body
+        "}
+    )]
+    // The quotes would be lost if the file were rewritten.
+    #[case::same_value_is_not_written(
+        "repo_review_base_same",
+        indoc! {r#"
+            ---
+            title: T
+            base: "feature/lower"
+            ---
+            body
+        "#},
+        Some("feature/lower"),
+        indoc! {r#"
+            ---
+            title: T
+            base: "feature/lower"
+            ---
+            body
+        "#}
+    )]
+    #[case::omitted_keeps_the_record(
+        "repo_review_base_omitted",
+        indoc! {"
+            ---
+            title: T
+            base: feature/lower
+            ---
+            body
+        "},
+        None,
+        indoc! {"
+            ---
+            title: T
+            base: feature/lower
+            ---
+            body
+        "}
+    )]
+    fn run_impl_records_the_base_branch(
+        #[case] repo: &str,
+        #[case] draft: &str,
+        #[case] base: Option<&str>,
+        #[case] expected: &str,
+    ) {
+        with_isolated_config(|| {
+            let draft_path = write_draft("owner", repo, "feature/top", "body");
+            fs::write(&draft_path, draft).expect("write draft");
+            // Abort before an editor is launched.
+            let hook = |_name: &str, _env: &[(&str, &str)]| -> anyhow::Result<()> {
+                anyhow::bail!("stop after hook")
+            };
+
+            let args = ReviewArgs {
+                filepath: Some(draft_path.clone()),
+                base: base.map(str::to_string),
+            };
+            let result = run_impl(&args, &hook).map_err(|error| error.to_string());
+            let written = fs::read_to_string(&draft_path).expect("draft should be readable");
+
+            assert_eq!(
+                (result, written.as_str()),
+                (Err("stop after hook".to_string()), expected),
+            );
 
             let _ = fs::remove_file(&draft_path);
         });

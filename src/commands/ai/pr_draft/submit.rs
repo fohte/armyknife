@@ -22,9 +22,11 @@ use crate::shared::human_in_the_loop::{
 };
 use crate::shared::repo_language::copier_answers_path_for_repo_at;
 
+mod base_branch;
 mod base_dir;
 mod post_submit;
 
+use base_branch::resolve_base_branch;
 use base_dir::{ExternalCalls, SubmitRequest, repo_identity_at, run_in_base_dir};
 use post_submit::{
     GitHubSeriesSync, PostSubmitProcessor, SubmitEffects, body_for_existing_pr_update,
@@ -375,14 +377,22 @@ async fn run_impl_with_review_language_context<
         _ => None,
     };
     ensure_expected_pr_target_matches(context.expected_pr_target, update_target)?;
-    // Fire pre-pr-submit hook before any network call. The hook script can
+    let base = resolve_base_branch(
+        gh_client,
+        &target,
+        args.base.as_deref(),
+        draft.frontmatter.base.as_deref(),
+        update_target,
+    )
+    .await?;
+    // Fire pre-pr-submit hook before writing to GitHub. The hook script can
     // inspect the title/body and abort submission with a non-zero exit, which
     // lets users enforce custom rules (e.g., forbid cross-org issue links).
     let context = HookContext {
         owner: &target.owner,
         repo: &target.repo,
         head_branch: &target.branch,
-        base_branch: args.base.as_deref().unwrap_or(""),
+        base_branch: base.as_deref().unwrap_or(""),
         update_pr_number: update_target,
     };
     run_pr_hook(
@@ -425,12 +435,12 @@ async fn run_impl_with_review_language_context<
                     title: draft.frontmatter.title.clone(),
                     body: draft.body.clone(),
                     head: target.branch.clone(),
-                    base: args.base.clone(),
+                    base: base.clone(),
                     draft: args.draft,
                 })
                 .await?;
 
-            if let Some(base_branch) = args.base.as_deref()
+            if let Some(base_branch) = base.as_deref()
                 && let Some(warning) = stack_created_pull_request(
                     gh_client,
                     &target.owner,
@@ -2617,6 +2627,224 @@ mod tests {
                         format!("/repos/sample-owner/{repo}/stacks/23/add"),
                         serde_json::json!({ "pull_requests": [18] }),
                     ),
+                ],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::recorded_base_is_stacked(
+        "stack-recorded",
+        None,
+        Some("feature/lower"),
+        "feature/lower",
+        "feature/lower",
+        true
+    )]
+    #[case::flag_overrides_the_record(
+        "stack-recorded-flag",
+        Some("feature/lower"),
+        Some("feature/other"),
+        "feature/lower",
+        "feature/lower",
+        true
+    )]
+    #[case::recorded_base_without_a_pr_is_not_stacked(
+        "stack-recorded-no-pr",
+        None,
+        Some("feature/no-pr"),
+        "feature/no-pr",
+        "feature/no-pr",
+        false
+    )]
+    #[case::no_record_uses_the_default_branch("stack-unrecorded", None, None, "main", "", false)]
+    #[case::merged_record_uses_the_default_branch(
+        "stack-recorded-merged",
+        None,
+        Some("feature/merged"),
+        "main",
+        "",
+        false
+    )]
+    #[tokio::test]
+    async fn submit_picks_the_base_branch_of_a_new_pr(
+        #[case] repo: &str,
+        #[case] flag: Option<&str>,
+        #[case] recorded: Option<&str>,
+        #[case] expected_base: &str,
+        #[case] expected_hook_base: &str,
+        #[case] stacked: bool,
+    ) {
+        let env = setup_test_env_without_pull_request_mocks("sample-owner", repo).await;
+        let ctx = env.mock.repo(&env.owner, &env.repo);
+        ctx.list_pull_requests_empty_for_branch("feature/top").await;
+        ctx.list_pull_requests_with_merged("feature/merged").await;
+        ctx.list_pull_requests_with(17, "Base change", "Body", "feature/lower")
+            .await;
+        ctx.list_pull_requests_empty_for_branch("feature/no-pr")
+            .await;
+        ctx.list_open_pull_requests_empty_for_branch("feature/no-pr")
+            .await;
+        ctx.pull_request(18).create().await;
+        ctx.stack(1).get_empty_for_pull_request(17).await;
+        ctx.stack(1).create_with_status(&[17, 18], 201).await;
+
+        let draft_path = create_approved_draft(
+            &env.owner,
+            &env.repo,
+            "feature/top",
+            "Add stack support",
+            "Body content",
+        );
+        if let Some(recorded) = recorded {
+            let mut draft = DraftFile::from_path(draft_path.clone()).expect("draft file");
+            draft.record_base(recorded).expect("record base");
+            draft.save_approval().expect("save approval");
+        }
+        let args = SubmitArgs {
+            filepath: Some(draft_path),
+            base: flag.map(str::to_string),
+            draft: false,
+            no_review: false,
+        };
+        let spy = HookSpy::default();
+        let hook = |name: &str, env: &[(&str, &str)]| {
+            spy.record(name, env);
+            Ok(())
+        };
+        let client = env.mock.client();
+
+        let result = run_impl(
+            &args,
+            &client,
+            &hook,
+            noop_config,
+            no_current_repo,
+            &NoopPostSubmitProcessor,
+            no_vibe_access,
+        )
+        .await;
+
+        let created_bases: Vec<serde_json::Value> = env
+            .mock
+            .received_requests()
+            .await
+            .iter()
+            .filter(|request| {
+                request.method.as_str() == "POST" && request.url.path().ends_with("/pulls")
+            })
+            .map(|request| {
+                request
+                    .body_json::<serde_json::Value>()
+                    .expect("decode create request body")["base"]
+                    .clone()
+            })
+            .collect();
+        let hook_bases: Vec<Option<String>> = spy
+            .calls()
+            .iter()
+            .map(|call| lookup(&call.env, EnvVars::pr_base_name()).map(str::to_string))
+            .collect();
+        let expected_stack_requests = if stacked {
+            vec![
+                expected_stack_membership_get(repo, 17),
+                expected_stack_post(
+                    format!("/repos/sample-owner/{repo}/stacks"),
+                    serde_json::json!({ "pull_requests": [17, 18] }),
+                ),
+            ]
+        } else {
+            Vec::new()
+        };
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                created_bases,
+                hook_bases,
+                stack_requests(&env).await,
+            ),
+            (
+                Ok(()),
+                vec![serde_json::json!(expected_base)],
+                vec![Some(expected_hook_base.to_string())],
+                expected_stack_requests,
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn submit_ignores_the_recorded_base_when_updating_a_pr() {
+        let env = setup_test_env_with_existing_pr(
+            "owner",
+            "repo_submit_update_recorded_base",
+            "feature/top",
+            42,
+            ExistingPrBody::Text("Old body"),
+            "Updated body",
+        )
+        .await;
+        let draft_path = create_approved_draft(
+            &env.owner,
+            &env.repo,
+            "feature/top",
+            "Updated title",
+            "Updated body",
+        );
+        let mut draft = DraftFile::from_path(draft_path.clone()).expect("draft file");
+        draft.record_base("feature/lower").expect("record base");
+        draft.save_approval().expect("save approval");
+        let args = SubmitArgs {
+            filepath: Some(draft_path),
+            base: None,
+            draft: false,
+            no_review: false,
+        };
+        let spy = HookSpy::default();
+        let hook = |name: &str, env: &[(&str, &str)]| {
+            spy.record(name, env);
+            Ok(())
+        };
+        let client = env.mock.client();
+
+        let result = run_impl(
+            &args,
+            &client,
+            &hook,
+            noop_config,
+            no_current_repo,
+            &NoopPostSubmitProcessor,
+            no_vibe_access,
+        )
+        .await;
+
+        let requests: Vec<(String, String)> = env
+            .mock
+            .received_requests()
+            .await
+            .iter()
+            .map(|request| (request.method.to_string(), request.url.path().to_string()))
+            .collect();
+        let hook_bases: Vec<Option<String>> = spy
+            .calls()
+            .iter()
+            .map(|call| lookup(&call.env, EnvVars::pr_base_name()).map(str::to_string))
+            .collect();
+        let repo_path = "/repos/owner/repo_submit_update_recorded_base";
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                hook_bases,
+                requests,
+            ),
+            (
+                Ok(()),
+                vec![Some(String::new())],
+                vec![
+                    ("GET".to_string(), repo_path.to_string()),
+                    ("GET".to_string(), format!("{repo_path}/pulls")),
+                    ("PATCH".to_string(), format!("{repo_path}/pulls/42")),
                 ],
             ),
         );

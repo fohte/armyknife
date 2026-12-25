@@ -128,7 +128,7 @@ Both hooks share the same environment-variable contract and let user scripts lin
 | `ARMYKNIFE_PR_OWNER`     | Target repository owner                                                          |
 | `ARMYKNIFE_PR_REPO`      | Target repository name                                                           |
 | `ARMYKNIFE_PR_HEAD`      | Head branch the PR is created from                                               |
-| `ARMYKNIFE_PR_BASE`      | Base branch (`--base`); empty string at review time or when defaulted by GitHub  |
+| `ARMYKNIFE_PR_BASE`      | Base branch from `--base` or the draft; empty at review time or when defaulted   |
 | `ARMYKNIFE_PR_NUMBER`    | Existing PR number when updating; empty string at review time or when creating   |
 | `ARMYKNIFE_PR_IS_UPDATE` | `1` when updating an existing open PR, `0` at review time or when creating       |
 

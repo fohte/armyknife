@@ -187,6 +187,9 @@ pub struct Frontmatter {
     pub title: String,
     #[serde(default)]
     pub steps: Steps,
+    /// Base branch to create the PR against when `submit` gets no `--base`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 impl DocumentSchema for Frontmatter {
@@ -343,6 +346,19 @@ impl DraftFile {
         Ok(true)
     }
 
+    /// Record `base` in the frontmatter, writing only when it differs: the file
+    /// may already be open in an editor.
+    pub fn record_base(&mut self, base: &str) -> Result<()> {
+        if self.frontmatter.base.as_deref() == Some(base) {
+            return Ok(());
+        }
+        let content = fs::read_to_string(&self.path)?;
+        let new_content = yaml_frontmatter::set_string_field(&content, "base", base)?;
+        fs::write(&self.path, new_content)?;
+        self.frontmatter.base = Some(base.to_string());
+        Ok(())
+    }
+
     /// If the on-disk draft has any approval gesture flag (`steps.submit` or
     /// `steps.ready-for-translation`) set to `true`, rewrite it to `false`
     /// and refresh the in-memory state. Approval must come from the user
@@ -383,6 +399,7 @@ fn parse_frontmatter(content: &str) -> Result<(Frontmatter, String)> {
             Frontmatter {
                 title: String::new(),
                 steps: Steps::default(),
+                base: None,
             },
             content.to_string(),
         ))

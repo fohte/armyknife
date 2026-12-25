@@ -28,6 +28,14 @@ a ai pr-draft submit
 
 The `--no-review` option for `a ai pr-draft submit` skips the approval check only when vibe mode is enabled and the target repository is allowed; see [vibe mode](../agent/vibe-mode.md) for the requirements on no-review operations. Use `a ai pr-draft submit --help` for the available submit options.
 
+For a stacked PR, pass the lower branch at review time:
+
+```sh
+a ai pr-draft review --base feature/lower
+```
+
+The branch is recorded as `base` in the draft frontmatter and used by `submit`, including PR creation from watch-web. Omitting `--base` in a later review keeps the record, and `submit --base` overrides it. If the recorded branch's PR is already merged, the new PR targets the default branch instead. Updating an existing PR does not change its base.
+
 Passing a base branch that is the head branch of an open PR can create a stack or add the new PR to the existing stack when that base PR is at the top. A base PR in the middle of a stack leaves the new PR unstacked and prints a warning. Stack API failures do not fail submit; the warning includes a manual `gh api` command for recovery.
 
 ## PR series
