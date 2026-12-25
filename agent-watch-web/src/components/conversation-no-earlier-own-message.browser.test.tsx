@@ -4,10 +4,12 @@ import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { ConversationPane } from '#components/conversation-pane'
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { ownEntries } from '#components/own-message-list'
 import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
 import type { OwnMessageSource } from '#components/use-own-message-move'
+import { SessionOperationProvider } from '#session-operation-context'
 import type { ChatItem, Session } from '#types'
 
 let container: HTMLDivElement
@@ -261,6 +263,74 @@ it('ends the dip when a message arrives during it', async () => {
   await render([first, reply, reply])
 
   expect(dips()).toEqual([])
+})
+
+it('keeps dipping through a render that leaves the conversation as it was', async () => {
+  await render([first, reply])
+  press('ArrowUp')
+  await render([first, reply])
+
+  expect(dips().length).toEqual(1)
+})
+
+it('dips once the list the pane loads shows nothing earlier', async () => {
+  let answer: () => void = () => undefined
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (url.includes('/own-messages?')) {
+        return new Promise<Response>((resolve) => {
+          answer = () => {
+            resolve(new Response(JSON.stringify({ count: 0, messages: [] })))
+          }
+        })
+      }
+      const body = url.includes('/messages?')
+        ? {
+            messages: replies,
+            backgroundTasks: [],
+            epoch: 'sample-epoch',
+            start: 1,
+            total: replies.length + 1,
+            newerCount: 0,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+          }
+        : {}
+      return Promise.resolve(new Response(JSON.stringify(body)))
+    }),
+  )
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+        />
+      </SessionOperationProvider>,
+    )
+  })
+  for (let frame = 0; frame < 100; frame += 1) {
+    await nextFrames()
+    if (container.querySelector('.chat-assistant-message') !== null) break
+  }
+
+  const waiting = press('ArrowUp')
+  await act(async () => {
+    answer()
+    await Promise.resolve()
+  })
+  await nextFrames()
+
+  const actual = () => ({ waiting, answered: dips().length })
+  expect(actual()).toEqual({
+    waiting: { prevented: true, dips: 0 },
+    answered: 1,
+  })
 })
 
 it('does not dip from the up arrow of the band', async () => {
