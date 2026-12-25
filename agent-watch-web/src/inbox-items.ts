@@ -41,7 +41,8 @@ function waitingInboxItems(session: Session): InboxItem[] {
   return session.category === 'needs_action' ? allWaitingItems(session) : []
 }
 
-// Whether the session still waits for the item, listed or not.
+// Whether the session still waits for the item, listed or not. Not for `Merge`
+// items, which always yield false.
 export function stillWaitsFor(session: Session, key: string) {
   return allWaitingItems(session).some((item) => item.key === key)
 }
