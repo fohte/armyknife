@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 54] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 55] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -531,5 +531,10 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 54] = [
         "add_permission_request_outcome",
         "ALTER TABLE permission_request_decision ADD COLUMN outcome TEXT;
         ALTER TABLE permission_request_decision ADD COLUMN settled_at TEXT;",
+    ),
+    MigrationEntry::new(
+        "drop_watch_web_leftover_processes",
+        "ALTER TABLE watch_web_session_state
+         DROP COLUMN leftover_processes;",
     ),
 ];

@@ -139,19 +139,6 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         let listed = listed_ids.contains(&session.session_id);
         daemon.followups.restore(&session, listed, Utc::now());
     }
-    startup.in_scope(|| {
-        let saved = recover_sweep_pass(
-            store::watch_web_leftover_processes_from(&daemon.sessions_dir),
-            "agent.sweep.leftover_processes_failed",
-            "leftover process check failed",
-            &mut |warning| eprintln!("{warning}"),
-        );
-        for session_id in saved.keys() {
-            daemon
-                .followups
-                .check_leftover_processes(session_id, Utc::now());
-        }
-    });
     for session in store::list_all_sessions_from(&daemon.sessions_dir)? {
         daemon
             .schedule
@@ -263,7 +250,7 @@ fn check_codex_turns(sessions_dir: &Path, dry_run: bool, config: &Config, ids: &
             sessions_dir,
             &LiveTmuxStatusSyncer,
             dry_run,
-            super::orphan_timeout(config),
+            super::configured_pause_timeout(config),
             &config.agent,
             Some(ids),
         ),

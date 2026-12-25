@@ -42,8 +42,8 @@ pub use snapshot::{
     find_non_shell_processes_in_path,
 };
 pub(crate) use snapshot::{
-    SessionProcess, WorktreeProcessInspection, current_caller_pane_pid, inspect_worktree_processes,
-    running_session_processes,
+    WorktreeProcessInspection, current_caller_pane_pid, inspect_worktree_processes,
+    parse_lsof_cwd_output,
 };
 
 pub(crate) fn new_command(program: impl AsRef<OsStr>) -> Command {
