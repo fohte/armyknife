@@ -8930,6 +8930,179 @@ it.each([
   },
 )
 
+// Opens the window around an own message, then asks for an earlier one whose
+// lookup fails once.
+async function failOwnMessageJumpFromWindow({
+  latestFails = false,
+  epochReset = false,
+  refreshQueued = false,
+  holdQueuedRefresh = false,
+}) {
+  const lookup = deferredResponse()
+  const queuedRefresh = deferredResponse()
+  let holding = false
+  let asked = false
+  let failing = false
+  keepGapUnread()
+  await renderLatestOwnMessage((url) => {
+    if (url.includes('/own-messages?')) {
+      return Promise.resolve(jsonResponse(ownMessageList([3, 10])))
+    }
+    if (url.includes('around=fixture-own-10')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
+      )
+    }
+    if (url.includes('around=fixture-own-3')) {
+      if (asked) {
+        return Promise.resolve(
+          jsonResponse(ownMessagePage(3, 'The first message.', 1, 96)),
+        )
+      }
+      asked = true
+      failing = true
+      return lookup.response
+    }
+    if (url.includes('around=fixture-own-50')) {
+      return Promise.resolve(jsonResponse({}, 500))
+    }
+    if (!failing || !url.includes('/messages?from=')) return undefined
+    if (holding) {
+      holding = false
+      return queuedRefresh.response
+    }
+    if (latestFails) return Promise.resolve(jsonResponse({}, 500))
+    if (!epochReset) return undefined
+    return Promise.resolve(
+      jsonResponse(
+        messagesResponse(
+          [{ type: 'user', id: 'fixture-rewound', text: 'Rewound.' }],
+          [],
+          {
+            start: 0,
+            total: 1,
+            epoch: 'fixture-rewound-epoch',
+            // Reported to the request that still carries the old epoch.
+            epochReset: url.includes(`epoch=${unloadedOwnEpoch}`),
+          },
+        ),
+      ),
+    )
+  })
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
+
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => asked)
+  // A position away from both ends, so that no page is read and nothing
+  // follows the latest side.
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  mockScrollDimensions(scroll, 5000, 900)
+  scrollToPosition(scroll, 400)
+  if (refreshQueued) renderPaneWithLink(undefined, 1)
+  holding = holdQueuedRefresh
+  await lookup.resolve({}, 500)
+  // Long enough for the refreshes that follow a dropped jump.
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 50))
+  })
+
+  return {
+    view: () => ({
+      ...loadedMessages(),
+      scrollTop: scroll.scrollTop,
+      alert: alertText(),
+    }),
+    finishQueuedRefresh: () =>
+      queuedRefresh.resolve(ownMessagePage(100, 'The latest message.', 0, 0)),
+    recover: () => {
+      failing = false
+    },
+  }
+}
+
+it.each([
+  { failed: 'the lookup', latestFails: false, refreshQueued: false },
+  {
+    failed: 'the lookup and the latest side',
+    latestFails: true,
+    refreshQueued: false,
+  },
+  {
+    failed: 'the lookup, with a refresh queued',
+    latestFails: false,
+    refreshQueued: true,
+  },
+  {
+    failed: 'the lookup and the latest side, with a refresh queued',
+    latestFails: true,
+    refreshQueued: true,
+  },
+])(
+  'stays where it was read when a jump fails: $failed',
+  async ({ latestFails, refreshQueued }) => {
+    const { view, recover } = await failOwnMessageJumpFromWindow({
+      latestFails,
+      refreshQueued,
+    })
+    const failed = view()
+    recover()
+
+    dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    await waitForState(
+      () =>
+        highlightedMessageIds().includes('fixture-own-3') &&
+        alertText() === null,
+    )
+
+    const actual = () => ({
+      failed,
+      highlighted: highlightedMessageIds(),
+      alert: alertText(),
+    })
+    expect(actual()).toEqual({
+      failed: {
+        ids: ['fixture-own-10', 'fixture-reply-11', 'fixture-own-100'],
+        gap: '88 messages not loaded',
+        scrollTop: 400,
+        alert: 'Request failed (500)',
+      },
+      highlighted: ['fixture-own-3'],
+      alert: null,
+    })
+  },
+)
+
+it('shows only the latest side when a jump fails on a rewound conversation', async () => {
+  await failOwnMessageJumpFromWindow({ epochReset: true })
+
+  const actual = () => ({ ...loadedMessages(), alert: alertText() })
+  expect(actual()).toEqual({
+    ids: ['fixture-rewound'],
+    gap: null,
+    alert: 'Request failed (500)',
+  })
+})
+
+it('reports a link that fails to open while a failed jump is refreshing', async () => {
+  const { finishQueuedRefresh } = await failOwnMessageJumpFromWindow({
+    refreshQueued: true,
+    holdQueuedRefresh: true,
+  })
+  renderPaneWithLink('fixture-own-50', 1)
+  await finishQueuedRefresh()
+  // Long enough for the refresh that opens the link.
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 50))
+  })
+
+  expect(alertText()).toEqual(
+    'Could not open the linked message. Reopen the link to retry.',
+  )
+})
+
 it('opens an own message again after reading on has dropped it', async () => {
   const total = { total: 1001, epoch: unloadedOwnEpoch }
   let gapRead = false
@@ -12436,8 +12609,8 @@ it('shows elapsed time for a waiting background task', () => {
     vi.fn().mockResolvedValue(true),
     {
       ...session,
-      category: 'in_progress',
-      activityStatus: 'stopped',
+      category: 'waiting',
+      activityStatus: 'working',
       waitingForBackgroundTasks: true,
     },
     undefined,
@@ -12459,16 +12632,16 @@ it('shows elapsed time for a waiting background task', () => {
       ?.textContent,
     detail: container.querySelector('.conversation-status-band-inline-detail')
       ?.textContent,
-    waitingDotVisible:
+    waitingHourglassVisible:
       container.querySelector(
-        '.conversation-status-band--background-tasks .conversation-status-band-dot',
+        '.conversation-status-band--background-tasks .conversation-status-band-hourglass',
       ) !== null,
   })
 
   expect(snapshot()).toEqual({
     status: 'Background tasks (1)',
     detail: 'Check the sample build · 42s',
-    waitingDotVisible: true,
+    waitingHourglassVisible: true,
   })
 })
 
@@ -12477,8 +12650,8 @@ it('shows background task descriptions and elapsed times on mobile', () => {
     vi.fn().mockResolvedValue(true),
     {
       ...session,
-      category: 'in_progress',
-      activityStatus: 'stopped',
+      category: 'waiting',
+      activityStatus: 'working',
       waitingForBackgroundTasks: true,
       elapsedSeconds: 92,
     },

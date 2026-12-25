@@ -457,6 +457,27 @@
   height: 44px;
 }
 
+/* The tooltip is portaled out of the pane. Its arrow reads the same variables
+   as its body. */
+.conversation-back-to-latest-tooltip {
+  --foreground: var(--aw-bg-pressed);
+  --background: var(--aw-text-primary);
+  --muted: var(--aw-bg-active);
+  --tooltip-arrow-offset: -50%;
+  /* Keeps the tip of the arrow off the key. */
+  border: 1px solid var(--aw-bg-pressed);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 30%);
+}
+
+/* Color and size have to outrank the global `kbd` rule, which beats the
+   utilities of `Kbd`. */
+.conversation-back-to-latest-tooltip kbd {
+  border: 0;
+  color: var(--aw-text-body);
+  font-size: 10px;
+  line-height: 16px;
+}
+
 .conversation-error {
   width: 100%;
   box-sizing: border-box;

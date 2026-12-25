@@ -81,6 +81,84 @@ it('uses an hourglass for the external waiting state', () => {
   })
 })
 
+const sampleTask = {
+  id: 'fixture-task',
+  description: 'Check the sample build',
+  elapsedSeconds: 1,
+  kind: 'background_task' as const,
+}
+const sampleSubagent = {
+  id: 'fixture-subagent',
+  description: 'Survey the sample retry rules',
+  elapsedSeconds: 1,
+  kind: 'subagent' as const,
+}
+
+it.each([
+  {
+    name: 'one kind of work on a desktop',
+    width: 760,
+    isMobile: false,
+    backgroundTasks: [sampleTask],
+    expected: { iconWidth: '14', dot: false, indent: '46px' },
+  },
+  {
+    name: 'one kind of work on a phone',
+    width: 390,
+    isMobile: true,
+    backgroundTasks: [sampleTask],
+    expected: { iconWidth: '16', dot: false, indent: '36px' },
+  },
+  {
+    name: 'tasks and subagents on a desktop',
+    width: 760,
+    isMobile: false,
+    backgroundTasks: [sampleTask, sampleSubagent],
+    expected: { iconWidth: '14', dot: false, indent: '46px' },
+  },
+  {
+    name: 'tasks and subagents on a phone',
+    width: 390,
+    isMobile: true,
+    backgroundTasks: [sampleTask, sampleSubagent],
+    expected: { iconWidth: '16', dot: false, indent: '36px' },
+  },
+])(
+  'marks and indents the background tasks band for $name',
+  async ({ width, isMobile, backgroundTasks, expected }) => {
+    const { innerWidth, innerHeight } = window
+    onTestFinished(() => page.viewport(innerWidth, innerHeight))
+    await page.viewport(width, 844)
+    container.style.width = `${String(width)}px`
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationStatusBand
+          state={{ kind: 'background-tasks', detail: null }}
+          elapsedSeconds={0}
+          activeTool={undefined}
+          backgroundTasks={backgroundTasks}
+          isMobile={isMobile}
+          defaultExpanded
+        />,
+      )
+    })
+    const details = container.querySelector(
+      '[aria-label="Full status details"]',
+    )
+    if (details === null) throw new Error('The details were not rendered')
+
+    const snapshot = () => ({
+      iconWidth: container
+        .querySelector('.conversation-status-band-hourglass')
+        ?.getAttribute('width'),
+      dot: container.querySelector('.conversation-status-band-dot') !== null,
+      indent: getComputedStyle(details).paddingLeft,
+    })
+    expect(snapshot()).toEqual(expected)
+  },
+)
+
 it('updates the working elapsed label from the shared clock', async () => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-11-10T00:00:00.000Z'))

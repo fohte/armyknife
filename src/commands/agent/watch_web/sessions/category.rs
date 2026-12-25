@@ -218,7 +218,7 @@ pub(super) fn category_for(
             }
             Some(AgentStatusState::Done) if !has_running_background_task => SessionCategory::Done,
             Some(AgentStatusState::Done) | None if has_running_background_task => {
-                SessionCategory::InProgress
+                SessionCategory::Waiting
             }
             Some(AgentStatusState::Done) | None => SessionCategory::NeedsAction,
         }
@@ -576,7 +576,7 @@ mod tests {
         AgentStatusState::Done,
         None,
         true,
-        SessionCategory::InProgress,
+        SessionCategory::Waiting,
         None
     )]
     fn stopped_agent_statuses_follow_configured_state(

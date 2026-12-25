@@ -127,7 +127,7 @@ it('shows while reading loaded messages above the bottom, and returns to the lat
   const above = {
     shown: shown(),
     label: button()?.getAttribute('aria-label'),
-    title: button()?.title,
+    title: button()?.getAttribute('title'),
   }
   await act(async () => userEvent.click(find('.conversation-back-to-latest')))
   await nextFrames()
@@ -144,7 +144,7 @@ it('shows while reading loaded messages above the bottom, and returns to the lat
     above: {
       shown: true,
       label: 'Back to latest',
-      title: 'Back to latest',
+      title: null,
     },
     afterPress: { shown: false, fromBottom: 0 },
   })
@@ -304,3 +304,56 @@ it.each(devices)(
     expect(actual()).toEqual({ shown: false, conversationFocused: true })
   },
 )
+
+const tooltip = () =>
+  document.body.querySelector('[data-slot="tooltip-content"]')?.textContent ??
+  null
+
+// Longer than the delay before the tooltip opens.
+async function pastTooltipDelay(interact: () => Promise<void>) {
+  await act(async () => {
+    await interact()
+    await new Promise((resolve) => window.setTimeout(resolve, 400))
+  })
+}
+
+it.each([
+  { device: 'PC', isMobile: false, expected: 'Back to latest⌘↓' },
+  { device: 'iPhone', isMobile: true, expected: null },
+])(
+  'shows the tooltip $expected under a pointer on the $device',
+  async ({ isMobile, expected }) => {
+    await render({ isMobile })
+    await scrollUp(300)
+
+    const target = find('.conversation-back-to-latest')
+
+    await pastTooltipDelay(async () => {
+      // A pointer left on the button by an earlier test never enters it again.
+      await userEvent.unhover(target)
+      await userEvent.hover(target)
+    })
+
+    expect(tooltip()).toEqual(expected)
+  },
+)
+
+it('shows the tooltip when the keyboard focuses the button', async () => {
+  await render()
+  await scrollUp(300)
+  const target = find('.conversation-back-to-latest')
+
+  await pastTooltipDelay(async () => {
+    // The pointer of an earlier test may rest where the button is.
+    await userEvent.unhover(target)
+    target.focus()
+    await userEvent.tab({ shift: true })
+    await userEvent.tab()
+  })
+
+  const actual = () => ({
+    focused: document.activeElement === target,
+    tooltip: tooltip(),
+  })
+  expect(actual()).toEqual({ focused: true, tooltip: 'Back to latest⌘↓' })
+})

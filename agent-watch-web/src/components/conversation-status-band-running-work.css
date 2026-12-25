@@ -96,9 +96,13 @@
   white-space: nowrap;
 }
 
-/* A wait lists what runs under its whole reason, aligned with the label. */
+/* A wait lists what runs under its whole reason. */
 .conversation-status-band--waiting .conversation-status-band-running-work {
   padding-top: 0;
+}
+
+/* Aligned with the label, which follows the hourglass. */
+.conversation-status-band.has-hourglass .conversation-status-band-running-work {
   padding-left: max(46px, calc((100% - 712px) / 2 + 22px));
 }
 
@@ -127,6 +131,11 @@
   padding: 0 12px 10px 36px;
 }
 
+.conversation-status-band.has-hourglass.is-mobile
+  .conversation-status-band-running-work {
+  padding-left: 36px;
+}
+
 @media (max-width: 640px) {
   .conversation-status-band .conversation-status-band-running-work {
     padding: 2px 12px 10px 27px;
@@ -136,5 +145,10 @@
   .conversation-status-band.conversation-status-band--waiting
     .conversation-status-band-running-work {
     padding: 0 12px 10px 36px;
+  }
+
+  .conversation-status-band.has-hourglass
+    .conversation-status-band-running-work {
+    padding-left: 36px;
   }
 }
