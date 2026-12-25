@@ -21,8 +21,7 @@ type MessageImageSources = NonNullable<
 type UseLinkedMessageWindowPaginationOptions = {
   sessionId: string
   pageLimit: number
-  // Set until the latest side has placed the window.
-  holdNewer: boolean
+  conversationSessionId: MutableRef<string | null>
   windowConversationRef: MutableRef<ConversationResponse | null>
   newerMessagesRef: MutableRef<ConversationResponse['messages']>
   newerMessageImageSourcesRef: MutableRef<MessageImageSources | undefined>
@@ -67,7 +66,7 @@ function keepMessageImageSourcesFrom(
 export function useLinkedMessageWindowPagination({
   sessionId,
   pageLimit,
-  holdNewer,
+  conversationSessionId,
   windowConversationRef,
   newerMessagesRef,
   newerMessageImageSourcesRef,
@@ -106,7 +105,7 @@ export function useLinkedMessageWindowPagination({
   )
 
   const loadNewer = useCallback(() => {
-    if (holdNewer || !linkedWindowRef.current || loadingNewerRef.current) return
+    if (!linkedWindowRef.current || loadingNewerRef.current) return
     const { from, epoch: requestedEpoch } = newerPosition()
     if (from >= latestCursorStartRef.current) return
     loadingNewerRef.current = true
@@ -126,6 +125,7 @@ export function useLinkedMessageWindowPagination({
     ).match(
       (response) => {
         if (newerRequestGeneration.current !== generation) return
+        if (conversationSessionId.current !== sessionId) return
         if (!linkedWindowRef.current) return
         if (
           response.epochReset === true ||
@@ -260,8 +260,8 @@ export function useLinkedMessageWindowPagination({
     )
   }, [
     clearErrors,
+    conversationSessionId,
     exitLinkedWindow,
-    holdNewer,
     latestCursorStartRef,
     conversationRef,
     linkedWindowDisplayOffsetRef,
@@ -319,6 +319,7 @@ export function useLinkedMessageWindowPagination({
     ).match(
       (response) => {
         if (olderRequestGeneration.current !== generation) return
+        if (conversationSessionId.current !== sessionId) return
         if (!linkedWindowRef.current) return
         if (response.epochReset === true) {
           exitLinkedWindow()
@@ -392,6 +393,7 @@ export function useLinkedMessageWindowPagination({
     )
   }, [
     clearErrors,
+    conversationSessionId,
     exitLinkedWindow,
     linkedWindowOlderCursorRef,
     linkedWindowOlderEpochRef,

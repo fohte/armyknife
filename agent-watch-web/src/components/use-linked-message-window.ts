@@ -16,8 +16,7 @@ import type { ConversationResponse } from '#types'
 
 type UseLinkedMessageWindowOptions = {
   sessionId: string
-  // Set until the latest side has placed the window.
-  holdNewer: boolean
+  conversationSessionId: RefObject<string | null>
   // The latest side as it is now.
   conversationRef: RefObject<ConversationResponse>
   setLoading: (loading: boolean) => void
@@ -50,7 +49,7 @@ export type LinkedMessageWindowRefresh =
 
 export function useLinkedMessageWindow({
   sessionId,
-  holdNewer,
+  conversationSessionId,
   conversationRef,
   setLoading,
   setError,
@@ -178,33 +177,25 @@ export function useLinkedMessageWindow({
         previous.start === latestConversation.start
       const keptHead = startsAsBefore
         ? (sharedHeadPosition(current, latestConversation) ??
-          latestStartRef.current)
+          latestCursorStartRef.current)
         : undefined
       const { windowEnd, head } =
         keptHead === undefined
           ? placeLatestSide(current, latestConversation)
           : { windowEnd: keptHead, head: keptHead }
       const window = cutWindow(current, windowEnd)
-      if (window.messages.length === 0) {
-        // Kept empty, it would still read the pages that the latest side holds.
-        exitLinkedWindow()
-        return
-      }
       if (window !== current) {
         setWindow(window)
         // The pages of the gap continue from where the window ended.
         resetGap()
       }
-      // Older pages of a new epoch move the positions of the window, while the
-      // pages of the gap are still asked for in those of the linked page.
-      const offset = linkedWindowDisplayOffsetRef.current
-      const cursorStart = window.start + window.messages.length - offset
+      const cursorStart = window.start + window.messages.length
       newerCursorStartRef.current = cursorStart
-      newerStartRef.current = cursorStart + offset
+      newerStartRef.current = cursorStart + linkedWindowDisplayOffsetRef.current
       setNewerStart(newerStartRef.current)
-      moveLatestStart(Math.max(cursorStart, head - offset))
+      moveLatestStart(Math.max(cursorStart, head))
     },
-    [exitLinkedWindow, moveLatestStart, resetGap, setWindow],
+    [moveLatestStart, resetGap, setWindow],
   )
 
   const shiftLatestStart = useCallback(
@@ -365,7 +356,7 @@ export function useLinkedMessageWindow({
   const { loadNewer, loadWindowOlder } = useLinkedMessageWindowPagination({
     sessionId,
     pageLimit,
-    holdNewer,
+    conversationSessionId,
     windowConversationRef,
     newerMessagesRef,
     newerMessageImageSourcesRef,
