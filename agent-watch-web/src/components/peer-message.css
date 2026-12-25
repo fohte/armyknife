@@ -45,6 +45,7 @@
   min-width: 0;
   flex: 1;
   gap: 10px;
+  white-space: nowrap;
 }
 
 .chat-peer-partner {
@@ -54,7 +55,6 @@
   flex: 0 1 auto;
   color: var(--aw-text-primary);
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* The partner clips an outline drawn outside the link. */
@@ -68,7 +68,6 @@
   overflow: hidden;
   flex: 1;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .chat-peer-message-from .chat-peer-first {

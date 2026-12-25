@@ -75,6 +75,12 @@ const failedToEndedSession: PeerItem = {
   ...sent,
   session_id: endedTarget.id,
   failed: true,
+  content: [
+    {
+      type: 'text',
+      text: 'Please inspect the fictional branch and report which sample checks failed before the release.',
+    },
+  ],
 }
 
 export const PeerMessageArrivesFromAnotherSession: Story = {

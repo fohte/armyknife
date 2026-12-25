@@ -373,7 +373,14 @@ it.each<{
 
 it('keeps a failed message to an ended session within 390px', () => {
   container.style.width = '390px'
-  renderPeer(peer({ direction: 'to', failed: true, timestamp }), {
+  const longLine = 'A fictional sample line that does not fit. '.repeat(5)
+  const message = peer({
+    direction: 'to',
+    failed: true,
+    timestamp,
+    content: [{ type: 'text', text: longLine }],
+  })
+  renderPeer(message, {
     sessions: [
       {
         ...linkedSession,
@@ -390,11 +397,16 @@ it('keeps a failed message to an ended session within 390px', () => {
   const partner = requireElement(
     container.querySelector<HTMLElement>('.chat-peer-partner'),
   )
+  const first = requireElement(
+    container.querySelector<HTMLElement>('.chat-peer-first'),
+  )
   const button = toggle()
   const getActual = () => ({
     state: partner.querySelector('svg')?.getAttribute('aria-label'),
     rowHeight: Math.round(row.getBoundingClientRect().height),
     titleEllipsized: partner.scrollWidth > partner.clientWidth,
+    firstLineHeight: Math.round(first.getBoundingClientRect().height),
+    firstLineEllipsized: first.scrollWidth > first.clientWidth,
     toggle: button.textContent,
     toggleClipped: button.scrollWidth > button.clientWidth,
     toggleInside:
@@ -404,6 +416,8 @@ it('keeps a failed message to an ended session within 390px', () => {
     state: 'Closed',
     rowHeight: 44,
     titleEllipsized: true,
+    firstLineHeight: 20,
+    firstLineEllipsized: true,
     toggle: `Failed${time}▸`,
     toggleClipped: false,
     toggleInside: true,
