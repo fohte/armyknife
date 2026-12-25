@@ -250,8 +250,10 @@ it('fits everything above the keyboard and scrolls a longer text inside', async 
     conversation: height('.conversation-timeline-area'),
     textScrolls: textScrolls(),
     endShown: endShown(),
+    value: textarea().value,
   })
   expect(actual()).toEqual({
+    value: `${lines(40)}\nSample end`,
     warningFits: true,
     statusFits: true,
     composerFits: true,

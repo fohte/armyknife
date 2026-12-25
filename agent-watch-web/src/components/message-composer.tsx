@@ -116,7 +116,16 @@ export function MessageComposer({
       textarea.focus()
       textarea.setSelectionRange(draft.length, draft.length)
     }
-  }, [draft, focusDraft])
+    // The browser reveals only the caret, which can leave the end of a tall
+    // reply below the field.
+    if (
+      isMobile &&
+      document.activeElement === textarea &&
+      textarea.selectionStart === draft.length
+    ) {
+      textarea.scrollTop = textarea.scrollHeight
+    }
+  }, [draft, focusDraft, isMobile])
 
   useLayoutEffect(() => {
     if (focusRequestId === null || !actionsSettled) return
