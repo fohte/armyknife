@@ -1,3 +1,6 @@
+import '#components/new-session-panel.css'
+import '#components/new-session.css'
+
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { DirectoryField } from '#components/directory-field'
@@ -21,7 +24,10 @@ const meta = {
   },
   decorators: [
     (Story) => (
-      <div style={{ position: 'relative', width: 480, height: 520 }}>
+      <div
+        className="new-session-panel is-pane"
+        style={{ position: 'relative', width: 480, height: 520 }}
+      >
         <Story />
       </div>
     ),
