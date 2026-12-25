@@ -82,7 +82,6 @@
   font-size: 13px;
 }
 
-/* The one-line form. */
 .conversation-composer[data-thin='true'] .composer-shell .composer-box {
   max-height: none;
   flex-direction: row;

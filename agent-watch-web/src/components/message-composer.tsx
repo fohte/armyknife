@@ -119,6 +119,8 @@ export function MessageComposer({
     if (isThin) {
       // CSS fixes the height of the one-line form.
       textarea.style.height = ''
+      // A press on the row then puts the caret in the text it shows.
+      textarea.scrollTop = 0
     } else {
       // Keeps the conversation from resizing, and so scrolling, while the text
       // is measured.

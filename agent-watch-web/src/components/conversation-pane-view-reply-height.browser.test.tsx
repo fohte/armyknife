@@ -323,7 +323,6 @@ it('returns to its usual height without the keyboard and grows again with it', a
   })
 })
 
-// What shows of the reply box, and of the conversation's end.
 function replyRow() {
   const scroll = find('.conversation-scroll')
   return {
@@ -388,6 +387,16 @@ it('is one line without the keyboard and keeps the draft for the next opening', 
     sameField: true,
     cut: true,
   })
+})
+
+it('shows the start of a scrolled draft in the one line', async () => {
+  await render(lines(40), { images: 0, error: null })
+  await openKeyboard()
+  const openedScrolled = textarea().scrollTop > 0
+  await closeKeyboard()
+
+  const actual = () => ({ openedScrolled, closed: textarea().scrollTop })
+  expect(actual()).toEqual({ openedScrolled: true, closed: 0 })
 })
 
 it('keeps the skill list above a short reply', async () => {
