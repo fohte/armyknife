@@ -92,6 +92,15 @@ function overlapsFrom(
   )
 }
 
+// The position of the first message of the latest side if both pages end at the
+// same message.
+function countedHeadPosition(
+  page: ConversationResponse,
+  latest: ConversationResponse,
+): number {
+  return transcriptEnd(page) - (transcriptEnd(latest) - latest.start)
+}
+
 // Like `sharedHeadPosition`, but also without a shared message.
 // `sameEpochPosition` is the one to keep when both count alike.
 export function latestHeadPosition(
@@ -102,12 +111,33 @@ export function latestHeadPosition(
   const sharedPosition = sharedHeadPosition(page, latest)
   if (sharedPosition !== undefined) return sharedPosition
   if (page.epoch === latest.epoch) return sameEpochPosition
-  const countedPosition =
-    transcriptEnd(page) - (transcriptEnd(latest) - latest.start)
-  if (overlapsFrom(page, latest, countedPosition)) return countedPosition
   // Matching their ends is inexact if the conversation grew in between, so leave
   // at least one message unread: the page read for it shows where `latest` is.
-  return Math.max(countedPosition, page.start + page.messages.length + 1)
+  return Math.max(
+    countedHeadPosition(page, latest),
+    page.start + page.messages.length + 1,
+  )
+}
+
+// Where to end the window around a linked message, and where the latest side
+// starts after it.
+export function placeLatestSide(
+  page: ConversationResponse,
+  latest: ConversationResponse,
+): { windowEnd: number; head: number } {
+  if (
+    page.epoch !== latest.epoch &&
+    sharedHeadPosition(page, latest) === undefined
+  ) {
+    const counted = countedHeadPosition(page, latest)
+    // Equal rows can still be different ones, such as a repeated hook event, so
+    // one message is left unread: the page read for it shows where `latest` is.
+    if (overlapsFrom(page, latest, counted)) {
+      return { windowEnd: counted, head: counted + 1 }
+    }
+  }
+  const head = latestHeadPosition(page, latest)
+  return { windowEnd: head, head }
 }
 
 // Drops the messages from `end` on, which leaves the conversation it counts to

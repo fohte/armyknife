@@ -8305,8 +8305,7 @@ it.each([
         engine: 'claude',
         own: [304],
         latestLength: 305,
-        // Grown between the two pages, so that their ends do not tell it.
-        aroundLength: 306,
+        aroundLength: 305,
         pagesLength: 305,
         unidentified: [205],
         ...(olderLength === undefined ? {} : { olderLength }),
@@ -8368,12 +8367,6 @@ it.each([
     selector: '.chat-narration-message',
     aroundLength: 306,
   },
-  {
-    row: 'a row without a timestamp',
-    message: untimedRow,
-    selector: '.chat-event',
-    aroundLength: 305,
-  },
 ])(
   'shows $row that alone overlaps the latest messages once',
   async ({ message, selector, aroundLength }) => {
@@ -8408,10 +8401,111 @@ it.each([
 
 it.each([
   {
+    opened: 'on loading',
+    linkedOnLoading: true,
+    aroundLength: 305,
+    rowsBefore: 1,
+  },
+  {
+    opened: 'after loading',
+    linkedOnLoading: false,
+    aroundLength: 305,
+    rowsBefore: 1,
+  },
+  {
+    opened: 'on loading a conversation that grew between the pages',
+    linkedOnLoading: true,
+    aroundLength: 306,
+    rowsBefore: 2,
+  },
+])(
+  'leaves a message unread for a row without a timestamp that alone overlaps, $opened',
+  async ({ linkedOnLoading, aroundLength, rowsBefore }) => {
+    keepGapUnread()
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [304],
+        latestLength: 305,
+        aroundLength,
+        pagesLength: 305,
+        rows: { 205: untimedRow },
+      }),
+      linkedOnLoading ? 'fixture-message-185' : undefined,
+      'fixture-message-304',
+    )
+    if (!linkedOnLoading) renderPaneWithLink('fixture-message-185')
+    await waitForState(() =>
+      highlightedMessageIds().includes('fixture-message-185'),
+    )
+    const state = () => ({
+      ...loadedMessages(),
+      rows: container.querySelectorAll('.chat-event').length,
+    })
+    const before = state()
+
+    await readGapToEnd()
+
+    const actual = () => ({ before, after: state() })
+    const ids = fixtureMessageIds([165, 204], [206, 304])
+    expect(actual()).toEqual({
+      before: { ids, gap: '1 message not loaded', rows: rowsBefore },
+      after: { ids, gap: null, rows: 1 },
+    })
+  },
+)
+
+it('keeps the message between equal rows that do not overlap', async () => {
+  keepGapUnread()
+  // The conversation grew by two messages between the pages, so that counting
+  // from the end puts the row at 207 where the one at 205 stands.
+  await renderLatestOwnMessage(
+    conversationServer({
+      engine: 'claude',
+      own: [306],
+      latestLength: 307,
+      aroundLength: 305,
+      pagesLength: 307,
+      rows: { 205: untimedRow, 207: untimedRow },
+    }),
+    'fixture-message-185',
+    'fixture-message-306',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-185'),
+  )
+  const state = () => ({
+    ...loadedMessages(),
+    rows: container.querySelectorAll('.chat-event').length,
+  })
+  const before = state()
+
+  await readGapToEnd()
+
+  const actual = () => ({ before, after: state() })
+  expect(actual()).toEqual({
+    before: {
+      ids: fixtureMessageIds([165, 204], [208, 306]),
+      gap: '1 message not loaded',
+      rows: 1,
+    },
+    after: {
+      ids: fixtureMessageIds([165, 204], [206, 206], [208, 306]),
+      gap: null,
+      rows: 2,
+    },
+  })
+})
+
+it.each([
+  {
     rows: 'identical rows without a timestamp',
-    message: untimedRow,
+    message: {
+      type: 'narration',
+      text: 'Checking the fixture.',
+    } satisfies ChatItem,
     positions: [80, 200],
-    selector: '.chat-event',
+    selector: '.chat-narration-message',
     ids: fixtureMessageIds([40, 79], [201, 299]),
   },
   {

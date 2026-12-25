@@ -7,7 +7,7 @@ import { isConversationResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
 import {
   cutWindow,
-  latestHeadPosition,
+  placeLatestSide,
   sharedHeadPosition,
   transcriptEnd,
 } from '#components/linked-message-window-position'
@@ -167,12 +167,15 @@ export function useLinkedMessageWindow({
         previous !== null &&
         previous.epoch === latestConversation.epoch &&
         previous.start === latestConversation.start
-      const head =
-        sharedHeadPosition(current, latestConversation) ??
-        (startsAsBefore
-          ? latestCursorStartRef.current
-          : latestHeadPosition(current, latestConversation))
-      const window = cutWindow(current, head)
+      const keptHead = startsAsBefore
+        ? (sharedHeadPosition(current, latestConversation) ??
+          latestCursorStartRef.current)
+        : undefined
+      const { windowEnd, head } =
+        keptHead === undefined
+          ? placeLatestSide(current, latestConversation)
+          : { windowEnd: keptHead, head: keptHead }
+      const window = cutWindow(current, windowEnd)
       if (window !== current) setWindow(window)
       const cursorStart = window.start + window.messages.length
       newerCursorStartRef.current = cursorStart
@@ -292,14 +295,17 @@ export function useLinkedMessageWindow({
 
       if (messageResult.isOk()) {
         const response = messageResult.value
+        const placement =
+          loadedConversation === null
+            ? null
+            : placeLatestSide(response, loadedConversation)
         const latestSideStart =
-          loadedConversation === null
-            ? Math.max(response.start, transcriptEnd(response) - pageLimit)
-            : latestHeadPosition(response, loadedConversation)
+          placement?.head ??
+          Math.max(response.start, transcriptEnd(response) - pageLimit)
         const window =
-          loadedConversation === null
+          placement === null
             ? response
-            : cutWindow(response, latestSideStart)
+            : cutWindow(response, placement.windowEnd)
         // An open window stays on screen until here, and takes its pages along.
         if (linkedWindowRef.current) exitLinkedWindow()
         linkedWindowRef.current = true
