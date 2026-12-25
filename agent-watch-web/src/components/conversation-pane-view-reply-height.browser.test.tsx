@@ -249,7 +249,7 @@ it('fits everything above the keyboard and scrolls a longer text inside', async 
     statusFits: true,
     composerFits: true,
     errorFits: true,
-    attachments: 97,
+    attachments: 144,
     conversation: 0,
     textScrolls: true,
     endShown: true,
