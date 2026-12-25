@@ -384,6 +384,7 @@ export function useConversationScroll({
     programmaticScrollTopRef,
     userScrollInputRef,
     followLatestRef,
+    setAnchoredScrollTop,
     userLayoutChangeRef,
     userLayoutChangeTimeoutRef,
     onPruneOldMessagesRef,

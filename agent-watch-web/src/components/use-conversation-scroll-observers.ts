@@ -20,6 +20,7 @@ type UseConversationScrollObserversOptions = {
   programmaticScrollTopRef: MutableRef<number | null>
   userScrollInputRef: MutableRef<boolean>
   followLatestRef: MutableRef<boolean>
+  setAnchoredScrollTop: (container: HTMLDivElement, scrollTop: number) => void
   userLayoutChangeRef: MutableRef<boolean>
   userLayoutChangeTimeoutRef: MutableRef<number | null>
   onPruneOldMessagesRef: MutableRef<() => void>
@@ -38,6 +39,7 @@ export function useConversationScrollObservers({
   programmaticScrollTopRef,
   userScrollInputRef,
   followLatestRef,
+  setAnchoredScrollTop,
   userLayoutChangeRef,
   userLayoutChangeTimeoutRef,
   onPruneOldMessagesRef,
@@ -142,8 +144,12 @@ export function useConversationScrollObservers({
       if (scrollContainer.clientHeight === containerHeight) return
       containerHeight = scrollContainer.clientHeight
       if (!followLatestRef.current) return
-      scrollContainer.scrollTop =
-        scrollContainer.scrollHeight - scrollContainer.clientHeight
+      // Its scroll event can come after the conversation has shrunk again, and
+      // must not read as a scroll away from the latest message.
+      setAnchoredScrollTop(
+        scrollContainer,
+        scrollContainer.scrollHeight - scrollContainer.clientHeight,
+      )
     })
     containerObserver.observe(scrollContainer)
 
