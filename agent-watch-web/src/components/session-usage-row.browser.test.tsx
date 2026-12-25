@@ -111,6 +111,40 @@ const phoneUsage: SessionUsage = {
 
 const pendingStatus: WorkTypeStatus = { ...appliedStatus, status: 'pending' }
 
+it.each([
+  {
+    name: 'puts the role before the phone values without a separator',
+    rowUsage: phoneUsage,
+    expected: [
+      ['persistent-work-type-trigger', 'sample-role'],
+      ['session-usage-values', 'Example Modelmedium42%'],
+    ],
+  },
+  {
+    name: 'shows only the role on a phone when the usage has no phone values',
+    rowUsage: usage,
+    expected: [['persistent-work-type-trigger', 'sample-role']],
+  },
+])('$name', ({ rowUsage, expected }) => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionUsageRow
+        isMobile
+        usage={rowUsage}
+        workTypeStatus={appliedStatus}
+      />,
+    )
+  })
+
+  expect(
+    Array.from(
+      container.querySelector('.session-usage-row')?.children ?? [],
+      (child) => [child.className, child.textContent],
+    ),
+  ).toEqual(expected)
+})
+
 const longName = 'a-name-far-longer-than-the-phone-screen-is-wide'.repeat(2)
 
 function phoneLayout() {
@@ -158,7 +192,7 @@ it.each([
   },
 ])('$name', ({ rowUsage, status, valuesBelowRole }) => {
   container.style.width = '390px'
-  // Fixes the text widths, which the design tokens would otherwise decide.
+  // Design tokens are not loaded here, so define the font to keep text widths predictable.
   container.style.setProperty('--font-mono', 'monospace')
   root = createRoot(container)
   act(() => {
