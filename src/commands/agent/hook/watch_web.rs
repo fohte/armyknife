@@ -7,7 +7,7 @@ use crate::commands::agent::watch_web::queued_prompt_id;
 /// Records that Claude Code is reading a watch-web message. `true` when it was cancelled first.
 ///
 /// Fails open: the message then reaches the agent like any other.
-pub(super) fn is_cancelled_prompt(sessions_dir: &Path, input: &HookInput) -> bool {
+pub(super) fn mark_read_and_check_cancelled(sessions_dir: &Path, input: &HookInput) -> bool {
     if input.engine != Engine::Claude || input.agent_id.is_some() {
         return false;
     }
@@ -56,7 +56,7 @@ mod tests {
 
     use super::super::ProcessResult;
     use super::super::side_effects::SideEffects;
-    use super::is_cancelled_prompt;
+    use super::mark_read_and_check_cancelled;
     use crate::commands::agent::store::{self, held_prompts};
     use crate::commands::agent::types::{HookEvent, HookInput};
     use crate::shared::env_var::EnvVars;
@@ -146,9 +146,21 @@ mod tests {
         let directory = tempfile::TempDir::new().expect("directory should be created");
         let sessions_dir = directory.path().join("sessions");
 
-        let cancelled = is_cancelled_prompt(&sessions_dir, &prompt_input("first"));
+        let cancelled = mark_read_and_check_cancelled(&sessions_dir, &prompt_input("first"));
 
         assert_eq!((cancelled, sessions_dir.exists()), (false, false));
+    }
+
+    #[rstest]
+    fn prompt_passes_when_the_store_cannot_be_opened() {
+        let not_a_directory = tempfile::NamedTempFile::new().expect("file should be created");
+        let input = prompt_input(indoc! {"
+            first
+            <!-- armyknife-queued-prompt-id:fixture-message -->"});
+
+        let cancelled = mark_read_and_check_cancelled(not_a_directory.path(), &input);
+
+        assert!(!cancelled);
     }
 
     #[rstest]

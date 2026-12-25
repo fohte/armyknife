@@ -621,7 +621,8 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         config_cache,
     } = context;
     // Before anything else: a cancelled prompt must leave the session and pane untouched.
-    if event == HookEvent::UserPromptSubmit && watch_web::is_cancelled_prompt(sessions_dir, &input)
+    if event == HookEvent::UserPromptSubmit
+        && watch_web::mark_read_and_check_cancelled(sessions_dir, &input)
     {
         return Ok(ProcessResult::PromptCancelled);
     }

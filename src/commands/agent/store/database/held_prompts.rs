@@ -57,7 +57,7 @@ pub(crate) fn insert(
     Ok(())
 }
 
-/// Also finds cancelled messages, which every other reader skips.
+/// Also finds cancelled messages.
 pub(crate) fn find(
     sessions_dir: &Path,
     session_id: &str,
