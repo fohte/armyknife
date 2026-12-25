@@ -684,8 +684,10 @@ function touch(
     ({ x, y }, identifier) =>
       new Touch({ identifier, target, clientX: x, clientY: y }),
   )
+  // Whether the default action of the event was prevented.
+  let prevented = false
   act(() => {
-    target.dispatchEvent(
+    prevented = !target.dispatchEvent(
       new TouchEvent(type, {
         bubbles: true,
         cancelable: true,
@@ -694,12 +696,15 @@ function touch(
       }),
     )
   })
+  return prevented
 }
 
+// Whether the end of the swipe was prevented, which keeps a browser from making
+// a click of it.
 function swipe(target: Element, from: Point, ...moves: Point[]) {
   touch(target, 'touchstart', [from])
   for (const move of moves) touch(target, 'touchmove', [move])
-  touch(target, 'touchend', [])
+  return touch(target, 'touchend', [])
 }
 
 function focusedOn(selector: string) {
@@ -839,6 +844,22 @@ const keptSwipes: { name: string; gesture: () => void | Promise<void> }[] = [
       )
     },
   },
+  {
+    name: 'gains a second finger on the way',
+    gesture: () => {
+      const field = find(message)
+      touch(field, 'touchstart', [{ x: 20, y: 100 }])
+      touch(field, 'touchmove', [{ x: 20, y: 105 }])
+      touch(field, 'touchstart', [
+        { x: 20, y: 105 },
+        { x: 60, y: 100 },
+      ])
+      touch(field, 'touchmove', [
+        { x: 20, y: 130 },
+        { x: 60, y: 130 },
+      ])
+    },
+  },
 ]
 
 it.each(keptSwipes)(
@@ -883,6 +904,32 @@ it('closes the keyboard only once in a swipe', async () => {
   states.push(focusedOn(message))
 
   expect(states).toEqual([false, true])
+})
+
+it('makes no click of the swipe that closed the keyboard, only of the next tap', async () => {
+  await render()
+  await focus(message)
+  const button = find('.conversation-composer [aria-label="Add attachment"]')
+  const closing = swipe(button, { x: 20, y: 100 }, { x: 20, y: 110 })
+  const next = swipe(button, { x: 20, y: 100 })
+
+  const actual = () => ({ closing, next })
+  expect(actual()).toEqual({ closing: true, next: false })
+})
+
+it('leaves a swipe down alone while nothing is typed', async () => {
+  await render()
+  const button = '.conversation-composer [aria-label="Add attachment"]'
+  await focus(button)
+  const y = composerTop()
+  const prevented = swipe(
+    lastMessage(),
+    { x: 20, y: y - 100 },
+    { x: 20, y: y + 1 },
+  )
+
+  const actual = () => ({ prevented, focused: focusedOn(button) })
+  expect(actual()).toEqual({ prevented: false, focused: true })
 })
 
 // A synthetic press moves no focus, so `held` says whether a browser would have

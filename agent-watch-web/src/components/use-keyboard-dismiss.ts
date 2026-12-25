@@ -38,6 +38,8 @@ type Swipe = {
   time: number
   moved: boolean
   selection: string
+  // Set once it has closed the keyboard.
+  closed: boolean
 }
 
 function typedField(pane: Element): HTMLElement | null {
@@ -135,12 +137,13 @@ export function useKeyboardDismiss(isMobile: boolean) {
         time: event.timeStamp,
         moved: false,
         selection: selectionOf(field),
+        closed: false,
       }
     },
     onTouchMove(event: TouchEvent) {
       const swipe = swipeRef.current
       const touch = event.touches[0]
-      if (swipe === null || touch === undefined) return
+      if (swipe === null || swipe.closed || touch === undefined) return
       const dx = touch.clientX - swipe.x
       const dy = touch.clientY - swipe.y
       const longPressed =
@@ -166,8 +169,13 @@ export function useKeyboardDismiss(isMobile: boolean) {
           ? touch.clientY >= keyboardEdge(event.currentTarget)
           : dy >= FIELD_SWIPE_PX
       if (!reached || dy <= Math.abs(dx)) return
-      swipeRef.current = null
+      swipe.closed = true
       swipe.field.blur()
+    },
+    onTouchEnd(event: TouchEvent) {
+      // A short swipe still ends in a click, which would press what is under
+      // the finger.
+      if (swipeRef.current?.closed === true) event.preventDefault()
     },
     onPointerDownCapture(event: PointerEvent) {
       tappedRef.current =
