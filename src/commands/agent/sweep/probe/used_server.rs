@@ -1,7 +1,7 @@
 //! Tells whether a session runs a server that something outside the session is
 //! connected to.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::process::{Command, Output};
 use std::time::Duration;
 
@@ -55,22 +55,24 @@ pub(super) fn run_lsof(command: Command) -> std::io::Result<Output> {
 }
 
 /// Reads `lsof -Fn` names: `address` for a listener, `local->remote` for a
-/// connection. A connection whose other end is not listed comes from outside.
+/// connection. An outside client is a connection to a listening port whose
+/// other end is not listed.
 fn has_outside_client(output: &str) -> bool {
     let mut listening_ports = HashSet::new();
-    let mut connections: HashMap<&str, &str> = HashMap::new();
+    // A server's connections all share its local address.
+    let mut connections = HashSet::new();
     for name in output.lines().filter_map(|line| line.strip_prefix('n')) {
         match name.split_once("->") {
-            Some((local, remote)) => {
-                connections.insert(local, remote);
+            Some(ends) => {
+                connections.insert(ends);
             }
             None => {
                 listening_ports.insert(port(name));
             }
         }
     }
-    connections.iter().any(|(local, remote)| {
-        listening_ports.contains(port(local)) && connections.get(remote) != Some(local)
+    connections.iter().any(|&(local, remote)| {
+        listening_ports.contains(port(local)) && !connections.contains(&(remote, local))
     })
 }
 
@@ -122,6 +124,17 @@ mod tests {
             n127.0.0.1:51000->127.0.0.1:3000
         "},
         false,
+    )]
+    #[case::clients_in_and_outside_the_session(
+        indoc! {"
+            p20
+            n127.0.0.1:3000
+            n127.0.0.1:3000->127.0.0.1:51000
+            n127.0.0.1:3000->127.0.0.1:52000
+            p21
+            n127.0.0.1:52000->127.0.0.1:3000
+        "},
+        true,
     )]
     #[case::outgoing_connection(
         indoc! {"

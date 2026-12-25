@@ -64,8 +64,9 @@ impl ProcessSnapshot {
     }
 
     /// Returns every process of `session`: those `owners` gives it and their
-    /// descendants, up to those of another session. `serving` and what
-    /// armyknife runs are left out with their descendants.
+    /// descendants, up to those of another session. `serving` and its
+    /// descendants are left out, as is what armyknife runs, except an agent and
+    /// what runs under that.
     pub(crate) fn processes_of_session(
         &self,
         session: &str,
@@ -78,12 +79,19 @@ impl ProcessSnapshot {
             .copied()
             .filter(|&pid| {
                 let ancestry = self.ancestors(pid);
-                if !serving.is_disjoint(&ancestry) || self.runs_under_armyknife(&ancestry) {
+                let chain = || {
+                    std::iter::successors(Some(pid), |&pid| self.parent_pid(pid))
+                        .take(ancestry.len())
+                };
+                // `a agent resume` stays the parent of the Codex it resumes.
+                let run_by_armyknife = chain()
+                    .take_while(|&pid| !matches!(self.comm_basename(pid), Some("claude" | "codex")))
+                    .any(|pid| self.is_armyknife(pid));
+                if run_by_armyknife || !serving.is_disjoint(&ancestry) {
                     return false;
                 }
                 // The shared app server passes no owner on to what it runs.
-                std::iter::successors(Some(pid), |&pid| self.parent_pid(pid))
-                    .take(ancestry.len())
+                chain()
                     .take_while(|&pid| !self.is_codex_app_server(pid))
                     .find_map(|pid| owners.get(&pid))
                     .is_some_and(|owner| owner == session)
@@ -93,10 +101,8 @@ impl ProcessSnapshot {
         pids
     }
 
-    fn runs_under_armyknife(&self, ancestry: &HashSet<u32>) -> bool {
-        ancestry
-            .iter()
-            .any(|&pid| matches!(self.comm_basename(pid), Some("a" | "armyknife")))
+    fn is_armyknife(&self, pid: u32) -> bool {
+        matches!(self.comm_basename(pid), Some("a" | "armyknife"))
     }
 
     fn session_processes(
@@ -112,7 +118,7 @@ impl ProcessSnapshot {
             }
             let ancestry = self.ancestors(pid);
             // What runs under armyknife is shown or cleaned up elsewhere.
-            if self.runs_under_armyknife(&ancestry) {
+            if ancestry.iter().any(|&pid| self.is_armyknife(pid)) {
                 continue;
             }
             let Some(session) = session_of(pid)? else {
@@ -283,6 +289,16 @@ mod tests {
         &[(20, "s"), (30, "s")],
         &[30],
         &[],
+    )]
+    #[case::agent_started_by_armyknife(
+        indoc! {"
+            20 1 20 /opt/tools/a
+            21 20 20 claude
+            22 21 20 node
+        "},
+        &[(20, "s"), (21, "s")],
+        &[],
+        &[21, 22],
     )]
     #[case::shared_app_server(
         indoc! {"
