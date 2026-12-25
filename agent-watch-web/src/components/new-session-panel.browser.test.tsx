@@ -522,8 +522,13 @@ afterEach(() => {
 })
 
 const selectedDirectory = exampleSessionDirectories[0] ?? null
-const claudeSettings = ['Claude Code', 'Orbit', 'medium', 'off']
-const codexSettings = ['Codex', 'Orbit', 'medium', 'off']
+const claudeSettings = [
+  'Claude Code',
+  'Orbit (default)',
+  'medium (default)',
+  'off',
+]
+const codexSettings = ['Codex', 'Orbit (default)', 'medium (default)', 'off']
 
 it('announces a launch error through the status line', async () => {
   await renderPanel({ initial: { selectedDirectory } })
@@ -1151,7 +1156,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: 'task',
       selectedOption: null,
-      settings: ['Codex', 'Comet', 'high', 'off'],
+      settings: ['Codex', 'Comet', 'high (default)', 'off'],
     },
   },
   {
@@ -1187,7 +1192,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: null,
-      settings: ['Claude Code', 'Comet', 'high', 'off'],
+      settings: ['Claude Code', 'Comet', 'high (default)', 'off'],
     },
   },
   {
@@ -1251,7 +1256,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: null,
-      settings: ['Claude Code', 'Orbit', 'medium', 'on'],
+      settings: ['Claude Code', 'Orbit (default)', 'medium (default)', 'on'],
     },
   },
   {
@@ -1365,7 +1370,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: null,
-      settings: ['Claude Code', 'Orbit', 'Default', 'off'],
+      settings: ['Claude Code', 'Orbit (default)', 'Default', 'off'],
       selection: [null, null],
     },
   },
@@ -1888,7 +1893,7 @@ it.each(places)(
     await act(async () => {
       requireElement('[aria-label="Model"]').focus()
       await userEvent.keyboard(' ')
-      await highlight('Orbit')
+      await highlight('Orbit (default)')
       await userEvent.keyboard('{Escape}')
       await waitForListToClose()
     })
@@ -1925,7 +1930,7 @@ it.each(places)(
       requireElement('[aria-label="Model"]').focus()
       await userEvent.keyboard('jk/')
       await userEvent.keyboard(' ')
-      await highlight('Orbit')
+      await highlight('Orbit (default)')
       await userEvent.keyboard('jk')
     })
     window.removeEventListener('keydown', record)
@@ -1984,9 +1989,153 @@ it('Retry restores the saved model and keeps focus on Model', async () => {
       retried: {
         reason: null,
         focused: 'Model',
-        settings: ['Claude Code', 'Comet', 'high', 'off'],
+        settings: ['Claude Code', 'Comet', 'high (default)', 'off'],
       },
     })
+  })
+})
+
+const unlistedDefaultOptions = {
+  ...exampleModelOptions,
+  defaultModel: 'fixture-model-nova',
+}
+const unknownDefaultOptions = {
+  ...exampleModelOptions,
+  defaultModel: null,
+  defaultEffort: null,
+}
+
+it.each([
+  {
+    name: 'the listed default model',
+    modelOptions: exampleModelOptions,
+    claude: { model: 'fixture-model-comet', effort: null },
+    setting: 'Model',
+    choice: 'Orbit (default)',
+    before: ['Claude Code', 'Comet', 'high (default)', 'off'],
+    options: ['Orbit (default)', 'Comet'],
+    after: claudeSettings,
+    selection: [null, null],
+  },
+  {
+    name: 'the listed default effort',
+    modelOptions: exampleModelOptions,
+    claude: { model: null, effort: 'high' },
+    setting: 'Effort',
+    choice: 'medium (default)',
+    before: ['Claude Code', 'Orbit (default)', 'high', 'off'],
+    options: ['low', 'medium (default)', 'high'],
+    after: claudeSettings,
+    selection: [null, null],
+  },
+  {
+    name: 'a default model missing from the list',
+    modelOptions: unlistedDefaultOptions,
+    claude: { model: 'fixture-model-comet', effort: null },
+    setting: 'Model',
+    choice: 'fixture-model-nova (default)',
+    before: ['Claude Code', 'Comet', 'high (default)', 'off'],
+    options: ['fixture-model-nova (default)', 'Orbit', 'Comet'],
+    // "medium" is not an effort of every listed model.
+    after: ['Claude Code', 'fixture-model-nova (default)', 'Default', 'off'],
+    selection: [null, null],
+  },
+  {
+    name: 'the Default effort of a model without efforts',
+    modelOptions: {
+      ...exampleModelOptions,
+      models: exampleModelOptions.models.map((model) => ({
+        ...model,
+        efforts: [],
+      })),
+    },
+    claude: { model: 'fixture-model-comet', effort: null },
+    setting: 'Effort',
+    choice: 'Default',
+    before: ['Claude Code', 'Comet', 'Default', 'off'],
+    options: ['Default'],
+    after: ['Claude Code', 'Comet', 'Default', 'off'],
+    selection: ['fixture-model-comet', null],
+  },
+  {
+    name: 'the Default model when the default is unknown',
+    modelOptions: unknownDefaultOptions,
+    claude: { model: 'fixture-model-comet', effort: null },
+    setting: 'Model',
+    choice: 'Default',
+    before: ['Claude Code', 'Comet', 'high (default)', 'off'],
+    options: ['Default', 'Orbit', 'Comet'],
+    after: ['Claude Code', 'Default', 'Default', 'off'],
+    selection: [null, null],
+  },
+  {
+    name: 'the Default effort when the default is unknown',
+    modelOptions: unknownDefaultOptions,
+    claude: { model: null, effort: 'high' },
+    setting: 'Effort',
+    choice: 'Default',
+    before: ['Claude Code', 'Default', 'high', 'off'],
+    options: ['Default', 'low', 'high'],
+    after: ['Claude Code', 'Default', 'Default', 'off'],
+    selection: [null, null],
+  },
+])('lists and stores $name', async (testCase) => {
+  await renderPanel({
+    initial: {
+      selectedDirectory,
+      selections: {
+        claude: testCase.claude,
+        codex: { model: null, effort: null },
+      },
+    },
+    modelOptions: testCase.modelOptions,
+  })
+  const before = settingValues()
+
+  await act(async () => {
+    await userEvent.click(requireElement(`[aria-label="${testCase.setting}"]`))
+    await findOption(testCase.choice)
+  })
+  const options = listOptions().map((option) => option.textContent)
+  await act(async () => {
+    await userEvent.click(await findOption(testCase.choice))
+    await waitForListToClose()
+  })
+
+  const outcome = () => ({
+    before,
+    options,
+    after: settingValues(),
+    selection: [
+      currentState?.engineOptions.claude.selectedModel,
+      currentState?.engineOptions.claude.selectedEffort,
+    ],
+  })
+  expect(outcome()).toEqual({
+    before: testCase.before,
+    options: testCase.options,
+    after: testCase.after,
+    selection: testCase.selection,
+  })
+})
+
+it('lists the marked defaults in the iPhone selects', async () => {
+  await renderPanel({
+    place: 'pane',
+    isMobile: true,
+    initial: { selectedDirectory },
+    modelOptions: unlistedDefaultOptions,
+  })
+  const listed = (setting: string) =>
+    Array.from(
+      container.querySelectorAll(`select[aria-label="${setting}"] option`),
+      (option) => option.textContent,
+    )
+
+  const outcome = () => ({ model: listed('Model'), effort: listed('Effort') })
+  expect(outcome()).toEqual({
+    model: ['fixture-model-nova (default)', 'Orbit', 'Comet'],
+    effort: ['Default', 'low', 'high'],
   })
 })
 
