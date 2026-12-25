@@ -365,6 +365,14 @@ pub(super) async fn session_views<S: SessionSource>(
                         category_when_not_later,
                         SessionCategory::InProgress | SessionCategory::Waiting
                     ),
+                running_task_counts: RunningTaskCounts::new(
+                    session,
+                    snapshot
+                        .registry_task_counts
+                        .get(&session.session_id)
+                        .copied()
+                        .unwrap_or_default(),
+                ),
                 category_when_not_later,
                 updated_at: session.updated_at,
                 unread: display_status == DisplayStatus::UnreadStopped,

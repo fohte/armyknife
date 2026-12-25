@@ -25,11 +25,21 @@ pub(crate) fn has_pending_in_with_cleanup(
     session_id: &str,
     remove_empty_directory: bool,
 ) -> Result<bool> {
-    let scan = scan_pending_in_with_cleanup(tasks_root, session_id, remove_empty_directory)?;
-    if scan.stale_cleared {
+    let count = pending_count_in_with_cleanup(tasks_root, session_id, remove_empty_directory)?;
+    Ok(count > 0)
+}
+
+pub(crate) fn pending_count_in_with_cleanup(
+    tasks_root: &Path,
+    session_id: &str,
+    remove_empty_directory: bool,
+) -> Result<usize> {
+    let (tasks, stale_cleared) =
+        pending_tasks_in_with_cleanup(tasks_root, session_id, remove_empty_directory)?;
+    if stale_cleared {
         store::touch_session(session_id)?;
     }
-    Ok(scan.pending)
+    Ok(tasks.len())
 }
 
 pub(crate) fn pending_marker_sessions_in(

@@ -7,10 +7,36 @@ export type SessionCloseCopy = {
   confirmLabel: string
 }
 
-export function getSessionCloseCopy(session: Session): SessionCloseCopy {
-  // Closing also stops the background tasks a waiting session left running.
-  const isWaitingWithBackgroundTasks =
+// The agent itself has stopped and only its tasks are left.
+export function isStoppedOnBackgroundTasks(session: Session) {
+  return (
     session.category === 'waiting' && session.waitingForBackgroundTasks === true
+  )
+}
+
+export function countRunningTasks(session: Session) {
+  const { backgroundTasks = 0, subagents = 0 } = session.runningTaskCounts ?? {}
+  return backgroundTasks + subagents
+}
+
+export function getSessionCloseCopy(
+  session: Session,
+  runningCount = countRunningTasks(session),
+): SessionCloseCopy {
+  // Closing also stops the background tasks a waiting session left running.
+  const isWaitingWithBackgroundTasks = isStoppedOnBackgroundTasks(session)
+
+  if (isWaitingWithBackgroundTasks && session.canOpenInTerminal !== false) {
+    return {
+      state: 'Waiting',
+      title: 'Stop and close this session?',
+      description:
+        runningCount === 1
+          ? 'This is still running. Closing stops it and ends the session.'
+          : 'These are still running. Closing stops them and ends the session.',
+      confirmLabel: 'Stop and close',
+    }
+  }
 
   if (
     isWaitingWithBackgroundTasks ||

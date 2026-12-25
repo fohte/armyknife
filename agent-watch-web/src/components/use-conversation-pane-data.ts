@@ -22,7 +22,7 @@ import {
 } from '#session-operations'
 import type { ConversationResponse } from '#types'
 
-const INITIAL_MESSAGE_LIMIT = 100
+export const INITIAL_MESSAGE_LIMIT = 100
 const MAX_LOADED_MESSAGES = 300
 const RETAINED_MESSAGE_COUNT = 200
 type UseConversationPaneDataOptions = {

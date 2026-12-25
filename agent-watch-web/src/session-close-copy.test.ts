@@ -56,7 +56,24 @@ it.each([
       state: 'Waiting',
       title: 'Stop and close this session?',
       description:
-        'It is working now. Closing stops the work in progress and ends the session.',
+        'These are still running. Closing stops them and ends the session.',
+      confirmLabel: 'Stop and close',
+    },
+  },
+  {
+    name: 'waiting sessions with one background task',
+    session: {
+      ...session,
+      category: 'waiting',
+      activityStatus: 'waiting',
+      waitingForBackgroundTasks: true,
+      runningTaskCounts: { backgroundTasks: 0, subagents: 1 },
+    } satisfies Session,
+    expected: {
+      state: 'Waiting',
+      title: 'Stop and close this session?',
+      description:
+        'This is still running. Closing stops it and ends the session.',
       confirmLabel: 'Stop and close',
     },
   },

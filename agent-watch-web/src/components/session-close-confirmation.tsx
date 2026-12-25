@@ -2,26 +2,149 @@ import '#components/session-close-confirmation.css'
 
 import { useState } from 'react'
 
+import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
 import { ConfirmDialog } from '#components/confirm-dialog'
-import { getSessionCloseCopy } from '#session-close-copy'
-import type { Session } from '#types'
+import { BackgroundTaskElapsedTime } from '#components/conversation-status-band-running-work'
+import { groupRunningWork } from '#components/conversation-status-band-state'
+import {
+  countRunningTasks,
+  getSessionCloseCopy,
+  isStoppedOnBackgroundTasks,
+} from '#session-close-copy'
+import type { BackgroundTask, Session } from '#types'
+import type { SessionRunningWork } from '#use-session-close-running-work'
 
 type SessionCloseConfirmationProps = {
   session: Session
   children?: readonly Session[]
   mobile?: boolean
+  // What closing stops. Absent when the session has nothing to list.
+  runningWork?: SessionRunningWork | undefined
+  onRetry?: () => void
   onCancel: () => void
   onConfirm: (closeChildren: boolean) => void
+}
+
+// Stand-ins that give the headings and rows their number before the names are read.
+function countedTasks(session: Session): BackgroundTask[] {
+  const { backgroundTasks = 0, subagents = 0 } = session.runningTaskCounts ?? {}
+  return (
+    [
+      ['background_task', backgroundTasks],
+      ['subagent', subagents],
+    ] as const
+  ).flatMap(([kind, count]) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `${kind}-${String(index)}`,
+      description: '',
+      elapsedSeconds: 0,
+      kind,
+    })),
+  )
+}
+
+function RunningWork({
+  session,
+  work,
+  onRetry,
+}: {
+  session: Session
+  work: SessionRunningWork
+  onRetry: (() => void) | undefined
+}) {
+  if (work.status === 'failed') {
+    return (
+      <div className="session-close-confirmation-running">
+        <div
+          className="session-close-confirmation-running-failure"
+          role="alert"
+        >
+          <span>Could not load what is still running.</span>
+          <button onClick={onRetry} type="button">
+            Retry
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const isLoading = work.status === 'loading'
+  const tasks = work.status === 'loaded' ? work.tasks : []
+  // A session stopped on its tasks keeps the counted headings if none is read.
+  const groups = groupRunningWork(
+    tasks.length === 0 && (isLoading || isStoppedOnBackgroundTasks(session))
+      ? countedTasks(session)
+      : tasks,
+  )
+  if (groups.length === 0) return null
+
+  return (
+    <BackgroundTaskElapsedStartedAtProvider
+      value={work.status === 'loaded' ? work.loadedAt : null}
+    >
+      <div
+        aria-busy={isLoading || undefined}
+        aria-label="Still running"
+        className="session-close-confirmation-running"
+        role="group"
+        // A long list scrolls, also by keyboard.
+        tabIndex={0}
+      >
+        {groups.map((group) => (
+          <div key={group.label}>
+            <div className="session-close-confirmation-running-heading">
+              {group.label}
+            </div>
+            {isLoading ? (
+              <ul aria-hidden="true">
+                {group.tasks.map((task) => (
+                  <li
+                    className="session-close-confirmation-running-bone"
+                    key={task.id}
+                  >
+                    <span />
+                    <span />
+                  </li>
+                ))}
+              </ul>
+            ) : tasks.length === 0 ? null : (
+              <ul>
+                {group.tasks.map((task) => (
+                  <li key={task.id}>
+                    <span>{task.description}</span>
+                    <span>
+                      <BackgroundTaskElapsedTime
+                        elapsedSeconds={task.elapsedSeconds}
+                      />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </div>
+    </BackgroundTaskElapsedStartedAtProvider>
+  )
 }
 
 export function SessionCloseConfirmation({
   session,
   children = [],
   mobile = false,
+  runningWork,
+  onRetry,
   onCancel,
   onConfirm,
 }: SessionCloseConfirmationProps) {
-  const copy = getSessionCloseCopy(session)
+  const isStopped = isStoppedOnBackgroundTasks(session)
+  const tasks = runningWork?.status === 'loaded' ? runningWork.tasks : undefined
+  // The counts speak until the list is read, and for a stopped session whose list is empty.
+  const runningCount =
+    tasks === undefined || (isStopped && tasks.length === 0)
+      ? countRunningTasks(session)
+      : tasks.length
+  const copy = getSessionCloseCopy(session, runningCount)
   const [closeChildren, setCloseChildren] = useState<boolean | null>(null)
 
   return (
@@ -43,6 +166,18 @@ export function SessionCloseConfirmation({
         <span>{copy.state}</span>
         <strong title={session.title}>{session.title}</strong>
       </div>
+      {runningWork === undefined ? null : (
+        <>
+          {isStopped || runningCount === 0 ? null : (
+            <p>
+              {runningCount === 1
+                ? 'This is still running too. Closing also stops it.'
+                : 'These are still running too. Closing also stops them.'}
+            </p>
+          )}
+          <RunningWork onRetry={onRetry} session={session} work={runningWork} />
+        </>
+      )}
       {children.length === 0 ? null : (
         <fieldset className="session-close-confirmation-children">
           <legend>Living child sessions</legend>
