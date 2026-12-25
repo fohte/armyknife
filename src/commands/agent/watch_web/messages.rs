@@ -339,7 +339,8 @@ mod tests {
     };
     use crate::commands::agent::store::{
         AgentFile, AgentProposal, AgentTodo, PermissionDeniedOperation, PermissionRequestData,
-        ProposalResolution, TodoResolution, WatchWebPeerOutMessage, WatchWebQueuedPrompt,
+        ProposalResolution, SettledPermissionRequest, TodoResolution, WatchWebPeerOutMessage,
+        WatchWebQueuedPrompt,
     };
     use crate::commands::agent::types::{Engine, MAIN_THREAD_AGENT_KEY, Session, SessionStatus};
     use crate::shared::config::Config;
@@ -364,6 +365,46 @@ mod tests {
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         )
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn settled_permissions_are_read_again_for_a_cached_conversation(
+        empty_route_loaders: RouteLoaders,
+    ) {
+        let settled = Arc::new(AtomicBool::new(false));
+        let loader_settled = Arc::clone(&settled);
+        let loaders = empty_route_loaders.with_settled_permission_request_loader(move |_| {
+            Ok(if loader_settled.load(Ordering::Relaxed) {
+                vec![SettledPermissionRequest {
+                    request_id: "fixture-request".to_string(),
+                    outcome: "approved".to_string(),
+                    settled_at: "2026-01-01T00:00:02.000Z".to_string(),
+                }]
+            } else {
+                Vec::new()
+            })
+        });
+        let router = routes_with_proposals_and_peer_out_messages(
+            |id| Ok((id == "fixture-session").then(stored_session)),
+            |_| Ok(None),
+            loaders,
+        );
+
+        let (status, content_type, initial) = message_response(&router).await;
+        settled.store(true, Ordering::Relaxed);
+        let cached = message_response(&router).await;
+
+        let mut expected = initial.clone();
+        expected["settledPermissions"] = json!([{
+            "requestId": "fixture-request",
+            "outcome": "approved",
+            "settledAt": "2026-01-01T00:00:02.000Z",
+        }]);
+        assert_eq!(
+            (initial.get("settledPermissions"), cached),
+            (None, (status, content_type, expected)),
+        );
     }
 
     struct MessageLinkFixture {

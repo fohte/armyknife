@@ -527,4 +527,9 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 53] = [
         DROP TRIGGER agent_pane_release_exemption_delete_session;
         DROP TABLE agent_pane_release_exemption;",
     ),
+    MigrationEntry::new(
+        "add_permission_request_outcome",
+        "ALTER TABLE permission_request_decision ADD COLUMN outcome TEXT;
+        ALTER TABLE permission_request_decision ADD COLUMN settled_at TEXT;",
+    ),
 ];

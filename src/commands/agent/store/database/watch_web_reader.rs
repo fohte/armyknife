@@ -268,6 +268,17 @@ impl WatchWebReadStore {
         })
     }
 
+    pub(crate) fn settled_permission_requests(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<super::SettledPermissionRequest>> {
+        self.connection.with(|connection| {
+            super::permission_requests::settled_permission_requests_from_connection(
+                connection, session_id,
+            )
+        })
+    }
+
     pub(crate) fn permission_request_data(
         &self,
         session_id: &str,

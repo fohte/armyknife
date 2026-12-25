@@ -1026,8 +1026,18 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         .values()
         .cloned()
         .collect::<BTreeSet<_>>();
+    let ran_tool = match (&input.tool_name, &input.tool_input) {
+        (Some(tool_name), Some(tool_input)) if event == HookEvent::PostToolUse => {
+            Some(store::RanTool {
+                agent_key: &permission_agent_key,
+                tool_name,
+                tool_input: &tool_input.raw,
+            })
+        }
+        _ => None,
+    };
     for request_id in previous_permission_request_ids.difference(&active_permission_request_ids) {
-        session_lock.remove_permission_request(request_id)?;
+        session_lock.close_permission_request(request_id, ran_tool.as_ref())?;
     }
 
     // At least one agent (main thread or subagent) is still blocked on a
@@ -5949,6 +5959,42 @@ mod tests {
             (reloaded.status, reloaded.pending_permission_agent_ids),
             (SessionStatus::Running, BTreeSet::new()),
         );
+    }
+
+    #[rstest]
+    #[case::tool_ran(HookEvent::PostToolUse, &["approved"])]
+    #[case::tool_about_to_run(HookEvent::PreToolUse, &[])]
+    fn only_a_finished_tool_records_a_terminal_approval(
+        #[case] event: HookEvent,
+        #[case] expected: &[&str],
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let sessions_dir = temp_dir.path();
+        let input = || -> HookInput {
+            serde_json::from_str(
+                r#"{"session_id":"terminal-sess","cwd":"/tmp/test","tool_name":"Bash","tool_input":{"command":"echo fictional"}}"#,
+            )
+            .expect("valid JSON")
+        };
+        save_test_session(sessions_dir, "terminal-sess", |_| {});
+
+        for event in [HookEvent::PermissionRequest, event] {
+            process_hook_event_without_instruction(
+                event,
+                input(),
+                sessions_dir,
+                &SideEffects::none(),
+            )
+            .expect("hook should succeed");
+        }
+
+        let outcomes = store::WatchWebReadStore::open(sessions_dir)
+            .settled_permission_requests("terminal-sess")
+            .expect("settled requests should load")
+            .into_iter()
+            .map(|request| request.outcome)
+            .collect::<Vec<_>>();
+        assert_eq!(outcomes, expected);
     }
 
     #[rstest]

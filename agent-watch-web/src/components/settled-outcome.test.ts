@@ -36,6 +36,34 @@ describe('settledOutcome', () => {
   })
 
   it.each([
+    { kind: 'Approve', result: 'approved' },
+    { kind: 'Approve', result: 'rejected' },
+    { kind: 'Plan', result: 'no answer' },
+  ] as const)(
+    'says that $kind ended as $result, at the recorded time',
+    ({ kind, result }) => {
+      const settledAt = '2020-01-01T09:00:00.000Z'
+
+      expect(
+        settledOutcome({
+          kind,
+          permission: {
+            requestId: 'sample-request',
+            outcome: result,
+            settledAt,
+          },
+          knownAt,
+        }),
+      ).toEqual({
+        kind,
+        word: result,
+        at: settledAt,
+        card: { choice: null, answers: null },
+      })
+    },
+  )
+
+  it.each([
     {
       name: 'every question answered',
       answers: ['East', 'Small'],
