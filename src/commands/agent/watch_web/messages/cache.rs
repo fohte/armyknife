@@ -20,6 +20,8 @@ pub(super) use transcript_fingerprint::{
 };
 
 const MAX_CACHED_SESSIONS: usize = 8;
+// Full-history parsers hold whole transcripts, so fewer of them are kept.
+const MAX_CACHED_FULL_HISTORY_SESSIONS: usize = 2;
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct MessageCacheRecords {
@@ -160,14 +162,24 @@ pub(super) struct MessageCache {
 
 impl Default for MessageCache {
     fn default() -> Self {
-        Self {
-            entries: Arc::new(Mutex::new(LruCache::new(MAX_CACHED_SESSIONS))),
-            transcript_parsers: TranscriptParserCache::default(),
-        }
+        Self::with_capacity(MAX_CACHED_SESSIONS)
     }
 }
 
 impl MessageCache {
+    /// For requests that read a whole conversation, so that they do not replace
+    /// the tail-window parsers that refreshes reuse.
+    pub(super) fn full_history() -> Self {
+        Self::with_capacity(MAX_CACHED_FULL_HISTORY_SESSIONS)
+    }
+
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Arc::new(Mutex::new(LruCache::new(capacity))),
+            transcript_parsers: TranscriptParserCache::new(capacity),
+        }
+    }
+
     pub(super) fn transcript_parser_slot(
         &self,
         session_id: &str,
@@ -235,9 +247,7 @@ type TranscriptParserSlot = Arc<Mutex<Option<CachedTranscriptParser>>>;
 
 impl Default for TranscriptParserCache {
     fn default() -> Self {
-        Self {
-            entries: Arc::new(Mutex::new(LruCache::new(MAX_CACHED_SESSIONS))),
-        }
+        Self::new(MAX_CACHED_SESSIONS)
     }
 }
 
@@ -264,6 +274,12 @@ pub(super) enum IncrementalTranscriptParser {
 }
 
 impl TranscriptParserCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: Arc::new(Mutex::new(LruCache::new(capacity))),
+        }
+    }
+
     pub(super) fn get_or_create_slot(&self, session_id: &str) -> TranscriptParserSlot {
         let mut entries = self
             .entries

@@ -220,7 +220,13 @@ fn load_conversation_with_tail_window_from(
             permission_denials: permission_denials.clone(),
         },
     )?;
-    if let Some(mut cached) = loaders.message_cache.get(session_id, &cache_key)? {
+    // Codex always reads the whole transcript, so a second cache would only hold a copy.
+    let message_cache = if options.range.require_full_history && session.engine == Engine::Claude {
+        &loaders.full_history_message_cache
+    } else {
+        &loaders.message_cache
+    };
+    if let Some(mut cached) = message_cache.get(session_id, &cache_key)? {
         cached.conversation.initial_epoch =
             options.tail_window_limit.is_some() && session.engine == Engine::Claude;
         let elapsed = cached.cached_at.elapsed().as_secs();
@@ -307,7 +313,7 @@ fn load_conversation_with_tail_window_from(
             options.tail_window_limit,
             &pending_task_ids,
             cache_key.transcript_fingerprint.clone(),
-            &loaders.message_cache,
+            message_cache,
         )
     } else {
         parse_initial_or_full_for_range(
@@ -316,7 +322,7 @@ fn load_conversation_with_tail_window_from(
             options.tail_window_limit,
             &pending_task_ids,
             cache_key.transcript_fingerprint.clone(),
-            &loaders.message_cache,
+            message_cache,
             options.range,
         )
     }?;
@@ -387,7 +393,7 @@ fn load_conversation_with_tail_window_from(
         cache::mark_resolved_queued_prompts(loaders, session_id, &resolved_queued_prompt_ids);
     }
     if !used_tail_window {
-        loaders.message_cache.insert(
+        message_cache.insert(
             session_id,
             cache_key,
             conversation.clone(),
