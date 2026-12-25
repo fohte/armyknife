@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1259](https://github.com/fohte/armyknife/compare/v0.1.1258...v0.1.1259) (2026-12-25)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show tab focus with a background instead of a ring ([#3174](https://github.com/fohte/armyknife/issues/3174)) ([2709b57](https://github.com/fohte/armyknife/commit/2709b575425b1f493516fada5e7a820c79f69a17))
+
 ## [0.1.1258](https://github.com/fohte/armyknife/compare/v0.1.1257...v0.1.1258) (2026-12-25)
 
 
