@@ -81,8 +81,15 @@ function lines(count: number) {
   ).join('\n')
 }
 
-// Renders with a saved draft and one image, while the keyboard is closed.
-async function render(draft: string, error: string | null = 'Sample error') {
+// Renders with a saved draft and images, while the keyboard is closed.
+async function render(
+  draft: string,
+  {
+    error = 'Sample error',
+    images = 1,
+    sending = false,
+  }: { error?: string | null; images?: number; sending?: boolean } = {},
+) {
   window.localStorage.setItem(
     `agent-watch-web:composer-draft:${session.id}`,
     draft,
@@ -112,6 +119,7 @@ async function render(draft: string, error: string | null = 'Sample error') {
         isMobile
         loading={false}
         error={error}
+        sending={sending}
         onAction={() => Promise.resolve(true)}
         onSelectSession={() => undefined}
       />,
@@ -122,7 +130,11 @@ async function render(draft: string, error: string | null = 'Sample error') {
     window.atob('R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='),
     (character) => character.charCodeAt(0),
   )
-  clipboard.items.add(new File([gif], 'sample.gif', { type: 'image/gif' }))
+  for (let index = 0; index < images; index += 1) {
+    clipboard.items.add(
+      new File([gif], `sample-${String(index)}.gif`, { type: 'image/gif' }),
+    )
+  }
   act(() => {
     textarea().dispatchEvent(
       new ClipboardEvent('paste', {
@@ -133,7 +145,9 @@ async function render(draft: string, error: string | null = 'Sample error') {
     )
   })
   await act(async () => {
-    await vi.waitFor(() => find('.composer-attachment'))
+    await vi.waitFor(() =>
+      find(`.composer-attachment:nth-child(${String(images)})`),
+    )
   })
   await nextFrames()
 }
@@ -209,8 +223,10 @@ it('grows to show an image and five lines', async () => {
   })
 })
 
-it('scrolls a longer text inside the space above the keyboard', async () => {
-  await render(lines(40))
+it('fits everything above the keyboard and scrolls a longer text inside', async () => {
+  // Two rows of images reach the height limit of the attachments.
+  await render(lines(40), { images: 8, sending: true })
+
   // The warning shows up once a draft fails to be saved.
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
     throw new DOMException('Sample denial', 'SecurityError')
@@ -220,6 +236,7 @@ it('scrolls a longer text inside the space above the keyboard', async () => {
 
   const actual = () => ({
     warningFits: fits('p.conversation-error[role="status"]'),
+    statusFits: fits('.composer-status'),
     composerFits: fits('.conversation-composer'),
     errorFits: fits('p.conversation-error[role="alert"]'),
     attachments: height('.composer-attachments'),
@@ -229,6 +246,7 @@ it('scrolls a longer text inside the space above the keyboard', async () => {
   })
   expect(actual()).toEqual({
     warningFits: true,
+    statusFits: true,
     composerFits: true,
     errorFits: true,
     attachments: 97,
@@ -279,7 +297,7 @@ it('returns to its usual height without the keyboard and grows again with it', a
 })
 
 it('keeps the skill list above a short reply', async () => {
-  await render('', null)
+  await render('', { error: null })
   await openKeyboard()
   await type('/')
 
@@ -302,7 +320,7 @@ it.each([
 ])(
   'offers every skill within the screen over a tall reply $name',
   async ({ error }) => {
-    await render(`${lines(40)} `, error)
+    await render(`${lines(40)} `, { error })
     await openKeyboard()
     await type('/')
 
