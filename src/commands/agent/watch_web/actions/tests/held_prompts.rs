@@ -1018,11 +1018,12 @@ async fn cancel_leaves_a_queued_message_when_an_attachment_is_unreadable(
 #[rstest]
 #[tokio::test]
 async fn cancelling_a_delivered_message_sends_the_next_held_one(action_context: ActionContext) {
-    save_idle(&action_context, Engine::Claude);
     save_with_empty_transcript(&action_context, idle_session(Engine::Claude));
     insert_held(&action_context, 1, "first");
     insert_held(&action_context, 2, "second");
     process(&action_context).await;
+    // The delivery touched the session, and the next one would wait for the grace period again.
+    save_with_empty_transcript(&action_context, idle_session(Engine::Claude));
     let (sent, sent_receiver) = tokio::sync::oneshot::channel();
     action_context.set_after_message(move || {
         let _ = sent.send(());
