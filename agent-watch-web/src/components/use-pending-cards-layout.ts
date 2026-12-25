@@ -19,17 +19,6 @@ export function keepFieldFocused(event: MouseEvent) {
   }
 }
 
-// The same for a card in the conversation, outside of which a press still takes
-// the focus away.
-export function keepCardFieldFocused(event: MouseEvent) {
-  if (
-    event.target instanceof Node &&
-    document.activeElement?.closest('article')?.contains(event.target) === true
-  ) {
-    keepFieldFocused(event)
-  }
-}
-
 // Puts the comment field and its buttons right above the phone keyboard.
 export function useRevealedField(
   rootRef: RefObject<HTMLElement | null>,

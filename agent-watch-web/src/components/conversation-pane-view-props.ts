@@ -11,6 +11,7 @@ import type {
 import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
 import type { SessionInfoDotGroup } from '#components/session-info-dot-groups'
 import type { SessionViewTab } from '#components/session-view-tabs'
+import type { ConversationKeyboard } from '#components/use-conversation-keyboard'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import type {
   BackgroundTask,
@@ -34,7 +35,7 @@ export type ConversationPaneViewProps = {
   pendingCardOperationKeys?: readonly string[]
   requestedCardKey?: string | null
   // Stands for the focused phone field, for states that need the keyboard up.
-  defaultTypingIn?: 'reply' | 'card'
+  defaultTypingIn?: ConversationKeyboard
   onRequestedCardKeyHandled?: () => void
   newerMessages?: readonly ChatItem[]
   newerMessageImageSources?:

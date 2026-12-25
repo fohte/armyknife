@@ -1,7 +1,10 @@
-import { type RefObject, useEffect } from 'react'
+import { type MouseEvent, type RefObject, useEffect } from 'react'
 
 import { isConversationAtBottom } from '#components/conversation-scroll-anchor'
-import { useRevealedField } from '#components/use-pending-cards-layout'
+import {
+  keepFieldFocused,
+  useRevealedField,
+} from '#components/use-pending-cards-layout'
 import { useFocusedTextField } from '#mobile-layout'
 
 // What the phone keyboard is open for: the reply, or a field of a card.
@@ -16,6 +19,17 @@ function keyboardOf(field: HTMLElement): ConversationKeyboard | null {
   if (area === null) return null
   if (area.matches('.conversation-composer')) return 'reply'
   return area.matches('.conversation-scroll, .pending-cards') ? 'card' : null
+}
+
+// Keeps the focus on a press inside the card of the focused field, outside of
+// which a press still closes the keyboard.
+export function keepCardFieldFocused(event: MouseEvent) {
+  if (
+    event.target instanceof Node &&
+    document.activeElement?.closest('article')?.contains(event.target) === true
+  ) {
+    keepFieldFocused(event)
+  }
 }
 
 type UseConversationKeyboardOptions = {

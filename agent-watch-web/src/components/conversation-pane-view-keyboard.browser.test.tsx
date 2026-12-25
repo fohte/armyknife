@@ -307,7 +307,75 @@ it('answers a question by a button without the field losing the focus first', as
   expect(actual()).toEqual(1)
 })
 
-it('follows the latest message again once a card above it is left', async () => {
+it('closes the keyboard on a press outside the card of the conversation', async () => {
+  await render({ messages: [...messages, question] })
+  await focus(answer)
+  await act(async () => {
+    await userEvent.click(find('.conversation-scroll'), {
+      position: { x: 4, y: 4 },
+    })
+  })
+  await nextFrames()
+
+  const actual = () => ({
+    focused: document.activeElement === find(answer),
+    shown: shown(),
+  })
+  expect(actual()).toEqual({ focused: false, shown: everything })
+})
+
+it('keeps the field of a long item between its title and the keyboard', async () => {
+  await render({
+    pendingDescendantCards: [
+      sampleTodo(session, 1, {
+        detail: 'Check one line of the sample output.\n\n'.repeat(40),
+      }),
+    ],
+  })
+  await openItem()
+  await focus(comment)
+
+  const actual = () => {
+    const field = find(comment).getBoundingClientRect()
+    return {
+      belowTitle:
+        field.top >=
+        find('.pending-card-item-top').getBoundingClientRect().bottom,
+      aboveKeyboard: field.bottom <= container.getBoundingClientRect().bottom,
+    }
+  }
+  expect(actual()).toEqual({ belowTitle: true, aboveKeyboard: true })
+})
+
+it('keeps the field in view when its card does not fit above the keyboard', async () => {
+  const tall: ChatItem = {
+    type: 'question',
+    requestId: 'sample-questions',
+    questions: Array.from({ length: 4 }, (_, index) => ({
+      question: `Which sample result ${String(index)} should be kept?`,
+      choices: [{ label: 'First result' }, { label: 'Second result' }],
+      multi_select: false,
+      answer: null,
+    })),
+  }
+  await render({ messages: [...messages, tall] })
+  await focus(answer)
+
+  const actual = () => {
+    const bounds = find('.conversation-scroll').getBoundingClientRect()
+    const field = find(answer).getBoundingClientRect()
+    return {
+      below: field.top >= bounds.top,
+      above: field.bottom <= bounds.bottom,
+    }
+  }
+  expect(actual()).toEqual({ below: true, above: true })
+})
+
+it.each([
+  { name: 'follows the latest message again', scrolls: false, atBottom: true },
+  { name: 'stays where the user scrolled', scrolls: true, atBottom: false },
+])('$name once a card above it is left', async ({ scrolls, atBottom }) => {
   const proposal: ChatItem = {
     type: 'proposal',
     seq: 7,
@@ -339,10 +407,20 @@ it('follows the latest message again once a card above it is left', async () => 
   }
   await focus('.chat-proposal-comment')
   const revealed = fromBottom() > 24
+  if (scrolls) {
+    act(() => {
+      const scroll = find('.conversation-scroll')
+      scroll.dispatchEvent(
+        new WheelEvent('wheel', { bubbles: true, deltaY: -1 }),
+      )
+      scroll.scrollTop -= 100
+    })
+    await nextFrames()
+  }
   await blur()
-  const states = () => ({ revealed, left: fromBottom() })
+  const states = () => ({ revealed, atBottom: fromBottom() === 0 })
 
-  expect(states()).toEqual({ revealed: true, left: 0 })
+  expect(states()).toEqual({ revealed: true, atBottom })
 })
 
 it.each([

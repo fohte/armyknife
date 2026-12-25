@@ -26,7 +26,10 @@ import { SessionInfoSheet } from '#components/session-info-sheet'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
 import { SessionViewPanelStack } from '#components/session-view-panel-stack'
-import { useConversationKeyboard } from '#components/use-conversation-keyboard'
+import {
+  keepCardFieldFocused,
+  useConversationKeyboard,
+} from '#components/use-conversation-keyboard'
 import {
   sessionLifecycleOptions,
   useConversationLifecycleBand,
@@ -35,7 +38,6 @@ import { useConversationPaneScrolling } from '#components/use-conversation-pane-
 import { useConversationPaneTimeline } from '#components/use-conversation-pane-timeline'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
 import { useMobileMessageActions } from '#components/use-mobile-message-actions'
-import { keepCardFieldFocused } from '#components/use-pending-cards-layout'
 import { useSessionReplyComposer } from '#components/use-session-reply-composer'
 import type { RewindMode } from '#types'
 
