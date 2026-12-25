@@ -70,8 +70,7 @@ async fn interrupt_claude_turn(
         send_claude_escape(runtime.clone(), tmux_info).await?;
         let sent_at = Instant::now();
         while sent_at.elapsed() < ESCAPE_INTERVAL {
-            // This polls Claude Code's registry file, only while a requested interrupt is pending
-            // (about MAX_ESCAPES * ESCAPE_INTERVAL at most).
+            // This polls Claude Code's registry entry; a file watcher can detect its status updates.
             // ast-grep-ignore: no-polling-timer
             sleep(POLL_INTERVAL).await;
             match turn_status(&runtime, &session.session_id).await? {
