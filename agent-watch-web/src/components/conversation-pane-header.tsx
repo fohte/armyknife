@@ -175,7 +175,7 @@ export function ConversationPaneHeader({
               type="button"
               aria-label={
                 activityFailed
-                  ? 'Open navigation, Activity has failed actions'
+                  ? 'Open navigation, Activity has a failure'
                   : 'Open navigation'
               }
               aria-haspopup="dialog"

@@ -20,7 +20,7 @@ export function MobileNavigationActions({
       <button
         aria-label={
           activityFailed
-            ? 'Open navigation, Activity has failed actions'
+            ? 'Open navigation, Activity has a failure'
             : 'Open navigation'
         }
         className="mobile-nav-action"

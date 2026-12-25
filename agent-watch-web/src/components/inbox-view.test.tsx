@@ -2201,7 +2201,7 @@ it.each<{
         exitCode: 1,
         error: 'The fixture action failed.',
       }),
-    label: 'Open navigation, Activity has failed actions',
+    label: 'Open navigation, Activity has a failure',
     failureMark: true,
   },
 ])(
