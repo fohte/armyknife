@@ -183,8 +183,7 @@ export function ConversationStatusBand({
   const hasInlineDetail = detail != null && detail !== ''
   const isCardReturn = state.kind === 'question' || state.kind === 'permission'
   const hasHourglass =
-    state.kind === 'waiting' ||
-    (state.kind === 'background-tasks' && state.isLater !== true)
+    state.kind === 'waiting' || state.kind === 'background-tasks'
 
   if (isReview) {
     return (

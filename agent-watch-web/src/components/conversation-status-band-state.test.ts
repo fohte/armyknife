@@ -689,21 +689,13 @@ it.each([
     name: 'targets on a Later session',
     category: 'later' as const,
     targets: [waitTarget],
-    expected: {
-      kind: 'background-tasks',
-      detail: 'Check the sample build',
-      isLater: true,
-    },
+    expected: { kind: 'background-tasks', detail: 'Check the sample build' },
   },
   {
     name: 'no target on a Later session',
     category: 'later' as const,
     targets: [],
-    expected: {
-      kind: 'background-tasks',
-      detail: 'Check the sample build',
-      isLater: true,
-    },
+    expected: { kind: 'background-tasks', detail: 'Check the sample build' },
   },
 ])(
   'maps a wait with $name and running background tasks to its band',

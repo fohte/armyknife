@@ -106,14 +106,6 @@ export const AllBackgroundTaskDetailsAreExpanded: Story = {
   },
 }
 
-export const ALaterSessionKeepsTheWorkingDot: Story = {
-  name: 'A Later session with background tasks keeps the blue dot',
-  args: {
-    state: { ...state('background-tasks', null), isLater: true },
-    backgroundTasks,
-  },
-}
-
 export const CritReviewIsWaiting: Story = {
   name: 'The session is waiting for a Crit review',
   args: { state: state('crit-review', 'crit · PR #318') },

@@ -81,51 +81,77 @@ it('uses an hourglass for the external waiting state', () => {
   })
 })
 
+const sampleTask = {
+  id: 'fixture-task',
+  description: 'Check the sample build',
+  elapsedSeconds: 1,
+  kind: 'background_task' as const,
+}
+const sampleSubagent = {
+  id: 'fixture-subagent',
+  description: 'Survey the sample retry rules',
+  elapsedSeconds: 1,
+  kind: 'subagent' as const,
+}
+
 it.each([
   {
-    name: 'a stopped session',
-    state: { kind: 'background-tasks', detail: null } as const,
-    expected: { hourglass: true, dot: false, indent: '46px' },
+    name: 'one kind of work on a desktop',
+    width: 760,
+    isMobile: false,
+    backgroundTasks: [sampleTask],
+    expected: { iconWidth: '14', dot: false, indent: '46px' },
   },
   {
-    name: 'a Later session',
-    state: { kind: 'background-tasks', detail: null, isLater: true } as const,
-    expected: { hourglass: false, dot: true, indent: '39px' },
+    name: 'one kind of work on a phone',
+    width: 390,
+    isMobile: true,
+    backgroundTasks: [sampleTask],
+    expected: { iconWidth: '16', dot: false, indent: '36px' },
+  },
+  {
+    name: 'tasks and subagents on a desktop',
+    width: 760,
+    isMobile: false,
+    backgroundTasks: [sampleTask, sampleSubagent],
+    expected: { iconWidth: '14', dot: false, indent: '46px' },
+  },
+  {
+    name: 'tasks and subagents on a phone',
+    width: 390,
+    isMobile: true,
+    backgroundTasks: [sampleTask, sampleSubagent],
+    expected: { iconWidth: '16', dot: false, indent: '36px' },
   },
 ])(
-  'marks and indents the background tasks band of $name',
-  async ({ state, expected }) => {
+  'marks and indents the background tasks band for $name',
+  async ({ width, isMobile, backgroundTasks, expected }) => {
     const { innerWidth, innerHeight } = window
     onTestFinished(() => page.viewport(innerWidth, innerHeight))
-    await page.viewport(760, 844)
-    container.style.width = '760px'
+    await page.viewport(width, 844)
+    container.style.width = `${String(width)}px`
     root = createRoot(container)
     act(() => {
       root?.render(
         <ConversationStatusBand
-          state={state}
+          state={{ kind: 'background-tasks', detail: null }}
           elapsedSeconds={0}
           activeTool={undefined}
-          backgroundTasks={[
-            {
-              id: 'fixture-task',
-              description: 'Check the sample build',
-              elapsedSeconds: 1,
-              kind: 'background_task',
-            },
-          ]}
+          backgroundTasks={backgroundTasks}
+          isMobile={isMobile}
           defaultExpanded
         />,
       )
     })
     const details = container.querySelector(
-      '.conversation-status-band-expanded',
+      '[aria-label="Full status details"]',
     )
     if (details === null) throw new Error('The details were not rendered')
 
     const snapshot = () => ({
-      hourglass:
-        container.querySelector('.conversation-status-band-hourglass') !== null,
+      iconWidth: container
+        .querySelector('.conversation-status-band-hourglass')
+        ?.getAttribute('width'),
       dot: container.querySelector('.conversation-status-band-dot') !== null,
       indent: getComputedStyle(details).paddingLeft,
     })
