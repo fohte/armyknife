@@ -232,6 +232,7 @@ export type ChatItem =
       agent_name: string
       description?: string
       text: string
+      timestamp?: string
     }
   | {
       type: 'event'

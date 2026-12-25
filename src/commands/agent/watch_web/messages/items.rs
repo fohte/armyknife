@@ -76,6 +76,8 @@ pub(super) enum ChatItem {
         #[serde(skip_serializing_if = "Option::is_none")]
         description: Option<String>,
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp: Option<String>,
     },
     Event {
         kind: EventKind,

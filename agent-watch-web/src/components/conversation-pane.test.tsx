@@ -22204,7 +22204,8 @@ const lookalikeRows = [
       agent_id: 'fixture-agent',
       agent_name: 'Explore',
       description: 'Check the fixture',
-      text: `Report ${String(minute)}.`,
+      text: 'Report.',
+      timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
     }),
   },
   {

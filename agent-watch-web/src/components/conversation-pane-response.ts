@@ -216,7 +216,8 @@ function isChatItem(value: unknown): value is ChatItem {
         typeof value['agent_name'] === 'string' &&
         (value['description'] === undefined ||
           typeof value['description'] === 'string') &&
-        typeof value['text'] === 'string'
+        typeof value['text'] === 'string' &&
+        hasValidOptionalTimestamp(value)
       )
     case 'event':
       return (

@@ -147,6 +147,7 @@ function getConversationMessageIdentity(message: ChatItem): string {
         message.agent_id,
         // Not the description, which can be filled in after the report arrives.
         message.text,
+        ...(message.timestamp === undefined ? [] : [message.timestamp]),
       ])}`
     case 'event':
       return message.timestamp === undefined

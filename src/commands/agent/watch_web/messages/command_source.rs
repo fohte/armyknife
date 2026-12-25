@@ -112,6 +112,7 @@ mod tests {
                 agent_name: "Agent".to_string(),
                 description: None,
                 text: "subagent text".to_string(),
+                timestamp: None,
             },
             ChatItem::Question {
                 request_id: None,
