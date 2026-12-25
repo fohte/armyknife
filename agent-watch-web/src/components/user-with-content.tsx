@@ -3,19 +3,18 @@ import '#components/user-with-content.css'
 import { type ReactNode, useEffect, useState } from 'react'
 
 import { CommandResult } from '#components/command-result'
-import { parseCommandResult } from '#components/command-result-message'
 import { FoldedUserText } from '#components/folded-user-text'
 import { ImageLightbox } from '#components/image-lightbox'
 import { MarkdownMessage } from '#components/markdown-message'
 import { MessageActions } from '#components/message-actions'
 import { formatMessageTime } from '#components/message-time'
+import {
+  isSentByUser,
+  userCommandResult,
+  type UserMessage,
+} from '#components/own-message'
 import { ownMessageFirstLine } from '#components/own-message-first-line'
-import type { ChatItem, RewindMode, Session, UserContentPart } from '#types'
-
-type UserMessage = Extract<
-  ChatItem,
-  { type: 'user' | 'queued_user' | 'user_with_content' }
->
+import type { RewindMode, Session, UserContentPart } from '#types'
 
 type UndeliveredMessageState =
   'no' | 'resend' | 'resumeResend' | 'resending' | 'grouped'
@@ -130,12 +129,8 @@ export function UserWithContent({
     .map((part) => part.text)
     .join('\n')
   const queued = message.type === 'queued_user'
-  const isOwnMessage = queued || message.from == null || message.from === ''
-  // The server sends the result of a command as a message of the user.
-  const commandResult =
-    isOwnMessage && content.every((part) => part.type === 'text')
-      ? parseCommandResult(draftText)
-      : null
+  const isOwnMessage = isSentByUser(message)
+  const commandResult = userCommandResult(message)
   // Sent, but not read by the agent yet.
   const unread = queued && message.undelivered !== true
   const time = formatMessageTime(message.timestamp, now)

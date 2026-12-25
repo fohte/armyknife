@@ -11,10 +11,8 @@ import { useConversationPaneSession } from '#components/use-conversation-pane-se
 import { useConversationPanels } from '#components/use-conversation-panels'
 import { useConversationSessionTabs } from '#components/use-conversation-session-tabs'
 import { useLinkedMessageMissingNotice } from '#components/use-linked-message-missing-notice'
-import {
-  ownMessageQuery,
-  useOwnMessageJump,
-} from '#components/use-own-message-jump'
+import { useOwnMessageJump } from '#components/use-own-message-jump'
+import { useOwnMessageList } from '#components/use-own-message-list'
 import { useReviewDocumentSummaries } from '#components/use-review-document-summaries'
 import {
   type SessionTreeCallbacks,
@@ -142,7 +140,6 @@ export function ConversationPane({
     loadWindowOlder,
     newerMessages,
     newerMessageImageSources,
-    newerPosition,
     newerStart,
     latestStart,
     loadingNewer,
@@ -182,6 +179,23 @@ export function ConversationPane({
     linkedMessage: openedMessage,
     onLinkedMessageMissing,
     onOptimisticSessionOperation,
+  })
+  const ownMessageList = useOwnMessageList({
+    sessionId: session.id,
+    conversation,
+    messages: displayedConversation.messages,
+    loaded: messagesLoadedAt !== null,
+    isMobile,
+    linkedWindow: linkedWindow
+      ? {
+          latestStart,
+          window: {
+            start: linkedWindowStart,
+            messages: linkedWindowMessages,
+          },
+          newer: { start: newerStart, messages: newerMessages },
+        }
+      : null,
   })
   const workType = useSessionWorkType({
     sessionId: session.id,
@@ -264,18 +278,9 @@ export function ConversationPane({
     <ConversationPaneView
       session={session}
       linkedMessage={openedMessage}
-      unloadedOwnMessages={{
+      ownMessageSource={{
         sessionId: session.id,
-        query: (direction, acrossGap) =>
-          ownMessageQuery(direction, acrossGap, {
-            conversation,
-            linkedWindow,
-            linkedWindowStart,
-            linkedWindowEpoch,
-            linkedWindowOlderCursor,
-            linkedWindowMessages,
-            newerPosition,
-          }),
+        ...ownMessageList,
         open: (messageId) => {
           // A link that failed to open is never consumed, and would win.
           if (linkedMessageLookupFailed) linkedMessage?.onConsumed()

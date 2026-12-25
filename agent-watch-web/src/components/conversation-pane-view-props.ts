@@ -13,7 +13,7 @@ import type { SessionInfoDotGroup } from '#components/session-info-dot-groups'
 import type { SessionViewTab } from '#components/session-view-tabs'
 import type { ConversationKeyboard } from '#components/use-conversation-keyboard'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
-import type { UnloadedOwnMessages } from '#components/use-own-message-keyboard-navigation'
+import type { OwnMessageSource } from '#components/use-own-message-keyboard-navigation'
 import type {
   BackgroundTask,
   ChatItem,
@@ -55,7 +55,7 @@ export type ConversationPaneViewProps = {
   linkedWindow?: boolean
   onBackToLatest?: () => void
   linkedMessage?: LinkedConversationMessage | null
-  unloadedOwnMessages?: UnloadedOwnMessages
+  ownMessageSource?: OwnMessageSource
   linkedMessageMissing?: boolean
   onDismissLinkedMessageMissing?: () => void
   linkedMessageLookupPending?: boolean
