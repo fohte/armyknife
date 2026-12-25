@@ -567,6 +567,31 @@ it('ignores j and k while the conversation takes the full width', () => {
   })
 })
 
+it('scrolls the selected row into view when the hidden Inbox list comes back', () => {
+  const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'First session'),
+      session('session-b', 'Second session'),
+    ],
+  })
+  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
+  scrollIntoView.mockClear()
+
+  clickButton('.view-switch-button')
+
+  const snapshot = () => ({
+    selectedTitle: readSelectedTitle(),
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+  })
+  expect(snapshot()).toEqual({
+    selectedTitle: 'First session',
+    scrollOptions: [{ block: 'nearest' }],
+  })
+})
+
 it('ignores session shortcuts on the new-session screen', async () => {
   vi.stubGlobal('fetch', createSessionLaunchFetcher(mockPendingResponse()))
   renderApp()
@@ -5234,6 +5259,11 @@ it('closes the session info when the new session form opens', async () => {
 
   clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
+  // An earlier test can leave the pointer where the column comes back, which
+  // opens it on hover.
+  await act(async () => {
+    await userEvent.hover(document.body, { position: { x: 1, y: 1 } })
+  })
   await act(async () => {
     await changeHistory('back')
   })
