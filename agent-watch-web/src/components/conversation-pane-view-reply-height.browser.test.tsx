@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { ConversationPaneView } from '#components/conversation-pane-view'
+import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import type { Session } from '#types'
 
 let container: HTMLDivElement
@@ -95,7 +96,15 @@ async function render(
     error = 'Sample error',
     images = 1,
     sending = false,
-  }: { error?: string | null; images?: number; sending?: boolean } = {},
+    interrupt = true,
+    onAction = () => Promise.resolve(true),
+  }: {
+    error?: string | null
+    images?: number
+    sending?: boolean
+    interrupt?: boolean
+    onAction?: ConversationPaneViewProps['onAction']
+  } = {},
 ) {
   window.localStorage.setItem(
     `agent-watch-web:composer-draft:${session.id}`,
@@ -115,7 +124,7 @@ async function render(
           message: true,
           answerQuestion: true,
           permission: { approve: true, reject: true },
-          interrupt: true,
+          interrupt,
           openInTerminal: true,
           rewind: false,
         }}
@@ -127,7 +136,7 @@ async function render(
         loading={false}
         error={error}
         sending={sending}
-        onAction={() => Promise.resolve(true)}
+        onAction={onAction}
         onSelectSession={() => undefined}
       />,
     )
@@ -325,14 +334,23 @@ it('returns to its usual height without the keyboard and grows again with it', a
 
 function replyRow() {
   const scroll = find('.conversation-scroll')
+  const buttons = Array.from(
+    find('.conversation-composer').querySelectorAll(
+      'button:not([role="option"])',
+    ),
+  ).filter((button) => button.checkVisibility())
   return {
     form: height('.conversation-composer'),
     text: height(message),
-    buttons: Array.from(
-      find('.conversation-composer').querySelectorAll('button[aria-label]'),
-    )
-      .filter((button) => button.checkVisibility())
-      .map((button) => button.getAttribute('aria-label')),
+    buttons: buttons.map(
+      (button) => button.getAttribute('aria-label') ?? button.textContent,
+    ),
+    icons: buttons.map((button) => {
+      const icon = button.querySelector('svg')
+      return icon === null
+        ? null
+        : Math.round(icon.getBoundingClientRect().width)
+    }),
     skills: container.querySelectorAll('[role="option"]').length,
     value: textarea().value,
     fromBottom: Math.round(
@@ -343,6 +361,7 @@ function replyRow() {
 
 it('is one line without the keyboard and keeps the draft for the next opening', async () => {
   const draft = `${lines(5)} /sample`
+  session = { ...session, isTurnRunning: true }
   await render(draft, { images: 0, error: null })
   const field = textarea()
   const resting = replyRow()
@@ -370,6 +389,7 @@ it('is one line without the keyboard and keeps the draft for the next opening', 
     form: 81,
     text: 44,
     buttons: ['Add attachment', 'Interrupt'],
+    icons: [22, 22],
     skills: 0,
     value: draft,
     fromBottom: 0,
@@ -378,7 +398,7 @@ it('is one line without the keyboard and keeps the draft for the next opening', 
     resting: row,
     opened: {
       grown: true,
-      buttons: ['Add attachment', 'Interrupt', 'Send message'],
+      buttons: ['Add attachment', 'Interrupt', 'When idle', 'Send message'],
       skills: 8,
       value: draft,
       fromBottom: 0,
@@ -397,6 +417,88 @@ it('shows the start of a scrolled draft in the one line', async () => {
 
   const actual = () => ({ openedScrolled, closed: textarea().scrollTop })
   expect(actual()).toEqual({ openedScrolled: true, closed: 0 })
+})
+
+async function press(selector: string) {
+  await act(async () => {
+    await userEvent.click(find(selector))
+  })
+  await nextFrames()
+}
+
+it('sends from the one line while no turn runs', async () => {
+  const onAction = vi.fn<ConversationPaneViewProps['onAction']>(() =>
+    Promise.resolve(true),
+  )
+  await render('Sample reply', {
+    images: 0,
+    error: null,
+    interrupt: false,
+    onAction,
+  })
+  const { buttons, icons } = replyRow()
+  await press('[aria-label="Send message"]')
+
+  const actual = () => ({
+    buttons,
+    icons,
+    calls: onAction.mock.calls,
+    value: textarea().value,
+  })
+  expect(actual()).toEqual({
+    buttons: ['Add attachment', 'Send message'],
+    icons: [22, 22],
+    calls: [['messages', { content: 'Sample reply' }]],
+    value: '',
+  })
+})
+
+it('goes back to one line as the image is removed', async () => {
+  await render('Sample reply', { error: null })
+  const tall = replyRow().form > 81
+  await press('[aria-label="Remove sample-0.gif"]')
+
+  const actual = () => ({ tall, removed: replyRow().form })
+  expect(actual()).toEqual({ tall: true, removed: 81 })
+})
+
+it('stays one line when the keyboard closes after a quoting reply', async () => {
+  await render('', { images: 0, error: null })
+  const quoted = Array.from(
+    container.querySelectorAll('.chat-assistant-message p'),
+  ).at(-1)
+  if (quoted === undefined) throw new Error('Missing a message to quote')
+  act(() => {
+    window.getSelection()?.selectAllChildren(quoted)
+  })
+  await act(async () => {
+    await vi.waitFor(() => find('.conversation-selection-reply button'))
+  })
+  await press('.conversation-selection-reply button')
+  const replying = document.activeElement === textarea()
+  textarea().setSelectionRange(0, 0)
+  await closeKeyboard()
+  const closed = {
+    typing: document.activeElement === textarea(),
+    text: height(message),
+  }
+  act(() => {
+    textarea().focus()
+  })
+  await nextFrames()
+
+  const actual = () => ({
+    replying,
+    closed,
+    caret: textarea().selectionStart,
+    value: textarea().value,
+  })
+  expect(actual()).toEqual({
+    replying: true,
+    closed: { typing: false, text: 44 },
+    caret: 0,
+    value: '> Sample message 19\n\n',
+  })
 })
 
 it('keeps the skill list above a short reply', async () => {

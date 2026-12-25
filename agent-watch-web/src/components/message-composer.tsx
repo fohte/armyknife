@@ -112,6 +112,9 @@ export function MessageComposer({
     [skillCompletion.textareaRef, skillCompletion.suggestionsRef],
   )
 
+  // The `focusDraft` already focused, so that a change of form does not focus it
+  // again.
+  const focusedDraftRef = useRef<string | null>(null)
   useLayoutEffect(() => {
     const textarea = skillCompletion.textareaRef.current
     if (textarea === null) return
@@ -131,7 +134,10 @@ export function MessageComposer({
       textarea.style.height = `${String(textarea.scrollHeight)}px`
       if (form !== null) form.style.minHeight = ''
     }
-    if (focusDraft === draft) {
+    if (focusDraft !== draft) {
+      focusedDraftRef.current = null
+    } else if (focusedDraftRef.current !== draft) {
+      focusedDraftRef.current = draft
       textarea.focus()
       textarea.setSelectionRange(draft.length, draft.length)
     }
@@ -242,7 +248,7 @@ export function MessageComposer({
                 disabled={isInterrupting}
                 onClick={onInterrupt}
               >
-                <CircleStop aria-hidden="true" size={isThin ? 22 : 18} />
+                <CircleStop aria-hidden="true" size={18} />
               </Button>
             ) : null}
             {onSendWhenIdle === undefined ? null : (
