@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1268](https://github.com/fohte/armyknife/compare/v0.1.1267...v0.1.1268) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** hold messages until the session is idle ([#3201](https://github.com/fohte/armyknife/issues/3201)) ([373ea09](https://github.com/fohte/armyknife/commit/373ea0983949215cda7539a3654a41f7ab6340eb))
+
 ## [0.1.1267](https://github.com/fohte/armyknife/compare/v0.1.1266...v0.1.1267) (2026-12-25)
 
 
