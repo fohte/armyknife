@@ -532,7 +532,7 @@ mod tests {
     use super::super::safety::validate_session_without_tmux_info;
     use super::super::test_support::{
         FakeRuntime, draft_call, graceful_quit_call, kill_pane_call, orphaned_codex_session,
-        pane_exists_call, pane_session_call, resolve_pid_call, session,
+        pane_exists_call, pane_session_call, resolve_pid_call, session, stop_tasks_call,
     };
     use super::*;
 
@@ -653,6 +653,7 @@ mod tests {
                     pane_session_call(),
                     resolve_pid_call(session.engine),
                     draft_call(session.engine),
+                    stop_tasks_call(),
                     graceful_quit_call(42),
                     pane_exists_call(),
                     pane_session_call(),

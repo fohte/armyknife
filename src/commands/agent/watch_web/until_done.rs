@@ -422,7 +422,9 @@ mod tests {
     use crate::commands::agent::watch_web::actions::resume::{
         RetryResumeError, RetryResumeOutcome,
     };
-    use crate::commands::agent::watch_web::actions::{ActionRuntime, CommandResult};
+    use crate::commands::agent::watch_web::actions::{
+        ActionRuntime, CodexDeliveries, CommandResult,
+    };
     use crate::commands::agent::watch_web::blockers::{
         SessionBlockerKind, SessionBlockerState, SessionBlockerView,
     };
@@ -498,6 +500,7 @@ mod tests {
         sent: Mutex<Vec<String>>,
         resume_fails: bool,
         send_fails: bool,
+        codex_deliveries: CodexDeliveries,
         store_events: tokio::sync::broadcast::Sender<()>,
     }
 
@@ -543,6 +546,10 @@ mod tests {
                 anyhow::bail!("synthetic send failure");
             }
             Ok(None)
+        }
+
+        fn codex_deliveries(&self) -> &CodexDeliveries {
+            &self.codex_deliveries
         }
 
         fn execute_command(
@@ -750,6 +757,7 @@ mod tests {
             sent: Mutex::new(Vec::new()),
             resume_fails,
             send_fails,
+            codex_deliveries: CodexDeliveries::default(),
             store_events,
         });
         (runtime, metadata_source(blocker_state))
@@ -861,6 +869,7 @@ mod tests {
             sent: Mutex::new(Vec::new()),
             resume_fails: false,
             send_fails: false,
+            codex_deliveries: CodexDeliveries::default(),
             store_events,
         });
         let source = StaticMetadataSource {
