@@ -89,45 +89,6 @@ function lines(count: number) {
   ).join('\n')
 }
 
-// TEMPORARY: traces the conversation's scroll position.
-let trace: string[] = []
-
-function snap(label: string) {
-  const scroll = container.querySelector('.conversation-scroll')
-  const form = container.querySelector<HTMLElement>('.conversation-composer')
-  if (scroll === null || form === null) return
-  trace.push(
-    [
-      label,
-      `top=${String(Math.round(scroll.scrollTop))}`,
-      `client=${String(scroll.clientHeight)}`,
-      `height=${String(scroll.scrollHeight)}`,
-      `composer=${String(Math.round(form.getBoundingClientRect().height))}`,
-      `thin=${String(form.dataset['thin'])}`,
-    ].join(' '),
-  )
-}
-
-function startTrace() {
-  trace = []
-  const scroll = find('.conversation-scroll')
-  snap('mounted')
-  scroll.addEventListener('scroll', () => {
-    snap('scroll')
-  })
-  Object.defineProperty(scroll, 'scrollTop', {
-    configurable: true,
-    get: (): number => Reflect.get(Element.prototype, 'scrollTop', scroll),
-    set: (value: number) => {
-      Reflect.set(Element.prototype, 'scrollTop', value, scroll)
-      snap(`set=${String(Math.round(value))}`)
-    },
-  })
-  new ResizeObserver(() => {
-    snap('resize')
-  }).observe(scroll)
-}
-
 // Renders with a saved draft and images, while the keyboard is closed.
 async function render(
   draft: string,
@@ -180,7 +141,6 @@ async function render(
       />,
     )
   })
-  startTrace()
   // Waits before pasting: a scroll event from opening the pane that arrives
   // after the image has grown the reply counts as a scroll away from the latest
   // message.
@@ -338,9 +298,7 @@ it('stays where it is while the start of a tall reply is edited', async () => {
 
 it('keeps the latest message in view while a tall reply is typed', async () => {
   await render(lines(5))
-  snap('attached')
   await openKeyboard()
-  snap('opened')
   const fromBottom = () => {
     const scroll = find('.conversation-scroll')
     return Math.round(
@@ -351,8 +309,7 @@ it('keeps the latest message in view while a tall reply is typed', async () => {
   await type(' more')
   const states = () => ({ before, after: fromBottom() })
 
-  const traced = () => ({ ...states(), trace })
-  expect(traced()).toEqual({ before: 0, after: 0, trace: [] })
+  expect(states()).toEqual({ before: 0, after: 0 })
 })
 
 it('returns to its usual height without the keyboard and grows again with it', async () => {
