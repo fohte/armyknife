@@ -103,6 +103,7 @@ pub(in crate::commands::agent::watch_web) struct RouteLoaders {
     pub(super) vibe_config: Option<VibeConfigLoader>,
     pub(super) repo_identity: Option<RepoIdentityLoader>,
     pub(super) message_cache: MessageCache,
+    pub(super) full_history_message_cache: MessageCache,
     pub(super) question_preview_cache: question_preview::QuestionPreviewCache,
 }
 
@@ -164,6 +165,7 @@ impl RouteLoaders {
             vibe_config: None,
             repo_identity: None,
             message_cache: MessageCache::default(),
+            full_history_message_cache: MessageCache::full_history(),
             question_preview_cache: question_preview::QuestionPreviewCache::default(),
         }
     }

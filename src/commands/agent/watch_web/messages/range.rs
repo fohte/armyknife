@@ -26,7 +26,11 @@ impl MessageRange {
 
     pub(super) fn requires_full_history(&self) -> bool {
         self.initial_tail_window_limit().is_none()
-            && !(self.epoch.is_some() && self.from.is_some() && self.before.is_none())
+            // With a limit, the epoch may be older than the tail window.
+            && !(self.epoch.is_some()
+                && self.from.is_some()
+                && self.limit.is_none()
+                && self.before.is_none())
             && !(self.epoch.is_some()
                 && self.older_cursor.is_some()
                 && self.limit.is_some()
@@ -477,14 +481,14 @@ mod tests {
         MessageRange { from: Some(0), epoch: Some("fixture-epoch".to_owned()), ..MessageRange::default() },
         false,
     )]
-    #[case::bounded_epoch_refresh(
+    #[case::bounded_epoch_page(
         MessageRange {
             from: Some(0),
             limit: Some(20),
             epoch: Some("fixture-epoch".to_owned()),
             ..MessageRange::default()
         },
-        false,
+        true,
     )]
     #[case::older_epoch_page(
         MessageRange {
