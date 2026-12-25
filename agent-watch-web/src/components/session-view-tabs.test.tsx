@@ -155,7 +155,7 @@ it('lights up a tab instead of outlining it while the keyboard focuses it', asyn
   // Tab would otherwise resume from where an earlier test left the focus.
   container.tabIndex = -1
   container.focus()
-  const whileFocused = []
+  const whileFocused: ReturnType<typeof readAll>[] = []
   for (let index = 0; index < buttons.length; index += 1) {
     await act(async () => userEvent.tab())
     whileFocused.push(readAll())
