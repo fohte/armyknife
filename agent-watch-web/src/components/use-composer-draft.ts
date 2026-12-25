@@ -125,10 +125,12 @@ export function prependComposerDraftForSession(
     previous.draft === '' ? content : `${content}\n\n${previous.draft}`
   const storageAvailable = writeDraft(key, draft)
   if (!draftListeners.has(key) && !pendingDraftSends.has(key)) return
+  const restoredOver =
+    previous.draft === '' && pendingDraftSends.has(key)
+      ? previous.revision
+      : previous.restoredOver
   publishDraft(key, draft, storageAvailable, {
-    ...(previous.draft === '' && pendingDraftSends.has(key)
-      ? { restoredOver: previous.revision }
-      : {}),
+    ...(restoredOver === undefined ? {} : { restoredOver }),
   })
 }
 

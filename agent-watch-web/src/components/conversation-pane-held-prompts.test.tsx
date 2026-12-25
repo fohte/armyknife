@@ -99,7 +99,7 @@ function replyField(): HTMLTextAreaElement {
 // Renders the conversation, with `respond` answering the POST requests.
 async function renderPane(
   messages: () => ChatItem[],
-  respond: (url: string, body: unknown) => Response,
+  respond: (url: string, body: unknown) => Response | Promise<Response>,
 ) {
   vi.stubGlobal(
     'fetch',
@@ -151,15 +151,20 @@ async function renderPane(
 it.each([
   {
     name: '⌘↵ holds the message until the session is idle',
-    keys: '{Meta>}{Enter}{/Meta}',
+    send: () => userEvent.keyboard('{Meta>}{Enter}{/Meta}'),
+    body: { content: 'A message', whenIdle: true },
+  },
+  {
+    name: 'the button holds the message until the session is idle',
+    send: () => userEvent.click(find('.composer-when-idle-button')),
     body: { content: 'A message', whenIdle: true },
   },
   {
     name: '↵ sends the message at once',
-    keys: '{Enter}',
+    send: () => userEvent.keyboard('{Enter}'),
     body: { content: 'A message' },
   },
-])('$name while the session works', async ({ keys, body }) => {
+])('$name while the session works', async ({ send, body }) => {
   const posted: unknown[] = []
   await renderPane(
     () => [],
@@ -170,7 +175,7 @@ it.each([
   )
 
   await act(async () => userEvent.fill(replyField(), 'A message'))
-  await act(async () => userEvent.keyboard(keys))
+  await act(async () => send())
   await waitFor(() => posted.length === 1)
 
   expect(posted).toEqual([
@@ -180,9 +185,11 @@ it.each([
 
 it('puts a cancelled message back before the draft', async () => {
   let cancelled = false
+  const urls: string[] = []
   await renderPane(
     () => (cancelled ? [] : [heldMessage]),
-    () => {
+    (url) => {
+      urls.push(url)
       cancelled = true
       return jsonResponse({
         ok: true,
@@ -208,6 +215,7 @@ it('puts a cancelled message back before the draft', async () => {
 
   const textarea = replyField()
   const snapshot = () => ({
+    urls,
     draft: textarea.value,
     focused: document.activeElement === textarea,
     cursor: textarea.selectionStart,
@@ -217,6 +225,7 @@ it('puts a cancelled message back before the draft', async () => {
     ),
   })
   expect(snapshot()).toEqual({
+    urls: ['/api/sessions/held-session/queued-prompts/held-prompt/cancel'],
     draft: 'Held text\n\nDraft text',
     focused: true,
     cursor: 'Held text\n\nDraft text'.length,
@@ -224,10 +233,53 @@ it('puts a cancelled message back before the draft', async () => {
   })
 })
 
+it('keeps a failing send after messages are cancelled during it', async () => {
+  let held = ['first', 'second']
+  let resolveSend: (response: Response) => void = () => undefined
+  const send = new Promise<Response>((resolve) => {
+    resolveSend = resolve
+  })
+  await renderPane(
+    () =>
+      held.map((id) => ({
+        ...heldMessage,
+        content: [{ type: 'text', text: id }],
+        queuedPromptId: id,
+      })),
+    (url) => {
+      const id = held.find((id) => url.endsWith(`/${id}/cancel`))
+      if (id === undefined) return send
+      held = held.filter((other) => other !== id)
+      return jsonResponse({ ok: true, content: id, attachments: [] })
+    },
+  )
+  const cancelButtons = () => document.querySelectorAll('.chat-held-cancel')
+  await waitFor(() => cancelButtons().length === 2)
+  await act(async () => userEvent.fill(replyField(), 'A message'))
+  await act(async () => userEvent.keyboard('{Enter}'))
+
+  await act(async () => userEvent.click(find('.chat-held-cancel')))
+  await waitFor(() => replyField().value === 'first')
+  await waitFor(() => cancelButtons().length === 1)
+  await act(async () => userEvent.click(find('.chat-held-cancel')))
+  await waitFor(() => replyField().value === 'second\n\nfirst')
+  await act(async () => {
+    resolveSend(jsonResponse({ error: 'send failed' }, 500))
+    await send
+  })
+  await waitFor(() => replyField().value !== 'second\n\nfirst')
+
+  expect(replyField().value).toBe('second\n\nfirst\n\nA message')
+})
+
 it('offers no retry for a message that is no longer held', async () => {
+  const urls: string[] = []
   await renderPane(
     () => [heldMessage],
-    () => jsonResponse({ error: 'queued prompt is not held' }, 409),
+    (url) => {
+      urls.push(url)
+      return jsonResponse({ error: 'queued prompt is not held' }, 409)
+    },
   )
   await waitFor(
     () => document.querySelector('.chat-held-actions button') !== null,
@@ -238,16 +290,18 @@ it('offers no retry for a message that is no longer held', async () => {
 
   const toast = find('.async-action-item--toast')
   const snapshot = () => ({
+    urls,
     title: toast.querySelector('strong')?.textContent,
     error: toast.querySelector('.async-action-error')?.textContent,
     buttons: Array.from(
       toast.querySelectorAll('button'),
-      (button) => button.textContent,
-    ).filter((text) => text === 'Retry'),
+      (button) => button.ariaLabel ?? button.textContent,
+    ),
   })
   expect(snapshot()).toEqual({
+    urls: ['/api/sessions/held-session/queued-prompts/held-prompt/send-now'],
     title: 'Could not send message',
     error: 'The message was already sent or cancelled.',
-    buttons: [],
+    buttons: ['Dismiss'],
   })
 })

@@ -6,11 +6,12 @@ import {
 } from '#async-action-feedback'
 import { prependSessionAttachments } from '#components/use-attachments'
 import { prependComposerDraftForSession } from '#components/use-composer-draft'
-import { postQueuedPromptAction } from '#queued-prompt-http'
+import { isOkResponse, postQueuedPromptAction } from '#queued-prompt-http'
 import type { ChatItem } from '#types'
 
 export type HeldPromptProps = {
-  // Send now or Cancel is running on the message.
+  // Send now and Cancel cannot be used: one of them is running, or the server
+  // does not have the message yet.
   busy: boolean
   onSendNow: () => void
   onCancel: () => void
@@ -20,15 +21,6 @@ type CancelResponse = {
   ok: true
   content: string
   attachments: { name: string; mimeType?: string; data: string }[]
-}
-
-function isOkResponse(value: unknown): value is { ok: true } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'ok' in value &&
-    value.ok === true
-  )
 }
 
 function isCancelResponse(value: unknown): value is CancelResponse {
