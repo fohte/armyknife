@@ -1,0 +1,69 @@
+.conversation-pane {
+  --own-message-band-height: 36px;
+}
+
+.conversation-pane[data-mobile='true'] {
+  --own-message-band-height: 44px;
+}
+
+/* Laid over the conversation so that showing it does not move the messages. */
+.own-message-band {
+  position: absolute;
+  /* Above the hover menu of a message. */
+  z-index: 5;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  height: var(--own-message-band-height);
+  box-sizing: border-box;
+  padding: 0 max(24px, calc((100% - 672px) / 2));
+  border-bottom: 1px solid var(--aw-border);
+  background: var(--aw-bg-surface);
+  font-family: var(--font-sans);
+}
+
+.conversation-pane[data-mobile='true'] .own-message-band {
+  padding: 0 16px;
+}
+
+.own-message-band button {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--aw-text-primary);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+
+.own-message-band-from {
+  flex: none;
+  color: var(--aw-text-secondary);
+  font-size: 12px;
+}
+
+.own-message-band-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-timeline-area:has(> .own-message-band)
+  > .conversation-link-missing-notice {
+  top: calc(var(--own-message-band-height) + 12px);
+}
+
+/* Keeps an element focused by Tab from scrolling in under the band. */
+.conversation-scroll
+  :is(a, button, input, textarea, select, summary, [tabindex]) {
+  scroll-margin-top: var(--own-message-band-height);
+}

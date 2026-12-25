@@ -12,6 +12,7 @@ import {
 } from '#async-action-feedback'
 import { useAgentUsageContext } from '#components/agent-usage-context'
 import { ConversationLinkMissingNotice } from '#components/conversation-link-missing-notice'
+import { ConversationOwnMessageBand } from '#components/conversation-own-message-band'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import { ConversationSelectionReply } from '#components/conversation-selection-reply'
@@ -383,6 +384,10 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
             {...(actionFeedback === null
               ? {}
               : { actionHandlers: actionFeedback })}
+          />
+          <ConversationOwnMessageBand
+            scrollRef={conversationScrollRef}
+            hidden={keyboard !== null}
           />
           {linkedWindow ? (
             <Button

@@ -56,6 +56,7 @@ const appTestFiles = [
   'src/components/pending-card-title.browser.test.tsx',
   'src/components/pending-cards-inline.browser.test.tsx',
   'src/components/conversation-pane-view.browser.test.tsx',
+  'src/components/conversation-own-message-band.browser.test.tsx',
   'src/components/conversation-pane-view-keyboard.browser.test.tsx',
   'src/components/conversation-pane-view-reply-height.browser.test.tsx',
   'src/components/inbox-item-pane-view-keyboard.browser.test.tsx',
