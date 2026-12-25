@@ -47,7 +47,7 @@ impl BackgroundTaskTracker {
             } else {
                 None
             },
-            output_path: background_task_output_path(kind, result),
+            output_path: background_task_output_path(kind, record, result),
         });
     }
 
@@ -197,16 +197,31 @@ struct RunningBackgroundTask {
     output_path: Option<PathBuf>,
 }
 
-fn background_task_output_path(kind: BackgroundTaskKind, result: &Value) -> Option<PathBuf> {
+fn background_task_output_path(
+    kind: BackgroundTaskKind,
+    record: &Value,
+    result: &Value,
+) -> Option<PathBuf> {
     if kind != BackgroundTaskKind::BackgroundTask {
         return None;
     }
+    if let Some(path) = record
+        .get("toolUseResult")
+        .and_then(|result| result.get("backgroundOutputPath"))
+        .and_then(Value::as_str)
+    {
+        return Some(PathBuf::from(path));
+    }
+    // Slimmed transcripts drop the structured value and keep only this text.
     let text = tool_result_text(result.get("content")?)?;
     let path = text
         .split_once("Output is being written to:")?
         .1
         .trim()
         .lines()
+        .next()?
+        // The next sentence follows the path on the same line.
+        .split(". ")
         .next()?
         .trim();
     (!path.is_empty()).then(|| PathBuf::from(path))
@@ -372,6 +387,58 @@ mod tests {
             )
             .unwrap(),
             (background_bash_messages(), vec![running_background_task]),
+        );
+    }
+
+    #[rstest]
+    #[case::structured_value(
+        background_bash_transcript()
+            .replace(
+                r#""toolUseResult":{}"#,
+                r#""toolUseResult":{"backgroundOutputPath":"/fixture/structured-output.log"}"#,
+            )
+            .replace(
+                "/fixture/task-output.log",
+                "/fixture/task-output.log. You will be notified when it completes — do not poll that file or sleep while waiting.",
+            ),
+        "/fixture/structured-output.log"
+    )]
+    #[case::run_in_background_text(
+        background_bash_transcript().replace(
+            "/fixture/task-output.log",
+            "/fixture/task-output.log. You will be notified when it completes — do not poll that file or sleep while waiting.",
+        ),
+        "/fixture/task-output.log"
+    )]
+    #[case::timed_out_text(
+        timed_out_bash_transcript().replace(
+            "/fixture/task-output.log",
+            "/fixture/task-output.log. You will be notified when it completes. It is running now: do not start a second copy while it runs.",
+        ),
+        "/fixture/task-output.log"
+    )]
+    fn reads_the_output_path_of_a_background_bash_task(
+        running_background_task: BackgroundTask,
+        #[case] transcript: String,
+        #[case] expected_path: &str,
+    ) {
+        assert_eq!(
+            parse_with_background_tasks_and_peer_out_messages(
+                Cursor::new(transcript),
+                None,
+                None,
+                None,
+                timestamp("2026-01-01T00:01:30Z"),
+                &[],
+            )
+            .unwrap(),
+            (
+                background_bash_messages(),
+                vec![BackgroundTask {
+                    output_path: Some(PathBuf::from(expected_path)),
+                    ..running_background_task
+                }],
+            ),
         );
     }
 
