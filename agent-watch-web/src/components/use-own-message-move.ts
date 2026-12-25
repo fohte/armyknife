@@ -251,8 +251,8 @@ export function useOwnMessageMove(
 
   // Moves with `go` one message up or down, from the one being opened or else
   // as `find` picks, after loading the list when that cannot be told. Calls
-  // `nowhere` when there is nothing to pick, except for a move up from the
-  // message being opened. Returns whether the press is taken.
+  // `nowhere` when there is nothing to pick, except for a move up that follows
+  // one not arrived yet. Returns whether the press is taken.
   const request = useCallback(
     (
       up: boolean,
