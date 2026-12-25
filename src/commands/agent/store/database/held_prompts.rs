@@ -1,0 +1,162 @@
+//! Watch-web messages the server keeps until the session is idle.
+
+use std::path::Path;
+
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use rusqlite::{Connection, params};
+
+use super::resolution_lock::lock_resolution_file;
+use super::{WatchWebQueuedAttachment, WatchWebQueuedPrompt, open_connection, validate_session_id};
+use crate::shared::file_lock::LockedFile;
+
+/// Why a queued prompt has not been handed to the agent. `None` on a row means it was sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WatchWebPromptHold {
+    Held,
+    Delivering,
+    Undelivered,
+    Cancelled,
+}
+
+impl WatchWebPromptHold {
+    pub(super) fn from_db_value(value: Option<String>) -> Result<Option<Self>> {
+        let Some(value) = value else {
+            return Ok(None);
+        };
+        match value.as_str() {
+            "held" => Ok(Some(Self::Held)),
+            "delivering" => Ok(Some(Self::Delivering)),
+            "undelivered" => Ok(Some(Self::Undelivered)),
+            "cancelled" => Ok(Some(Self::Cancelled)),
+            _ => anyhow::bail!("unknown watch-web queued prompt hold state: {value}"),
+        }
+    }
+}
+
+pub(crate) fn insert(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+    content: &str,
+    attachments: &[WatchWebQueuedAttachment],
+    queued_at: DateTime<Utc>,
+) -> Result<()> {
+    connection(sessions_dir, session_id)?.execute(
+        "INSERT INTO watch_web_queued_prompt
+             (session_id, message_id, content, attachments, sent_at, hold_state)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'held')",
+        params![
+            session_id,
+            message_id,
+            content,
+            serde_json::to_string(attachments)?,
+            queued_at.to_rfc3339(),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Also finds cancelled messages, which every other reader skips.
+pub(crate) fn find(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+) -> Result<Option<WatchWebQueuedPrompt>> {
+    let connection = connection(sessions_dir, session_id)?;
+    Ok(
+        super::queued_prompts::query_queued_prompts(&connection, session_id, true)?
+            .into_iter()
+            .find(|prompt| prompt.message_id.as_deref() == Some(message_id)),
+    )
+}
+
+/// Takes the right to deliver a held message. Only one caller across processes gets `true`.
+pub(crate) fn claim(
+    sessions_dir: &Path,
+    session_id: &str,
+    id: i64,
+    sent_at: DateTime<Utc>,
+) -> Result<bool> {
+    let updated = connection(sessions_dir, session_id)?.execute(
+        "UPDATE watch_web_queued_prompt
+         SET hold_state = 'delivering', sent_at = ?3, awaiting_turn = 1
+         WHERE session_id = ?1 AND id = ?2 AND hold_state = 'held'",
+        params![session_id, id, sent_at.to_rfc3339()],
+    )?;
+    Ok(updated == 1)
+}
+
+pub(crate) fn finish(
+    sessions_dir: &Path,
+    session_id: &str,
+    id: i64,
+    delivered: bool,
+) -> Result<()> {
+    let sql = if delivered {
+        "UPDATE watch_web_queued_prompt SET hold_state = NULL
+         WHERE session_id = ?1 AND id = ?2 AND hold_state = 'delivering'"
+    } else {
+        "UPDATE watch_web_queued_prompt SET hold_state = 'undelivered', awaiting_turn = 0
+         WHERE session_id = ?1 AND id = ?2 AND hold_state = 'delivering'"
+    };
+    connection(sessions_dir, session_id)?.execute(sql, params![session_id, id])?;
+    Ok(())
+}
+
+pub(crate) fn cancel(sessions_dir: &Path, session_id: &str, id: i64) -> Result<bool> {
+    let updated = connection(sessions_dir, session_id)?.execute(
+        "UPDATE watch_web_queued_prompt SET hold_state = 'cancelled'
+         WHERE session_id = ?1 AND id = ?2 AND hold_state = 'held'",
+        params![session_id, id],
+    )?;
+    Ok(updated == 1)
+}
+
+/// Marks every held message undelivered, for a session that will not become idle again.
+pub(crate) fn give_up(sessions_dir: &Path, session_id: &str) -> Result<()> {
+    connection(sessions_dir, session_id)?.execute(
+        "UPDATE watch_web_queued_prompt SET hold_state = 'undelivered'
+         WHERE session_id = ?1 AND hold_state = 'held'",
+        [session_id],
+    )?;
+    Ok(())
+}
+
+/// Sessions with a message still to deliver or to settle.
+pub(crate) fn pending_session_ids(sessions_dir: &Path) -> Result<Vec<String>> {
+    if !sessions_dir.exists() {
+        return Ok(Vec::new());
+    }
+    let connection = open_connection(sessions_dir)?;
+    let mut statement = connection.prepare(
+        "SELECT DISTINCT session_id FROM watch_web_queued_prompt
+         WHERE hold_state IN ('held', 'delivering')",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
+}
+
+/// Whether a delivered held message has not yet started a turn.
+pub(crate) fn awaiting_turn(sessions_dir: &Path, session_id: &str) -> Result<bool> {
+    Ok(connection(sessions_dir, session_id)?.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM watch_web_queued_prompt
+             WHERE session_id = ?1 AND awaiting_turn = 1
+         )",
+        [session_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Held while delivering, across processes, so a `delivering` row seen under it is abandoned.
+pub(crate) fn lock_delivery(sessions_dir: &Path, session_id: &str) -> Result<LockedFile> {
+    validate_session_id(session_id)?;
+    lock_resolution_file(sessions_dir, "watch-web-held-delivery-locks", session_id)
+}
+
+fn connection(sessions_dir: &Path, session_id: &str) -> Result<Connection> {
+    validate_session_id(session_id)?;
+    open_connection(sessions_dir)
+}

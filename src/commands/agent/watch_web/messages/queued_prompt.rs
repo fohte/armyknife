@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc};
 
 use super::{ChatItem, EventKind, UserContentPart};
-use crate::commands::agent::store::{WatchWebQueuedAttachment, WatchWebQueuedPrompt};
+use crate::commands::agent::store::{
+    WatchWebPromptHold, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
+};
 
 const ID_MARKER_PREFIX: &str = "<!-- armyknife-queued-prompt-id:";
 const ID_MARKER_SUFFIX: &str = " -->";
@@ -87,6 +89,7 @@ pub(super) fn chat_item(prompt: &WatchWebQueuedPrompt) -> ChatItem {
         content: user_content(prompt),
         queued_prompt_id: prompt.message_id.clone(),
         undelivered: false,
+        when_idle: prompt.hold == Some(WatchWebPromptHold::Held),
         from: None,
         timestamp: Some(prompt.sent_at.to_rfc3339()),
     }
@@ -386,6 +389,7 @@ mod tests {
             resolved: false,
             receiver_pid: None,
             sent_at: Utc::now(),
+            hold: None,
         };
 
         assert_eq!(
@@ -405,6 +409,7 @@ mod tests {
                 }],
                 queued_prompt_id: prompt.message_id.clone(),
                 undelivered: false,
+                when_idle: false,
                 from: None,
                 timestamp: Some(prompt.sent_at.to_rfc3339()),
             }],
@@ -423,6 +428,7 @@ mod tests {
             resolved: false,
             receiver_pid: None,
             sent_at: Utc::now(),
+            hold: None,
         };
 
         assert_eq!(
@@ -475,6 +481,7 @@ mod tests {
             resolved: false,
             receiver_pid: None,
             sent_at: set_at,
+            hold: None,
         };
 
         assert_eq!(
@@ -538,6 +545,7 @@ mod tests {
             resolved: true,
             receiver_pid: None,
             sent_at: recorded_at,
+            hold: None,
         };
         let mut messages = vec![
             ChatItem::User {
@@ -621,6 +629,7 @@ mod tests {
             resolved: false,
             receiver_pid: None,
             sent_at: Utc::now(),
+            hold: None,
         };
 
         let resolved = resolve_transcript_messages(&mut messages, &[prompt]);
@@ -658,6 +667,7 @@ mod tests {
             resolved: false,
             receiver_pid: None,
             sent_at: Utc::now(),
+            hold: None,
         };
 
         assert_eq!(
@@ -668,6 +678,7 @@ mod tests {
                 }],
                 queued_prompt_id: Some("fixture-message-cyan".to_owned()),
                 undelivered: false,
+                when_idle: false,
                 from: None,
                 timestamp: Some(prompt.sent_at.to_rfc3339()),
             },
@@ -729,6 +740,7 @@ mod tests {
             resolved: false,
             receiver_pid: None,
             sent_at: Utc::now(),
+            hold: None,
         }];
 
         assert_eq!(
@@ -788,6 +800,7 @@ mod tests {
             resolved: false,
             receiver_pid: None,
             sent_at: Utc::now(),
+            hold: None,
         }];
 
         assert_eq!(
@@ -833,6 +846,7 @@ mod tests {
             resolved: true,
             receiver_pid: None,
             sent_at: Utc::now(),
+            hold: None,
         };
         let mut messages = [ChatItem::Event {
             kind: EventKind::Armyknife,

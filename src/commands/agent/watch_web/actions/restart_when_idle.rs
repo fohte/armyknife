@@ -15,12 +15,17 @@ pub(super) fn should_restart_when_idle(session: &Session, codex_idle: bool) -> b
 }
 
 pub(super) fn should_restart_when_idle_except_codex(session: &Session) -> bool {
+    is_idle_except_codex(session) && super::super::session_restart::can_restart(session)
+}
+
+/// Whether the agent has nothing left to do, for restarts and held messages alike.
+fn is_idle_except_codex(session: &Session) -> bool {
     matches!(
         session.status,
         SessionStatus::Stopped | SessionStatus::Paused
     ) && !session.has_pending_bg_tasks()
         && !session.has_pending_permission_requests()
-        && super::super::session_restart::can_restart(session)
+        && !session.sweep_signaled
 }
 
 #[cfg(test)]

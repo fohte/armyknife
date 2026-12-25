@@ -38,6 +38,9 @@ pub(super) enum ChatItem {
         queued_prompt_id: Option<String>,
         #[serde(skip_serializing_if = "is_false")]
         undelivered: bool,
+        /// Still with the server, which sends it once the session is idle.
+        #[serde(rename = "whenIdle", skip_serializing_if = "is_false")]
+        when_idle: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         timestamp: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]

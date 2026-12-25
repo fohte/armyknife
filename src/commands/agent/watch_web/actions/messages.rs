@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use anyhow::Result;
 use axum::Json;
 use axum::extract::{Path as RoutePath, State};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use tokio::sync::OwnedMutexGuard;
 
@@ -46,6 +46,8 @@ pub(super) struct MessageRequest {
     images: Vec<attachments::LegacyImageRequest>,
     #[serde(default, rename = "messageId")]
     message_id: Option<String>,
+    #[serde(default, rename = "whenIdle")]
+    when_idle: bool,
 }
 
 fn is_valid_message_id(message_id: &str) -> bool {
@@ -100,6 +102,21 @@ pub(super) async fn send_message(
     .await?;
     if message_id_exists {
         return Err(ApiError::conflict("message ID has already been used"));
+    }
+    if request.when_idle {
+        super::held_prompts::hold(
+            &state,
+            sessions_dir,
+            session.session_id,
+            message_id.clone(),
+            request.content,
+            attachments,
+        )
+        .await?;
+        return Ok(Json(MessageSuccess {
+            ok: true,
+            queued_prompt_id: message_id,
+        }));
     }
     let marker = if session.engine == Engine::Claude {
         let session_id = session.session_id.clone();
@@ -172,18 +189,7 @@ pub(super) async fn send_message(
             return Err(error);
         }
     };
-    let session_id_for_wait = pending_session_id.clone();
-    if let Err(error) = run_blocking(move || {
-        store::clear_watch_web_until_done_wait_from(&sessions_dir_for_wait, &session_id_for_wait)
-    })
-    .await
-    {
-        tracing::warn!(
-            session_id = %pending_session_id,
-            error = %error.message,
-            "failed to clear until-done wait after delivering a watch-web message"
-        );
-    }
+    clear_until_done_wait(sessions_dir_for_wait, &pending_session_id).await;
     Ok(Json(MessageSuccess {
         ok: true,
         queued_prompt_id,
@@ -392,8 +398,27 @@ where
                 return Err(error);
             }
         };
+    record_delivery(
+        sessions_dir,
+        &session.session_id,
+        queued_prompt_id,
+        receiver_pid,
+        sent_at,
+    )
+    .await;
+    Ok(Some(message_id))
+}
+
+/// Saves what a delivered message changes besides its own row.
+pub(super) async fn record_delivery(
+    sessions_dir: PathBuf,
+    session_id: &str,
+    queued_prompt_id: i64,
+    receiver_pid: Option<u32>,
+    sent_at: DateTime<Utc>,
+) {
     if let Some(receiver_pid) = receiver_pid {
-        let update_session_id = session.session_id.clone();
+        let update_session_id = session_id.to_owned();
         let receiver_sessions_dir = sessions_dir.clone();
         if let Err(error) = run_blocking(move || {
             store::set_watch_web_queued_prompt_receiver_pid_from(
@@ -406,15 +431,15 @@ where
         .await
         {
             tracing::warn!(
-                session_id = %session.session_id,
+                session_id,
                 error = %error.message,
                 "failed to save the receiving process for a watch-web queued prompt"
             );
         }
     }
-    let session_id = session.session_id.clone();
+    let update_session_id = session_id.to_owned();
     if let Err(error) = run_blocking(move || {
-        store::update_session_in(&sessions_dir, &session_id, |session| {
+        store::update_session_in(&sessions_dir, &update_session_id, |session| {
             if session
                 .last_prompted_at
                 .is_some_and(|last_prompted_at| last_prompted_at > sent_at)
@@ -428,12 +453,26 @@ where
     .await
     {
         tracing::warn!(
-            session_id = %session.session_id,
+            session_id,
             error = %error.message,
             "failed to save the prompt timestamp after delivering a watch-web message"
         );
     }
-    Ok(Some(message_id))
+}
+
+pub(super) async fn clear_until_done_wait(sessions_dir: PathBuf, session_id: &str) {
+    let wait_session_id = session_id.to_owned();
+    if let Err(error) = run_blocking(move || {
+        store::clear_watch_web_until_done_wait_from(&sessions_dir, &wait_session_id)
+    })
+    .await
+    {
+        tracing::warn!(
+            session_id,
+            error = %error.message,
+            "failed to clear until-done wait after delivering a watch-web message"
+        );
+    }
 }
 
 pub(super) async fn remove_attachments(paths: Vec<PathBuf>) {

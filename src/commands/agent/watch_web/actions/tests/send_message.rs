@@ -64,6 +64,7 @@ async fn send_message_records_the_receiving_pid(action_context: ActionContext) {
                 resolved: false,
                 receiver_pid: Some(4242),
                 sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                hold: None,
             }],
         ),
     );

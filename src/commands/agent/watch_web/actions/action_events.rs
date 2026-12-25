@@ -176,6 +176,7 @@ mod tests {
                     sent_at: chrono::Utc
                         .with_ymd_and_hms(2026, 3, 14, 9, 26, 53)
                         .unwrap(),
+                    hold: None,
                 },
                 "fixture-session".to_owned(),
                 "<armyknife-todo-completed>The user marked the to-do as done: Review the fixture.</armyknife-todo-completed>\n<!-- armyknife-queued-prompt-id:<message-id> -->".to_owned(),

@@ -159,6 +159,16 @@ pub(super) async fn get_messages(
         for result in (loaders.until_done_results)(&session_id)? {
             insert_until_done_result_event(&mut conversation.messages, &result);
         }
+        // Messages waiting for idle come after everything that has happened or is queued.
+        conversation.messages.sort_by_key(|message| {
+            matches!(
+                message,
+                super::ChatItem::QueuedUser {
+                    when_idle: true,
+                    ..
+                }
+            )
+        });
         conversation.update_metadata();
         if pending_prompt_ids.is_empty() {
             conversation.confirmed_queued_prompt_ids.clear();

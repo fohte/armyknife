@@ -5,12 +5,13 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{OwnedMutexGuard, broadcast, watch};
 
 use super::super::{
-    ActionRuntime, PendingSessionResumes, SessionActionLocks, live_until_done_runtime,
+    ActionRuntime, PendingSessionResumes, SessionActionLocks, held_prompts as held_prompts_actions,
+    live_until_done_runtime,
 };
-use crate::commands::agent::store;
+use crate::commands::agent::store::{self, WatchWebPromptHold, WatchWebQueuedPrompt, held_prompts};
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
 mod retry_scheduler;
@@ -20,8 +21,9 @@ pub(in crate::commands::agent::watch_web) use retry_scheduler::RetryScheduler;
 
 const CODEX_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 const MAX_CODEX_RETRIES: u8 = 5;
+const RESUME_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 
-enum RestartDecision {
+enum IdleDecision {
     Wait,
     RetryCodex(RetryContext),
     RetryClaude {
@@ -31,7 +33,7 @@ enum RestartDecision {
     WaitForStoreEvent {
         retry_count: u8,
     },
-    Restart,
+    Ready,
 }
 
 #[derive(Clone)]
@@ -112,17 +114,21 @@ async fn process_all(
 ) {
     let path = sessions_dir.to_path_buf();
     let session_ids = match tokio::task::spawn_blocking(move || {
-        store::pending_watch_web_restart_when_idle_session_ids_from(&path)
+        let mut ids = store::pending_watch_web_restart_when_idle_session_ids_from(&path)?;
+        ids.extend(held_prompts::pending_session_ids(&path)?);
+        ids.sort();
+        ids.dedup();
+        Ok::<_, anyhow::Error>(ids)
     })
     .await
     {
         Ok(Ok(session_ids)) => session_ids,
         Ok(Err(error)) => {
-            tracing::warn!(error = %format!("{error:#}"), "failed to load pending restart-when-idle requests");
+            tracing::warn!(error = %format!("{error:#}"), "failed to load sessions waiting for idle");
             return;
         }
         Err(error) => {
-            tracing::warn!(error = %format!("{error:#}"), "pending restart-when-idle query worker failed");
+            tracing::warn!(error = %format!("{error:#}"), "idle wait query worker failed");
             return;
         }
     };
@@ -141,7 +147,7 @@ async fn process_all(
             process_pending_with_retry(worker_context.clone(), session_id, RetryContext::default())
                 .await
         {
-            tracing::warn!(error = %format!("{error:#}"), "failed to restart idle session");
+            tracing::warn!(error = %format!("{error:#}"), "failed to process idle session");
         }
     }
 }
@@ -165,7 +171,7 @@ pub(in crate::commands::agent::watch_web) async fn process_pending(
     };
     let result = process_pending_inner(worker_context, session_id, RetryContext::default()).await;
     if let Err(error) = &result {
-        tracing::warn!(error = %format!("{error:#}"), "failed to restart idle session");
+        tracing::warn!(error = %format!("{error:#}"), "failed to process idle session");
     }
     result
 }
@@ -187,33 +193,51 @@ async fn process_pending_inner(
     session_id: String,
     mut context: RetryContext,
 ) -> Result<bool> {
-    let _guard = super::super::messages::lock_session_action(
+    let guard = super::super::messages::lock_session_action(
         &worker_context.session_action_locks,
         &session_id,
     )
     .await;
     let load_path = worker_context.sessions_dir.clone();
     let load_id = session_id.clone();
-    let loaded = tokio::task::spawn_blocking(move || {
+    let (session, restart_pending, mut unsent) = tokio::task::spawn_blocking(move || {
         let session = store::load_session_from(&load_path, &load_id)?;
         let restart_pending = store::watch_web_restart_when_idle_from(&load_path, &load_id)?;
-        Ok::<_, anyhow::Error>((session, restart_pending))
+        let mut unsent = store::watch_web_queued_prompts_from(&load_path, &load_id)?;
+        unsent.retain(|prompt| {
+            matches!(
+                prompt.hold,
+                Some(WatchWebPromptHold::Held | WatchWebPromptHold::Delivering)
+            )
+        });
+        Ok::<_, anyhow::Error>((session, restart_pending, unsent))
     })
     .await
-    .context("pending restart lookup worker failed")??;
-    if !loaded.1 {
+    .context("pending idle lookup worker failed")??;
+    if !restart_pending && unsent.is_empty() {
         worker_context.retries.cancel(&session_id).await;
         return Ok(false);
     }
-    let Some(session) = loaded.0 else {
-        clear_pending(
-            &worker_context.sessions_dir,
-            &session_id,
-            &worker_context.retries,
-        )
-        .await?;
+    let Some(session) = session else {
+        if restart_pending {
+            clear_pending(
+                &worker_context.sessions_dir,
+                &session_id,
+                &worker_context.retries,
+            )
+            .await?;
+        }
         return Ok(false);
     };
+    if unsent
+        .iter()
+        .any(|prompt| prompt.hold == Some(WatchWebPromptHold::Delivering))
+    {
+        held_prompts_actions::recover(worker_context.sessions_dir.clone(), session.clone())
+            .await
+            .map_err(|error| anyhow::anyhow!(error.message))?;
+        unsent.retain(|prompt| prompt.hold == Some(WatchWebPromptHold::Held));
+    }
     context.codex_retries = worker_context
         .retries
         .retry_count(&session_id, session.updated_at)
@@ -222,15 +246,37 @@ async fn process_pending_inner(
         context.claude_grace_elapsed_for = None;
     }
     if session.status == SessionStatus::Ended || session.archived_at.is_some() {
-        clear_pending(
-            &worker_context.sessions_dir,
-            &session_id,
-            &worker_context.retries,
-        )
-        .await?;
+        let sessions_dir = worker_context.sessions_dir.clone();
+        let give_up_id = session_id.clone();
+        tokio::task::spawn_blocking(move || held_prompts::give_up(&sessions_dir, &give_up_id))
+            .await
+            .context("held message worker failed")??;
+        if restart_pending {
+            clear_pending(
+                &worker_context.sessions_dir,
+                &session_id,
+                &worker_context.retries,
+            )
+            .await?;
+        }
         return Ok(false);
     }
-    if !super::should_restart_when_idle_except_codex(&session) {
+    // A pending restart goes first; held messages wait until the session has resumed.
+    let restart = restart_pending && super::super::super::session_restart::can_restart(&session);
+    let next_held = if restart {
+        None
+    } else {
+        let sessions_dir = worker_context.sessions_dir.clone();
+        let awaiting_id = session_id.clone();
+        let awaiting_turn = !unsent.is_empty()
+            && tokio::task::spawn_blocking(move || {
+                held_prompts::awaiting_turn(&sessions_dir, &awaiting_id)
+            })
+            .await
+            .context("held message worker failed")??;
+        unsent.into_iter().next().filter(|_| !awaiting_turn)
+    };
+    if (!restart && next_held.is_none()) || !super::is_idle_except_codex(&session) {
         return Ok(false);
     }
 
@@ -246,9 +292,9 @@ async fn process_pending_inner(
     })
     .await
     .context("pending session status worker failed")?;
-    match decide_restart(&session_with_pending, codex_idle, context, Utc::now()) {
-        RestartDecision::Wait => Ok(false),
-        RestartDecision::WaitForStoreEvent { retry_count } => {
+    match decide_when_idle(&session_with_pending, codex_idle, context, Utc::now()) {
+        IdleDecision::Wait => Ok(false),
+        IdleDecision::WaitForStoreEvent { retry_count } => {
             tracing::info!(
                 event = "agent.watch_web.restart_when_idle.codex_retry_limit_reached",
                 session_id,
@@ -257,7 +303,7 @@ async fn process_pending_inner(
             );
             Ok(false)
         }
-        RestartDecision::RetryCodex(next_context) => {
+        IdleDecision::RetryCodex(next_context) => {
             if schedule_retry(
                 &worker_context,
                 CODEX_RETRY_INTERVAL,
@@ -277,36 +323,49 @@ async fn process_pending_inner(
             }
             Ok(false)
         }
-        RestartDecision::RetryClaude { delay, context } => {
+        IdleDecision::RetryClaude { delay, context } => {
             schedule_retry(&worker_context, delay, session_id, context).await;
             Ok(false)
         }
-        RestartDecision::Restart => {
-            execute_deferred_restart(worker_context, session_id, session_with_pending).await
-        }
+        IdleDecision::Ready => match next_held {
+            Some(prompt) => {
+                deliver_held(
+                    worker_context,
+                    session_id,
+                    session_with_pending,
+                    prompt,
+                    guard,
+                )
+                .await?;
+                Ok(false)
+            }
+            None => {
+                execute_deferred_restart(worker_context, session_id, session_with_pending).await
+            }
+        },
     }
 }
 
-fn decide_restart(
+fn decide_when_idle(
     session: &Session,
     codex_idle: bool,
     context: RetryContext,
     now: DateTime<Utc>,
-) -> RestartDecision {
-    if !super::should_restart_when_idle_except_codex(session) {
-        return RestartDecision::Wait;
+) -> IdleDecision {
+    if !super::is_idle_except_codex(session) {
+        return IdleDecision::Wait;
     }
     if session.engine == Engine::Codex && !codex_idle {
         let retry_count = context.codex_retries;
         return match next_codex_retry_context(context) {
-            Some(context) => RestartDecision::RetryCodex(context),
-            None => RestartDecision::WaitForStoreEvent { retry_count },
+            Some(context) => IdleDecision::RetryCodex(context),
+            None => IdleDecision::WaitForStoreEvent { retry_count },
         };
     }
     if let Some(delay) = claude_restart_grace_delay(session, context.clone(), now)
         && !delay.is_zero()
     {
-        return RestartDecision::RetryClaude {
+        return IdleDecision::RetryClaude {
             delay,
             context: RetryContext {
                 codex_retries: context.codex_retries,
@@ -314,7 +373,7 @@ fn decide_restart(
             },
         };
     }
-    RestartDecision::Restart
+    IdleDecision::Ready
 }
 
 async fn schedule_retry(
@@ -327,6 +386,49 @@ async fn schedule_retry(
         .retries
         .schedule(delay, worker_context.clone(), session_id, context)
         .await
+}
+
+async fn deliver_held(
+    worker_context: RestartWorkerContext,
+    session_id: String,
+    session: Session,
+    prompt: WatchWebQueuedPrompt,
+    guard: OwnedMutexGuard<()>,
+) -> Result<()> {
+    let generation = tokio::task::spawn_blocking({
+        let sessions_dir = worker_context.sessions_dir.clone();
+        let session_id = session_id.clone();
+        move || store::watch_web_session_start_generation_from(&sessions_dir, &session_id)
+    })
+    .await
+    .context("session generation lookup worker failed")??;
+    if worker_context
+        .resume_pending
+        .is_pending(&session_id, session.status, generation)
+        .await
+    {
+        schedule_retry(
+            &worker_context,
+            RESUME_RETRY_INTERVAL,
+            session_id,
+            RetryContext::default(),
+        )
+        .await;
+        return Ok(());
+    }
+    if let Err(error) = held_prompts_actions::deliver(
+        worker_context.sessions_dir,
+        worker_context.runtime,
+        worker_context.resume_pending,
+        session,
+        prompt,
+        guard,
+    )
+    .await
+    {
+        tracing::warn!(session_id, error = %error.message, "failed to deliver a held message");
+    }
+    Ok(())
 }
 
 async fn execute_deferred_restart(
