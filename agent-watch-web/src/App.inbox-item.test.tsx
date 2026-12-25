@@ -983,6 +983,7 @@ it('marks the option chosen elsewhere and answers no proposal from a settled ite
       resolved: false,
       resolution: null,
       comment: null,
+      createdAt: '2020-01-01T00:00:00.000Z',
     },
   ]
   cardRecords = [
