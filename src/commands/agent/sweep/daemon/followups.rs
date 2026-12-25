@@ -12,8 +12,8 @@ use tokio::sync::mpsc;
 use super::super::dead_sessions::{self, Liveness};
 use super::super::pause::{RETRY_AFTER, after};
 use super::super::{
-    configured_pause_timeout, crit_cleanup, leftover_processes, pane_release,
-    review_marker_cleanup, settled_waits, tmpdir_cleanup, undelivered_redelivery, with_live_probe,
+    crit_cleanup, leftover_processes, pane_release, review_marker_cleanup, settled_waits,
+    tmpdir_cleanup, undelivered_redelivery, with_live_probe,
 };
 use super::jobs::{Jobs, Pass};
 use super::subscriptions::Subscriptions;
@@ -26,6 +26,7 @@ use crate::infra::process::is_process_alive;
 use crate::shared::config::Config;
 use crate::shared::human_in_the_loop::review_marker_holders;
 
+mod pane_releases;
 mod pull_requests;
 mod wait_checks;
 
@@ -343,33 +344,6 @@ impl Followups {
         }
     }
 
-    fn release_panes(
-        &mut self,
-        host: &impl pane_release::PaneHost,
-        now: DateTime<Utc>,
-        config: &Config,
-    ) {
-        let due = self.jobs.take_due(Pass::PaneRelease, now);
-        if due.is_empty() {
-            return;
-        }
-        let released =
-            pane_release::release(&self.dirs.sessions, host, Some(&due), now, self.dry_run);
-        let released = retry_if_failed(&mut self.jobs, released, Pass::PaneRelease, &due, now);
-        for (id, outcome) in released.into_iter().flatten() {
-            let again_at = match outcome {
-                pane_release::Outcome::TooNew(at) => Some(at),
-                // A zero timeout must not make the daemon spin.
-                pane_release::Outcome::Kept => after(
-                    now,
-                    configured_pause_timeout(config).max(Duration::from_secs(60)),
-                ),
-                pane_release::Outcome::Released | pane_release::Outcome::Settled => None,
-            };
-            self.jobs.run_at(Pass::PaneRelease, &id, again_at);
-        }
-    }
-
     fn redeliver(&mut self, now: DateTime<Utc>) {
         let due = self.jobs.take_due(Pass::Redelivery, now);
         if due.is_empty() {
@@ -519,13 +493,12 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use chrono::{TimeDelta, TimeZone};
+    use chrono::TimeZone;
     use rstest::rstest;
     use serde_json::json;
     use tempfile::TempDir;
 
     use super::*;
-    use crate::commands::agent::sweep::pane_release::testing::{self as pane_testing, FakeHost};
     use crate::commands::agent::test_support::deferred_stop_delegate;
     use crate::commands::agent::types::AgentWait;
     use crate::commands::agent::wait::Progress;
@@ -856,42 +829,6 @@ mod tests {
         followups.observe(&changed, true, now);
 
         assert_eq!(followups.next_deadline(), after(now, delay));
-    }
-
-    #[rstest]
-    #[case::released(TimeDelta::hours(1), false, None)]
-    #[case::record_too_new(TimeDelta::seconds(10), false, Some(TimeDelta::seconds(50)))]
-    #[case::pane_shown(TimeDelta::hours(1), true, Some(TimeDelta::minutes(30)))]
-    fn paused_pane_is_looked_at_again_only_when_that_can_help(
-        #[case] age: TimeDelta,
-        #[case] viewed: bool,
-        #[case] again_after: Option<TimeDelta>,
-    ) {
-        let root = TempDir::new().expect("temp dir");
-        let mut followups = followups(root.path());
-        let now = pane_testing::now();
-        let session = Session {
-            updated_at: now - age,
-            ..pane_testing::paused(SESSION_ID, "%7")
-        };
-        pane_testing::save(&root.path().join("sessions"), &session);
-        let host = FakeHost::default();
-        host.add_shell("%7", SESSION_ID, 100);
-        if viewed {
-            host.set_viewed("%7");
-        }
-        followups.restore(&session, true, now);
-        // Leaves only the release scheduled.
-        for pass in [Pass::MergedClose, Pass::LeftoverProcesses, Pass::Redelivery] {
-            followups.jobs.forget(pass, SESSION_ID);
-        }
-
-        followups.release_panes(&host, now, &Config::default());
-
-        assert_eq!(
-            followups.next_deadline(),
-            again_after.map(|delay| now + delay)
-        );
     }
 
     #[rstest]

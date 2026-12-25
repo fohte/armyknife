@@ -121,10 +121,10 @@ fn is_session_paused(sessions_dir: &Path, session_id: &str) -> Result<bool> {
     Ok(session.is_some_and(|s| s.status == SessionStatus::Paused))
 }
 
-/// Returns `Some("1")` only for `Paused` sessions: those panes are back at
-/// the zsh prompt with a resumable Claude Code conversation in the
-/// background, which the indicator exists to surface. Every other status
-/// returns `None`.
+/// Returns `Some("1")` only for `Paused` sessions: those panes hold a
+/// resumable conversation, which the indicator exists to surface, and are at
+/// the shell prompt until sweep ends that shell. Every other status returns
+/// `None`.
 ///
 /// A boolean flag is used rather than the session status name so the
 /// indicator distinguishes "armyknife paused this session" (flag file

@@ -136,7 +136,29 @@ fn releases_the_pane_of_an_idle_shell(case: Case, #[case] arrange: fn(&Case)) {
 #[case::unreadable_process(|case: &Case| case.add_process(4300, None), Outcome::Kept)]
 #[case::processes_cannot_be_listed(
     |case: &Case| case.host.terminals.borrow_mut().clear(),
+    Outcome::Settled
+)]
+#[case::shell_not_listed(
+    |case: &Case| {
+        case.host
+            .terminals
+            .borrow_mut()
+            .insert(TTY.to_string(), vec![]);
+    },
     Outcome::Kept
+)]
+#[case::paused_before_the_update(
+    |case: &Case| {
+        rusqlite::Connection::open(case.dir.path().join("sessions.db"))
+            .and_then(|connection| {
+                connection.execute(
+                    "INSERT INTO agent_pane_release_exemption (session_id) VALUES (?1)",
+                    [SESSION_ID],
+                )
+            })
+            .expect("exempt the session");
+    },
+    Outcome::Settled
 )]
 fn changes_nothing_unless_every_condition_holds(
     case: Case,

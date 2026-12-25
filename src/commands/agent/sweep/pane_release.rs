@@ -133,6 +133,20 @@ struct Shell {
 
 type Panes = HashMap<String, PaneState>;
 
+/// Releases every pane that can be, and returns how many were released and, in
+/// a dry run, how many would be.
+pub(super) fn release_all(sessions_dir: &Path, dry_run: bool) -> Result<(usize, usize)> {
+    let released = release(sessions_dir, &LivePaneHost, None, Utc::now(), dry_run)?
+        .into_iter()
+        .filter(|(_, outcome)| *outcome == Outcome::Released)
+        .count();
+    Ok(if dry_run {
+        (0, released)
+    } else {
+        (released, 0)
+    })
+}
+
 /// Looks at `session_ids`, or at every `Paused` session, and releases the panes
 /// that nothing but an idle shell uses.
 pub(super) fn release(
@@ -245,11 +259,14 @@ fn judge(
     if now - start.started_at < MIN_AGE {
         return Ok(Err(Outcome::TooNew(start.started_at + MIN_AGE)));
     }
-    let idle = !pane.viewed
-        && host
-            .terminal_processes(&pane.tty)
-            .is_some_and(|processes| is_idle_shell(&processes, pid));
-    Ok(if idle {
+    if pane.viewed {
+        return Ok(Err(Outcome::Kept));
+    }
+    // Not looked at again, as some systems can never list them.
+    let Some(processes) = host.terminal_processes(&pane.tty) else {
+        return Ok(Err(Outcome::Settled));
+    };
+    Ok(if is_idle_shell(&processes, pid) {
         Ok(Shell {
             tmux_info: tmux_info.clone(),
             pid,

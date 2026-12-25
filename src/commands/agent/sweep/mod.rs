@@ -83,8 +83,8 @@ pub struct SweepArgs {
     pub timeout: Option<String>,
 
     /// Dry-run: log what would be paused, marked failed or stopped, closed,
-    /// redelivered, or removed without sending signals, deleting directories,
-    /// or updating session records.
+    /// redelivered, or removed, and how many panes would be released, without
+    /// sending signals, deleting directories, or updating session records.
     #[arg(long, global = true)]
     pub dry_run: bool,
 }
@@ -148,9 +148,8 @@ fn parse_pause_timeout(value: &str) -> Result<Duration> {
         .with_context(|| format!("invalid agent.auto_pause.timeout `{value}`"))
 }
 
-/// `agent.auto_pause.timeout`, also when auto-pause is off. A running Codex
-/// session without a process is taken to be orphaned after being idle this
-/// long, and a pane that was not released is looked at again after it.
+/// `agent.auto_pause.timeout`, also when auto-pause is off, or 30 minutes if
+/// it is invalid.
 fn configured_pause_timeout(config: &Config) -> Duration {
     match auto_pause::parse_duration(&config.agent.auto_pause.timeout) {
         Ok(timeout) => timeout,
@@ -274,30 +273,16 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
             &mut |warning| eprintln!("{warning}"),
         );
     }
-    let panes_released = if daemon_startup {
-        0
+    // A starting daemon leaves this to its first cycle.
+    let (panes_released, panes_would_release) = if daemon_startup {
+        (0, 0)
     } else {
         recover_sweep_pass(
-            pane_release::release(
-                &sessions_dir,
-                &pane_release::LivePaneHost,
-                None,
-                chrono::Utc::now(),
-                args.dry_run,
-            ),
+            pane_release::release_all(&sessions_dir, args.dry_run),
             "agent.sweep.pane_release_failed",
             "paused pane release failed",
             &mut |warning| eprintln!("{warning}"),
         )
-        .into_iter()
-        .filter(|(_, outcome)| *outcome == pane_release::Outcome::Released)
-        .count()
-    };
-    // A dry run counts the panes it would release.
-    let (panes_released, panes_would_release) = if args.dry_run {
-        (0, panes_released)
-    } else {
-        (panes_released, 0)
     };
     let agent_tmpdir_cleanup = recover_sweep_pass(
         tmpdir_cleanup::remove_stale_agent_tmpdirs(Path::new("/tmp"), &sessions_dir, args.dry_run),

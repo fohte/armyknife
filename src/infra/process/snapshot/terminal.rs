@@ -4,7 +4,8 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-/// Returns their PIDs. Fails on systems other than macOS and Linux.
+/// Returns their PIDs, only the first 64 on macOS. Fails on systems other than
+/// macOS and Linux.
 pub(crate) fn terminal_pids(tty: &Path) -> io::Result<Vec<u32>> {
     pids_of_device(std::fs::metadata(tty)?.rdev())
 }
@@ -13,8 +14,6 @@ pub(crate) fn terminal_pids(tty: &Path) -> io::Result<Vec<u32>> {
 fn pids_of_device(device: u64) -> io::Result<Vec<u32>> {
     // From `sys/proc_info.h`; `libc` lacks it.
     const PROC_TTY_ONLY: u32 = 3;
-    // shortcut: at most 64 are listed, enough to tell an idle shell from a
-    // busy terminal; grow the buffer if a caller needs all of them.
     let mut pids: [libc::pid_t; 64] = [0; 64];
     // SAFETY: `pids` provides the writable bytes passed as the buffer size.
     let bytes = unsafe {
