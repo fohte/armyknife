@@ -110,9 +110,6 @@ function AppContent() {
     focusComposer,
   } = useComposerFocus({ isMobile, selectedId })
   const [hideQuietProjects, setHideQuietProjects] = useState(true)
-  const [focusedProjectName, setFocusedProjectName] = useState<string | null>(
-    null,
-  )
   const [inboxFilterQuery, setInboxFilterQuery] = useState('')
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
   const [sessionTabRequest, setSessionTabRequest] =
@@ -421,7 +418,6 @@ function AppContent() {
             sessionTabRequest,
             pendingLaunch,
             projects,
-            focusedProjectName,
             hideQuietProjects,
             inboxItemCount,
             composerFocusRequest,
@@ -454,7 +450,6 @@ function AppContent() {
             setSessionTabRequest,
             setHideQuietProjects,
             setCommandPaletteOpen,
-            setFocusedProjectName,
             onStart: startSessionLaunch,
             toggleSessionInfo,
             toggleToday,

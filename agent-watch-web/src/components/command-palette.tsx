@@ -4,8 +4,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   buildCommandPaletteGroups,
+  buildPickedSessionGroups,
   type PaletteItem,
   type PaletteScope,
+  type PickedPaletteItem,
 } from '#command-palette-model'
 import {
   getCommandPaletteModifierLabel,
@@ -15,19 +17,13 @@ import {
   getCommandPaletteActions,
   type PaletteAction,
 } from '#components/command-palette-actions'
-import {
-  itemColor,
-  itemDetail,
-  itemIcon,
-  itemResultTitle,
-  itemSubtitle,
-  itemTitle,
-} from '#components/command-palette-item'
-import { isSessionActions } from '#components/conversation-pane-response'
-import { requestJson } from '#components/conversation-requests'
+import { CommandPaletteActionsMenu } from '#components/command-palette-actions-menu'
+import { CommandPaletteChip } from '#components/command-palette-chip'
+import { CommandPaletteHints } from '#components/command-palette-hints'
+import { CommandPaletteResults } from '#components/command-palette-results'
 import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
-import { SessionRow } from '#components/session-row'
 import { useCopySessionId } from '#components/use-copy-session-id'
+import { useRestartCapability } from '#components/use-restart-capability'
 import type { SessionOperation } from '#session-operation-types'
 import type { Session } from '#types'
 
@@ -37,6 +33,7 @@ type CommandPaletteProps = {
   initialQuery?: string
   initialScope?: PaletteScope
   initialActionItemId?: string
+  initialPickedItemId?: string
   mobile?: boolean
   pendingFocusSessionId?: string | null
   onClose: () => void
@@ -48,8 +45,14 @@ type CommandPaletteProps = {
   onOpenSessionBeside: (id: string) => void
   onLater: (id: string) => void
   onOpenInTerminal: (id: string) => void
-  onOpenProject: (project: string) => void
   onRunCommand: (command: Extract<PaletteItem, { type: 'command' }>) => void
+}
+
+// A task or project whose sessions the palette is listing. `back` is the list it
+// was picked from.
+type Picked = {
+  item: PickedPaletteItem
+  back: { query: string; scope: PaletteScope }
 }
 
 const SCOPES: Array<{ key: PaletteScope; label: string }> = [
@@ -66,6 +69,7 @@ export function CommandPalette({
   initialQuery = '',
   initialScope = 'all',
   initialActionItemId,
+  initialPickedItemId,
   mobile = false,
   pendingFocusSessionId = null,
   onClose,
@@ -75,11 +79,23 @@ export function CommandPalette({
   onOpenSessionBeside,
   onLater,
   onOpenInTerminal,
-  onOpenProject,
   onRunCommand,
 }: CommandPaletteProps) {
-  const [query, setQuery] = useState(initialQuery)
-  const [scope, setScope] = useState<PaletteScope>(initialScope)
+  const [picked, setPicked] = useState<Picked | null>(() => {
+    const item = [
+      ...buildCommandPaletteGroups(sessions, '', 'tasks', []),
+      ...buildCommandPaletteGroups(sessions, '', 'projects', []),
+    ]
+      .flatMap((group) => group.items)
+      .find((item) => item.id === initialPickedItemId)
+    return item?.type === 'task' || item?.type === 'project'
+      ? { item, back: { query: initialQuery, scope: initialScope } }
+      : null
+  })
+  const [query, setQuery] = useState(picked === null ? initialQuery : '')
+  const [scope, setScope] = useState<PaletteScope>(
+    picked === null ? initialScope : 'sessions',
+  )
   const [activeIndex, setActiveIndex] = useState(0)
   const [actionsFor, setActionsFor] = useState<PaletteItem | null>(
     () =>
@@ -94,65 +110,33 @@ export function CommandPalette({
   const [activeActionIndex, setActiveActionIndex] = useState(0)
   const [restartConfirmationSession, setRestartConfirmationSession] =
     useState<Session | null>(null)
-  const [restartCapability, setRestartCapability] = useState<{
-    sessionId: string
-    available: boolean
-  } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const groups = useMemo(
-    () => buildCommandPaletteGroups(sessions, query, scope, recentSessionIds),
-    [query, recentSessionIds, scope, sessions],
+    () =>
+      picked === null
+        ? buildCommandPaletteGroups(sessions, query, scope, recentSessionIds)
+        : buildPickedSessionGroups(sessions, picked.item, query),
+    [picked, query, recentSessionIds, scope, sessions],
   )
   const items = groups.flatMap((group) => group.items)
   const openBesideShortcut = getCommandPaletteShortcut(navigator.platform)
   const openBesideModifier = getCommandPaletteModifierLabel(openBesideShortcut)
-  const actions = getCommandPaletteActions(
-    actionsFor,
-    actionsFor?.type === 'session' &&
-      restartCapability?.sessionId === actionsFor.session.id &&
-      restartCapability.available,
+  const canRestart = useRestartCapability(
+    actionsFor?.type === 'session' ? actionsFor.session.id : null,
   )
+  const actions = getCommandPaletteActions(actionsFor, canRestart)
   const action = actions[activeActionIndex]
   const { status: copyStatus, copySessionId } = useCopySessionId(
     actionsFor?.type === 'session' ? actionsFor.session.id : '',
   )
+  const inputLabel =
+    picked === null
+      ? 'Jump to a session, tq task or project, or type > for commands'
+      : 'Search its sessions'
 
   useEffect(() => {
     inputRef.current?.focus()
   }, [])
-
-  useEffect(() => {
-    if (actionsFor?.type !== 'session') {
-      setRestartCapability(null)
-      return
-    }
-
-    const sessionId = actionsFor.session.id
-    let isCurrent = true
-    setRestartCapability(null)
-    void requestJson(
-      `/api/sessions/${encodeURIComponent(sessionId)}/actions`,
-      isSessionActions,
-    ).match(
-      (actions) => {
-        if (isCurrent) {
-          setRestartCapability({
-            sessionId,
-            available: actions.restart === true,
-          })
-        }
-      },
-      () => {
-        if (isCurrent) {
-          setRestartCapability({ sessionId, available: false })
-        }
-      },
-    )
-
-    return () => {
-      isCurrent = false
-    }
-  }, [actionsFor])
 
   useEffect(() => {
     if (restartConfirmationSession !== null) return
@@ -175,7 +159,7 @@ export function CommandPalette({
     document
       .querySelector<HTMLElement>('[data-palette-active="true"]')
       ?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex])
+  }, [activeIndex, picked])
 
   function activate(item: PaletteItem | undefined) {
     if (item === undefined) return
@@ -183,20 +167,35 @@ export function CommandPalette({
       onOpenSession(item.session.id)
       return
     }
-    if (item.type === 'project') {
-      onOpenProject(item.name)
+    if (item.type === 'command') {
+      onRunCommand(item)
       return
     }
-    if (item.type === 'task') {
-      const firstProject = item.sessions[0]?.project
-      const project =
-        firstProject === undefined || firstProject.trim().length === 0
-          ? 'Unsorted'
-          : firstProject.trim()
-      onOpenProject(project)
-      return
-    }
-    onRunCommand(item)
+    setPicked({ item, back: { query, scope } })
+    setQuery('')
+    setScope('sessions')
+    setActiveIndex(0)
+    // A clicked row unmounts and would take the focus with it.
+    inputRef.current?.focus()
+  }
+
+  function unpick() {
+    if (picked === null) return
+    const { query, scope } = picked.back
+    // The list may have changed meanwhile, so the row is found by its ID.
+    const index = buildCommandPaletteGroups(
+      sessions,
+      query,
+      scope,
+      recentSessionIds,
+    )
+      .flatMap((group) => group.items)
+      .findIndex((item) => item.id === picked.item.id)
+    setPicked(null)
+    setQuery(query)
+    setScope(scope)
+    setActiveIndex(Math.max(0, index))
+    inputRef.current?.focus()
   }
 
   function activateAction(action: PaletteAction | undefined) {
@@ -258,6 +257,8 @@ export function CommandPalette({
   }
 
   function selectScope(nextScope: PaletteScope) {
+    if (picked !== null && nextScope === 'sessions') return
+    setPicked(null)
     setScope(nextScope)
     setQuery((current) => current.trimStart().replace(/^[#@>]\s*/, ''))
     setActiveIndex(0)
@@ -330,6 +331,14 @@ export function CommandPalette({
             event.preventDefault()
             onClose()
           } else if (
+            event.key === 'Backspace' &&
+            picked !== null &&
+            actionsFor === null &&
+            query === ''
+          ) {
+            event.preventDefault()
+            unpick()
+          } else if (
             event.key === 'ArrowDown' ||
             (event.ctrlKey && event.key === 'n')
           ) {
@@ -369,6 +378,7 @@ export function CommandPalette({
             }
           } else if (event.key === 'Tab') {
             event.preventDefault()
+            if (picked !== null) return
             const currentIndex = SCOPES.findIndex((item) => item.key === scope)
             const offset = event.shiftKey ? -1 : 1
             const nextIndex =
@@ -381,20 +391,28 @@ export function CommandPalette({
           <span className="command-palette-search-icon" aria-hidden="true">
             ⌕
           </span>
+          {picked === null ? null : (
+            <CommandPaletteChip
+              item={picked.item}
+              mobile={mobile}
+              onRemove={unpick}
+            />
+          )}
           <input
             ref={inputRef}
-            aria-label="Jump to a session, tq task or project, or type > for commands"
+            aria-label={inputLabel}
             autoComplete="off"
             onChange={(event) => {
               const nextQuery = event.currentTarget.value
               setQuery(nextQuery)
+              setActiveIndex(0)
+              if (picked !== null) return
               const prefix = nextQuery.trimStart()[0]
               if (prefix === '#') setScope('tasks')
               if (prefix === '@') setScope('projects')
               if (prefix === '>') setScope('commands')
-              setActiveIndex(0)
             }}
-            placeholder="Jump to a session, tq task or project, or type > for commands"
+            placeholder={inputLabel}
             value={query}
           />
           <button
@@ -431,152 +449,30 @@ export function CommandPalette({
           role="listbox"
         >
           {actionsFor !== null ? (
-            <section
-              aria-label={`${itemTitle(actionsFor)} actions`}
-              className="command-palette-group"
-              role="menu"
-            >
-              <h2>{itemTitle(actionsFor)}</h2>
-              {actions.map((action, index) => (
-                <div
-                  key={action.id}
-                  aria-current={
-                    index === activeActionIndex ? 'true' : undefined
-                  }
-                  className={`command-palette-action${index === activeActionIndex ? ' is-active' : ''}`}
-                  data-palette-action-active={
-                    index === activeActionIndex ? 'true' : 'false'
-                  }
-                  role="none"
-                  onMouseMove={() => {
-                    setActiveActionIndex(index)
-                  }}
-                >
-                  <button
-                    role="menuitem"
-                    type="button"
-                    aria-busy={
-                      action.id === 'terminal' &&
-                      actionsFor.type === 'session' &&
-                      pendingFocusSessionId === actionsFor.session.id
-                    }
-                    disabled={
-                      action.id === 'terminal' &&
-                      actionsFor.type === 'session' &&
-                      pendingFocusSessionId === actionsFor.session.id
-                    }
-                    onClick={() => {
-                      activateAction(action)
-                    }}
-                  >
-                    {action.id === 'terminal' &&
-                    actionsFor.type === 'session' &&
-                    pendingFocusSessionId === actionsFor.session.id
-                      ? 'Opening terminal…'
-                      : action.id === 'copy'
-                        ? copyStatus === 'copied'
-                          ? 'Copied'
-                          : copyStatus === 'failed'
-                            ? 'Copy failed'
-                            : 'Copy session ID'
-                        : action.label}
-                  </button>
-                </div>
-              ))}
-            </section>
-          ) : groups.length === 0 ? (
-            <p className="command-palette-empty">No results found</p>
+            <CommandPaletteActionsMenu
+              item={actionsFor}
+              actions={actions}
+              activeIndex={activeActionIndex}
+              pendingFocusSessionId={pendingFocusSessionId}
+              copyStatus={copyStatus}
+              onHover={setActiveActionIndex}
+              onSelect={activateAction}
+            />
           ) : (
-            groups.map((group) => (
-              <section className="command-palette-group" key={group.heading}>
-                <h2>{group.heading}</h2>
-                {group.items.map((item) => {
-                  const index = items.indexOf(item)
-                  const active = index === activeIndex
-                  return (
-                    <button
-                      key={item.id}
-                      aria-selected={active}
-                      className={`command-palette-item${item.type === 'session' ? ' session-row' : ''}`}
-                      data-palette-active={active ? 'true' : 'false'}
-                      data-tone={itemColor(item)}
-                      onClick={() => {
-                        activate(item)
-                      }}
-                      onMouseMove={() => {
-                        setActiveIndex(index)
-                      }}
-                      role="option"
-                      type="button"
-                    >
-                      {item.type === 'session' ? (
-                        <SessionRow session={item.session} density="compact" />
-                      ) : (
-                        <>
-                          <span
-                            className="command-palette-status"
-                            aria-hidden="true"
-                          >
-                            {itemIcon(item)}
-                          </span>
-                          <span className="command-palette-item-main">
-                            <span className="command-palette-item-heading">
-                              <strong>{itemResultTitle(item)}</strong>
-                            </span>
-                            {itemSubtitle(item).length > 0 ? (
-                              <span className="command-palette-item-subtitle">
-                                {itemSubtitle(item)}
-                              </span>
-                            ) : null}
-                          </span>
-                          {itemDetail(item).length > 0 ? (
-                            <span className="command-palette-item-detail is-monospace">
-                              {itemDetail(item)}
-                            </span>
-                          ) : null}
-                        </>
-                      )}
-                    </button>
-                  )
-                })}
-              </section>
-            ))
+            <CommandPaletteResults
+              groups={groups}
+              activeIndex={activeIndex}
+              onHover={setActiveIndex}
+              onSelect={activate}
+            />
           )}
         </div>
-        <footer className="command-palette-hints">
-          {actionsFor !== null ? (
-            <>
-              <span>
-                <kbd>↵</kbd> Select
-              </span>
-              <span>
-                <kbd>←</kbd> Back
-              </span>
-              <span>
-                <kbd>↑↓</kbd> Navigate
-              </span>
-            </>
-          ) : (
-            <>
-              <span>
-                <kbd>↵</kbd> Open
-              </span>
-              <span>
-                <kbd>{openBesideModifier}↵</kbd> Open beside
-              </span>
-              <span>
-                <kbd>→</kbd> Actions
-              </span>
-              <span>
-                <kbd>Tab</kbd> Scope
-              </span>
-              <span className="command-palette-hint-legend">
-                <kbd>#</kbd> task · <kbd>@</kbd> project · <kbd>&gt;</kbd>{' '}
-                command
-              </span>
-            </>
-          )}
-        </footer>
+        <CommandPaletteHints
+          actionsOpen={actionsFor !== null}
+          selectedType={items[activeIndex]?.type}
+          picked={picked !== null}
+          openBesideModifier={openBesideModifier}
+        />
       </section>
     </div>
   )

@@ -59,7 +59,6 @@ type AppWorkspaceState = {
   sessionTabRequest: SessionTabReference | null
   pendingLaunch: PendingLaunchView | null
   projects: readonly BoardProject[]
-  focusedProjectName: string | null
   hideQuietProjects: boolean
   inboxItemCount: number
   composerFocusRequest: { sessionId: string; requestId: number } | null
@@ -97,7 +96,6 @@ type AppWorkspaceActions = {
   onStart: (request: LaunchSessionRequest) => void
   setHideQuietProjects: Dispatch<SetStateAction<boolean>>
   setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>
-  setFocusedProjectName: Dispatch<SetStateAction<string | null>>
   toggleSessionInfo: () => void
   toggleToday: (id: string, isToday: boolean) => void
   selectInboxSavedView: (id: string) => void

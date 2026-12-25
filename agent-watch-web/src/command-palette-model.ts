@@ -26,6 +26,8 @@ type PaletteProjectItem = {
   sessions: Session[]
 }
 
+export type PickedPaletteItem = PaletteTaskItem | PaletteProjectItem
+
 type PaletteCommandItem = {
   type: 'command'
   id: string
@@ -289,4 +291,19 @@ export function buildCommandPaletteGroups(
     const filtered = items.filter((item) => itemMatches(query, item))
     return filtered.length === 0 ? [] : [{ heading, items: filtered }]
   })
+}
+
+// The list inside a picked task or project: `#`, `@` and `>` are plain text
+// here, unlike in `buildCommandPaletteGroups`.
+export function buildPickedSessionGroups(
+  sessions: readonly Session[],
+  picked: PickedPaletteItem,
+  input: string,
+): PaletteGroup[] {
+  const pickedIds = new Set(picked.sessions.map((session) => session.id))
+  const items = sessions
+    .filter((session) => pickedIds.has(session.id))
+    .map((session) => ({ type: 'session' as const, id: session.id, session }))
+    .filter((item) => itemMatches(input.trim(), item))
+  return items.length === 0 ? [] : [{ heading: 'SESSIONS', items }]
 }
