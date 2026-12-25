@@ -34,6 +34,12 @@ export type AsyncActionStatus =
   | 'resumeRetryFailed'
   | 'undeliveredMessageActionRunning'
   | 'undeliveredMessageActionFailed'
+  | 'sendingMessage'
+  | 'messageSent'
+  | 'sendMessageFailed'
+  | 'cancellingMessage'
+  | 'messageCancelled'
+  | 'cancelMessageFailed'
   | 'launching'
   | 'launched'
   | 'launchFailed'
@@ -78,6 +84,8 @@ export type AsyncAction = {
     | 'rewind'
     | 'resume_retry'
     | 'undelivered_message'
+    | 'send_held_message'
+    | 'cancel_held_message'
     | 'review_document'
     | 'launch'
     | 'until_done'
@@ -86,6 +94,8 @@ export type AsyncAction = {
     | 'work_type'
   status: AsyncActionStatus
   command?: string
+  // The message held for idle that the action is on.
+  queuedPromptId?: string
   // The message the command is written in.
   commandMessageText?: string
   // When the action was retried.
@@ -176,6 +186,12 @@ export type AsyncActionOutcome =
       error: string
       retryable?: boolean
     }
+  | { status: 'messageSent' | 'messageCancelled' }
+  | {
+      status: 'sendMessageFailed' | 'cancelMessageFailed'
+      error: string
+      retryable?: boolean
+    }
   | { status: 'launched' }
   | { status: 'launchFailed'; error: string }
   | { status: 'untilDoneResumed' }
@@ -217,6 +233,7 @@ type StartAsyncActionBaseOptions = {
   sessionId: string
   sessionTitle: string
   command?: string
+  queuedPromptId?: string
   commandMessageText?: string
   initialMessage?: string
   engine?: SessionEngine
@@ -269,6 +286,8 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
     status === 'rewindFailed' ||
     status === 'resumeRetryFailed' ||
     status === 'undeliveredMessageActionFailed' ||
+    status === 'sendMessageFailed' ||
+    status === 'cancelMessageFailed' ||
     status === 'commandFailed' ||
     status === 'reviewDocumentActionFailed' ||
     status === 'prConflict' ||
@@ -297,6 +316,8 @@ export function isAsyncActionRunningStatus(status: AsyncActionStatus) {
     status === 'rewinding' ||
     status === 'retryingResume' ||
     status === 'undeliveredMessageActionRunning' ||
+    status === 'sendingMessage' ||
+    status === 'cancellingMessage' ||
     status === 'runningCommand' ||
     status === 'cancellingCommand' ||
     status === 'reviewDocumentActionRunning' ||
@@ -329,6 +350,10 @@ export function runningStatusFor(kind: AsyncAction['kind']): AsyncActionStatus {
       return 'retryingResume'
     case 'undelivered_message':
       return 'undeliveredMessageActionRunning'
+    case 'send_held_message':
+      return 'sendingMessage'
+    case 'cancel_held_message':
+      return 'cancellingMessage'
     case 'review_document':
       return 'reviewDocumentActionRunning'
     case 'launch':

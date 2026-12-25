@@ -1218,6 +1218,7 @@ function renderLinkedWindowView(
   messages: readonly ChatItem[],
   latestMessages: readonly ChatItem[],
   onBackToLatest: () => void,
+  newerMessages: readonly ChatItem[] = [],
 ) {
   renderedSessionIds.add(session.id)
   root ??= createRoot(container)
@@ -1234,6 +1235,7 @@ function renderLinkedWindowView(
           latestStart={100}
           linkedWindowMessages={messages}
           linkedWindowStart={0}
+          newerMessages={newerMessages}
           newerStart={messages.length}
           linkedWindow
           onBackToLatest={onBackToLatest}
@@ -7974,8 +7976,16 @@ function conversationServer(conversation: {
   latestOlderLength?: number
   // Positions of tool summaries, all with the same content.
   toolSummaries?: number[]
+  // Messages that stand at these positions instead.
+  rows?: Partial<Record<number, ChatItem>>
 }) {
-  const { engine, own, unidentified = [], toolSummaries = [] } = conversation
+  const {
+    engine,
+    own,
+    unidentified = [],
+    toolSummaries = [],
+    rows = {},
+  } = conversation
   const id = (position: number) => `fixture-message-${String(position)}`
   // The messages in `[first, end)` of a conversation of `length` messages, as
   // counted from `head`.
@@ -7996,6 +8006,8 @@ function conversationServer(conversation: {
       Array.from({ length: end - first }, (_, offset): ChatItem => {
         const position = first + offset
         const text = `Message ${String(position)}.`
+        const row = rows[position]
+        if (row !== undefined) return row
         if (unidentified.includes(position)) return { type: 'narration', text }
         if (toolSummaries.includes(position)) {
           return {
@@ -8403,16 +8415,24 @@ it.each([
   async ({ olderLength, first }) => {
     keepGapUnread()
     // Message 205 both ends the linked page and heads the latest one.
+    const conversation = {
+      engine: 'claude' as const,
+      own: [304],
+      latestLength: 305,
+      aroundLength: 305,
+      pagesLength: 305,
+      unidentified: [205],
+      ...(olderLength === undefined ? {} : { olderLength }),
+    }
+    const server = conversationServer(conversation)
+    // It changes after the linked page is read, so that only a page of the gap
+    // tells the overlap.
+    const linkedPage = conversationServer({
+      ...conversation,
+      rows: { 205: { type: 'narration', text: 'Before the change.' } },
+    })
     await renderLatestOwnMessage(
-      conversationServer({
-        engine: 'claude',
-        own: [304],
-        latestLength: 305,
-        aroundLength: 305,
-        pagesLength: 305,
-        unidentified: [205],
-        ...(olderLength === undefined ? {} : { olderLength }),
-      }),
+      (url) => (url.includes('around=') ? linkedPage : server)(url),
       'fixture-message-185',
       'fixture-message-304',
     )
@@ -8441,6 +8461,367 @@ it.each([
       ids: fixtureMessageIds([first, 204], [206, 304]),
       gap: null,
       unidentified: 1,
+    })
+  },
+)
+
+const timestampedRow: ChatItem = {
+  type: 'narration',
+  text: 'Checking the fixture.',
+  timestamp: '2020-01-01T10:20:00.000Z',
+}
+const untimedRow: ChatItem = {
+  type: 'event',
+  kind: 'hook',
+  text: 'Fixture hook ran.',
+  failed: false,
+}
+
+it.each([
+  {
+    row: 'a timestamped row',
+    message: timestampedRow,
+    selector: '.chat-narration-message',
+    aroundLength: 305,
+  },
+  {
+    row: 'a timestamped row of a conversation that grew between the pages',
+    message: timestampedRow,
+    selector: '.chat-narration-message',
+    aroundLength: 306,
+  },
+])(
+  'shows $row that alone overlaps the latest messages once',
+  async ({ message, selector, aroundLength }) => {
+    keepGapUnread()
+    // Position 205 both ends the linked page and heads the latest one.
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [304],
+        latestLength: 305,
+        aroundLength,
+        rows: { 205: message },
+      }),
+      'fixture-message-185',
+      'fixture-message-304',
+    )
+    await waitForState(() =>
+      highlightedMessageIds().includes('fixture-message-185'),
+    )
+
+    const actual = () => ({
+      ...loadedMessages(),
+      rows: container.querySelectorAll(selector).length,
+    })
+    expect(actual()).toEqual({
+      ids: fixtureMessageIds([165, 204], [206, 304]),
+      gap: null,
+      rows: 1,
+    })
+  },
+)
+
+it.each([
+  { opened: 'on loading', linkedOnLoading: true, aroundLength: 305 },
+  { opened: 'after loading', linkedOnLoading: false, aroundLength: 305 },
+  {
+    opened: 'on loading a conversation that grew between the pages',
+    linkedOnLoading: true,
+    aroundLength: 306,
+  },
+])(
+  'leaves a message unread for a row without a timestamp that alone overlaps, $opened',
+  async ({ linkedOnLoading, aroundLength }) => {
+    keepGapUnread()
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [304],
+        latestLength: 305,
+        aroundLength,
+        pagesLength: 305,
+        rows: { 205: untimedRow },
+      }),
+      linkedOnLoading ? 'fixture-message-185' : undefined,
+      'fixture-message-304',
+    )
+    if (!linkedOnLoading) renderPaneWithLink('fixture-message-185')
+    await waitForState(() =>
+      highlightedMessageIds().includes('fixture-message-185'),
+    )
+    const state = () => ({
+      ...loadedMessages(),
+      rows: container.querySelectorAll('.chat-event').length,
+    })
+    const before = state()
+
+    await readGapToEnd()
+
+    const actual = () => ({ before, after: state() })
+    const ids = fixtureMessageIds([165, 204], [206, 304])
+    expect(actual()).toEqual({
+      before: { ids, gap: '1 message not loaded', rows: 1 },
+      after: { ids, gap: null, rows: 1 },
+    })
+  },
+)
+
+// Refreshes of the latest side carry `from` too, without a limit.
+function isGapRead(url: string) {
+  return url.includes('from=') && url.includes('&limit=')
+}
+
+it('shows a row without a timestamp once after a page of the gap ends on it', async () => {
+  keepGapUnread()
+  // The page read from position 106 ends at 205, which heads the latest side.
+  const server = conversationServer({
+    engine: 'claude',
+    own: [304],
+    latestLength: 305,
+    aroundLength: 305,
+    pagesLength: 305,
+    rows: { 205: untimedRow },
+  })
+  let releaseLaterReads: () => void = () => undefined
+  const laterReads = new Promise<void>((resolve) => {
+    releaseLaterReads = resolve
+  })
+  let reads = 0
+  await renderLatestOwnMessage(
+    (url) => {
+      const response = server(url)
+      if (!isGapRead(url) || response === undefined) return response
+      reads += 1
+      // Held back to see what the first page leaves on screen.
+      return reads === 1 ? response : laterReads.then(() => response)
+    },
+    'fixture-message-85',
+    'fixture-message-304',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-85'),
+  )
+  const rows = () => container.querySelectorAll('.chat-event').length
+
+  scrollMessageGapIntoView()
+  await waitForState(() => renderedMessageIds().includes('fixture-message-204'))
+  const afterOnePage = { ids: renderedMessageIds(), rows: rows() }
+  releaseLaterReads()
+  await readGapToEnd()
+
+  const actual = () => ({
+    afterOnePage,
+    after: { ...loadedMessages(), rows: rows() },
+  })
+  expect(actual()).toEqual({
+    afterOnePage: { ids: fixtureMessageIds([65, 204], [206, 304]), rows: 1 },
+    after: {
+      ids: fixtureMessageIds([65, 204], [206, 304]),
+      gap: null,
+      rows: 1,
+    },
+  })
+})
+
+it('keeps every message when the linked page is cut while the gap is being read', async () => {
+  keepGapUnread()
+  // Two different rows that look the same end the linked page and head the
+  // latest side.
+  const server = conversationServer({
+    engine: 'claude',
+    own: [304],
+    latestLength: 305,
+    aroundLength: 305,
+    pagesLength: 305,
+    rows: { 105: untimedRow, 205: untimedRow },
+  })
+  let releaseLatest: () => void = () => undefined
+  const latestHeld = new Promise<void>((resolve) => {
+    releaseLatest = resolve
+  })
+  let releaseFirstRead: () => void = () => undefined
+  const firstReadHeld = new Promise<void>((resolve) => {
+    releaseFirstRead = resolve
+  })
+  let reads = 0
+  await renderLatestOwnMessage(
+    (url) => {
+      const response = server(url)
+      if (response === undefined) return response
+      if (url.includes('/messages?limit=')) {
+        return latestHeld.then(() => response)
+      }
+      if (!isGapRead(url)) return response
+      reads += 1
+      return reads === 1 ? firstReadHeld.then(() => response) : response
+    },
+    'fixture-message-85',
+    'fixture-message-85',
+  )
+
+  scrollMessageGapIntoView()
+  await waitForState(() => reads === 1)
+  const readsBeforeLatest = reads
+  releaseLatest()
+  await waitForState(() => renderedMessageIds().includes('fixture-message-304'))
+  await act(async () => {
+    releaseFirstRead()
+    await new Promise((resolve) => window.setTimeout(resolve, 10))
+  })
+  await readGapToEnd()
+
+  const actual = () => ({
+    readsBeforeLatest,
+    ...loadedMessages(),
+    rows: container.querySelectorAll('.chat-event').length,
+  })
+  expect(actual()).toEqual({
+    readsBeforeLatest: 1,
+    ids: fixtureMessageIds([65, 104], [106, 204], [206, 304]),
+    gap: null,
+    rows: 2,
+  })
+})
+
+it('reads on past a page of the gap that holds only rows equal to the latest ones', async () => {
+  keepGapUnread()
+  const server = conversationServer({
+    engine: 'claude',
+    own: [304],
+    latestLength: 305,
+    aroundLength: 305,
+    // Ends the first page of the gap early.
+    pagesLength: 150,
+    rows: Object.fromEntries(
+      Array.from({ length: 198 }, (_, offset) => [106 + offset, untimedRow]),
+    ),
+  })
+  const reads: (string | null)[] = []
+  await renderLatestOwnMessage(
+    (url) => {
+      if (!isGapRead(url)) return server(url)
+      reads.push(new URL(url, window.location.origin).searchParams.get('from'))
+      return reads.length === 1
+        ? server(url)
+        : new Promise<Response>(() => undefined)
+    },
+    'fixture-message-85',
+    'fixture-message-304',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-85'),
+  )
+
+  scrollMessageGapIntoView()
+  await waitForState(() => loadedMessages().gap === '55 messages not loaded')
+  scrollMessageGapIntoView()
+  await waitForState(() => reads.length === 2)
+
+  // The linked page counts from position 65.
+  expect(reads).toEqual(['41', '85'])
+})
+
+it('keeps the message between equal rows that do not overlap', async () => {
+  keepGapUnread()
+  // The conversation grew by two messages between the pages, so that counting
+  // from the end puts the row at 207 where the one at 205 stands.
+  await renderLatestOwnMessage(
+    conversationServer({
+      engine: 'claude',
+      own: [306],
+      latestLength: 307,
+      aroundLength: 305,
+      pagesLength: 307,
+      rows: { 205: untimedRow, 207: untimedRow },
+    }),
+    'fixture-message-185',
+    'fixture-message-306',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-185'),
+  )
+  const state = () => ({
+    ...loadedMessages(),
+    rows: container.querySelectorAll('.chat-event').length,
+  })
+  const before = state()
+
+  await readGapToEnd()
+
+  const actual = () => ({ before, after: state() })
+  expect(actual()).toEqual({
+    before: {
+      ids: fixtureMessageIds([165, 204], [208, 306]),
+      gap: '1 message not loaded',
+      rows: 1,
+    },
+    after: {
+      ids: fixtureMessageIds([165, 204], [206, 206], [208, 306]),
+      gap: null,
+      rows: 2,
+    },
+  })
+})
+
+it.each([
+  {
+    rows: 'identical rows without a timestamp',
+    message: {
+      type: 'narration',
+      text: 'Checking the fixture.',
+    } satisfies ChatItem,
+    positions: [80, 200],
+    selector: '.chat-narration-message',
+    ids: fixtureMessageIds([40, 79], [201, 299]),
+  },
+  {
+    rows: 'two reports of a subagent with the same text',
+    message: {
+      type: 'subagent_report',
+      agent_id: 'fixture-agent-id',
+      agent_name: 'general-purpose',
+      text: 'The fictional task is complete.',
+    } satisfies ChatItem,
+    positions: [80, 200],
+    selector: '.chat-tool-summary',
+    ids: fixtureMessageIds([40, 79], [201, 299]),
+  },
+  {
+    rows: 'a row that the latest messages hold twice',
+    message: timestampedRow,
+    positions: [80, 200, 210],
+    selector: '.chat-narration-message',
+    ids: fixtureMessageIds([40, 79], [201, 209], [211, 299]),
+  },
+])(
+  'keeps the unread messages between $rows',
+  async ({ message, positions, selector, ids }) => {
+    keepGapUnread()
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [299],
+        rows: Object.fromEntries(
+          positions.map((position) => [position, message]),
+        ),
+      }),
+      'fixture-message-60',
+      'fixture-message-299',
+    )
+    await waitForState(() =>
+      highlightedMessageIds().includes('fixture-message-60'),
+    )
+
+    const actual = () => ({
+      ...loadedMessages(),
+      rows: container.querySelectorAll(selector).length,
+    })
+    // The linked page ends with the row at 80, which is left to the gap.
+    expect(actual()).toEqual({
+      ids,
+      gap: '120 messages not loaded',
+      rows: positions.length - 1,
     })
   },
 )
@@ -22643,6 +23024,129 @@ it('keeps repeated tool summaries attached to their batch when older rows arrive
     { sameDetails: false, open: false, operationCount: 2 },
     { sameDetails: true, open: true, operationCount: 1 },
   ])
+})
+
+// Rows that look the same when closed.
+const lookalikeRows = [
+  {
+    type: 'tool_summary',
+    row: (minute: number): ChatItem => ({
+      type: 'tool_summary',
+      summary: 'Shell ×1',
+      operations: [{ tool: 'exec', target: 'node fixture.js', failed: false }],
+      timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
+    }),
+  },
+  {
+    type: 'subagent_report',
+    row: (minute: number): ChatItem => ({
+      type: 'subagent_report',
+      agent_id: 'fixture-agent',
+      agent_name: 'Explore',
+      description: 'Check the fixture',
+      text: 'Report.',
+      timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
+    }),
+  },
+  {
+    type: 'assistant',
+    row: (minute: number): ChatItem => ({
+      type: 'assistant',
+      text: '<details>\n<summary>Log</summary>\n\nBody\n\n</details>',
+      timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
+    }),
+  },
+  {
+    type: 'question',
+    row: (minute: number): ChatItem => ({
+      type: 'question',
+      cancelled: true,
+      questions: [
+        {
+          question: 'Should the sample report include a chart?',
+          choices: [{ label: 'Yes' }, { label: 'No' }],
+          multi_select: false,
+          answer: null,
+        },
+      ],
+      timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
+    }),
+  },
+]
+
+function foldToggles() {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      '.chat-tool-summary > summary, .markdown-details-summary, .chat-ended-question-toggle',
+    ),
+  )
+}
+
+function clickFold(position: number) {
+  act(() => {
+    requireElement(foldToggles()[position] ?? null).click()
+  })
+}
+
+function foldStates() {
+  return foldToggles().map((toggle) =>
+    toggle.hasAttribute('aria-expanded')
+      ? toggle.getAttribute('aria-expanded') === 'true'
+      : toggle.closest('details')?.open,
+  )
+}
+
+it.each(lookalikeRows)(
+  'keeps each $type row opened or closed when older rows arrive',
+  ({ row }) => {
+    renderConversationMessages([row(2), row(3)], 1)
+    clickFold(0)
+
+    renderConversationMessages([row(1), row(2), row(3)], 0)
+
+    expect(foldStates()).toEqual([false, true, false])
+  },
+)
+
+it.each(lookalikeRows)(
+  'keeps each $type row opened or closed when gap rows join the linked window',
+  ({ row }) => {
+    const render = (
+      linkedWindowMessages: readonly ChatItem[],
+      newerMessages: readonly ChatItem[],
+    ) => {
+      renderLinkedWindowView(
+        linkedWindowMessages,
+        [],
+        () => undefined,
+        newerMessages,
+      )
+    }
+    render([row(1)], [row(3)])
+    clickFold(1)
+
+    render([row(1), row(2), row(3)], [row(4)])
+
+    expect(foldStates()).toEqual([false, false, true, false])
+  },
+)
+
+it('keeps a subagent report open when its description arrives later', () => {
+  const report: ChatItem = {
+    type: 'subagent_report',
+    agent_id: 'fixture-agent',
+    agent_name: 'Explore',
+    text: 'Report.',
+  }
+  renderConversationMessages([report], 0)
+  clickFold(0)
+
+  renderConversationMessages(
+    [{ ...report, description: 'Check the fixture' }],
+    0,
+  )
+
+  expect(foldStates()).toEqual([true])
 })
 
 it('keeps message rows memoized when linked session metadata changes', async () => {

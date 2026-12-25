@@ -19,9 +19,19 @@ export function isUnread(message: ChatItem) {
   return message.type === 'queued_user' && message.undelivered !== true
 }
 
+// Held by the server until the session is idle.
+export function isWaitingForIdle(message: UserMessage): boolean {
+  return (
+    message.type === 'queued_user' &&
+    message.whenIdle === true &&
+    message.undelivered !== true
+  )
+}
+
 // The server sends the result of a command as a message of the user.
 export function userCommandResult(message: UserMessage) {
-  if (!isSentByUser(message)) return null
+  // A held message is still what the user typed, whatever it looks like.
+  if (!isSentByUser(message) || isWaitingForIdle(message)) return null
   if (message.type === 'user') return parseCommandResult(message.text)
   const texts = message.content.flatMap((part) =>
     part.type === 'text' ? [part.text] : [],

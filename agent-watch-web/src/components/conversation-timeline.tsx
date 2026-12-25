@@ -106,6 +106,9 @@ export function ConversationTimeline({
       (action) =>
         action.sessionId === sessionId &&
         action.kind !== 'until_done' &&
+        // The message itself shows what happens to it.
+        action.kind !== 'send_held_message' &&
+        action.kind !== 'cancel_held_message' &&
         // The result of a command reaches the conversation as a message, which
         // takes the place of the line, unless there is no result to deliver.
         (action.kind !== 'command' ||

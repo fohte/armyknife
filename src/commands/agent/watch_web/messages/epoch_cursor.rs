@@ -286,6 +286,10 @@ fn stable_identity_message(message: &ChatItem) -> ChatItem {
         ChatItem::QueuedUser { content, .. } | ChatItem::UserWithContent { content, .. } => {
             normalize_image_availability(content);
         }
+        // Cursors held by open clients were issued without these timestamps.
+        ChatItem::Question { timestamp, .. } | ChatItem::SubagentReport { timestamp, .. } => {
+            *timestamp = None;
+        }
         _ => {}
     }
     identity
@@ -609,6 +613,40 @@ mod tests {
         }
 
         assert_eq!(cursor.find_start(&messages), Some(0));
+    }
+
+    #[test]
+    fn epoch_anchor_matches_questions_and_reports_after_they_gain_timestamps() {
+        let messages = |timestamp: Option<String>| {
+            let mut messages = vec![
+                ChatItem::Question {
+                    request_id: None,
+                    cancelled: true,
+                    questions: Vec::new(),
+                    timestamp: timestamp.clone(),
+                },
+                ChatItem::SubagentReport {
+                    agent_id: "fixture-agent".to_owned(),
+                    agent_name: "Explore".to_owned(),
+                    description: None,
+                    text: "Fixture report.".to_owned(),
+                    timestamp,
+                },
+            ];
+            // A cursor anchors only on rows before the recent tail.
+            messages.extend((0..20).map(|index| ChatItem::Assistant {
+                id: None,
+                text: format!("Fixture message {index}."),
+                timestamp: None,
+            }));
+            messages
+        };
+        let cursor = MessageEpochCursor::from_messages(&messages(None)).unwrap();
+
+        assert_eq!(
+            cursor.find_start(&messages(Some("2026-01-01T00:00:00+00:00".to_owned()))),
+            Some(0),
+        );
     }
 
     #[test]

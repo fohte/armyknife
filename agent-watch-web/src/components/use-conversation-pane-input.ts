@@ -11,7 +11,8 @@ type UseConversationPaneInputOptions = {
   onClearError: () => void
   onPasteFiles: (files: File[]) => void
   updateDraft: (draft: string) => void
-  sendMessage: () => Promise<unknown>
+  sendMessage: (options?: { whenIdle: boolean }) => Promise<unknown>
+  canSendWhenIdle: boolean
 }
 
 export function useConversationPaneInput({
@@ -23,6 +24,7 @@ export function useConversationPaneInput({
   onPasteFiles,
   updateDraft,
   sendMessage,
+  canSendWhenIdle,
 }: UseConversationPaneInputOptions) {
   const interruptInFlight = useRef(false)
   const [isInterrupting, setIsInterrupting] = useState(false)
@@ -49,6 +51,7 @@ export function useConversationPaneInput({
     interrupt,
     updateDraft,
     sendMessage,
+    canSendWhenIdle,
   })
 
   return {

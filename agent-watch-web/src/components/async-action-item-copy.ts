@@ -151,6 +151,18 @@ export function copyAsyncAction(action: AsyncAction) {
               line: 'Undelivered message action failed',
             }
           : { title: '', line: '' }
+      case 'sendingMessage':
+        return { title: 'Sending message' }
+      case 'messageSent':
+        return { title: 'Message sent' }
+      case 'sendMessageFailed':
+        return { title: 'Could not send message' }
+      case 'cancellingMessage':
+        return { title: 'Cancelling message' }
+      case 'messageCancelled':
+        return { title: 'Message cancelled' }
+      case 'cancelMessageFailed':
+        return { title: 'Could not cancel message' }
       case 'runningCommand':
         return { title: 'Running command', line: 'Running command…' }
       case 'cancellingCommand':
@@ -271,6 +283,8 @@ export function copyAsyncAction(action: AsyncAction) {
     action.status === 'rewinding' ||
     action.status === 'retryingResume' ||
     action.status === 'undeliveredMessageActionRunning' ||
+    action.status === 'sendingMessage' ||
+    action.status === 'cancellingMessage' ||
     action.status === 'runningCommand' ||
     action.status === 'cancellingCommand' ||
     action.status === 'reviewDocumentActionRunning' ||
@@ -287,6 +301,8 @@ export function copyAsyncAction(action: AsyncAction) {
           action.status === 'ranCommand' ||
           action.status === 'reviewDocumentActionSucceeded' ||
           action.status === 'untilDoneResumed' ||
+          action.status === 'messageSent' ||
+          action.status === 'messageCancelled' ||
           action.status === 'launched' ||
           action.status === 'restartedAll' ||
           action.status === 'canceledAllRestarts' ||

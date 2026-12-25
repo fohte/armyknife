@@ -275,6 +275,26 @@ const requests: {
     },
   },
   {
+    name: 'send message when idle',
+    operation: {
+      type: 'message',
+      sessionId: 'test-session',
+      content: 'A message',
+      queuedPromptId: '11111111-1111-4111-8111-111111111111',
+      whenIdle: true,
+    },
+    path: 'messages',
+    body: {
+      content: 'A message',
+      messageId: '11111111-1111-4111-8111-111111111111',
+      whenIdle: true,
+    },
+    response: {
+      ok: true,
+      queuedPromptId: '11111111-1111-4111-8111-111111111111',
+    },
+  },
+  {
     name: 'preview agent commands',
     operation: {
       type: 'command_preview',
@@ -2823,5 +2843,39 @@ it('does not confirm a second matching send from the first server message', () =
     false,
     `${session.id}:message:first-message`,
     `${session.id}:message:second-message`,
+  ])
+})
+
+it('keeps messages waiting for idle after the ones sent at once', () => {
+  const conversation: ConversationResponse = {
+    messages: [],
+    backgroundTasks: [],
+    start: 0,
+    total: 0,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+  }
+  const send = (content: string, whenIdle: boolean): SessionOperation => ({
+    type: 'message',
+    sessionId: session.id,
+    content,
+    queuedPromptId: content,
+    ...(whenIdle ? { whenIdle } : {}),
+  })
+
+  expect(
+    [send('later', true), send('now', false)].reduce(
+      applyConversationOperation,
+      conversation,
+    ).messages,
+  ).toEqual([
+    { type: 'queued_user', content: [{ type: 'text', text: 'now' }] },
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'later' }],
+      queuedPromptId: 'later',
+      whenIdle: true,
+      sending: true,
+    },
   ])
 })

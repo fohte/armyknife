@@ -36,6 +36,10 @@ export function useSessionReplyComposer({
     externalSending,
     onAction,
   })
+  // Also while only background tasks or subagents are left.
+  const isWorking =
+    session.activityStatus === 'working' ||
+    session.waitingForBackgroundTasks === true
   const input = useConversationPaneInput({
     isMobile,
     canInterrupt: actions?.interrupt === true,
@@ -45,6 +49,7 @@ export function useSessionReplyComposer({
     onPasteFiles: composer.onPasteFiles,
     updateDraft: composer.updateDraft,
     sendMessage: composer.sendMessage,
+    canSendWhenIdle: isWorking,
   })
 
   return {
@@ -81,6 +86,14 @@ export function useSessionReplyComposer({
       onInterrupt: () => {
         input.interrupt()
       },
+      restoreSignal: composer.restoreSignal,
+      ...(isWorking
+        ? {
+            onSendWhenIdle: () => {
+              void composer.sendMessage({ whenIdle: true })
+            },
+          }
+        : {}),
     },
   }
 }

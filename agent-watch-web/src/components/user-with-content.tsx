@@ -11,10 +11,12 @@ import { formatMessageTime } from '#components/message-time'
 import {
   isSentByUser,
   isUnread,
+  isWaitingForIdle,
   userCommandResult,
   type UserMessage,
 } from '#components/own-message'
 import { ownMessageFirstLine } from '#components/own-message-first-line'
+import type { HeldPromptProps } from '#components/use-held-prompt-actions'
 import type { RewindMode, Session, UserContentPart } from '#types'
 
 type UndeliveredMessageState =
@@ -89,6 +91,7 @@ export function UserWithContent({
   conversationIndex,
   undelivered,
   isMobile = false,
+  held,
 }: {
   message: UserMessage
   sessionId?: string | undefined
@@ -110,6 +113,7 @@ export function UserWithContent({
   conversationIndex?: number
   undelivered?: UndeliveredMessageProps
   isMobile?: boolean
+  held?: HeldPromptProps
 }) {
   const undeliveredState = undelivered?.state ?? 'no'
   const undeliveredCount = undelivered?.count ?? 1
@@ -130,17 +134,20 @@ export function UserWithContent({
     .map((part) => part.text)
     .join('\n')
   const queued = message.type === 'queued_user'
+  const waits = isWaitingForIdle(message)
   const isOwnMessage = isSentByUser(message)
   const commandResult = userCommandResult(message)
   const unread = isUnread(message)
   const time = formatMessageTime(message.timestamp, now)
-  const label = queued
-    ? unread
-      ? 'You · Queued'
-      : 'You'
-    : message.from != null && message.from !== ''
-      ? `From ${message.from}`
-      : 'You'
+  const label = waits
+    ? 'You · Sends when idle'
+    : queued
+      ? unread
+        ? 'You · Queued'
+        : 'You'
+      : message.from != null && message.from !== ''
+        ? `From ${message.from}`
+        : 'You'
   const messageId = 'id' in message ? message.id : undefined
   // The id of a queued prompt stays when the message is delivered.
   const textId = message.queuedPromptId ?? messageId
@@ -191,6 +198,25 @@ export function UserWithContent({
       {commandResult === null ? (
         <div className="chat-from">
           {label}
+          {waits && held !== undefined ? (
+            <span className="chat-held-actions">
+              <button
+                type="button"
+                disabled={held.busy}
+                onClick={held.onSendNow}
+              >
+                Send now
+              </button>
+              <button
+                className="chat-held-cancel"
+                type="button"
+                disabled={held.busy}
+                onClick={held.onCancel}
+              >
+                Cancel
+              </button>
+            </span>
+          ) : null}
           {time !== null && !unread && (
             <>
               {' · '}

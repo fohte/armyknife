@@ -154,6 +154,7 @@ pub(in crate::commands::agent::watch_web::messages::parser) fn append_classifica
                 agent_name,
                 description: None,
                 text,
+                timestamp: timestamp.map(|timestamp| timestamp.to_rfc3339()),
             });
             false
         }

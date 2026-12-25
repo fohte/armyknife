@@ -30,6 +30,7 @@ import {
 } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
 import { SessionViewPanelStack } from '#components/session-view-panel-stack'
+import { useBackToLatestKeyboard } from '#components/use-back-to-latest-keyboard'
 import {
   keepCardFieldFocused,
   useConversationKeyboard,
@@ -216,6 +217,13 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     resumeFollowingLatest()
     onBackToLatest()
   }, [onBackToLatest, ownMessageMove, resumeFollowingLatest])
+  useBackToLatestKeyboard({
+    isConversationTabActive: activeSessionTabId === 'conversation',
+    isMobile,
+    linkedWindow,
+    scrollRef: conversationScrollRef,
+    onBackToLatest: handleBackToLatest,
+  })
   const sessionElapsedSecondsById = useSessionElapsedSecondsById(sessions)
   // Keep memoized message props stable while the App selection callback changes.
   const onSelectSessionRef = useRef(onSelectSession)

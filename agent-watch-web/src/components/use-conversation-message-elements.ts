@@ -10,6 +10,7 @@ import type {
   PendingPermissionActions,
   PendingPermissionActionState,
 } from '#components/permission-card'
+import type { HeldPromptProps } from '#components/use-held-prompt-actions'
 import type { UndeliveredMessageProps } from '#components/user-with-content'
 import type {
   ChatItem,
@@ -63,6 +64,7 @@ export type UseConversationMessageElementsOptions = {
     ) => 'resend' | 'discard' | null
     getError: (messageIds: readonly string[]) => string | undefined
   }
+  heldPrompt?: (message: ChatItem) => HeldPromptProps | undefined
   hiddenPendingCardKeys?: readonly string[]
 }
 
@@ -86,8 +88,8 @@ function getConversationMessageIdentity(message: ChatItem): string {
       return `${message.type}:${message.sourceSession?.id ?? ''}:${String(message.seq)}`
     case 'question':
       return message.requestId === undefined
-        ? `${message.type}:${JSON.stringify(
-            message.questions.map((question) => [
+        ? `${message.type}:${JSON.stringify([
+            ...message.questions.map((question) => [
               question.header ?? '',
               question.question,
               String(question.multi_select),
@@ -96,7 +98,8 @@ function getConversationMessageIdentity(message: ChatItem): string {
                 choice.description ?? '',
               ]),
             ]),
-          )}`
+            ...(message.timestamp === undefined ? [] : [message.timestamp]),
+          ])}`
         : `${message.type}:${message.requestId}`
     case 'permission':
       return message.requestId === undefined
@@ -113,6 +116,7 @@ function getConversationMessageIdentity(message: ChatItem): string {
         message.summary,
         message.operations ?? [],
         message.items ?? [],
+        ...(message.timestamp === undefined ? [] : [message.timestamp]),
       ])}`
     }
     case 'tool_in_progress':
@@ -144,7 +148,9 @@ function getConversationMessageIdentity(message: ChatItem): string {
     case 'subagent_report':
       return `${message.type}:${JSON.stringify([
         message.agent_id,
-        message.description ?? '',
+        // Not the description, which can be filled in after the report arrives.
+        message.text,
+        ...(message.timestamp === undefined ? [] : [message.timestamp]),
       ])}`
     case 'event':
       return message.timestamp === undefined
@@ -156,6 +162,11 @@ function getConversationMessageIdentity(message: ChatItem): string {
         : `${message.type}:${JSON.stringify([message.kind, message.timestamp])}`
     case 'assistant':
     case 'narration':
+      // Several rows can share a timestamp, so the text stays.
+      return `${message.type}:${JSON.stringify([
+        message.text,
+        ...(message.timestamp === undefined ? [] : [message.timestamp]),
+      ])}`
     case 'thinking':
       return `${message.type}:${JSON.stringify([message.text])}`
     case 'file_attachment':
@@ -193,6 +204,7 @@ export function useConversationMessageElements({
   messageActionsOpenAt = null,
   onMobileMessageTap,
   undeliveredPromptActions,
+  heldPrompt,
   hiddenPendingCardKeys = [],
 }: UseConversationMessageElementsOptions) {
   return useMemo(() => {
@@ -280,6 +292,7 @@ export function useConversationMessageElements({
       const occurrence = keyOccurrences.get(identity) ?? 0
       keyOccurrences.set(identity, occurrence + 1)
       const undelivered = undeliveredStateByIndex.get(index)
+      const held = heldPrompt?.(message)
       const messageActionsIndex = start + index
       const supportsMessageActions =
         message.type === 'user' ||
@@ -313,6 +326,7 @@ export function useConversationMessageElements({
                     }
                   : {}),
                 ...(undelivered === undefined ? {} : { undelivered }),
+                ...(held === undefined ? {} : { held }),
                 ...((message.type === 'assistant' ||
                   message.type === 'todo' ||
                   message.type === 'proposal') &&
@@ -369,6 +383,7 @@ export function useConversationMessageElements({
     onSelectSession,
     onRewind,
     undeliveredPromptActions,
+    heldPrompt,
     openInTerminalStatus,
     onMobileMessageTap,
     pendingActions,
