@@ -122,13 +122,17 @@
   font-size: 12.5px;
 }
 
+/* The skill list is positioned against the shell instead of the box, so that
+   it is as wide as the box's border without overflowing the box. */
 .new-session-panel .composer-shell {
+  position: relative;
   margin: 0;
 }
 
 /* The doubled classes outrank composer.css's phone rules, which cap the
    heights, regardless of load order. */
 .new-session-panel .composer-shell .composer-box.composer-box {
+  position: static;
   max-height: none;
   padding: 12px 10px 10px;
   border: 1px solid var(--aw-border-control);
@@ -184,11 +188,6 @@
 
 .new-session-panel .composer-shell .composer-input-slot textarea:disabled {
   opacity: 0.5;
-}
-
-.new-session-panel .composer-skill-suggestions {
-  right: -1px;
-  left: -1px;
 }
 
 .new-session-panel .composer-shell .composer-footer.composer-footer {
