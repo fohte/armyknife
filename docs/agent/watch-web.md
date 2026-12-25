@@ -68,7 +68,7 @@ watch-web has no user authentication. Its Host and Origin checks mitigate DNS re
 
 ## New session defaults
 
-For Claude Code, the model and effort shown with nothing selected are the ones `claude` reports for your user settings. watch-web asks it without sending a prompt and outside the chosen directory, so project settings there are not reflected. A value it cannot get shows as **Default**.
+New session marks the default model and effort with **(default)**. For Claude Code, they are the ones `claude` reports for your user settings. watch-web asks it without sending a prompt and outside the chosen directory, so project settings there are not reflected. A value it cannot get shows as **Default**.
 
 ## Session files and images
 

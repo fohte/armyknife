@@ -184,11 +184,13 @@ export function NewSessionSettings({
   const efforts = options.activeModelOption?.efforts ?? []
   const defaultEffort = options.activeModelOption?.defaultEffort ?? null
 
-  // The default is listed by its own name, or as "Default" when it has none.
+  // A default that is not listed gets its own row, whose UNSET value keeps the
+  // default unpinned.
   const choices = (
     listed: readonly SettingOption[],
     defaultValue: string | null,
     selected: string | null,
+    unlistedLabel: string,
   ) => {
     const hasDefault = listed.some(({ value }) => value === defaultValue)
     if (failed || loading) {
@@ -200,19 +202,25 @@ export function NewSessionSettings({
     return {
       value: selected ?? (hasDefault ? (defaultValue ?? UNSET) : UNSET),
       options: hasDefault
-        ? listed
-        : [{ value: UNSET, label: 'Default' }, ...listed],
+        ? listed.map((option) =>
+            option.value === defaultValue
+              ? { ...option, label: `${option.label} (default)` }
+              : option,
+          )
+        : [{ value: UNSET, label: unlistedLabel }, ...listed],
     }
   }
   const modelChoices = choices(
     models.map(({ id, label }) => ({ value: id, label })),
     defaultModel,
     options.selectedModel,
+    defaultModel === null ? 'Default' : `${defaultModel} (default)`,
   )
   const effortChoices = choices(
     efforts.map((effort) => ({ value: effort, label: effort })),
     defaultEffort,
     options.selectedEffort,
+    'Default',
   )
 
   const fieldProps = (setting: NewSessionSetting) => ({
