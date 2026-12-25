@@ -413,7 +413,7 @@
 
 .conversation-pane[data-mobile='true'] .conversation-scroll {
   gap: 14px;
-  padding: 0 16px 16px;
+  padding: 14px 16px 16px;
 }
 
 .conversation-pane[data-mobile='true']
