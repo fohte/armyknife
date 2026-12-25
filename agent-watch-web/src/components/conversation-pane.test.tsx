@@ -8855,10 +8855,6 @@ function failFirstLatestPage(
   }
 }
 
-function alertText() {
-  return container.querySelector('[role="alert"]')?.textContent ?? null
-}
-
 it('reads the gap only once the latest side loads after failing', async () => {
   keepGapUnread()
   const server = failFirstLatestPage(
