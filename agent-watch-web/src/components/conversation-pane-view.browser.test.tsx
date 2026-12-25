@@ -543,3 +543,65 @@ it('counts the running work in the status band of a pending restart', () => {
     container.querySelector('.conversation-status-band-counts')?.textContent,
   ).toBe('Subagents (1)')
 })
+
+it('keeps the phone composer reachable when a long merge list is open', () => {
+  container.style.cssText =
+    'position: fixed; inset: 0 auto auto 0; width: 390px; height: 260px'
+  const pullRequests = Array.from({ length: 9 }, (_, index) => ({
+    number: 42 + index,
+    state: 'Open' as const,
+    owner: 'example-org',
+    repo: 'example-service',
+    title: `Update service ${String(index)}`,
+    url: `https://github.com/example-org/example-service/pull/${String(42 + index)}`,
+    headSha: `fixture-head-${String(index)}`,
+    ciState: 'Successful' as const,
+    isCurrentBranch: index === 0,
+  }))
+  renderConversation({
+    session: {
+      ...parent,
+      pullRequest: pullRequests[0] ?? null,
+      pullRequests,
+    },
+    messages: [],
+    isMobile: true,
+  })
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>('.merge-band-line'),
+    ).click()
+  })
+
+  const isVisible = (selector: string) => {
+    const pane = requireElement(
+      container.querySelector('.conversation-pane'),
+    ).getBoundingClientRect()
+    const bounds = requireElement(
+      container.querySelector(selector),
+    ).getBoundingClientRect()
+    return (
+      bounds.height > 0 &&
+      bounds.top >= pane.top &&
+      bounds.bottom <= pane.bottom
+    )
+  }
+  const snapshot = () => {
+    const list = requireElement(container.querySelector('.merge-band-list'))
+    return {
+      mergeRows: container.querySelectorAll('.merge-band-row').length,
+      listScrolls: list.scrollHeight > list.clientHeight,
+      lineVisible: isVisible('.merge-band-line'),
+      sendButtonVisible: isVisible(
+        '.conversation-composer [aria-label="Send message"]',
+      ),
+    }
+  }
+
+  expect(snapshot()).toEqual({
+    mergeRows: 9,
+    listScrolls: true,
+    lineVisible: true,
+    sendButtonVisible: true,
+  })
+})
