@@ -9256,7 +9256,7 @@ it('finds the gap of a linked window when the conversation has grown since', asy
   keepGapUnread()
   // The window counts from another message than the latest side, and the ten
   // messages that came in between put the estimate of its start off.
-  await renderLatestOwnMessage(
+  const { aroundRequests } = await renderLatestOwnMessage(
     conversationServer({
       engine: 'claude',
       own: [60, 75, 90, 299],
@@ -9293,7 +9293,19 @@ it('finds the gap of a linked window when the conversation has grown since', asy
     highlightedMessageIds().includes('fixture-message-90'),
   )
 
-  expect(highlightedMessageIds()).toEqual(['fixture-message-90'])
+  const actual = () => ({
+    opened: highlightedMessageIds(),
+    scrolledTo: renderedMessageIds('[data-own-message-highlighted="true"]'),
+    aroundRequests: aroundRequests(),
+  })
+  expect(actual()).toEqual({
+    opened: ['fixture-message-90'],
+    scrolledTo: [],
+    aroundRequests: [
+      '/api/sessions/sample-session/messages?around=fixture-message-60',
+      '/api/sessions/sample-session/messages?around=fixture-message-90',
+    ],
+  })
 })
 
 it('moves on from an own message that shares the screen with the previous one', () => {
@@ -22795,17 +22807,21 @@ it('keeps an unsent proposal comment when its position changes after refresh', a
 it('asks again when the conversation is replaced while the list of own messages loads', async () => {
   const replacedEpoch = 'fixture-reset-epoch'
   const staleList = deferredResponse()
+  let replaced = false
   const { ownMessageRequests } = await renderLatestOwnMessage((url) => {
     if (url === ownMessageListUrl) return staleList.response
     if (url.includes('/own-messages?')) {
       return Promise.resolve(jsonResponse(ownMessageList([20])))
     }
     if (url.includes('/messages?from=')) {
+      // Only the first refresh finds that the epoch it asked about is gone.
+      const epochReset = !replaced
+      replaced = true
       return Promise.resolve(
         jsonResponse({
           ...ownMessagePage(100, 'The replaced message.', 0, 0),
           epoch: replacedEpoch,
-          epochReset: true,
+          epochReset,
         }),
       )
     }
