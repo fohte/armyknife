@@ -44,6 +44,11 @@ export const InsideAPickedRow: Story = {
 }
 
 export const ActionsMenu: Story = {
-  name: 'The actions menu offers run and back',
+  name: 'The actions menu offers run and back beside the prefixes',
   args: { actionsOpen: true },
+}
+
+export const ActionsMenuInsideAPickedRow: Story = {
+  name: 'The actions menu inside a picked row hides the prefixes',
+  args: { actionsOpen: true, picked: true },
 }

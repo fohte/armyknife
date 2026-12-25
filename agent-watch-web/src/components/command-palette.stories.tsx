@@ -226,7 +226,7 @@ export const TaskActionsOnAPhone: Story = {
     initialActionItemId: 'task:task-notifications',
     mobile: true,
   },
-  parameters: { viewport: { defaultViewport: 'mobile1' } },
+  globals: { viewport: { value: 'mobile1' } },
 }
 
 export const SessionActionsOnAPhone: Story = {
@@ -236,5 +236,5 @@ export const SessionActionsOnAPhone: Story = {
     initialActionItemId: 'session-review',
     mobile: true,
   },
-  parameters: { viewport: { defaultViewport: 'mobile1' } },
+  globals: { viewport: { value: 'mobile1' } },
 }

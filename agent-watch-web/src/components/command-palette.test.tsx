@@ -541,7 +541,12 @@ it.each([
     ],
     'command-palette-hint-legend',
   ],
-  ['actions', 'session-alerts', ['↵ Run', '← Back'], ''],
+  [
+    'actions',
+    'session-alerts',
+    ['↵ Run', '← Back', '# task · @ project · > command'],
+    'command-palette-hint-legend',
+  ],
 ] as const)(
   'renders %s footer hints with the right alignment only on the legend',
   (_name, initialActionItemId, expectedHints, expectedLegendClass) => {
@@ -1400,10 +1405,12 @@ it('keeps the chip on Backspace while the actions of a listed session are open',
   const snapshot = () => ({
     chip: container.querySelector('.command-palette-chip-label')?.textContent,
     menuOpen: container.querySelector('[role="menu"]') !== null,
+    hints: paletteSnapshot().hints,
   })
   expect(snapshot()).toEqual({
     chip: 'tq-42 Improve notifications',
     menuOpen: true,
+    hints: ['↵ Run', '← Back'],
   })
 })
 

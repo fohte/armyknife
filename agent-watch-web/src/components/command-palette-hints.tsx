@@ -13,6 +13,11 @@ export function CommandPaletteHints({
   picked = false,
   modifierLabel,
 }: CommandPaletteHintsProps) {
+  const legend = (
+    <span className="command-palette-hint-legend">
+      <kbd>#</kbd> task · <kbd>@</kbd> project · <kbd>&gt;</kbd> command
+    </span>
+  )
   if (actionsOpen) {
     return (
       <footer className="command-palette-hints">
@@ -22,6 +27,7 @@ export function CommandPaletteHints({
         <span>
           <kbd>←</kbd> Back
         </span>
+        {picked ? null : legend}
       </footer>
     )
   }
@@ -61,9 +67,7 @@ export function CommandPaletteHints({
           <span>
             <kbd>Tab</kbd> Scope
           </span>
-          <span className="command-palette-hint-legend">
-            <kbd>#</kbd> task · <kbd>@</kbd> project · <kbd>&gt;</kbd> command
-          </span>
+          {legend}
         </>
       )}
     </footer>
