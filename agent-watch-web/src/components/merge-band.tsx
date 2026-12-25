@@ -187,8 +187,7 @@ function MergeFold({
         }}
       >
         <span className="merge-band-dot" aria-hidden="true" />
-        {/* Announces a failure that arrives while the list is closed. */}
-        <span className="merge-band-counts" role="status">
+        <span className="merge-band-counts">
           {counts.map(({ status, count }, index) => (
             <span className={`merge-band-count is-${status}`} key={status}>
               {index > 0 ? (

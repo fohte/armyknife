@@ -268,6 +268,18 @@ it('keeps the list open while rows change, and folds again after one is left', (
   ])
 })
 
+it('stays closed when a merge fails and pull requests are added', () => {
+  render([numbered(42), numbered(43)])
+  render([numbered(42, 'mergeFailed'), numbered(43), numbered(44)])
+
+  expect(band()).toEqual({
+    expanded: 'false',
+    counts: ['1 failed', '2 ready to merge'],
+    first: undefined,
+    rows: 0,
+  })
+})
+
 it('sends the selected pull request to the matching action', () => {
   const { onMerge, onRetry } = render([
     numbered(42),
