@@ -20,6 +20,7 @@ import { pullRequestUrl } from '#components/session-pull-request-list'
 import { SettledBand } from '#components/settled-band'
 import { SettledCardContext } from '#components/settled-card-context'
 import type { SettledOutcome } from '#components/settled-outcome'
+import { useKeyboardDismiss } from '#components/use-keyboard-dismiss'
 import {
   keepFieldFocused,
   useRevealedField,
@@ -107,6 +108,7 @@ export function InboxItemPaneView({
   const scrollRef = useRef<HTMLDivElement>(null)
   const typing = useFocusedTextFieldWithin(isMobile, scrollRef)
   useRevealedField(scrollRef, typing)
+  const keyboardDismiss = useKeyboardDismiss(isMobile)
 
   const row = (
     message: ChatItem,
@@ -156,6 +158,7 @@ export function InboxItemPaneView({
       data-typing={typing ? 'card' : undefined}
       data-settled={settled === null ? undefined : 'true'}
       {...dragHandlers}
+      {...keyboardDismiss}
     >
       {fileDropActive ? (
         <FileDropIndicator
