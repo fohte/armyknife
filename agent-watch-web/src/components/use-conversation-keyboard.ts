@@ -13,12 +13,10 @@ export type ConversationKeyboard = 'reply' | 'card'
 // Every other field (the title, dialogs, sheets, other tabs) leaves the screen
 // as it is.
 function keyboardOf(field: HTMLElement): ConversationKeyboard | null {
-  const area = field.closest(
-    'dialog, [role="dialog"], .conversation-composer, .conversation-scroll, .pending-cards',
-  )
-  if (area === null) return null
-  if (area.matches('.conversation-composer')) return 'reply'
-  return area.matches('.conversation-scroll, .pending-cards') ? 'card' : null
+  if (field.closest('.conversation-composer') !== null) return 'reply'
+  return field.closest('.conversation-scroll, .pending-cards') === null
+    ? null
+    : 'card'
 }
 
 // Keeps the focus on a press inside the card of the focused field, outside of
@@ -29,6 +27,18 @@ export function keepCardFieldFocused(event: MouseEvent) {
     document.activeElement?.closest('article')?.contains(event.target) === true
   ) {
     keepFieldFocused(event)
+  }
+}
+
+// Called by a card as it sends an answer. The field stays focused through the
+// press, and then gets disabled or removed, which may fire no focus event.
+export function closeCardKeyboard() {
+  const field = document.activeElement
+  if (
+    field instanceof HTMLElement &&
+    field.closest('.conversation-pane[data-keyboard="card"]') !== null
+  ) {
+    field.blur()
   }
 }
 

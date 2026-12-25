@@ -81,6 +81,36 @@ const question: ChatItem = {
   ],
 }
 
+const todo: ChatItem = {
+  type: 'todo',
+  seq: 8,
+  title: 'Sample task',
+  detail: null,
+  completed: false,
+  resolution: null,
+  comment: null,
+}
+
+const proposal: ChatItem = {
+  type: 'proposal',
+  seq: 7,
+  title: 'Sample proposal',
+  summary: 'Select one sample option.',
+  options: [
+    {
+      label: 'First option',
+      description: null,
+      pros: [],
+      cons: [],
+      recommended: false,
+    },
+  ],
+  answer: null,
+  resolved: false,
+  resolution: null,
+  comment: null,
+}
+
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal(
@@ -98,6 +128,7 @@ afterEach(() => {
   act(() => root?.unmount())
   root = null
   container.remove()
+  vi.restoreAllMocks()
   window.localStorage.clear()
   vi.unstubAllGlobals()
 })
@@ -297,14 +328,97 @@ it('puts a question of the conversation and its buttons above the keyboard', asy
   })
 })
 
-it('answers a question by a button without the field losing the focus first', async () => {
-  const onAction = vi.fn(() => new Promise<boolean>(() => undefined))
-  await render({ messages: [...messages, question], onAction })
-  await focus(answer)
-  await click('.chat-question-actions .aw-button--outline')
+async function typeInto(selector: string) {
+  await click(selector)
+  await act(async () => {
+    await userEvent.keyboard('Sample reply')
+  })
+}
 
-  const actual = () => onAction.mock.calls.length
-  expect(actual()).toEqual(1)
+it.each([
+  {
+    name: 'Mark done of a to-do',
+    card: todo,
+    field: comment,
+    button: '.chat-todo-footer .aw-button--primary',
+  },
+  {
+    name: 'Reject of a to-do',
+    card: todo,
+    field: comment,
+    button: '.chat-todo-reject',
+  },
+  {
+    name: 'Ask for another option of a proposal',
+    card: proposal,
+    field: '.chat-proposal-comment',
+    button: '.chat-proposal-actions .aw-button--outline',
+  },
+  {
+    name: 'Send answers of a question',
+    card: question,
+    field: answer,
+    button: '.chat-question-actions .aw-button--primary',
+  },
+  {
+    name: 'No answer of a question',
+    card: question,
+    field: answer,
+    button: '.chat-question-actions .aw-button--outline',
+  },
+  {
+    name: 'a choice that answers at once',
+    card: question,
+    field: answer,
+    button: '.chat-question-choice-row button',
+  },
+])(
+  'sends the answer and closes the keyboard on $name',
+  async ({ card, field, button }) => {
+    const onAction = vi.fn(() => Promise.resolve(true))
+    await render({
+      messages: [...messages, card],
+      pendingDescendantCards: [],
+      onAction,
+    })
+    const before = shown()
+    await typeInto(field)
+    await click(button)
+
+    const actual = () => ({
+      calls: onAction.mock.calls.length,
+      typing: document.activeElement?.matches('textarea'),
+      shown: shown(),
+    })
+    expect(actual()).toEqual({ calls: 1, typing: false, shown: before })
+  },
+)
+
+it('keeps the comment when sending the answer fails', async () => {
+  const onAction = vi.fn(() => Promise.resolve(false))
+  await render({
+    messages: [...messages, todo],
+    pendingDescendantCards: [],
+    onAction,
+  })
+  await typeInto(comment)
+  await click('.chat-todo-footer .aw-button--primary')
+
+  const actual = () => ({
+    focused: document.activeElement === find(comment),
+    value: container.querySelector<HTMLTextAreaElement>(comment)?.value,
+  })
+  expect(actual()).toEqual({ focused: false, value: 'Sample reply' })
+})
+
+it('keeps the warning of unsaved drafts while the reply is typed', async () => {
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Sample denial', 'SecurityError')
+  })
+  await render({ error: null })
+  await typeInto(message)
+
+  expect(shown()).toEqual(replying)
 })
 
 it('closes the keyboard on a press outside the card of the conversation', async () => {
@@ -376,25 +490,6 @@ it.each([
   { name: 'follows the latest message again', scrolls: false, atBottom: true },
   { name: 'stays where the user scrolled', scrolls: true, atBottom: false },
 ])('$name once a card above it is left', async ({ scrolls, atBottom }) => {
-  const proposal: ChatItem = {
-    type: 'proposal',
-    seq: 7,
-    title: 'Sample proposal',
-    summary: 'Select one sample option.',
-    options: [
-      {
-        label: 'First option',
-        description: null,
-        pros: [],
-        cons: [],
-        recommended: false,
-      },
-    ],
-    answer: null,
-    resolved: false,
-    resolution: null,
-    comment: null,
-  }
   await render({
     messages: [...messages, proposal, ...messages.slice(0, 6)],
     pendingDescendantCards: [],
@@ -472,32 +567,71 @@ it.each([
   },
 )
 
+async function attachFile() {
+  const clipboard = new DataTransfer()
+  clipboard.items.add(
+    new File(['sample attachment'], 'sample-notes.txt', { type: 'text/plain' }),
+  )
+  act(() => {
+    find(message).dispatchEvent(
+      new ClipboardEvent('paste', {
+        clipboardData: clipboard,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+  await act(async () => {
+    await vi.waitFor(() => find('[aria-label="Remove sample-notes.txt"]'))
+  })
+}
+
 it.each([
   {
     name: 'interrupt',
     typed: 'Sample',
+    attached: false,
     target: '.mobile-interrupt-button',
     value: 'Sample',
   },
   {
     name: 'a skill candidate',
     typed: '/sam',
+    attached: false,
     target: '.composer-skill-suggestions [role="option"]',
     value: '/sample ',
   },
-])('keeps the keyboard up on $name', async ({ typed, target, value }) => {
-  await render({
-    skills: [{ name: 'sample', description: 'A sample skill' }],
-  })
-  await click(message)
-  await act(async () => {
-    await userEvent.keyboard(typed)
-  })
-  await click(target)
+  {
+    name: 'adding an attachment',
+    typed: 'Sample',
+    attached: false,
+    target: '.conversation-composer [aria-label="Add attachment"]',
+    value: 'Sample',
+  },
+  {
+    name: 'removing an attachment',
+    typed: 'Sample',
+    attached: true,
+    target: '[aria-label="Remove sample-notes.txt"]',
+    value: 'Sample',
+  },
+])(
+  'keeps the keyboard up on $name',
+  async ({ typed, attached, target, value }) => {
+    await render({
+      skills: [{ name: 'sample', description: 'A sample skill' }],
+    })
+    await click(message)
+    await act(async () => {
+      await userEvent.keyboard(typed)
+    })
+    if (attached) await attachFile()
+    await click(target)
 
-  const actual = () => ({
-    focused: document.activeElement === find(message),
-    value: container.querySelector<HTMLTextAreaElement>(message)?.value,
-  })
-  expect(actual()).toEqual({ focused: true, value })
-})
+    const actual = () => ({
+      focused: document.activeElement === find(message),
+      value: container.querySelector<HTMLTextAreaElement>(message)?.value,
+    })
+    expect(actual()).toEqual({ focused: true, value })
+  },
+)
