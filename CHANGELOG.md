@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1272](https://github.com/fohte/armyknife/compare/v0.1.1271...v0.1.1272) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** allow stepping between own messages from the band ([#3229](https://github.com/fohte/armyknife/issues/3229)) ([6a8d5cd](https://github.com/fohte/armyknife/commit/6a8d5cd361c4c5b4e89b616266da1c1f4a2743b3))
+* **watch-web:** show ⌘↓ in the ↓ button tooltip ([#3228](https://github.com/fohte/armyknife/issues/3228)) ([a83d6b5](https://github.com/fohte/armyknife/commit/a83d6b5ba4a07784569612e9ab4c8f52ea6c17e2))
+* **watch-web:** show background waits as Waiting ([#3219](https://github.com/fohte/armyknife/issues/3219)) ([5ca596c](https://github.com/fohte/armyknife/commit/5ca596cfaf41793ee6d1c1b9850425afc3af8ea5))
+
+
+### Bug Fixes
+
+* **watch-web:** keep the reading position through a failed message jump ([#3227](https://github.com/fohte/armyknife/issues/3227)) ([b329075](https://github.com/fohte/armyknife/commit/b329075f6bfa465b6179c50a13a1cb36408c6bd4))
+
 ## [0.1.1271](https://github.com/fohte/armyknife/compare/v0.1.1270...v0.1.1271) (2026-12-25)
 
 
