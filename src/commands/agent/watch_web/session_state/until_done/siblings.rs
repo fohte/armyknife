@@ -241,7 +241,15 @@ pub(super) async fn has_matching_stop_message(
     }
     let sessions_dir = sessions_dir.to_owned();
     let session_id = session_id.to_owned();
-    let event_targets = event_targets.to_vec();
+    // A tq task is identified by its ID. Its reference is not compared, as saved events differ
+    // in what they hold there.
+    let identity = |target: &mut store::WatchWebWaitTarget| {
+        if target.kind == store::WatchWebWaitTargetKind::TqTask {
+            target.reference.clone_from(&target.id);
+        }
+    };
+    let mut event_targets = event_targets.to_vec();
+    event_targets.iter_mut().for_each(identity);
     let current_question_request_ids = current_question_request_ids.to_vec();
     tokio::task::spawn_blocking(move || {
         let mut has_matching_event = false;
@@ -254,6 +262,7 @@ pub(super) async fn has_matching_stop_message(
                         target.kind == store::WatchWebWaitTargetKind::GithubPullRequest,
                     )
                 });
+                identity(target);
             }
             if data.targets == event_targets {
                 has_matching_event = true;
@@ -319,13 +328,39 @@ mod tests {
         }
     }
 
+    fn tq_task(reference: &str) -> store::WatchWebWaitTarget {
+        store::WatchWebWaitTarget {
+            id: "fixture-task-id".to_owned(),
+            kind: store::WatchWebWaitTargetKind::TqTask,
+            reference: reference.to_owned(),
+            title: "Fixture task".to_owned(),
+            url: None,
+            state: "waiting".to_owned(),
+            condition: None,
+        }
+    }
+
     #[rstest]
-    #[case::saved_without_condition(None, true)]
-    #[case::saved_for_merge(Some(WatchWebTargetCondition::Merged), true)]
-    #[case::saved_for_approval(Some(WatchWebTargetCondition::Approved), false)]
+    #[case::saved_without_condition(
+        pull_request(None),
+        pull_request(Some(WatchWebTargetCondition::Merged)),
+        true
+    )]
+    #[case::saved_for_merge(
+        pull_request(Some(WatchWebTargetCondition::Merged)),
+        pull_request(Some(WatchWebTargetCondition::Merged)),
+        true
+    )]
+    #[case::saved_for_approval(
+        pull_request(Some(WatchWebTargetCondition::Approved)),
+        pull_request(Some(WatchWebTargetCondition::Merged)),
+        false
+    )]
+    #[case::tq_task_saved_with_its_id_as_reference(tq_task("fixture-task-id"), tq_task("42"), true)]
     #[tokio::test]
-    async fn matches_the_stop_message_of_the_same_merge_wait(
-        #[case] saved_condition: Option<WatchWebTargetCondition>,
+    async fn matches_the_stop_message_of_the_same_wait(
+        #[case] saved: store::WatchWebWaitTarget,
+        #[case] current: store::WatchWebWaitTarget,
         #[case] expected: bool,
     ) {
         let dir = TempDir::new().expect("temporary sessions directory should be created");
@@ -355,7 +390,7 @@ mod tests {
             "fixture-message",
             "Later until Fixture pull request",
             &store::WatchWebActionEventData {
-                targets: vec![pull_request(saved_condition)],
+                targets: vec![saved],
                 set_at,
                 attempted_question_request_ids: Vec::new(),
                 sent_question_request_ids: Vec::new(),
@@ -372,7 +407,7 @@ mod tests {
             "sample-task",
             &targets,
             previous_state.as_ref(),
-            &[pull_request(Some(WatchWebTargetCondition::Merged))],
+            &[current],
             &[],
         )
         .await

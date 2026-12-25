@@ -33,6 +33,12 @@ export function untilDoneTargetHref(target: UntilDoneTarget) {
   return `https://tq.fohte.net/tasks/${encodeURIComponent(target.id)}`
 }
 
+// What a pending wait needs from the target.
+export function untilDoneTargetGoal(target: UntilDoneTarget) {
+  if (target.kind !== 'github_pull_request') return 'is closed'
+  return target.condition === 'approved' ? 'is approved' : 'is merged'
+}
+
 export function untilDoneTargetAction(target: UntilDoneTarget) {
   switch (`${target.kind}:${target.state}`) {
     case 'github_pull_request:resolved':

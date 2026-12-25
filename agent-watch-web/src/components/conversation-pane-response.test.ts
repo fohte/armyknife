@@ -326,7 +326,7 @@ it.each([
       response({
         type: 'event',
         kind: 'armyknife',
-        text: 'Sample task was not completed · needs action',
+        text: 'Sample task was not completed · back in Needs action',
         failed: true,
         timestamp: '2025-01-02T12:34:56Z',
         untilDoneResult: result,
