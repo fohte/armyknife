@@ -319,7 +319,12 @@
    being typed stay. Errors stay too. A comment is typed without what stands for
    the reply box, which would push the card away. */
 .inbox-item-pane[data-keyboard]
-  > :not(.inbox-item-pane-scroll, .settled-band, .inbox-item-pane-footer),
+  > :not(
+    .inbox-item-pane-scroll,
+    .settled-band,
+    .inbox-item-pane-footer,
+    .conversation-drop-target
+  ),
 .inbox-item-pane[data-keyboard='card']
   .inbox-item-pane-footer
   > :not(.conversation-error) {

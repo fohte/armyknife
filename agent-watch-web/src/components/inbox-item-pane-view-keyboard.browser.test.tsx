@@ -74,9 +74,10 @@ type FooterProps = {
   initialDraft: string
   attached: boolean
   sending: boolean
+  failed: boolean
 }
 
-function Footer({ initialDraft, attached, sending }: FooterProps) {
+function Footer({ initialDraft, attached, sending, failed }: FooterProps) {
   const [draft, setDraft] = useState(initialDraft)
   return (
     <>
@@ -101,9 +102,11 @@ function Footer({ initialDraft, attached, sending }: FooterProps) {
         onSend={() => undefined}
         onInterrupt={() => undefined}
       />
-      <p className="conversation-error" role="alert">
-        {'Sample error '.repeat(40)}
-      </p>
+      {failed ? (
+        <p className="conversation-error" role="alert">
+          {'Sample error '.repeat(40)}
+        </p>
+      ) : null}
     </>
   )
 }
@@ -121,6 +124,7 @@ type RenderOptions = Partial<FooterProps> & {
   settled?: SettledOutcome | null
   onAction?: ComponentProps<typeof InboxItemPaneView>['cardProps']['onAction']
   onOpenConversation?: () => void
+  fileDropActive?: boolean
 }
 
 async function render({
@@ -128,9 +132,11 @@ async function render({
   initialDraft = '',
   attached = false,
   sending = false,
+  failed = true,
   settled = null,
   onAction = () => Promise.resolve(true),
   onOpenConversation = () => undefined,
+  fileDropActive = false,
 }: RenderOptions = {}) {
   const session = sessionWaitingForCritReview('fixture-inbox-keyboard')
   root ??= createRoot(container)
@@ -154,6 +160,7 @@ async function render({
         onOpenReview={() => undefined}
         content={{ card: { message: card }, latestReply: null }}
         settled={settled}
+        fileDropActive={fileDropActive}
         cardProps={{
           actions: {
             message: true,
@@ -177,6 +184,7 @@ async function render({
             initialDraft={initialDraft}
             attached={attached}
             sending={sending}
+            failed={failed}
           />
         }
       />,
@@ -305,15 +313,29 @@ it.each([
   },
 )
 
-it('grows a long reply to what the keyboard leaves and back', async () => {
+it('grows a long reply into the room left, then shrinks it back', async () => {
+  await render({ initialDraft: lines(40), failed: false })
+  const textHeight = () => textarea().getBoundingClientRect().height
+  const resting = textHeight()
+  await focus(message)
+  const grown = textHeight() > resting
+  await blur()
+
+  const actual = () => ({
+    grown,
+    closed: textHeight() === resting,
+    draft: textarea().value,
+  })
+  expect(actual()).toEqual({ grown: true, closed: true, draft: lines(40) })
+})
+
+it('fits everything around a long reply in what the keyboard leaves', async () => {
   await render({
     initialDraft: lines(40),
     attached: true,
     sending: true,
     settled: settledOutcome,
   })
-  const textHeight = () => textarea().getBoundingClientRect().height
-  const resting = textHeight()
   await focus(message)
 
   const fits = (selector: string) => {
@@ -330,8 +352,7 @@ it('grows a long reply to what the keyboard leaves and back', async () => {
       style.paddingLeft,
     ]
   }
-  const typing = {
-    grown: textHeight() > resting,
+  const actual = () => ({
     fits: [
       parts.settledBand,
       parts.warning,
@@ -341,17 +362,20 @@ it('grows a long reply to what the keyboard leaves and back', async () => {
     ].map(fits),
     padding: padding(),
     textScrolls: textarea().scrollHeight > textarea().clientHeight,
-  }
-  await blur()
-  const states = () => ({ ...typing, closed: textHeight() === resting })
+  })
 
-  expect(states()).toEqual({
-    grown: true,
+  expect(actual()).toEqual({
     fits: [true, true, true, true, true],
     padding: ['10px', '10px', '10px', '10px'],
     textScrolls: true,
-    closed: true,
   })
+})
+
+it('keeps the drop target over the pane while replying', async () => {
+  await render({ fileDropActive: true })
+  await focus(message)
+
+  expect(find('.conversation-drop-target').checkVisibility()).toBe(true)
 })
 
 it('offers every skill within the screen over a tall reply', async () => {
@@ -391,19 +415,6 @@ it('offers every skill within the screen over a tall reply', async () => {
   })
 })
 
-it('does what a button of the item does on one press while replying', async () => {
-  const onOpenConversation = vi.fn()
-  await render({ onOpenConversation })
-  await focus(message)
-  await click('button.inbox-item-pane-link')
-
-  const actual = () => ({
-    calls: onOpenConversation.mock.calls.length,
-    focused: document.activeElement === textarea(),
-  })
-  expect(actual()).toEqual({ calls: 1, focused: true })
-})
-
 it('closes the keyboard once an answer of the card is sent', async () => {
   const onAction = vi.fn(() => Promise.resolve(true))
   await render({ onAction })
@@ -421,17 +432,18 @@ it('closes the keyboard once an answer of the card is sent', async () => {
   expect(actual()).toEqual({ calls: 1, typing: false, shown: atRest })
 })
 
+// Where the hidden rows are brought back with a mouse.
 it.each([
-  { name: 'the reply', field: message, kept: false },
-  { name: 'a comment', field: comment, kept: true },
+  { name: 'the reply', field: message },
+  { name: 'a comment', field: comment },
 ])(
-  'keeps the keyboard on a press of plain text while typing $name: $kept',
-  async ({ field, kept }) => {
+  'closes the keyboard of $name by a mouse press outside what is typed in',
+  async ({ field }) => {
     await render()
     await focus(field)
     await click('.inbox-item-pane-meta')
 
-    expect(document.activeElement === find(field)).toBe(kept)
+    expect(shown()).toEqual(atRest)
   },
 )
 
@@ -468,33 +480,64 @@ const proposal: ChatItem = {
   comment: null,
 }
 
+// A tap as a finger makes it. A synthetic press moves no focus, so `held` says
+// whether a browser would have left it where it was.
+async function tap(selector: string) {
+  const target = find(selector)
+  let held = false
+  act(() => {
+    target.dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }),
+    )
+    held = !target.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true }),
+    )
+    for (const type of ['mouseup', 'click']) {
+      target.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true }),
+      )
+    }
+  })
+  await nextFrames()
+  return held
+}
+
 it.each([
+  {
+    name: 'a button of the item',
+    card: todo,
+    target: 'button.inbox-item-pane-link',
+    done: { opened: 1, answers: 0, selected: false },
+  },
   {
     name: 'the description of a choice',
     card: question,
     target: '.chat-question-choice-description',
-    done: { calls: 1, selected: false },
+    done: { opened: 0, answers: 1, selected: false },
   },
   {
     name: 'the description of an option',
     card: proposal,
     target: '.chat-proposal-option-description',
-    done: { calls: 0, selected: true },
+    done: { opened: 0, answers: 0, selected: true },
   },
 ])(
-  'does what $name does on one press while replying',
+  'does what $name does on one tap while replying',
   async ({ card, target, done }) => {
     const onAction = vi.fn(() => Promise.resolve(true))
-    await render({ card, onAction })
+    const onOpenConversation = vi.fn()
+    await render({ card, onAction, onOpenConversation })
     await focus(message)
-    await click(target)
+    const held = await tap(target)
 
     const actual = () => ({
-      calls: onAction.mock.calls.length,
+      held,
+      opened: onOpenConversation.mock.calls.length,
+      answers: onAction.mock.calls.length,
       selected:
         container.querySelector('.chat-proposal-option input:checked') !== null,
       focused: document.activeElement === textarea(),
     })
-    expect(actual()).toEqual({ ...done, focused: true })
+    expect(actual()).toEqual({ held: true, ...done, focused: false })
   },
 )
