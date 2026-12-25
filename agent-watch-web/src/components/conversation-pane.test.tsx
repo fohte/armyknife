@@ -8602,6 +8602,11 @@ it.each([
     refreshQueued: false,
   },
   {
+    failed: 'the lookup, with a refresh queued',
+    latestFails: false,
+    refreshQueued: true,
+  },
+  {
     failed: 'the lookup and the latest side, with a refresh queued',
     latestFails: true,
     refreshQueued: true,
