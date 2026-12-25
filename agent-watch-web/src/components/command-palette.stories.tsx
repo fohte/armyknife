@@ -187,7 +187,11 @@ export const PickedTaskShowsItsSessions: Story = {
 export const PickedTaskOnAPhone: Story = {
   name: 'On a phone the chip of a picked task is cut short beside the input',
   args: { initialPickedItemId: 'task:task-notifications', mobile: true },
-  parameters: { viewport: { defaultViewport: 'mobile1' } },
+  parameters: {
+    viewport: { defaultViewport: 'mobile1' },
+    // The 44px hit area of the chip's × reaches past the chip on purpose.
+    overflowCheck: { ignoreSelectors: ['.command-palette-chip'] },
+  },
 }
 
 export const BranchSearchShowsSessionActions: Story = {

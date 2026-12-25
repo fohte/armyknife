@@ -32,6 +32,8 @@ export const Task: Story = {
 export const TaskOnAPhone: Story = {
   name: 'On a phone a long task title is cut off after the number',
   args: { mobile: true },
+  // The 44px hit area of × reaches past the chip on purpose. Nothing is clipped.
+  parameters: { overflowCheck: { ignoreSelectors: ['.command-palette-chip'] } },
 }
 
 export const Project: Story = {
