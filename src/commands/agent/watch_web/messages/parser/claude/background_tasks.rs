@@ -376,36 +376,24 @@ mod tests {
     }
 
     #[rstest]
-    fn completion_notification_removes_timed_out_bash_task(timed_out_bash_transcript: String) {
-        let notification = json!({
-            "uuid": "fixture-notification-row",
-            "parentUuid": "fixture-disconnected-parent-row",
-            "type": "user",
-            "origin": {"kind": "task-notification"},
-            "message": {"content": "<task-notification><task-id>fixture-task-id</task-id><status>completed</status></task-notification>"},
-        });
-        let mut expected_messages = background_bash_messages();
-        expected_messages.push(ChatItem::Event {
-            kind: super::super::super::super::EventKind::System,
-            text: "Background task fixture-task-id completed".to_string(),
-            timestamp: None,
-            failed: false,
-        });
-
-        assert_notification_transcript(
-            timed_out_bash_transcript,
-            notification,
-            expected_messages,
-            Vec::new(),
-        );
-    }
-
-    #[rstest]
-    #[case::completed("completed", Vec::new(), true, false)]
-    #[case::failed_status_field_marks_event_failed("failed", Vec::new(), true, true)]
-    #[case::killed("killed", Vec::new(), true, false)]
-    #[case::stopped("stopped", Vec::new(), true, false)]
-    #[case::still_running("running", vec![BackgroundTask {
+    #[case::completed(background_bash_transcript(), "completed", Vec::new(), true, false)]
+    #[case::timed_out_bash_completed(
+        timed_out_bash_transcript(),
+        "completed",
+        Vec::new(),
+        true,
+        false
+    )]
+    #[case::failed_status_field_marks_event_failed(
+        background_bash_transcript(),
+        "failed",
+        Vec::new(),
+        true,
+        true
+    )]
+    #[case::killed(background_bash_transcript(), "killed", Vec::new(), true, false)]
+    #[case::stopped(background_bash_transcript(), "stopped", Vec::new(), true, false)]
+    #[case::still_running(background_bash_transcript(), "running", vec![BackgroundTask {
         id: "fixture-task-id".to_string(),
         description: "Watch the synthetic build".to_string(),
         elapsed_seconds: 90,
@@ -413,9 +401,15 @@ mod tests {
         agent_type: None,
         output_path: Some(PathBuf::from("/fixture/task-output.log")),
     }], true, false)]
-    #[case::legacy_notification("completed", Vec::new(), false, false)]
+    #[case::legacy_notification(
+        background_bash_transcript(),
+        "completed",
+        Vec::new(),
+        false,
+        false
+    )]
     fn task_notifications_only_remove_finished_tasks(
-        background_bash_transcript: String,
+        #[case] transcript: String,
         #[case] status: &str,
         #[case] expected_tasks: Vec<BackgroundTask>,
         #[case] include_origin: bool,
@@ -439,12 +433,7 @@ mod tests {
             timestamp: None,
             failed: expected_failed,
         });
-        assert_notification_transcript(
-            background_bash_transcript,
-            notification,
-            expected_messages,
-            expected_tasks,
-        );
+        assert_notification_transcript(transcript, notification, expected_messages, expected_tasks);
     }
 
     #[rstest]
