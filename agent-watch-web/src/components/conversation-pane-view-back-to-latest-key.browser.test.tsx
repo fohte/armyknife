@@ -207,6 +207,24 @@ it('goes to the latest on Cmd+Down in an empty reply', async () => {
   ).toEqual(wentToLatest)
 })
 
+it.each(['radio', 'checkbox'])(
+  'goes to the latest on Cmd+Down on a focused %s',
+  async (type) => {
+    const onBackToLatest = await render()
+    await scrollUp()
+    const input = document.createElement('input')
+    input.type = type
+    container.append(input)
+    act(() => {
+      input.focus()
+    })
+
+    expect(
+      await outcome(onBackToLatest, () => press(input, 'ArrowDown')),
+    ).toEqual(wentToLatest)
+  },
+)
+
 it('leaves Cmd+Down to the browser at the latest message', async () => {
   const onBackToLatest = await render()
 
@@ -243,13 +261,28 @@ it.each([
   ).toEqual({ ...leftToTheBrowser, distanceFromBottom: distance })
 })
 
-it('leaves Cmd+Down to an open modal', async () => {
+it.each([
+  {
+    name: 'an element marked as modal',
+    open: () => {
+      const modal = document.createElement('div')
+      modal.setAttribute('aria-modal', 'true')
+      container.append(modal)
+    },
+  },
+  {
+    name: 'a modal dialog without the mark',
+    open: () => {
+      const dialog = document.createElement('dialog')
+      container.append(dialog)
+      dialog.showModal()
+    },
+  },
+])('leaves Cmd+Down to $name', async ({ open }) => {
   const onBackToLatest = await render(olderRange)
   await scrollUp()
   const distance = distanceFromBottom()
-  const modal = document.createElement('div')
-  modal.setAttribute('aria-modal', 'true')
-  container.append(modal)
+  open()
 
   expect(
     await outcome(onBackToLatest, () => press(window, 'ArrowDown')),

@@ -28,14 +28,18 @@ export function useBackToLatestKeyboard({
         event.altKey ||
         event.ctrlKey ||
         event.shiftKey ||
-        document.querySelector('[aria-modal="true"]') !== null
+        // Not every dialog opened with showModal() has aria-modal.
+        document.querySelector('dialog[open], [aria-modal="true"]') !== null
       ) {
         return
       }
 
       const target = event.target
       if (
-        (target instanceof HTMLInputElement ||
+        ((target instanceof HTMLInputElement &&
+          // These have a value with nothing typed.
+          target.type !== 'radio' &&
+          target.type !== 'checkbox') ||
           target instanceof HTMLTextAreaElement) &&
         target.value.length > 0
       ) {
