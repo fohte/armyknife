@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1254](https://github.com/fohte/armyknife/compare/v0.1.1253...v0.1.1254) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** separate New session directory search from the form ([#3143](https://github.com/fohte/armyknife/issues/3143)) ([4c151a4](https://github.com/fohte/armyknife/commit/4c151a4756a486ab5e462f29acab6d36c6de6dce))
+
 ## [0.1.1253](https://github.com/fohte/armyknife/compare/v0.1.1252...v0.1.1253) (2026-12-25)
 
 
