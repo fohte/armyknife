@@ -15,7 +15,11 @@ export function InboxItemList({
   groupByProject = false,
   onCloseSession,
   onOpenActions,
+  settled,
 }: {
+  // The settled item among the groups, and what its row says in place of its
+  // kind.
+  settled?: { key: string; label: string } | undefined
   groups: readonly InboxItemGroup[]
   selectedId: string | null
   // The key of the selected item.
@@ -33,6 +37,7 @@ export function InboxItemList({
           key={item.key}
           item={item}
           session={item.session}
+          settledLabel={item.key === settled?.key ? settled.label : undefined}
           selectedId={selectedId}
           selectedGroupId={selectedGroupId}
           rowGroupId={item.key}
@@ -51,7 +56,9 @@ export function InboxItemList({
         <section className="inbox-item-group" aria-label={name} key={name}>
           <h2 className="inbox-item-group-heading">
             <span>{name}</span>
-            <span className="inbox-item-group-count">{items.length}</span>
+            <span className="inbox-item-group-count">
+              {items.filter(({ key }) => key !== settled?.key).length}
+            </span>
           </h2>
           {groupByProject
             ? entriesByProject(items, (item) => item.session.project).map(

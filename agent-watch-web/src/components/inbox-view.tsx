@@ -7,12 +7,18 @@ import { InboxFilterBar } from '#components/inbox-filter-bar'
 import { InboxSortControl } from '#components/inbox-sort-control'
 import { InboxViewDialogLayers } from '#components/inbox-view-dialog-layers'
 import { MobileNavigationActions } from '#components/mobile-navigation-actions'
+import { type SettledWord, settledWordLabel } from '#components/settled-outcome'
 import {
   filterInboxItems,
   filterInboxSessions,
   parseInboxFilterQuery,
 } from '#inbox-filter'
-import { groupInboxItems, listInboxItems } from '#inbox-items'
+import {
+  groupInboxItems,
+  type InboxItem,
+  inboxKindLabel,
+  listInboxItems,
+} from '#inbox-items'
 import { type InboxSort, isListedInInbox, sortInboxSessions } from '#inbox-sort'
 import { renderInboxViewSessionSections } from '#inbox-view-session-sections'
 import { formatMobileConnectionTime } from '#inbox-view-utils'
@@ -29,6 +35,10 @@ type InboxViewProps = {
   sessions: readonly Session[]
   selectedId: string | null
   selectedGroupId?: string | null
+  // A settled item that keeps its row, which counts nowhere.
+  settledRow?: InboxItem
+  // The word for how it was settled, once known.
+  settledWord?: { key: string; word: SettledWord } | null | undefined
   loaded: boolean
   error: string | null
   connectionError: string | null
@@ -69,6 +79,8 @@ export function InboxView({
   sessions,
   selectedId,
   selectedGroupId = null,
+  settledRow,
+  settledWord,
   loaded,
   error,
   connectionError,
@@ -112,6 +124,22 @@ export function InboxView({
   const filters = parseInboxFilterQuery(filterQuery)
   const items = listInboxItems(sessions)
   const filteredItems = filterInboxItems(items, filters)
+  // As it was listed, so sorting puts it back where it was.
+  const settledItems = settledRow === undefined ? [] : [settledRow]
+  const shownItems = [
+    ...filteredItems,
+    ...filterInboxItems(settledItems, filters),
+  ]
+  const settled =
+    settledRow === undefined
+      ? undefined
+      : {
+          key: settledRow.key,
+          label:
+            settledWord?.key === settledRow.key
+              ? settledWordLabel(settledWord.word)
+              : inboxKindLabel(settledRow.waiting.kind),
+        }
   // Needs action sessions are listed as their items.
   const otherSessions = sessions.filter(
     (session) =>
@@ -219,9 +247,10 @@ export function InboxView({
       {renderInboxViewSessionSections({
         error,
         loaded,
-        rowCount: items.length + otherSessions.length,
-        filteredRowCount: filteredItems.length + filteredSessions.length,
-        itemGroups: groupInboxItems(filteredItems, inboxSort),
+        rowCount: items.length + settledItems.length + otherSessions.length,
+        filteredRowCount: shownItems.length + filteredSessions.length,
+        itemGroups: groupInboxItems(shownItems, inboxSort),
+        settled,
         later,
         laterExpanded,
         onToggleLater,

@@ -3,7 +3,14 @@ import '#components/card-comment.css'
 import '#components/question-card.css'
 
 import { Button } from '@fohte/ui/button'
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
+import {
+  type KeyboardEvent,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
 
 import { belongsToAnotherControl } from '#components/belongs-to-another-control'
 import { numberShortcutChoice } from '#components/conversation-keyboard'
@@ -14,8 +21,13 @@ import {
   questionPromptHeader,
   recordedChoiceLabels,
 } from '#components/question-prompt'
+import {
+  parseSelections,
+  serializeSelections,
+} from '#components/question-selections'
 import { QuestionSendError } from '#components/question-send-error'
 import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
+import { SettledCardContext } from '#components/settled-card-context'
 import { cardDraftStorageKey, useDraft } from '#components/use-composer-draft'
 import type { OpenInTerminalStatus, QuestionPrompt } from '#types'
 
@@ -35,22 +47,6 @@ type QuestionCardProps = {
   onOpenInTerminal: () => void
   // A title shown above the card, which the card then does not repeat.
   titleAbove?: string
-}
-
-function serializeSelections(selected: Record<string, string[]>) {
-  const params = new URLSearchParams()
-  for (const [question, choices] of Object.entries(selected)) {
-    for (const choice of choices) params.append(question, choice)
-  }
-  return params.toString()
-}
-
-function parseSelections(serialized: string) {
-  const selected: Record<string, string[]> = {}
-  for (const [question, choice] of new URLSearchParams(serialized)) {
-    selected[question] = [...(selected[question] ?? []), choice]
-  }
-  return selected
 }
 
 export function QuestionCard({
@@ -101,6 +97,10 @@ export function QuestionCard({
   const [isSending, setIsSending] = useState(false)
   const [resolved, setResolved] = useState(false)
   const [sendFailed, setSendFailed] = useState(false)
+  const settled = useContext(SettledCardContext)
+  const isSettled = settled !== null
+  // Nothing is sent from here once resolved, settled or in flight.
+  const isLocked = resolved || isSettled || isSending
   const singleChoiceQuestion =
     questions.length === 1 && questions[0]?.multi_select === false
       ? questions[0]
@@ -110,8 +110,7 @@ export function QuestionCard({
     keyboardActive &&
     canAnswer &&
     singleChoiceQuestion !== undefined &&
-    !resolved &&
-    !isSending
+    !isLocked
 
   const answers = () =>
     Object.fromEntries(
@@ -131,8 +130,7 @@ export function QuestionCard({
 
   const canSubmit =
     canAnswer &&
-    !resolved &&
-    !isSending &&
+    !isLocked &&
     questions.every((question) => (answers()[question.question] ?? '') !== '')
 
   const updateAnswerDraft = (question: string, value: string) => {
@@ -161,7 +159,7 @@ export function QuestionCard({
     answerValues: Record<string, string>,
     sentSelections = selectionDraft.draft,
   ) => {
-    if (!canAnswer || resolved || isSending) return
+    if (!canAnswer || isLocked) return
     const sentDraft = answerDraft.draft
     setIsSending(true)
     void onAnswer(answerValues)
@@ -193,7 +191,7 @@ export function QuestionCard({
   }
 
   const answerSingleChoice = (question: QuestionPrompt, label: string) => {
-    if (!canAnswer || resolved || isSending) return
+    if (!canAnswer || isLocked) return
     setSendFailed(false)
     updateAnswerDraft(question.question, '')
     const sentSelections = updateSelections((current) => ({
@@ -209,7 +207,7 @@ export function QuestionCard({
   }
 
   const skipQuestions = () => {
-    if (!canAnswer || resolved || isSending) return
+    if (!canAnswer || isLocked) return
     const sentDraft = answerDraft.draft
     const sentSelections = selectionDraft.draft
     setIsSending(true)
@@ -290,8 +288,7 @@ export function QuestionCard({
       (event.target instanceof Element &&
         event.target.closest(OPEN_COMMAND) !== null) ||
       !canAnswer ||
-      resolved ||
-      isSending
+      isLocked
     ) {
       return
     }
@@ -320,7 +317,7 @@ export function QuestionCard({
           Browser storage is unavailable. Drafts may not survive a page reload.
         </p>
       ) : null}
-      {showTerminalFallback ? (
+      {showTerminalFallback && !isSettled ? (
         <div className="conversation-terminal-fallback">
           <span>Answer in terminal to continue.</span>
           {canOpenInTerminal ? (
@@ -332,8 +329,15 @@ export function QuestionCard({
           ) : null}
         </div>
       ) : null}
-      {questions.map((question, questionIndex) => {
-        const selectedChoices = selected[question.question] ?? []
+      {questions.map((asked, questionIndex) => {
+        // Once settled, the answer given wherever that was, not the selection.
+        const question = {
+          ...asked,
+          answer: settled?.answers?.[questionIndex] ?? asked.answer,
+        }
+        const selectedChoices = isSettled
+          ? []
+          : (selected[question.question] ?? [])
         const hasRecordedAnswer = question.answer !== null
         const recordedChoices = recordedChoiceLabels(question)
         const selectedLabels =
@@ -370,7 +374,7 @@ export function QuestionCard({
                   ? `${inputId}-description-${String(questionIndex)}-${String(choiceIndex)}`
                   : undefined
                 const selectChoice = () => {
-                  if (!canAnswer || resolved || isSending) return
+                  if (!canAnswer || isLocked) return
                   if (singleChoiceQuestion !== undefined) {
                     answerSingleChoice(question, choice.label)
                   } else {
@@ -397,7 +401,7 @@ export function QuestionCard({
                       {...(descriptionId === undefined
                         ? {}
                         : { 'aria-describedby': descriptionId })}
-                      disabled={!canAnswer || resolved || isSending}
+                      disabled={!canAnswer || isLocked}
                       onClick={selectChoice}
                     />
                     <div className="chat-question-choice-content" id={choiceId}>
@@ -429,7 +433,8 @@ export function QuestionCard({
                 )
               })}
             </div>
-            {canAnswer ? (
+            {/* Stays once settled, so what is being typed keeps the focus. */}
+            {canAnswer || isSettled ? (
               <div className="chat-question-composer">
                 <label htmlFor={draftId}>Or enter your own answer</label>
                 <textarea
@@ -457,13 +462,13 @@ export function QuestionCard({
         )
       })}
       {sendFailed ? <QuestionSendError /> : null}
-      {canAnswer && !resolved ? (
+      {(canAnswer && !resolved) || isSettled ? (
         <div className="chat-question-actions">
           <Button
             type="button"
             variant="plain"
             className="aw-button aw-button--outline"
-            disabled={isSending}
+            disabled={isSettled || isSending}
             onClick={skipQuestions}
           >
             No answer (Esc)

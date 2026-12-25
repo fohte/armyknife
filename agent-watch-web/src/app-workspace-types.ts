@@ -4,6 +4,7 @@ import type { BoardProject } from '#board-model'
 import type { PaletteItem } from '#command-palette-model'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
 import type { SessionTabReference } from '#components/session-view-tabs'
+import type { InboxItem } from '#inbox-items'
 import type { InboxSort } from '#inbox-sort'
 import type { LaunchSessionRequest } from '#new-session-api'
 import type {
@@ -27,7 +28,12 @@ type AppWorkspaceState = {
   selectedId: string | null
   selectedGroupId: string | null
   // The row the list highlights.
-  listSelection: { selectedId: string | null; selectedGroupId: string | null }
+  listSelection: {
+    selectedId: string | null
+    selectedGroupId: string | null
+    // A settled item the list keeps a row for.
+    settledRow?: InboxItem
+  }
   itemPane: InboxItemPaneState | null
   messageId: string | null
   linkedMessageRequestId: number

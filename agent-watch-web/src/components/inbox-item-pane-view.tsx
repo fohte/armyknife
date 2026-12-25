@@ -17,6 +17,9 @@ import { MarkdownMessage } from '#components/markdown-message'
 import { ReferenceWriter } from '#components/markdown-reference-links'
 import type { PendingPermissionActions } from '#components/permission-card'
 import { pullRequestUrl } from '#components/session-pull-request-list'
+import { SettledBand } from '#components/settled-band'
+import { SettledCardContext } from '#components/settled-card-context'
+import type { SettledOutcome } from '#components/settled-outcome'
 import {
   keepFieldFocused,
   useRevealedField,
@@ -46,6 +49,8 @@ export type InboxItemPaneViewProps = {
   onOpenConversation: () => void
   onOpenReview: (tabId: 'crit' | 'review-document') => void
   content: InboxItemContent
+  // Set once nothing is left to answer, while the item is still shown.
+  settled?: SettledOutcome | null
   // What merges the pull request of a `Merge` item.
   merge?: ReactNode
   loading?: boolean
@@ -83,6 +88,7 @@ export function InboxItemPaneView({
   onOpenConversation,
   onOpenReview,
   content,
+  settled = null,
   merge,
   loading = false,
   cardProps,
@@ -148,6 +154,7 @@ export function InboxItemPaneView({
       aria-label={title}
       data-mobile={isMobile ? 'true' : undefined}
       data-typing={typing ? 'card' : undefined}
+      data-settled={settled === null ? undefined : 'true'}
       {...dragHandlers}
     >
       {fileDropActive ? (
@@ -231,38 +238,43 @@ export function InboxItemPaneView({
             </FileReferenceScope>
           </ReferenceWriter.Provider>
           {isError ? latestReply : null}
-          {waiting.kind === 'Review' ? (
-            <div className="pending-card-body">
-              <WaitingDuration session={session} />
-              <Button
-                type="button"
-                variant="solid"
-                className="pending-card-review-open"
-                onClick={() => {
-                  onOpenReview(
-                    waiting.document === undefined ? 'crit' : 'review-document',
-                  )
-                }}
-              >
-                {waiting.document === undefined
-                  ? 'Review in crit →'
-                  : 'Open drafts →'}
-              </Button>
-            </div>
-          ) : content.card === null ? null : content.card.message.type ===
-              'proposal' || content.card.message.type === 'todo' ? (
-            <div className="pending-card-body">
-              {row(content.card.message, content.card.imageSources, {
-                cardPresentation: 'pending',
-              })}
-            </div>
-          ) : (
-            <div className="inbox-item-pane-card">
-              {row(content.card.message, content.card.imageSources, {
-                titleAbove: title,
-              })}
-            </div>
-          )}
+          <SettledCardContext.Provider value={settled?.card ?? null}>
+            {waiting.kind === 'Review' ? (
+              <div className="pending-card-body">
+                <WaitingDuration session={session} />
+                <Button
+                  type="button"
+                  variant="solid"
+                  className="pending-card-review-open"
+                  disabled={settled !== null}
+                  onClick={() => {
+                    onOpenReview(
+                      waiting.document === undefined
+                        ? 'crit'
+                        : 'review-document',
+                    )
+                  }}
+                >
+                  {waiting.document === undefined
+                    ? 'Review in crit →'
+                    : 'Open drafts →'}
+                </Button>
+              </div>
+            ) : content.card === null ? null : content.card.message.type ===
+                'proposal' || content.card.message.type === 'todo' ? (
+              <div className="pending-card-body">
+                {row(content.card.message, content.card.imageSources, {
+                  cardPresentation: 'pending',
+                })}
+              </div>
+            ) : (
+              <div className="inbox-item-pane-card">
+                {row(content.card.message, content.card.imageSources, {
+                  titleAbove: title,
+                })}
+              </div>
+            )}
+          </SettledCardContext.Provider>
           {merge}
           {loading ? (
             <p className="conversation-status">Loading conversation…</p>
@@ -293,6 +305,7 @@ export function InboxItemPaneView({
         </div>
       </div>
       {restartBand}
+      {settled === null ? null : <SettledBand outcome={settled} />}
       <div className="inbox-item-pane-footer">{footer}</div>
     </section>
   )

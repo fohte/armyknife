@@ -28,6 +28,10 @@ pub(super) struct CardReference {
     /// Only to-dos have a detail.
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
+    /// Set on a rejected to-do, whose state stays `done`: a page that is already open drops a
+    /// whole response holding a state it does not know.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    rejected: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -149,6 +153,7 @@ fn proposal_card(key: &str, proposal: &AgentProposal) -> Result<CardReference> {
         resolved_at: proposal.resolved_at.map(|at| at.to_rfc3339()),
         options: Some(options),
         detail: None,
+        rejected: false,
     })
 }
 
@@ -164,6 +169,7 @@ fn todo_card(key: &str, todo: &AgentTodo) -> CardReference {
         resolved_at: todo.completed_at.map(|at| at.to_rfc3339()),
         options: None,
         detail: todo.detail.clone(),
+        rejected: todo.resolution == Some(TodoResolution::Rejected),
     }
 }
 
@@ -286,6 +292,7 @@ mod tests {
         "title": "Check the page",
         "state": "done",
         "resolvedAt": RESOLVED_AT,
+        "rejected": true,
     }))]
     #[case::withdrawn_todo(json!({
         "reference": "sample-session/todo-4",
@@ -355,6 +362,7 @@ mod tests {
                         "title": "Check the page",
                         "state": "done",
                         "resolvedAt": RESOLVED_AT,
+                        "rejected": true,
                     },
                 ],
                 "failed": [],

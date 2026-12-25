@@ -36,6 +36,8 @@ export type ReferencedCard = {
   options?: { label: string; chosen: boolean }[]
   // To-dos only.
   detail?: string
+  // Set on a rejected to-do, whose state is `done`.
+  rejected?: boolean
 }
 
 // The sessions related to a tq task, in no particular order.
@@ -128,11 +130,12 @@ function isOption(value: unknown) {
 
 function isReferencedCard(value: unknown): value is ReferencedCard {
   if (!isRecord(value)) return false
-  const { resolvedAt, options, detail } = value
+  const { resolvedAt, options, detail, rejected } = value
   return (
     typeof value['reference'] === 'string' &&
     typeof value['title'] === 'string' &&
     cardStates.includes(value['state']) &&
+    (rejected === undefined || typeof rejected === 'boolean') &&
     (resolvedAt === undefined || typeof resolvedAt === 'string') &&
     (options === undefined ||
       (Array.isArray(options) && options.every(isOption))) &&

@@ -1,7 +1,10 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react'
 
 import { InboxEmptyPane } from '#components/inbox-empty-pane'
-import { InboxItemPane } from '#components/inbox-item-pane'
+import {
+  InboxItemPane,
+  type InboxItemPaneProps,
+} from '#components/inbox-item-pane'
 import type { SessionOperation } from '#session-operations'
 import type { Session } from '#types'
 import type { InboxItemPaneState } from '#use-inbox-item-pane'
@@ -21,7 +24,9 @@ export function useInboxBesidePane({
   onClose,
   onOptimisticSessionOperation,
   mobileUpdateNotice,
+  onSettledWordChange,
 }: {
+  onSettledWordChange: NonNullable<InboxItemPaneProps['onSettledWordChange']>
   itemPane: InboxItemPaneState | null
   sessions: readonly Session[]
   sessionRefreshRevisions: ReadonlyMap<string, number>
@@ -83,6 +88,8 @@ export function useInboxBesidePane({
         item={itemPane.item}
         sessions={sessions}
         position={itemPane.position}
+        settled={itemPane.settled}
+        onSettledWordChange={onSettledWordChange}
         onPrevious={itemPane.onPrevious}
         onNext={itemPane.onNext}
         onBack={itemPane.onBack}

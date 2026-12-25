@@ -321,9 +321,12 @@ export function InboxConversationPanes({
     },
     [],
   )
+  const [settledWord, setSettledWord] =
+    useState<ComponentProps<typeof InboxView>['settledWord']>(null)
   const inboxView = (
     <InboxView
       {...inboxProps}
+      settledWord={settledWord}
       isMobile={isMobile}
       mobileUpdateNotice={isMobile ? mobileUpdateNotice : undefined}
     />
@@ -388,6 +391,7 @@ export function InboxConversationPanes({
     onClose: closeSession,
     onOptimisticSessionOperation,
     mobileUpdateNotice,
+    onSettledWordChange: setSettledWord,
   })
   const conversationPane =
     newSessionPane ??

@@ -1,5 +1,5 @@
 import { Button } from '@fohte/ui/button'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 
 import { InboxItemList } from '#components/inbox-item-list'
 import { InboxSessionList } from '#components/inbox-session-list'
@@ -14,6 +14,7 @@ type InboxViewSessionSectionsProps = {
   rowCount: number
   filteredRowCount: number
   itemGroups: readonly InboxItemGroup[]
+  settled: ComponentProps<typeof InboxItemList>['settled']
   later: readonly Session[]
   laterExpanded: boolean
   onToggleLater: () => void
@@ -41,6 +42,7 @@ export function renderInboxViewSessionSections({
   rowCount,
   filteredRowCount,
   itemGroups,
+  settled,
   later,
   laterExpanded,
   onToggleLater,
@@ -87,6 +89,7 @@ export function renderInboxViewSessionSections({
       ) : null}
       <InboxItemList
         groups={itemGroups}
+        settled={settled}
         selectedId={selectedId}
         selectedGroupId={selectedGroupId}
         onSelect={onSelect}

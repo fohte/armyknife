@@ -1,4 +1,4 @@
-import { type ReactNode, type Ref, useRef } from 'react'
+import { type ReactNode, type Ref, useLayoutEffect, useRef } from 'react'
 
 import { cardMessageId, type CardType } from '#card-references'
 import {
@@ -12,12 +12,14 @@ import {
 } from '#components/inbox-item-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { MessageComposer } from '#components/message-composer'
+import type { SettledWord } from '#components/settled-outcome'
 import {
   sessionLifecycleOptions,
   useConversationLifecycleBand,
 } from '#components/use-conversation-lifecycle-band'
 import { useConversationPaneSession } from '#components/use-conversation-pane-session'
 import { useSessionReplyComposer } from '#components/use-session-reply-composer'
+import { useSettledOutcome } from '#components/use-settled-outcome'
 import { webUiTabId } from '#components/web-ui-tab-id'
 import type { InboxItem } from '#inbox-items'
 import { findItemPullRequest } from '#pull-request-merge-action'
@@ -29,6 +31,12 @@ export type InboxItemPaneProps = {
   item: InboxItem
   sessions: readonly Session[]
   position: InboxItemPaneViewProps['position']
+  // Nothing is left to do for the item, which is still shown.
+  settled?: boolean
+  // What the list says of a settled item, which only the conversation tells.
+  onSettledWordChange?: (
+    settled: { key: string; word: SettledWord } | null,
+  ) => void
   onPrevious?: (() => void) | undefined
   onNext?: (() => void) | undefined
   onBack?: InboxItemPaneViewProps['onBack']
@@ -52,6 +60,8 @@ export function InboxItemPane({
   item,
   sessions,
   position,
+  settled = false,
+  onSettledWordChange,
   onPrevious,
   onNext,
   onBack,
@@ -153,6 +163,20 @@ export function InboxItemPane({
       : { ...found, card: found.card ?? shown?.card ?? null }
   shownRef.current = { key: item.key, content }
 
+  const outcome = useSettledOutcome({
+    item,
+    settled,
+    sessions,
+    card: content.card?.message,
+    messages: displayedConversation.messages,
+  })
+  const settledWord = outcome?.word
+  useLayoutEffect(() => {
+    onSettledWordChange?.(
+      settledWord === undefined ? null : { key: item.key, word: settledWord },
+    )
+  }, [item.key, onSettledWordChange, settledWord])
+
   const current = findItemPullRequest(sessions, item)
 
   const displayedError =
@@ -196,6 +220,7 @@ export function InboxItemPane({
           onOpenSessionTab(session.id, tabId)
         }}
         content={content}
+        settled={outcome}
         merge={
           current === undefined ? null : (
             <InboxItemMerge

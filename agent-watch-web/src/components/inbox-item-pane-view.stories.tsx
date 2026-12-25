@@ -279,6 +279,21 @@ export const LeftTheList: Story = {
   args: { position: null },
 }
 
+export const Settled: Story = {
+  name: 'A settled proposal fades, marks the chosen option, and says how it ended',
+  args: {
+    ...Proposal.args,
+    position: null,
+    settled: {
+      kind: 'Proposal',
+      word: 'answered',
+      at: '2020-01-01T10:20:00',
+      detail: 'Immediately',
+      card: { choice: 1, answers: null },
+    },
+  },
+}
+
 const onPhone: Story['args'] = {
   onBack: () => undefined,
   footer: (
@@ -384,6 +399,12 @@ export const PhoneReview: Story = {
 export const PhoneMerge: Story = {
   name: 'On a phone, a pull request to merge has a tall button and links',
   args: { ...mergeStory(true), ...onPhone },
+  decorators: phoneDecorators,
+}
+
+export const PhoneSettled: Story = {
+  name: 'On a phone, a settled proposal has a tall Next item button',
+  args: { ...Settled.args, ...onPhone },
   decorators: phoneDecorators,
 }
 

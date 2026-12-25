@@ -2,7 +2,7 @@ import '#components/descendant-card-source.css'
 import '#components/todo-card.css'
 
 import { Button } from '@fohte/ui/button'
-import { useId, useMemo, useState } from 'react'
+import { useContext, useId, useMemo, useState } from 'react'
 
 import {
   AttachmentPreviewList,
@@ -13,6 +13,7 @@ import { ConversationParentLink } from '#components/conversation-parent-link'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { WithoutMarkdownCommands } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
+import { SettledCardContext } from '#components/settled-card-context'
 import type { EncodedAttachment } from '#components/use-attachments'
 import { useAttachments } from '#components/use-attachments'
 import { cardDraftStorageKey, useDraft } from '#components/use-composer-draft'
@@ -125,6 +126,7 @@ export function TodoCard({
     null,
   )
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const isSettled = useContext(SettledCardContext) !== null
   const canAttach = sessionEndedAt === undefined
   const { isFileDragActive, ...fileDropHandlers } = useFileDrop(
     attachmentState.onPasteFiles,
@@ -149,6 +151,7 @@ export function TodoCard({
   const resolveTodo = async (nextResolution: 'completed' | 'rejected') => {
     if (
       isResolved ||
+      isSettled ||
       isSubmitting ||
       (canAttach &&
         (attachmentState.isProcessingAttachments ||
@@ -323,6 +326,7 @@ export function TodoCard({
           variant="plain"
           className="aw-button aw-button--primary"
           disabled={
+            isSettled ||
             isSubmitting ||
             (canAttach &&
               (attachmentState.isProcessingAttachments ||
@@ -339,6 +343,7 @@ export function TodoCard({
           variant="plain"
           className="aw-button chat-todo-reject"
           disabled={
+            isSettled ||
             isSubmitting ||
             (canAttach &&
               (attachmentState.isProcessingAttachments ||

@@ -30,6 +30,8 @@ export type InboxItemPaneState =
       onPrevious: (() => void) | undefined
       onNext: (() => void) | undefined
       advanced: boolean
+      // Nothing is left to do for the item, which is still shown.
+      settled: boolean
       // Set on a phone, where the item is a screen of its own.
       onBack?: (() => void) | undefined
     }
@@ -147,8 +149,13 @@ export function useInboxItemPane({
     decision === null || decision.type === 'item' || phoneBack !== undefined
       ? null
       : decision
-  // The row the list highlights, which an item that left it no longer has.
-  let listSelection = { selectedId, selectedGroupId: selectedVisibleGroupId }
+  // The row the list highlights, which an item that left it no longer has,
+  // unless it was settled: then the list keeps its row.
+  let listSelection: {
+    selectedId: string | null
+    selectedGroupId: string | null
+    settledRow?: InboxItem
+  } = { selectedId, selectedGroupId: selectedVisibleGroupId }
   // Where `j` and `k` move from, and what `E` can close.
   let keyboard = { selectedGroupId, anchorRows, closableSessions }
   if (decision?.type === 'empty') {
@@ -156,6 +163,8 @@ export function useInboxItemPane({
   } else if (decision?.type === 'item') {
     const { item } = decision.open
     const { previous, next } = inboxItemNeighbours(items, decision.open)
+    // Not every item that left the list is settled: it may only be put off.
+    const settled = !decision.listed && isSettled(item)
     pane = {
       type: 'item',
       item,
@@ -178,11 +187,17 @@ export function useInboxItemPane({
               open(next)
             },
       advanced: decision.advanced,
+      settled,
       onBack: phoneBack,
     }
-    listSelection = decision.listed
-      ? { selectedId: item.session.id, selectedGroupId: item.key }
-      : { selectedId: null, selectedGroupId: null }
+    listSelection =
+      decision.listed || settled
+        ? {
+            selectedId: item.session.id,
+            selectedGroupId: item.key,
+            ...(settled ? { settledRow: item } : {}),
+          }
+        : { selectedId: null, selectedGroupId: null }
     keyboard = {
       selectedGroupId: item.key,
       anchorRows: decision.listed
