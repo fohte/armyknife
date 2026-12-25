@@ -110,7 +110,11 @@ const ring = 'solid 2px rgb(161, 161, 170) offset 2px'
 async function readOutlineAroundTab(element: HTMLElement) {
   const before = await readOutline(element)
   await act(async () => userEvent.tab())
-  return { before, focused: await readOutline(element) }
+  return {
+    before,
+    focused: document.activeElement === element,
+    outline: await readOutline(element),
+  }
 }
 
 it.each([
@@ -153,7 +157,8 @@ it.each([
 
     expect(await readOutlineAroundTab(button)).toEqual({
       before: 'none',
-      focused: expected,
+      focused: true,
+      outline: expected,
     })
   },
 )
@@ -173,7 +178,8 @@ it('outlines the Cancel button of the Wait palette on a phone', async () => {
 
   expect(await readOutlineAroundTab(button)).toEqual({
     before: 'none',
-    focused: ring,
+    focused: true,
+    outline: ring,
   })
 })
 
