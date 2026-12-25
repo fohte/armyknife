@@ -8300,16 +8300,24 @@ it.each([
   async ({ olderLength, first }) => {
     keepGapUnread()
     // Message 205 both ends the linked page and heads the latest one.
+    const conversation = {
+      engine: 'claude' as const,
+      own: [304],
+      latestLength: 305,
+      aroundLength: 305,
+      pagesLength: 305,
+      unidentified: [205],
+      ...(olderLength === undefined ? {} : { olderLength }),
+    }
+    const server = conversationServer(conversation)
+    // It changes after the linked page is read, so that only a page of the gap
+    // tells the overlap.
+    const linkedPage = conversationServer({
+      ...conversation,
+      rows: { 205: { type: 'narration', text: 'Before the change.' } },
+    })
     await renderLatestOwnMessage(
-      conversationServer({
-        engine: 'claude',
-        own: [304],
-        latestLength: 305,
-        aroundLength: 305,
-        pagesLength: 305,
-        unidentified: [205],
-        ...(olderLength === undefined ? {} : { olderLength }),
-      }),
+      (url) => (url.includes('around=') ? linkedPage : server)(url),
       'fixture-message-185',
       'fixture-message-304',
     )
