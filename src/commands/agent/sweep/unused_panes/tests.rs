@@ -251,7 +251,8 @@ fn keeps_a_pane_a_session_may_need(
     #[case] records: Vec<Session>,
 ) {
     let mut world = idle(session_id);
-    // `%2` holds the same session as `%1`, and `%3` none.
+    // `%2` holds the session of `%1`, so that only the server check keeps
+    // `paused_session_on_another_server`.
     for (pane_id, index, held) in [("%2", 1, session_id), ("%3", 2, None)] {
         let other = PaneState {
             viewed: true,
