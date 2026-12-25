@@ -21,7 +21,7 @@ const LOADING: SessionRunningWork = { status: 'loading' }
 export function useSessionCloseRunningWork(session: Session) {
   const count = countRunningTasks(session)
   const isWorking = session.activityStatus === 'working'
-  // A session without a terminal pane is closed without stopping anything.
+  // No list without a terminal pane, though closing still stops `a agent bg run` tasks.
   const isWanted =
     session.canOpenInTerminal !== false && (count > 0 || isWorking)
   const { backgroundTasks, subagents } = session.runningTaskCounts ?? {}
