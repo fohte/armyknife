@@ -2115,11 +2115,15 @@ it('disables the form while the session is launching', async () => {
   ])
 })
 
-// The message field and the settings, then the send button.
+// The worktree checkbox, the message field and the settings, then the send
+// button.
 function disabledControls() {
-  return ['First message', 'Engine', 'Model', 'Effort', 'Start session'].map(
-    (name) => requireElement(`[aria-label="${name}"]`).matches(':disabled'),
-  )
+  return [
+    '.new-session-worktree input',
+    ...['First message', 'Engine', 'Model', 'Effort', 'Start session'].map(
+      (name) => `[aria-label="${name}"]`,
+    ),
+  ].map((selector) => requireElement(selector).matches(':disabled'))
 }
 
 const clickStart = () =>
@@ -2155,7 +2159,7 @@ it.each(places)(
     })
     expect(outcome()).toEqual({
       preparing: {
-        disabled: [true, true, true, true, true],
+        disabled: [true, true, true, true, true, true],
         status: { role: 'status', text: 'Preparing attachments…' },
       },
       startCalls: [],
@@ -2240,7 +2244,7 @@ it('keeps the form editable but does not start while an image is processed', asy
   })
 
   expect(processing).toEqual({
-    disabled: [false, false, false, false, true],
+    disabled: [false, false, false, false, false, true],
     status: { role: 'status', text: 'Preparing attachments…' },
     startCalls: 0,
   })

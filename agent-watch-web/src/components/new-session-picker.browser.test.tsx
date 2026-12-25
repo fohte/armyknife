@@ -2,8 +2,8 @@ import '#index.css'
 
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
 
 import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
 import { NewSessionForm } from '#components/new-session-form'
@@ -335,7 +335,26 @@ async function openModelList() {
   })
 }
 
+// The test viewport is as narrow as a phone's, where the dialog fills it.
+async function useDesktopViewport() {
+  const { innerWidth, innerHeight } = window
+  onTestFinished(() => page.viewport(innerWidth, innerHeight))
+  await page.viewport(1280, 800)
+}
+
+// Returns whether the pressed corner of the screen is outside the dialog.
+async function pressScreenCorner() {
+  const dialog = requireElement('[role="dialog"]').getBoundingClientRect()
+  const target = document.elementFromPoint(5, 5)
+  if (target === null) throw new Error('Nothing is at the corner')
+  await act(async () => {
+    await userEvent.click(target, { position: { x: 5, y: 5 } })
+  })
+  return dialog.left > 5 && dialog.top > 5
+}
+
 it('shows the Model list above the dialog and closes only the list on an outside press', async () => {
+  await useDesktopViewport()
   storeChosenDirectory()
   await openPicker()
   const option = await openModelList()
@@ -344,19 +363,21 @@ it('shows the Model list above the dialog and closes only the list on an outside
   const onTop = option.contains(
     document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
   )
-  const outside = document.elementFromPoint(5, 5)
-  if (outside === null) throw new Error('Nothing is outside the dialog')
-  await act(async () => {
-    await userEvent.click(outside, { position: { x: 5, y: 5 } })
-  })
+  const pressedOutside = await pressScreenCorner()
 
   const outcome = () => ({
     onTop,
+    pressedOutside,
     options: listOptions(),
     dialog: container.querySelector('[role="dialog"]') !== null,
   })
   await vi.waitFor(() => {
-    expect(outcome()).toEqual({ onTop: true, options: [], dialog: true })
+    expect(outcome()).toEqual({
+      onTop: true,
+      pressedOutside: true,
+      options: [],
+      dialog: true,
+    })
   })
 })
 
@@ -413,6 +434,7 @@ async function reasonAndDialogClosedState() {
 
 it('shows the model failure above the dialog and closes only it', async () => {
   modelOptionsFail = true
+  await useDesktopViewport()
   storeChosenDirectory()
   await openPicker()
 
@@ -421,11 +443,7 @@ it('shows the model failure above the dialog and closes only it', async () => {
   const onTop = reason.contains(
     document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
   )
-  const outside = document.elementFromPoint(5, 5)
-  if (outside === null) throw new Error('Nothing is outside the dialog')
-  await act(async () => {
-    await userEvent.click(outside, { position: { x: 5, y: 5 } })
-  })
+  const pressedOutside = await pressScreenCorner()
   const afterPress = await reasonAndDialogClosedState()
   await openFailedModel()
   await act(async () => {
@@ -433,9 +451,10 @@ it('shows the model failure above the dialog and closes only it', async () => {
   })
   const afterEscape = await reasonAndDialogClosedState()
 
-  const outcome = () => ({ onTop, afterPress, afterEscape })
+  const outcome = () => ({ onTop, pressedOutside, afterPress, afterEscape })
   expect(outcome()).toEqual({
     onTop: true,
+    pressedOutside: true,
     afterPress: { dialog: true },
     afterEscape: { dialog: true },
   })
