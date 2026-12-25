@@ -1,6 +1,7 @@
 .own-message-ticks {
   position: absolute;
-  z-index: 2;
+  /* In front of the loading placeholder, which comes before it on the page. */
+  z-index: 5;
   /* Below the band, whether or not it is shown. */
   top: 48px;
   bottom: 12px;

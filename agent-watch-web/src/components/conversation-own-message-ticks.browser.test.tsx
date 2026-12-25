@@ -320,6 +320,23 @@ it('puts a tick at the position of each message, loaded or not', async () => {
   })
 })
 
+it('stays in front of the placeholder shown while a message opens', async () => {
+  await render({
+    ownMessageSource: listSource(messages, { opening: true }),
+  })
+  const rail = box('.own-message-ticks')
+
+  const actual = () => ({
+    loading: container.querySelector('.own-message-loading') !== null,
+    hit: Boolean(
+      document
+        .elementFromPoint(rail.left + 10, rail.top + 2)
+        ?.closest('.own-message-ticks'),
+    ),
+  })
+  expect(actual()).toEqual({ loading: true, hit: true })
+})
+
 it('shades the part on the screen among the whole conversation', async () => {
   await render()
   await scrollToEdge(find('.conversation-scroll').scrollHeight)
