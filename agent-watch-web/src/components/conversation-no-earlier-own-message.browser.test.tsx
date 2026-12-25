@@ -446,9 +446,22 @@ it.each([
 })
 
 it.each([
-  { name: 'dips once the list shows nothing earlier', cancelled: false },
-  { name: 'does not dip after the wait was given up', cancelled: true },
-])('$name', async ({ cancelled }) => {
+  {
+    name: 'dips once the list shows nothing earlier',
+    presses: 1,
+    cancelled: false,
+  },
+  {
+    name: 'dips once for all the presses made while the list loads',
+    presses: 3,
+    cancelled: false,
+  },
+  {
+    name: 'does not dip after the wait was given up',
+    presses: 1,
+    cancelled: true,
+  },
+])('$name', async ({ presses, cancelled }) => {
   let complete = false
   let answer: (error: null) => void = () => undefined
   const interruptions = { current: 0 }
@@ -462,8 +475,10 @@ it.each([
       interruptions,
     }),
   })
+  // Counts dips started, as a new one replaces the one running.
+  const animate = vi.spyOn(find('.conversation-scroll'), 'animate')
 
-  const waiting = press('ArrowUp')
+  const waiting = Array.from({ length: presses }, () => press('ArrowUp'))
   if (cancelled) interruptions.current += 1
   complete = true
   await act(async () => {
@@ -471,10 +486,63 @@ it.each([
     await Promise.resolve()
   })
 
-  const actual = () => ({ waiting, answered: dips().length })
+  const actual = () => ({ waiting, answered: animate.mock.calls.length })
   expect(actual()).toEqual({
-    waiting: { prevented: true, dips: 0 },
+    waiting: Array.from({ length: presses }, () => ({
+      prevented: true,
+      dips: 0,
+    })),
     answered: cancelled ? 0 : 1,
+  })
+})
+
+it('does not dip when a press made while the list loads leads somewhere', async () => {
+  const messages = [first, reply, second]
+  const entries = ownEntries(messages, 0, 0)
+  let complete = false
+  let answer: (error: null) => void = () => undefined
+  await render(messages, {
+    ownMessageSource: source(messages, {
+      read: () => ({ entries, complete, gap: null }),
+      load: () =>
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+    }),
+  })
+  const animate = vi.spyOn(find('.conversation-scroll'), 'animate')
+
+  press('ArrowUp')
+  press('ArrowDown')
+  complete = true
+  await act(async () => {
+    answer(null)
+    await Promise.resolve()
+  })
+
+  const actual = () => ({
+    dips: animate.mock.calls.length,
+    movedTo: find('[data-own-message-highlighted]').dataset['messageId'],
+  })
+  expect(actual()).toEqual({ dips: 0, movedTo: 'second' })
+})
+
+it('does not dip for a press made while a message is opening', async () => {
+  // The only own message is not on the page, so the first press opens it.
+  const ownSource = source([first], {
+    open: () => {
+      ownSource.opening = true
+    },
+  })
+  await render([reply], { ownMessageSource: ownSource })
+
+  const opened = press('ArrowUp')
+  const pressedAgain = press('ArrowUp')
+
+  const actual = () => ({ opened, pressedAgain })
+  expect(actual()).toEqual({
+    opened: { prevented: true, dips: 0 },
+    pressedAgain: { prevented: true, dips: 0 },
   })
 })
 
