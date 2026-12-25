@@ -91,14 +91,13 @@ impl ProcessSnapshot {
             else {
                 continue;
             };
-            let name = self.comm_basename(pid).unwrap_or_default();
             processes
                 .entry(session.clone())
                 .or_default()
                 .push(SessionProcess {
                     pid,
                     started_at,
-                    command: reported_command(command_line, name),
+                    command: reported_command(command_line),
                 });
         }
         for of_session in processes.values_mut() {
@@ -111,14 +110,14 @@ impl ProcessSnapshot {
 /// Returns what to save and print of a command line. It can go on into the
 /// environment, when a rewritten title left too few NULs after the arguments, so
 /// it ends before the first word that could be a variable.
-fn reported_command(command_line: &str, name: &str) -> String {
+fn reported_command(command_line: &str) -> String {
     let words = command_line
         .split_whitespace()
         .take_while(|word| word.starts_with('-') || !word.contains('='))
         .map(str::to_string)
         .collect::<Vec<_>>();
     if words.is_empty() {
-        return name.to_string();
+        return "(unknown)".to_string();
     }
     let mut redacted = redact_command_arguments(&words);
     // A credential with spaces, such as a header's value, goes on in later words.
@@ -144,8 +143,8 @@ mod tests {
         "ruby server.rb --flag SAMPLE_VALUE=sample HOME=/home/sample",
         "ruby server.rb --flag"
     )]
-    #[case::nothing_but_variables("SAMPLE_VALUE=sample", "sample-name")]
-    #[case::empty("", "sample-name")]
+    #[case::nothing_but_variables("SAMPLE_VALUE=sample", "(unknown)")]
+    #[case::empty("", "(unknown)")]
     #[case::credential_option(
         "node --api-key=fixture-secret server.js",
         "node --api-key=[REDACTED]"
@@ -155,7 +154,7 @@ mod tests {
         #[case] command_line: &str,
         #[case] expected: &str,
     ) {
-        assert_eq!(reported_command(command_line, "sample-name"), expected);
+        assert_eq!(reported_command(command_line), expected);
     }
 
     #[rstest]
