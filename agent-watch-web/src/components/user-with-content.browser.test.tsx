@@ -164,7 +164,7 @@ function frameLayout() {
       const text = part.querySelector('.chat-user-message') ?? part
       return {
         leftInset: Math.round(text.getBoundingClientRect().left - bounds.left),
-        border: getComputedStyle(part).borderTopStyle,
+        border: getComputedStyle(part).borderTopWidth,
         background: getComputedStyle(part).backgroundColor,
       }
     }),
@@ -179,7 +179,7 @@ function outlined(padding: string, partCount: number) {
     rightGap: 0,
     parts: Array.from({ length: partCount }, () => ({
       leftInset: 15,
-      border: 'none',
+      border: '0px',
       background: 'rgba(0, 0, 0, 0)',
     })),
   }
