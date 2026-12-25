@@ -27,6 +27,8 @@ export type ConversationStatusBandState = {
   detail: string | null
   // Set when the waiting band is drawn from what the session waits for.
   targets?: readonly UntilDoneTarget[]
+  // A Later session keeps the dot on its background tasks band.
+  isLater?: true
 }
 
 function pendingQuestion(messages: readonly ChatItem[]) {
@@ -160,6 +162,7 @@ export function getConversationStatusBandState({
       kind: 'background-tasks',
       detail:
         backgroundTasks[0]?.description ?? session.task?.title ?? session.title,
+      ...(session.category === 'later' ? { isLater: true } : {}),
     }
   }
 

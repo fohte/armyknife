@@ -679,7 +679,7 @@ it.each([
   },
   {
     name: 'no registered wait',
-    category: 'in_progress' as const,
+    category: 'waiting' as const,
     activityStatus: 'working' as const,
     targets: [],
     waitingReason: null,
@@ -689,13 +689,21 @@ it.each([
     name: 'targets on a Later session',
     category: 'later' as const,
     targets: [waitTarget],
-    expected: { kind: 'background-tasks', detail: 'Check the sample build' },
+    expected: {
+      kind: 'background-tasks',
+      detail: 'Check the sample build',
+      isLater: true,
+    },
   },
   {
     name: 'no target on a Later session',
     category: 'later' as const,
     targets: [],
-    expected: { kind: 'background-tasks', detail: 'Check the sample build' },
+    expected: {
+      kind: 'background-tasks',
+      detail: 'Check the sample build',
+      isLater: true,
+    },
   },
 ])(
   'maps a wait with $name and running background tasks to its band',

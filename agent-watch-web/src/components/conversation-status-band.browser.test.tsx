@@ -81,6 +81,57 @@ it('uses an hourglass for the external waiting state', () => {
   })
 })
 
+it.each([
+  {
+    name: 'a stopped session',
+    state: { kind: 'background-tasks', detail: null } as const,
+    expected: { hourglass: true, dot: false, indent: '46px' },
+  },
+  {
+    name: 'a Later session',
+    state: { kind: 'background-tasks', detail: null, isLater: true } as const,
+    expected: { hourglass: false, dot: true, indent: '39px' },
+  },
+])(
+  'marks and indents the background tasks band of $name',
+  async ({ state, expected }) => {
+    onTestFinished(() => page.viewport(innerWidth, innerHeight))
+    await page.viewport(760, 844)
+    container.style.width = '760px'
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationStatusBand
+          state={state}
+          elapsedSeconds={0}
+          activeTool={undefined}
+          backgroundTasks={[
+            {
+              id: 'fixture-task',
+              description: 'Check the sample build',
+              elapsedSeconds: 1,
+              kind: 'background_task',
+            },
+          ]}
+          defaultExpanded
+        />,
+      )
+    })
+    const details = container.querySelector(
+      '.conversation-status-band-expanded',
+    )
+    if (details === null) throw new Error('The details were not rendered')
+
+    const snapshot = () => ({
+      hourglass:
+        container.querySelector('.conversation-status-band-hourglass') !== null,
+      dot: container.querySelector('.conversation-status-band-dot') !== null,
+      indent: getComputedStyle(details).paddingLeft,
+    })
+    expect(snapshot()).toEqual(expected)
+  },
+)
+
 it('updates the working elapsed label from the shared clock', async () => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-11-10T00:00:00.000Z'))

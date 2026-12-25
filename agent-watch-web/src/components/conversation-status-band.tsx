@@ -182,6 +182,9 @@ export function ConversationStatusBand({
             : linkReferences(state.detail)
   const hasInlineDetail = detail != null && detail !== ''
   const isCardReturn = state.kind === 'question' || state.kind === 'permission'
+  const hasHourglass =
+    state.kind === 'waiting' ||
+    (state.kind === 'background-tasks' && state.isLater !== true)
 
   if (isReview) {
     return (
@@ -250,7 +253,7 @@ export function ConversationStatusBand({
               }
         }
       />
-      {state.kind === 'waiting' ? (
+      {hasHourglass ? (
         <Hourglass
           className="conversation-status-band-hourglass"
           aria-hidden="true"
@@ -305,7 +308,7 @@ export function ConversationStatusBand({
   return (
     <ReferenceWriter.Provider value={sessionId ?? null}>
       <section
-        className={`conversation-status-band conversation-status-band--compact conversation-status-band--${state.kind}${isWarning ? ' is-warning' : ''}${isMobile ? ' is-mobile' : ''}`}
+        className={`conversation-status-band conversation-status-band--compact conversation-status-band--${state.kind}${hasHourglass ? ' has-hourglass' : ''}${isWarning ? ' is-warning' : ''}${isMobile ? ' is-mobile' : ''}`}
         aria-label="Conversation status"
         role="status"
       >

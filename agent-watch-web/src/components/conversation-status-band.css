@@ -159,7 +159,7 @@
 }
 
 /* Aligned with the label, which follows the hourglass. */
-.conversation-status-band--waiting .conversation-status-band-expanded {
+.conversation-status-band.has-hourglass .conversation-status-band-expanded {
   --conversation-status-band-indent: 22px;
 }
 
@@ -384,9 +384,10 @@
   padding: 0 12px 10px calc(12px + var(--conversation-status-band-indent));
 }
 
-.conversation-status-band--waiting.is-mobile .conversation-status-band-expanded,
+.conversation-status-band.has-hourglass.is-mobile
+  .conversation-status-band-expanded,
 .conversation-pane[data-mobile='true']
-  .conversation-status-band--waiting
+  .conversation-status-band.has-hourglass
   .conversation-status-band-expanded {
   --conversation-status-band-indent: 24px;
 }
@@ -467,7 +468,7 @@
     padding: 0 12px 10px calc(12px + var(--conversation-status-band-indent));
   }
 
-  .conversation-status-band--waiting .conversation-status-band-expanded {
+  .conversation-status-band.has-hourglass .conversation-status-band-expanded {
     --conversation-status-band-indent: 24px;
   }
 }

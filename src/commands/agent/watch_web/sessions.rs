@@ -2530,12 +2530,12 @@ mod tests {
         source.all_sessions[0] = source.sessions[0].clone();
         source.web_states[0].later_until = None;
         let mut expected = expected_response(
-            "in_progress",
+            "waiting",
             None,
             true,
             ExpectedSessionDetails {
                 kind: None,
-                category_when_not_later: "in_progress",
+                category_when_not_later: "waiting",
                 is_paused: false,
                 unread: false,
                 crit_url: None,
@@ -3038,7 +3038,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn session_tree_route_marks_stopped_sessions_with_pending_background_tasks_in_progress() {
+    async fn session_tree_route_marks_stopped_sessions_with_pending_background_tasks_waiting() {
         let mut source = source();
         source.all_sessions.truncate(1);
         source.all_sessions[0]
@@ -3062,7 +3062,7 @@ mod tests {
                         "workType": null,
                         "workTypeNavLabel": null,
                         "workTypeDisplay": null,
-                        "category": "in_progress",
+                        "category": "waiting",
                         "isActive": true,
                         "kind": null,
                         "title": "child title",
@@ -5002,14 +5002,13 @@ mod tests {
         }
 
         let is_waiting = status_state == Some(AgentStatusState::Waiting);
-        let category = if is_waiting { "waiting" } else { "in_progress" };
         let mut expected = expected_response(
-            category,
+            "waiting",
             None,
             true,
             ExpectedSessionDetails {
                 kind: None,
-                category_when_not_later: category,
+                category_when_not_later: "waiting",
                 is_paused: false,
                 unread: false,
                 crit_url: None,

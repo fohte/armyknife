@@ -12013,8 +12013,8 @@ it('shows elapsed time for a waiting background task', () => {
     vi.fn().mockResolvedValue(true),
     {
       ...session,
-      category: 'in_progress',
-      activityStatus: 'stopped',
+      category: 'waiting',
+      activityStatus: 'working',
       waitingForBackgroundTasks: true,
     },
     undefined,
@@ -12036,16 +12036,16 @@ it('shows elapsed time for a waiting background task', () => {
       ?.textContent,
     detail: container.querySelector('.conversation-status-band-inline-detail')
       ?.textContent,
-    waitingDotVisible:
+    waitingHourglassVisible:
       container.querySelector(
-        '.conversation-status-band--background-tasks .conversation-status-band-dot',
+        '.conversation-status-band--background-tasks .conversation-status-band-hourglass',
       ) !== null,
   })
 
   expect(snapshot()).toEqual({
     status: 'Background tasks (1)',
     detail: 'Check the sample build · 42s',
-    waitingDotVisible: true,
+    waitingHourglassVisible: true,
   })
 })
 
@@ -12054,8 +12054,8 @@ it('shows background task descriptions and elapsed times on mobile', () => {
     vi.fn().mockResolvedValue(true),
     {
       ...session,
-      category: 'in_progress',
-      activityStatus: 'stopped',
+      category: 'waiting',
+      activityStatus: 'working',
       waitingForBackgroundTasks: true,
       elapsedSeconds: 92,
     },
