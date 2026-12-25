@@ -4,6 +4,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use chrono::{TimeZone, Utc};
+use indoc::formatdoc;
 use rstest::rstest;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -94,9 +95,9 @@ fn calls(context: &ActionContext) -> Vec<String> {
         .unwrap()
         .iter()
         .map(|call| match call["content"].as_str() {
-            Some(content) => match content.split_once('\n') {
-                Some((marker, rest)) if marker.starts_with("⟦armyknife-user:") => {
-                    format!("<user-marker>\n{rest}")
+            Some(content) => match content.lines().next() {
+                Some(marker) if marker.starts_with("⟦armyknife-user:") => {
+                    content.replacen(marker, "<user-marker>", 1)
                 }
                 _ => content.to_owned(),
             },
@@ -107,10 +108,12 @@ fn calls(context: &ActionContext) -> Vec<String> {
 
 /// The whole text that delivers a held message.
 fn sent(engine: Engine, number: u8, body: &str) -> String {
-    let text = format!(
-        "{body}\n<!-- armyknife-queued-prompt-id:{} -->",
-        message_id(number)
-    );
+    let text = formatdoc! {"
+        {body}
+        <!-- armyknife-queued-prompt-id:{id} -->",
+        body = body,
+        id = message_id(number),
+    };
     match engine {
         Engine::Claude => watch_web_user_marker::prefix_message("<user-marker>", &text),
         Engine::Codex => text,
