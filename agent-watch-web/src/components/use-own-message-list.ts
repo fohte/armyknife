@@ -106,7 +106,8 @@ export function useOwnMessageList({
         .match(
           (response) => {
             requestRef.current = null
-            // The answer counts positions that are gone.
+            // The conversation asked about has been read again under another
+            // epoch.
             if (conversationRef.current.epoch !== requested.epoch) {
               return sync() === null ? load() : null
             }

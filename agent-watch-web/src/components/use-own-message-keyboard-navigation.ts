@@ -2,12 +2,9 @@ import { useEffect, useRef } from 'react'
 
 import type { OwnMessages } from '#components/own-message-list'
 import { ownMessageTarget } from '#components/own-message-target'
-import {
-  ownMessagesIn,
-  useOwnMessageMove,
-} from '#components/use-own-message-move'
+import { useOwnMessageMove } from '#components/use-own-message-move'
 
-// How the navigation reaches the own messages that are not loaded.
+// How the navigation reaches the user's own messages, loaded or not.
 export type OwnMessageSource = {
   sessionId: string
   read: () => OwnMessages
@@ -30,19 +27,6 @@ type UseOwnMessageKeyboardNavigationOptions = {
   source?: OwnMessageSource | undefined
 }
 
-// Everything is loaded, so the messages on the page are the whole list.
-function ownMessagesOnPage(scrollContainer: HTMLElement): OwnMessages {
-  return {
-    entries: ownMessagesIn(scrollContainer).map((element, index) => ({
-      id: element.dataset['messageId'],
-      index,
-      element,
-    })),
-    complete: true,
-    gap: null,
-  }
-}
-
 export function useOwnMessageKeyboardNavigation({
   isConversationTabActive,
   isMobile,
@@ -57,7 +41,7 @@ export function useOwnMessageKeyboardNavigation({
   })
 
   useEffect(() => {
-    if (isMobile || !isConversationTabActive) return
+    if (isMobile || !isConversationTabActive || sessionId === undefined) return
 
     let loading = false
     let disposed = false
@@ -66,11 +50,11 @@ export function useOwnMessageKeyboardNavigation({
     const move = (up: boolean, mayLoad: boolean): boolean => {
       const scrollContainer = scrollRef.current
       const source = sourceRef.current
-      if (scrollContainer === null) return false
+      if (scrollContainer === null || source === undefined) return false
       const target = ownMessageTarget(
         up,
         scrollContainer,
-        source?.read() ?? ownMessagesOnPage(scrollContainer),
+        source.read(),
         isLastTarget,
       )
       if (target === null) return false
@@ -78,7 +62,7 @@ export function useOwnMessageKeyboardNavigation({
         moveTo(target)
         return true
       }
-      if (source === undefined || !mayLoad) return false
+      if (!mayLoad) return false
       loading = true
       const askedAt = source.interruptions.current
       void source.load().then((error) => {

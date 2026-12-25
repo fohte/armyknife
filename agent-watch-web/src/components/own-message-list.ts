@@ -1,5 +1,5 @@
-// The user's own messages of a whole conversation. Every `index` and `head`
-// counts from the start of the conversation.
+// The user's own messages of a whole conversation. In a complete list, `index`
+// and `head` count from the start of the conversation.
 import { sharedHeadPosition } from '#components/linked-message-window-position'
 import { isOwnMessage } from '#components/own-message'
 import type { ConversationResponse } from '#types'
@@ -9,8 +9,6 @@ export type OwnMessageEntry = {
   index: number
   // `data-conversation-index` of a loaded message.
   displayIndex?: number
-  // Set when the list is made of what is on the page.
-  element?: HTMLElement
 }
 
 export type OwnMessages = {

@@ -13,7 +13,6 @@ export function isOwnMessageElement(
   entry: OwnMessageEntry,
   element: HTMLElement,
 ) {
-  if (entry.element === element) return true
   const id = element.dataset['messageId']
   return id === undefined
     ? entry.id === undefined &&

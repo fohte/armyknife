@@ -29,6 +29,7 @@ import {
 import { InboxConversationPanes } from '#components/inbox-conversation-panes'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
+import { ownEntries } from '#components/own-message-list'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
 import { clearSessionAttachments } from '#components/use-composer-message'
@@ -36,6 +37,7 @@ import { useConversationMessageHighlight } from '#components/use-conversation-me
 import { useConversationPaneActionsData } from '#components/use-conversation-pane-actions-data'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationPanels } from '#components/use-conversation-panels'
+import type { OwnMessageSource } from '#components/use-own-message-keyboard-navigation'
 import {
   createReferencedItemStores,
   ReferencedItemsContext,
@@ -973,6 +975,27 @@ function expectDraftRetained(
   })
 }
 
+// The own messages of a conversation that is loaded as a whole.
+function wholeConversationSource(
+  sessionId: string,
+  messages: readonly ChatItem[],
+): OwnMessageSource {
+  return {
+    sessionId,
+    read: () => ({
+      entries: ownEntries([...messages], 0, 0),
+      complete: true,
+      gap: null,
+    }),
+    load: () => Promise.resolve(null),
+    open: () => undefined,
+    opening: false,
+    linkOpening: false,
+    interruptions: { current: 0 },
+    setError: () => undefined,
+  }
+}
+
 function renderView(
   onAction: ActionHandler,
   viewSession: Session = session,
@@ -1008,6 +1031,10 @@ function renderView(
           session={viewSession}
           sessions={viewSessions}
           messages={viewMessages}
+          ownMessageSource={wholeConversationSource(
+            viewSession.id,
+            viewMessages,
+          )}
           backgroundTasks={viewBackgroundTasks}
           actions={viewActions}
           pendingPermissionActions={
