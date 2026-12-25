@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1252](https://github.com/fohte/armyknife/compare/v0.1.1251...v0.1.1252) (2026-12-25)
+
+
+### Features
+
+* **agent:** release the ptys of paused panes ([#3141](https://github.com/fohte/armyknife/issues/3141)) ([e9c1730](https://github.com/fohte/armyknife/commit/e9c173071d00c801a31612ee28b3de59f9ad947e))
+
 ## [0.1.1251](https://github.com/fohte/armyknife/compare/v0.1.1250...v0.1.1251) (2026-12-25)
 
 
