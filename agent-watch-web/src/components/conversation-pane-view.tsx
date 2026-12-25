@@ -1,6 +1,7 @@
 import '#components/conversation-pane.css'
 import '#components/conversation-pane-view.css'
 import '#components/conversation-merge-band-slot.css'
+import '#components/conversation-keyboard.css'
 
 import { Button } from '@fohte/ui/button'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -25,6 +26,10 @@ import { SessionInfoSheet } from '#components/session-info-sheet'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
 import { SessionViewPanelStack } from '#components/session-view-panel-stack'
+import {
+  keepCardFieldFocused,
+  useConversationKeyboard,
+} from '#components/use-conversation-keyboard'
 import {
   sessionLifecycleOptions,
   useConversationLifecycleBand,
@@ -108,6 +113,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     skillModifiedAt = null,
     workTypePending = false,
     onSelectWorkType,
+    defaultTypingIn,
   } = props
   const actionFeedback = useOptionalAsyncActionFeedback()
   const activityFailed = useHasFailedAsyncAction()
@@ -116,7 +122,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     null,
   )
   const [mergeConfirmationOpen, setMergeConfirmationOpen] = useState(false)
-  const [pendingCardEditing, setPendingCardEditing] = useState(false)
   const [pendingCardsOpen, setPendingCardsOpen] = useState(false)
   const {
     activeIndex: mobileMessageActionsIndex,
@@ -188,6 +193,14 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     resumeFollowingLatest,
     scrollRef: conversationScrollRef,
   } = useConversationPaneScrolling(props)
+  const paneRef = useRef<HTMLElement>(null)
+  const keyboard = useConversationKeyboard({
+    isMobile,
+    paneRef,
+    scrollRef: conversationScrollRef,
+    resumeFollowingLatest,
+    defaultTypingIn,
+  })
   useEffect(() => {
     if (linkedMessageMissing) resumeFollowingLatest()
   }, [linkedMessageMissing, resumeFollowingLatest])
@@ -255,7 +268,9 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
 
   const conversationPane = (
     <section
+      ref={paneRef}
       className="conversation-pane"
+      data-keyboard={keyboard ?? undefined}
       data-mobile={isMobile ? 'true' : undefined}
       aria-label={`Conversation with ${session.title}`}
       {...dragHandlers}
@@ -320,6 +335,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
       >
         <div
           className="conversation-timeline-area"
+          onMouseDown={keyboard === 'card' ? keepCardFieldFocused : undefined}
           data-linked-message-missing={
             linkedMessageMissing ? 'true' : undefined
           }
@@ -403,7 +419,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           onAction={onAction}
           onSelectSession={selectLinkedSession}
           {...(onOpenSessionTab === undefined ? {} : { onOpenSessionTab })}
-          onCardEditingChange={setPendingCardEditing}
+          defaultTypingIn={defaultTypingIn === 'card' ? 'card' : undefined}
           {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
           {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
         />
@@ -432,19 +448,17 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
                 reload.
               </p>
             ) : null}
-            {isMobile && pendingCardEditing ? null : (
-              <MessageComposer
-                {...composerProps}
-                focusDraft={focusDraft}
-                focusRequestId={composerFocusRequestId}
-                onFocusRequestHandled={onComposerFocusRequestHandled}
-                placeholder={
-                  session.pullRequest
-                    ? `Message PR ${String(session.pullRequest.number)}`
-                    : 'Message session'
-                }
-              />
-            )}
+            <MessageComposer
+              {...composerProps}
+              focusDraft={focusDraft}
+              focusRequestId={composerFocusRequestId}
+              onFocusRequestHandled={onComposerFocusRequestHandled}
+              placeholder={
+                session.pullRequest
+                  ? `Message PR ${String(session.pullRequest.number)}`
+                  : 'Message session'
+              }
+            />
           </>
         ) : null}
         {displayedError != null && displayedError !== '' ? (

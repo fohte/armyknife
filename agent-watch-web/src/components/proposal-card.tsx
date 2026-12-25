@@ -27,6 +27,7 @@ import { SettledCardContext } from '#components/settled-card-context'
 import type { EncodedAttachment } from '#components/use-attachments'
 import { useAttachments } from '#components/use-attachments'
 import { cardDraftStorageKey, useDraft } from '#components/use-composer-draft'
+import { closeCardKeyboard } from '#components/use-conversation-keyboard'
 import { useFileDrop } from '#components/use-file-drop'
 import { WithdrawnCard } from '#components/withdrawn-card'
 import type { ProposalAnswer, ProposalOption } from '#types'
@@ -156,6 +157,7 @@ export function ProposalCard({
       ) {
         return
       }
+      closeCardKeyboard()
       const response = {
         choice,
         comment: comment.trim() === '' ? null : comment.trim(),

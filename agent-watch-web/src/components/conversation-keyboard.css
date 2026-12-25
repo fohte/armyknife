@@ -1,0 +1,29 @@
+/* With the phone keyboard up, only the conversation and what is being typed
+   stay. Errors stay too. */
+.conversation-pane[data-keyboard] {
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top);
+}
+
+/* `[data-mobile]` outranks the phone header's `display`. */
+.conversation-pane[data-keyboard][data-mobile]
+  > :is(.conversation-header, .update-notice),
+.conversation-pane[data-keyboard] .session-view-tabs,
+.conversation-pane[data-keyboard]
+  .conversation-pane-body
+  > :not(
+    .conversation-timeline-area,
+    .pending-cards,
+    .conversation-composer,
+    .conversation-error,
+    .conversation-selection-reply
+  ),
+.conversation-pane[data-keyboard='reply'] .pending-cards,
+.conversation-pane[data-keyboard='card']
+  :is(.conversation-composer, .pending-cards:not([data-typing='card'])) {
+  display: none;
+}
+
+.conversation-pane[data-keyboard] .conversation-composer[data-mobile='true'] {
+  padding-bottom: 8px;
+}

@@ -30,9 +30,18 @@ export function useRevealedField(
     // Only on a change of size, so that other renders leave the card where the
     // user scrolled it.
     const observer = new ResizeObserver(() => {
-      document.activeElement
-        ?.closest('.pending-card-body, .inbox-item-pane-card')
-        ?.scrollIntoView({ block: 'end' })
+      const field = document.activeElement
+      if (!(field instanceof HTMLElement) || !root.contains(field)) return
+      const card =
+        field.closest('.pending-card-body, .inbox-item-pane-card') ??
+        field.closest('article')
+      card?.scrollIntoView({ block: 'end' })
+      // A card too tall for both keeps the field in view, below its title.
+      const title = field
+        .closest('.pending-card-item')
+        ?.querySelector<HTMLElement>('.pending-card-item-top')
+      field.style.scrollMarginTop = `${String(title?.offsetHeight ?? 0)}px`
+      field.scrollIntoView({ block: 'nearest' })
     })
     observer.observe(root)
     return () => {

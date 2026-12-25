@@ -17,6 +17,7 @@ import { SettledCardContext } from '#components/settled-card-context'
 import type { EncodedAttachment } from '#components/use-attachments'
 import { useAttachments } from '#components/use-attachments'
 import { cardDraftStorageKey, useDraft } from '#components/use-composer-draft'
+import { closeCardKeyboard } from '#components/use-conversation-keyboard'
 import { useFileDrop } from '#components/use-file-drop'
 import { WithdrawnCard } from '#components/withdrawn-card'
 
@@ -159,6 +160,7 @@ export function TodoCard({
     ) {
       return
     }
+    closeCardKeyboard()
     const normalizedComment = comment.trim()
     const sentDraft = comment
     setIsSubmitting(true)

@@ -29,7 +29,7 @@
 /* An open pending card can give up the height, so one pull request stays
    visible in the list. */
 .conversation-merge-band-slot:has(> .merge-band > .merge-band-list):has(
-    ~ .pending-cards .pending-cards-panel:not([hidden])
+    ~ .pending-cards .pending-cards-panel
   ) {
   min-height: 74px;
 }
@@ -57,7 +57,7 @@
 
 .conversation-pane[data-mobile='true']
   .conversation-merge-band-slot:has(> .merge-band > .merge-band-list):has(
-    ~ .pending-cards .pending-cards-panel:not([hidden])
+    ~ .pending-cards .pending-cards-panel
   ) {
   min-height: 98px;
 }

@@ -30,7 +30,7 @@ import {
   useKeptFocus,
   useRevealedField,
 } from '#components/use-pending-cards-layout'
-import { useFocusedTextField } from '#mobile-layout'
+import { useFocusedTextFieldWithin } from '#mobile-layout'
 import type { PendingCard, Session, SessionActions } from '#types'
 
 const ESCAPE_OWNERS = `dialog, [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], .session-info-overlay:not([data-docked]), ${OPEN_COMMAND}`
@@ -47,7 +47,7 @@ type PendingCardsProps = {
   // Starts with this item shown.
   defaultItemKey?: string
   // Stands for the focused phone field, for states that need the keyboard up.
-  defaultTypingIn?: 'card' | 'reply'
+  defaultTypingIn?: 'card' | undefined
   // The item to open, until it has been shown.
   requestedKey?: string | null
   onRequestedKeyHandled?: () => void
@@ -63,7 +63,6 @@ type PendingCardsProps = {
   ) => Promise<boolean>
   onSelectSession: (id: string) => void
   onOpenSessionTab?: (sessionId: string, tabId: string) => void
-  onCardEditingChange: (editing: boolean) => void
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
 }
@@ -88,7 +87,6 @@ export function PendingCards({
   onAction,
   onSelectSession,
   onOpenSessionTab,
-  onCardEditingChange,
   onCommandExecuted,
   onCommandStarted,
 }: PendingCardsProps) {
@@ -119,15 +117,13 @@ export function PendingCards({
           ? { key: null }
           : null,
   })
-  const focusedField = useFocusedTextField(isMobile, rootRef)
-  const typingInCard = defaultTypingIn === 'card' || focusedField === 'inside'
-  const typingReply = defaultTypingIn === 'reply' || focusedField === 'outside'
+  const focusedInCard = useFocusedTextFieldWithin(isMobile, rootRef)
+  const typingInCard = defaultTypingIn === 'card' || focusedInCard
   const openedItem = items.find((item) => item.key === expandedKey)
-  const opened =
+  const shown =
     view !== null &&
     items.length > 0 &&
     (view.key === null || openedItem !== undefined)
-  const shown = opened && !typingReply
   const shownKey = shown ? (openedItem?.key ?? null) : null
   const contentOpen = shownKey !== null
 
@@ -145,10 +141,6 @@ export function PendingCards({
   useEffect(() => {
     onOpenChange(contentOpen)
   }, [contentOpen, onOpenChange])
-
-  useEffect(() => {
-    onCardEditingChange(typingInCard)
-  }, [onCardEditingChange, typingInCard])
 
   const close = useCallback(() => {
     setView(null)
@@ -196,14 +188,11 @@ export function PendingCards({
       data-typing={typingInCard ? 'card' : undefined}
       ref={rootRef}
     >
-      {opened ? (
+      {shown ? (
         <div
           className="pending-cards-panel"
           role="region"
           aria-label={head}
-          // Hidden rather than removed, so that closing the keyboard shows the
-          // panel as it was.
-          hidden={typingReply}
           onMouseDown={typingInCard ? keepFieldFocused : undefined}
         >
           {openedItem === undefined ? (
@@ -244,21 +233,9 @@ export function PendingCards({
         variant="plain"
         className="pending-cards-line"
         aria-expanded={shown}
-        onMouseDown={(event) => {
-          // Keeps the field focused, so that the click still sees the
-          // keyboard up.
-          if (typingReply) event.preventDefault()
-        }}
         onClick={() => {
-          if (shown) {
-            close()
-            return
-          }
-          if (typingReply && document.activeElement instanceof HTMLElement) {
-            document.activeElement.blur()
-          }
-          // What the keyboard was hiding comes back as it was.
-          if (!opened) setView({ key: null })
+          if (shown) close()
+          else setView({ key: null })
         }}
       >
         <span className="pending-cards-dot" aria-hidden="true" />

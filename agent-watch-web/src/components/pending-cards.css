@@ -24,10 +24,6 @@
   border-bottom: 1px solid var(--aw-border);
 }
 
-.pending-cards-panel[hidden] {
-  display: none;
-}
-
 .pending-cards-list,
 .pending-card-item {
   min-height: 0;

@@ -18,6 +18,7 @@ import {
   useSkillCompletion,
 } from '#components/skill-completion'
 import { useDismissableLayer } from '#components/use-dismissable-layer'
+import { keepFieldFocused } from '#components/use-pending-cards-layout'
 import type { Session, SkillSuggestion } from '#types'
 
 type MessageComposerProps = {
@@ -140,6 +141,8 @@ export function MessageComposer({
       discardNextCompositionChangeRef.current = draft
     }
     onSend()
+    // Sending from the phone closes its keyboard.
+    if (isMobile) skillCompletion.textareaRef.current?.blur()
   }
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -173,6 +176,8 @@ export function MessageComposer({
       data-actions-settled={actionsSettled ? 'true' : 'false'}
       data-mobile={isMobile ? 'true' : undefined}
       onSubmit={handleSubmit}
+      // The phone keyboard stays up, so that nothing moves under the press.
+      onMouseDown={isMobile ? keepFieldFocused : undefined}
     >
       <Composer
         attachments={attachments}

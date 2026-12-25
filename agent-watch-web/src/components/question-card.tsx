@@ -29,6 +29,7 @@ import { QuestionSendError } from '#components/question-send-error'
 import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
 import { SettledCardContext } from '#components/settled-card-context'
 import { cardDraftStorageKey, useDraft } from '#components/use-composer-draft'
+import { closeCardKeyboard } from '#components/use-conversation-keyboard'
 import type { OpenInTerminalStatus, QuestionPrompt } from '#types'
 
 type QuestionCardProps = {
@@ -169,6 +170,7 @@ export function QuestionCard({
     sentSelections = selectionDraft.draft,
   ) => {
     if (!canAnswer || isLocked) return
+    closeCardKeyboard()
     const sentDraft = answerDraft.draft
     setIsSending(true)
     void onAnswer(answerValues)
@@ -217,6 +219,7 @@ export function QuestionCard({
 
   const skipQuestions = () => {
     if (!canAnswer || isLocked) return
+    closeCardKeyboard()
     const sentDraft = answerDraft.draft
     const sentSelections = selectionDraft.draft
     setIsSending(true)

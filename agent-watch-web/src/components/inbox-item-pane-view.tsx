@@ -31,7 +31,7 @@ import {
   inboxItemWaitingSince,
   inboxKindLabel,
 } from '#inbox-items'
-import { useFocusedTextField } from '#mobile-layout'
+import { useFocusedTextFieldWithin } from '#mobile-layout'
 import type { ChatItem } from '#types'
 
 type RowProps = ComponentProps<typeof ConversationMessageRow>
@@ -105,7 +105,7 @@ export function InboxItemPaneView({
   const isError = waiting.kind === 'Error'
   const isMobile = onBack !== undefined
   const scrollRef = useRef<HTMLDivElement>(null)
-  const typing = useFocusedTextField(isMobile, scrollRef) === 'inside'
+  const typing = useFocusedTextFieldWithin(isMobile, scrollRef)
   useRevealedField(scrollRef, typing)
 
   const row = (

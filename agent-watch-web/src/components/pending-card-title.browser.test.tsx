@@ -73,7 +73,6 @@ function pendingCards(
       onOpenChange={() => undefined}
       onAction={() => Promise.resolve(true)}
       onSelectSession={() => undefined}
-      onCardEditingChange={() => undefined}
       {...overrides}
     />
   )
