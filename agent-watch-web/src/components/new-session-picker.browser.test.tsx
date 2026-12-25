@@ -28,9 +28,11 @@ const noop = () => undefined
 function Harness({
   isMobile,
   activityOpen,
+  launchPending,
 }: {
   isMobile: boolean
   activityOpen: boolean
+  launchPending: boolean
 }) {
   const state = useNewSession(true)
   currentState = state
@@ -56,6 +58,7 @@ function Harness({
       {mode === 'palette' ? (
         <NewSessionPicker
           isMobile={isMobile}
+          launchPending={launchPending}
           state={state}
           onClose={() => {
             setMode('closed')
@@ -101,10 +104,20 @@ function focused() {
   return element?.getAttribute('aria-label') ?? element?.textContent
 }
 
-async function openPicker({ isMobile = false, activityOpen = false } = {}) {
+async function openPicker({
+  isMobile = false,
+  activityOpen = false,
+  launchPending = false,
+} = {}) {
   root = createRoot(container)
   act(() => {
-    root?.render(<Harness isMobile={isMobile} activityOpen={activityOpen} />)
+    root?.render(
+      <Harness
+        isMobile={isMobile}
+        activityOpen={activityOpen}
+        launchPending={launchPending}
+      />,
+    )
   })
   await act(async () => {
     await userEvent.click(requireElement('button'))
@@ -182,7 +195,7 @@ it('keeps Tab and Shift+Tab inside the dialog while searching directories', asyn
   ])
 })
 
-it('keeps Tab and Shift+Tab inside the dialog while writing', async () => {
+function storeChosenDirectory() {
   window.localStorage.setItem(
     NEW_SESSION_DRAFT_STORAGE_KEY,
     encodeNewSessionDraft(
@@ -193,6 +206,78 @@ it('keeps Tab and Shift+Tab inside the dialog while writing', async () => {
       '2026-05-06T12:03:00.000Z',
     ),
   )
+}
+
+function dispatchDrag(selector: string, type: string) {
+  const dataTransfer = new DataTransfer()
+  dataTransfer.items.add(
+    new File(['fixture image bytes'], 'diagram.png', { type: 'image/png' }),
+  )
+  act(() => {
+    requireElement(selector).dispatchEvent(
+      new DragEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer,
+      }),
+    )
+  })
+}
+
+const attached = {
+  indicator: 'Drop images to attach to the first message',
+  attachments: ['diagram.png'],
+}
+const ignored = { indicator: null, attachments: [] }
+
+it.each([
+  {
+    name: 'an image dropped while searching goes into the first message',
+    target: 'input[role="combobox"]',
+    expected: attached,
+  },
+  {
+    name: 'an image dropped beside the form goes into the first message',
+    chosen: true,
+    target: '.new-session-picker-overlay',
+    expected: attached,
+  },
+  {
+    name: 'an image dropped on iPhone is ignored',
+    isMobile: true,
+    target: '.new-session-picker-overlay',
+    expected: ignored,
+  },
+  {
+    name: 'an image dropped while a session starts is ignored',
+    launchPending: true,
+    target: '.new-session-picker-overlay',
+    expected: ignored,
+  },
+])('$name', async ({ chosen, isMobile, launchPending, target, expected }) => {
+  if (chosen === true) storeChosenDirectory()
+  await openPicker({
+    isMobile: isMobile === true,
+    launchPending: launchPending === true,
+  })
+
+  dispatchDrag(target, 'dragenter')
+  const indicator =
+    container.querySelector('.new-session-drop-target')?.textContent ?? null
+  dispatchDrag(target, 'drop')
+  await vi.waitFor(() => {
+    expect(currentState?.isProcessingAttachments).toBe(false)
+  })
+
+  const outcome = () => ({
+    indicator,
+    attachments: currentState?.attachments.map(({ name }) => name),
+  })
+  expect(outcome()).toEqual(expected)
+})
+
+it('keeps Tab and Shift+Tab inside the dialog while writing', async () => {
+  storeChosenDirectory()
   await openPicker()
   const field = 'Change directory, currently /Users/example/work/service'
 

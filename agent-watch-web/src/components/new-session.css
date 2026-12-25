@@ -132,6 +132,9 @@
 }
 
 .new-session-picker {
+  --file-drop-indicator-inset: 8px;
+
+  position: relative;
   display: flex;
   width: min(680px, 100%);
   height: min(700px, calc(100vh - 116px));

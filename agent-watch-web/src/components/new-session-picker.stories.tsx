@@ -32,3 +32,8 @@ type Story = StoryObj<typeof meta>
 export const PaletteDialog: Story = {
   name: 'The palette frames the new session panel in a dialog',
 }
+
+export const FileDrop: Story = {
+  name: 'The palette dialog shows where dragged images will go',
+  args: { fileDropActive: true },
+}
