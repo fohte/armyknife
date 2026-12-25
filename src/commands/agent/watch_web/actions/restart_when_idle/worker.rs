@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use futures_util::future::BoxFuture;
 use tokio::sync::{broadcast, watch};
 
@@ -14,27 +14,15 @@ use super::super::{
 use crate::commands::agent::store::{self, WatchWebPromptHold, held_prompts};
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
+mod decision;
 mod held;
 mod retry_scheduler;
 
+use decision::{IdleDecision, decide_when_idle};
 use retry_scheduler::RetryContext;
 pub(in crate::commands::agent::watch_web) use retry_scheduler::RetryScheduler;
 
 const CODEX_RETRY_INTERVAL: Duration = Duration::from_secs(3);
-const MAX_CODEX_RETRIES: u8 = 5;
-
-enum IdleDecision {
-    Wait,
-    RetryCodex(RetryContext),
-    RetryClaude {
-        delay: Duration,
-        context: RetryContext,
-    },
-    WaitForStoreEvent {
-        retry_count: u8,
-    },
-    Ready,
-}
 
 #[derive(Clone)]
 struct RestartWorkerContext {
@@ -205,7 +193,9 @@ async fn process_pending_inner(
             let session = store::load_session_from(&load_path, &load_id)?;
             // Subagent hooks keep moving `updated_at` after the turn has ended.
             let turn_ended_at = match &session {
-                Some(session) if !session.pending_agent_task_ids.is_empty() => {
+                Some(session)
+                    if session.has_turn_ended() && !session.pending_agent_task_ids.is_empty() =>
+                {
                     store::WatchWebReadStore::open(&load_path)
                         .agent_response_timestamps()?
                         .remove(&load_id)
@@ -277,13 +267,9 @@ async fn process_pending_inner(
 
     let runtime_for_status = worker_context.runtime.clone();
     let mut session_with_pending = session.clone();
-    let (session_with_pending, codex_idle) = tokio::task::spawn_blocking(move || {
+    let session_with_pending = tokio::task::spawn_blocking(move || {
         runtime_for_status.include_restart_blocking_status(&mut session_with_pending);
-        let should_check_codex = session_with_pending.engine == Engine::Codex
-            && session_with_pending.status != SessionStatus::Paused;
-        let codex_idle = !should_check_codex
-            || runtime_for_status.codex_thread_is_idle(&session_with_pending.session_id);
-        (session_with_pending, codex_idle)
+        session_with_pending
     })
     .await
     .context("pending session status worker failed")?;
@@ -298,6 +284,18 @@ async fn process_pending_inner(
     if !restart && next_held.is_none() {
         return Ok(false);
     }
+    // Asks the Codex app server, so only when there is something to do.
+    let codex_idle = if session_with_pending.engine == Engine::Codex
+        && session_with_pending.status != SessionStatus::Paused
+    {
+        let runtime = worker_context.runtime.clone();
+        let codex_session_id = session_with_pending.session_id.clone();
+        tokio::task::spawn_blocking(move || runtime.codex_thread_is_idle(&codex_session_id))
+            .await
+            .context("codex thread status worker failed")?
+    } else {
+        true
+    };
     let grace_since = turn_ended_at.unwrap_or(session_with_pending.updated_at);
     match decide_when_idle(
         &session_with_pending,
@@ -358,37 +356,6 @@ async fn process_pending_inner(
             }
         },
     }
-}
-
-fn decide_when_idle(
-    session: &Session,
-    codex_idle: bool,
-    context: RetryContext,
-    grace_since: DateTime<Utc>,
-    now: DateTime<Utc>,
-) -> IdleDecision {
-    if !super::accepts_held_message_except_codex(session) {
-        return IdleDecision::Wait;
-    }
-    if session.engine == Engine::Codex && !codex_idle {
-        let retry_count = context.codex_retries;
-        return match next_codex_retry_context(context) {
-            Some(context) => IdleDecision::RetryCodex(context),
-            None => IdleDecision::WaitForStoreEvent { retry_count },
-        };
-    }
-    if let Some(delay) = claude_restart_grace_delay(session, context.clone(), grace_since, now)
-        && !delay.is_zero()
-    {
-        return IdleDecision::RetryClaude {
-            delay,
-            context: RetryContext {
-                codex_retries: context.codex_retries,
-                claude_grace_elapsed_for: Some(session.updated_at),
-            },
-        };
-    }
-    IdleDecision::Ready
 }
 
 async fn schedule_retry(
@@ -483,29 +450,6 @@ async fn set_pending(sessions_dir: &Path, session_id: &str, pending: bool) -> Re
     Ok(())
 }
 
-fn claude_restart_grace_delay(
-    session: &Session,
-    context: RetryContext,
-    since: DateTime<Utc>,
-    now: DateTime<Utc>,
-) -> Option<Duration> {
-    if session.engine != Engine::Claude
-        || session.status != SessionStatus::Stopped
-        || context.claude_grace_elapsed_for.as_ref() == Some(&session.updated_at)
-    {
-        return None;
-    }
-    super::super::super::session_restart::stopped_restart_grace_remaining(since, now)
-}
-
-fn next_codex_retry_context(context: RetryContext) -> Option<RetryContext> {
-    let next_retry = context.codex_retries.saturating_add(1);
-    (next_retry <= MAX_CODEX_RETRIES).then_some(RetryContext {
-        codex_retries: next_retry,
-        claude_grace_elapsed_for: None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::super::tests::{ActionContext, action_context, session};
@@ -519,24 +463,6 @@ mod tests {
             .unwrap()
             .iter()
             .any(|state| state.session_id == "fixture-session" && state.restart_when_idle)
-    }
-
-    #[test]
-    fn codex_idle_rechecks_stop_after_the_retry_limit() {
-        let retry_count = (0..=MAX_CODEX_RETRIES + 1)
-            .map(|codex_retries| {
-                next_codex_retry_context(RetryContext {
-                    codex_retries,
-                    claude_grace_elapsed_for: None,
-                })
-                .map(|context| context.codex_retries)
-            })
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            retry_count,
-            vec![Some(1), Some(2), Some(3), Some(4), Some(5), None, None]
-        );
     }
 
     #[rstest::rstest]
