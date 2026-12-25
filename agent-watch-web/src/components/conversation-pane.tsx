@@ -276,7 +276,11 @@ export function ConversationPane({
             linkedWindowMessages,
             newerPosition,
           }),
-        open: ownMessageJump.open,
+        open: (messageId) => {
+          // A link that failed to open is never consumed, and would win.
+          if (linkedMessageLookupFailed) linkedMessage?.onConsumed()
+          ownMessageJump.open(messageId)
+        },
         opening: ownMessageJump.opening && !linkedMessageLookupFailed,
         setError: setPaneError,
       }}

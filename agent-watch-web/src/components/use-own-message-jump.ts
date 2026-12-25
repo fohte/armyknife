@@ -72,7 +72,10 @@ export function useOwnMessageJump(
 
   useEffect(() => {
     setJump(null)
-  }, [sessionId, linkedMessage])
+  }, [sessionId])
+  useEffect(() => {
+    if (linkedMessage !== null) setJump(null)
+  }, [linkedMessage])
 
   const open = useCallback(
     (id: string) => {

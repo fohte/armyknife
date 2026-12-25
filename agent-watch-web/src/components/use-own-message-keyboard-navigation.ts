@@ -63,7 +63,7 @@ export function useOwnMessageKeyboardNavigation({
       lastTarget = message.dataset['messageId'] ?? message
       message.scrollIntoView({ block: 'center', behavior: 'instant' })
       clearHighlight()
-      // The frame of a message opened from outside the loaded range.
+      // Only one message is framed at a time, so drop the frame a link left.
       scrollRef.current
         ?.querySelectorAll('[data-conversation-message-highlighted]')
         .forEach((element) => {
@@ -86,7 +86,11 @@ export function useOwnMessageKeyboardNavigation({
         ),
       )
 
-    const openUnloaded = (source: UnloadedOwnMessages, query: string) => {
+    const openUnloaded = (
+      source: UnloadedOwnMessages,
+      query: string,
+      loadedCandidate: HTMLElement | undefined,
+    ) => {
       fetching = true
       void requestJson(
         `/api/sessions/${encodeURIComponent(source.sessionId)}/own-message?${query}`,
@@ -95,7 +99,12 @@ export function useOwnMessageKeyboardNavigation({
         ({ messageId }) => {
           fetching = false
           const scrollContainer = scrollRef.current
-          if (disposed || messageId === null || scrollContainer === null) return
+          if (disposed || scrollContainer === null) return
+          if (messageId === null) {
+            // The server does not count queued messages, which may be past a gap.
+            if (loadedCandidate?.isConnected === true) moveTo(loadedCandidate)
+            return
+          }
           const loaded = ownMessagesIn(scrollContainer).find(
             (message) => message.dataset['messageId'] === messageId,
           )
@@ -208,7 +217,7 @@ export function useOwnMessageKeyboardNavigation({
       const query = source?.query(up ? 'before' : 'after', gapAhead) ?? null
       if (source === undefined || query === null) return
       event.preventDefault()
-      openUnloaded(source, query)
+      openUnloaded(source, query, message)
     }
 
     window.addEventListener('keydown', onKeyDown)
