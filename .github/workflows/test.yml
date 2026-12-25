@@ -6,6 +6,13 @@ on:
       # Skip release-please branches (Release PRs) since they only update CHANGELOG and version
       - release-please--branches--*
 
+# Each default-branch run gets its own group because release-please.yml needs
+# the result for every commit, and GitHub cancels a pending run in a shared
+# group even without `cancel-in-progress`.
+concurrency:
+  group: test-${{ github.ref_name == github.event.repository.default_branch && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   id-token: write
