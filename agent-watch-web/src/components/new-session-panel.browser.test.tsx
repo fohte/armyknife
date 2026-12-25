@@ -1409,6 +1409,26 @@ const clickCases: PanelCase[] = [
     },
   },
   {
+    name: 'Hiding the phone keyboard keeps the directory change open',
+    isMobile: true,
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.click(requireElement('[aria-label^="Change directory"]'))
+      act(() => {
+        requireInput().blur()
+      })
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'Directory',
+      inputValue: '',
+      selectedOption: 'Select directory /Users/example/work/service',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
     name: 'Clicking outside the field leaves the directory change',
     initial: { selectedDirectory },
     action: async () => {
@@ -1475,7 +1495,9 @@ const clickCases: PanelCase[] = [
     },
     action: () =>
       userEvent.click(requireElement('.new-session-restored-notice button')),
+    snapshotFields: ['focused'],
     expected: {
+      focused: 'Directory',
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],

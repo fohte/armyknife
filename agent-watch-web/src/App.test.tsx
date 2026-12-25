@@ -5561,6 +5561,47 @@ it('opens the + screen from the phone palette when the draft has a directory', a
   })
 })
 
+it('searches in the phone palette while a launch is pending', async () => {
+  window.localStorage.setItem(
+    NEW_SESSION_DRAFT_STORAGE_KEY,
+    encodeNewSessionDraft(
+      {
+        ...emptyNewSessionDraftFields(),
+        directory: exampleLaunchDirectory,
+      },
+      '2026-05-06T12:03:00.000Z',
+    ),
+  )
+  vi.stubGlobal('fetch', createSessionLaunchFetcher(mockPendingResponse()))
+  window.history.replaceState(null, '', '/?newSession=form')
+  renderMobileApp()
+  publishSessions({ revision: 1, sessions: [] })
+  await waitForDirectoryResults()
+  await clickButtonAndFlush('[aria-label="Start session"]')
+  act(() => {
+    dispatchKey(window, 'k', { ctrlKey: true })
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Jump to a session, tq task or project, or type > for commands"]',
+  )
+  if (input === null) throw new Error('Palette input was not rendered')
+  await act(async () => {
+    await userEvent.type(input, 'New session')
+    await userEvent.keyboard('{Enter}{Enter}')
+  })
+
+  const snapshot = () => ({
+    searching:
+      container.querySelector('.new-session-picker input[role="combobox"]') !==
+      null,
+    url: window.location.search,
+  })
+  expect(snapshot()).toEqual({
+    searching: true,
+    url: '?newSession=palette',
+  })
+})
+
 it('restores the previous screen when a new-session palette is dismissed with Back', async () => {
   vi.stubGlobal(
     'fetch',
