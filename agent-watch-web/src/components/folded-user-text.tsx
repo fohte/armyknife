@@ -142,12 +142,24 @@ export function FoldedUserText({
     target.scrollIntoView({ block: 'nearest' })
   }
 
+  const scrollerOfMessage = () =>
+    buttonRef.current?.closest(
+      '.conversation-scroll, .new-session-starting-timeline',
+    )
+
+  const unfold = () => {
+    const scroller = scrollerOfMessage()
+    const scrollTop = scroller?.scrollTop
+    changeOpen(true)
+    // Where the button or what follows it is the scroll anchor, the browser
+    // scrolls to the end of the opened message.
+    if (scroller && scrollTop !== undefined) scroller.scrollTop = scrollTop
+  }
+
   const fold = () => {
     changeOpen(false)
     const message = buttonRef.current?.closest('.chat-user-group')
-    const scroller = message?.closest(
-      '.conversation-scroll, .new-session-starting-timeline',
-    )
+    const scroller = scrollerOfMessage()
     if (!message || !scroller) return
     const hidden =
       message.getBoundingClientRect().top - scroller.getBoundingClientRect().top
@@ -175,7 +187,7 @@ export function FoldedUserText({
         aria-expanded={open}
         onClick={() => {
           if (open) fold()
-          else changeOpen(true)
+          else unfold()
         }}
       >
         {lines <= MAX_UNFOLDED_LINES ? null : (

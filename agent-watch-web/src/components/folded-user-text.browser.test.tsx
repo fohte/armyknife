@@ -59,15 +59,15 @@ function render(
   })
 }
 
-function clip() {
+function clip(scope: ParentNode = container) {
   return requireElement(
-    container.querySelector<HTMLElement>('.folded-user-text-clip'),
+    scope.querySelector<HTMLElement>('.folded-user-text-clip'),
   )
 }
 
-function toggle() {
+function toggle(scope: ParentNode = container) {
   return requireElement(
-    container.querySelector<HTMLButtonElement>('.folded-user-text-toggle'),
+    scope.querySelector<HTMLButtonElement>('.folded-user-text-toggle'),
   )
 }
 
@@ -99,12 +99,12 @@ function shownLines() {
   return clip().getBoundingClientRect().height / lineHeight
 }
 
-function view() {
-  const button = toggle()
+function view(scope: ParentNode = container) {
+  const button = toggle(scope)
   return {
     button: button.hidden === false ? button.textContent : null,
     expanded: button.getAttribute('aria-expanded'),
-    folded: clip().style.maxHeight !== '',
+    folded: clip(scope).style.maxHeight !== '',
   }
 }
 
@@ -190,7 +190,7 @@ it('counts wrapped lines again when the width changes', async () => {
   const narrow = viewWith({ shown: Math.round(shownLines()) })
 
   container.style.width = '4000px'
-  await expect.poll(view).toEqual(whole)
+  await expect.poll(() => view()).toEqual(whole)
 
   expect(narrow).toEqual({ ...folded(lines), shown: 10 })
 })
@@ -281,6 +281,30 @@ it('stays folded when a link across the fold is clicked', async () => {
 function pressState(pressed: Element) {
   return { folded: view().folded, focused: document.activeElement === pressed }
 }
+
+it('folds only the long text of a message with an image between texts', () => {
+  render('', {
+    message: {
+      type: 'user_with_content',
+      content: [
+        { type: 'text', text: numbered(3) },
+        {
+          type: 'image',
+          source: 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=',
+          available: true,
+        },
+        { type: 'text', text: numbered(20) },
+      ],
+    },
+  })
+
+  const frames = Array.from(
+    container.querySelectorAll('.folded-user-text'),
+    (frame) => view(frame),
+  )
+
+  expect(frames).toEqual([whole, folded(20)])
+})
 
 it('leaves a message from another session whole', () => {
   render('', {
@@ -378,6 +402,9 @@ const replies: ChatItem[] = Array.from({ length: 20 }, (_, index) => ({
 
 it('keeps the read position when an older page has a long message', () => {
   const scroll = renderPane(replies, 1)
+  // Safari has no scroll anchoring, which would put back the position that a
+  // fold made too late moved.
+  scroll.style.overflowAnchor = 'none'
   act(() => {
     scroll.scrollTop = 30
     scroll.dispatchEvent(new Event('scroll'))
@@ -417,6 +444,26 @@ const settle = () =>
 
 it('opens the latest message in place', async () => {
   const scroll = renderPane(longLatest, 0)
+  await settle()
+  const before = scroll.scrollTop
+
+  click(toggle())
+  await settle()
+
+  expect(viewWith({ moved: scroll.scrollTop - before })).toEqual({
+    ...opened,
+    moved: 0,
+  })
+})
+
+it('opens a message in place when only its button is in view', async () => {
+  const scroll = renderPane([...longLatest, ...replies], 0)
+  await settle()
+  act(() => {
+    scroll.scrollTop +=
+      toggle().getBoundingClientRect().top - scroll.getBoundingClientRect().top
+    scroll.dispatchEvent(new Event('scroll'))
+  })
   await settle()
   const before = scroll.scrollTop
 
