@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.1266](https://github.com/fohte/armyknife/compare/v0.1.1265...v0.1.1266) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** open ⌘K row actions by long press on iPhone ([#3202](https://github.com/fohte/armyknife/issues/3202)) ([6b6b02d](https://github.com/fohte/armyknife/commit/6b6b02d12bced6d55aa684440ae6576d7eb4c327))
+* **watch-web:** outline messages the agent has not read with a dashed border ([#3205](https://github.com/fohte/armyknife/issues/3205)) ([695d675](https://github.com/fohte/armyknife/commit/695d675e0da72f37357af059cac6b73f31a7becc))
+* **watch-web:** pin your message over a long reply ([#3206](https://github.com/fohte/armyknife/issues/3206)) ([d507c61](https://github.com/fohte/armyknife/commit/d507c611a607038e2a30b7ef55cb15d3d116c7fe))
+
+
+### Bug Fixes
+
+* **watch-web:** make the start of the first message reachable while starting ([#3200](https://github.com/fohte/armyknife/issues/3200)) ([4df0750](https://github.com/fohte/armyknife/commit/4df07506ba388a8eaed30131102f38a2e925dd96))
+* **watch-web:** reach unloaded own messages with ⌥↑/⌥↓ ([#3192](https://github.com/fohte/armyknife/issues/3192)) ([dd98f92](https://github.com/fohte/armyknife/commit/dd98f92c134b06842cd87daf08fea480f0cdc357))
+* **watch-web:** stop Claude Code in vim mode ([#3204](https://github.com/fohte/armyknife/issues/3204)) ([99b0878](https://github.com/fohte/armyknife/commit/99b0878201b6b63a44886bb71743b3a5b3523fc4))
+
 ## [0.1.1265](https://github.com/fohte/armyknife/compare/v0.1.1264...v0.1.1265) (2026-12-25)
 
 
