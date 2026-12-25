@@ -2984,8 +2984,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       highlighted:
         target?.getAttribute('data-conversation-message-highlighted') ?? null,
       gap: container.querySelector('.conversation-message-gap')?.textContent,
-      backToLatest: container.querySelector('.conversation-back-to-latest')
-        ?.textContent,
+      linkedWindow: container.querySelector('[data-linked-window]') !== null,
       url: window.location.search,
       mobileScreen:
         container
@@ -3086,11 +3085,18 @@ it.each([{ mobile: false }, { mobile: true }])(
           ?.textContent ?? null,
     }
 
-    act(() => {
-      container
-        .querySelector<HTMLButtonElement>('.conversation-back-to-latest')
-        ?.click()
+    // Back to latest shows only away from the bottom. Without the scroll event
+    // the pane keeps following the latest and moves back down on any resize.
+    Object.defineProperties(scrollRoot, {
+      scrollHeight: { configurable: true, value: 1000 },
+      clientHeight: { configurable: true, value: 100 },
+      // Not near the top, where scrolling loads older messages.
+      scrollTop: { configurable: true, writable: true, value: 500 },
     })
+    act(() => {
+      scrollRoot.dispatchEvent(new Event('scroll'))
+    })
+    clickButton('.conversation-back-to-latest')
     await flushAppUpdates()
     const latestState = () => ({
       linkedMessageVisible:
@@ -3124,7 +3130,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       landed: {
         highlighted: 'true',
         gap: '39 messages not loaded · they load when you scroll here',
-        backToLatest: 'Back to latest ↓',
+        linkedWindow: true,
         url: '?session=fixture-session&screen=conversation',
         mobileScreen: mobile ? 'conversation' : 'inbox',
       },

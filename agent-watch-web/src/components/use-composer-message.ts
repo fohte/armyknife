@@ -36,7 +36,7 @@ export function useComposerMessage({
   const sendingRef = useRef(false)
   const isSending = externalSending || sendPending
 
-  const sendMessage = async () => {
+  const sendMessage = async ({ whenIdle = false } = {}) => {
     const { attachments, isProcessingAttachments, hasLimitError } =
       attachmentState
     if (hasLimitError) return
@@ -63,6 +63,7 @@ export function useComposerMessage({
         attachmentState.sendWithAttachments(async (encodedAttachments) => {
           const succeeded = await onAction('messages', {
             content: sentDraft,
+            ...(whenIdle ? { whenIdle: true } : {}),
             ...(encodedAttachments.length === 0
               ? {}
               : { attachments: encodedAttachments }),

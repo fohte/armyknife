@@ -238,3 +238,39 @@ export const MobileReplyScrollsInside: Story = {
   },
   decorators: [replyTypedDecorator],
 }
+
+export const WhenIdleButtonWhileTheSessionWorks: Story = {
+  name: 'The composer offers to send the draft when the session is idle',
+  args: {
+    draft: 'Update the example notes when you are done.',
+    onSendWhenIdle: () => undefined,
+  },
+}
+
+export const WhenIdleButtonIsDisabled: Story = {
+  name: 'The send when idle button is dimmed while the draft is empty',
+  args: {
+    onSendWhenIdle: () => undefined,
+  },
+}
+
+export const MobileWhenIdleButton: Story = {
+  name: 'The iPhone composer puts When idle between interrupt and send',
+  args: {
+    isMobile: true,
+    canInterrupt: true,
+    draft: 'Update the example notes when you are done.',
+    onSendWhenIdle: () => undefined,
+  },
+  decorators: [mobileViewportDecorator],
+}
+
+export const MobileWhenIdleButtonIsDisabled: Story = {
+  name: 'The iPhone When idle button is dimmed while the draft is empty',
+  args: {
+    isMobile: true,
+    canInterrupt: true,
+    onSendWhenIdle: () => undefined,
+  },
+  decorators: [mobileViewportDecorator],
+}

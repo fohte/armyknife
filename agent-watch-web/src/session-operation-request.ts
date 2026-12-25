@@ -66,6 +66,7 @@ export function requestFor(operation: SessionOperation) {
           ...(operation.attachments === undefined
             ? {}
             : { attachments: operation.attachments }),
+          ...(operation.whenIdle === true ? { whenIdle: true } : {}),
         },
       }
     case 'command_preview':

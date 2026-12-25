@@ -8,7 +8,7 @@ import { isConversationResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
 import {
   cutWindow,
-  latestHeadPosition,
+  placeLatestSide,
   sharedHeadPosition,
 } from '#components/linked-message-window-position'
 import type { ConversationResponse } from '#types'
@@ -141,7 +141,6 @@ export function useLinkedMessageWindowPagination({
         const assumedHead = latestCursorStartRef.current
         const sharedHead = sharedHeadPosition(response, latestSide)
         const windowPage = windowConversationRef.current
-        // Messages without an id overlap the window unnoticed until here.
         if (
           windowPage !== null &&
           sharedHead !== undefined &&
@@ -156,22 +155,26 @@ export function useLinkedMessageWindowPagination({
         // A shared message tells where the latest side starts, which may also
         // drop messages already read into the gap. Without one, the position
         // only moves further, so that no message is skipped.
-        const latestHead =
+        const placement =
           // Without a latest page there is nothing to place.
           latestSide.messages.length === 0
+            ? null
+            : placeLatestSide(response, latestSide, assumedHead)
+        const latestHead =
+          placement === null
             ? assumedHead
             : Math.max(
                 newerCursorStartRef.current,
-                sharedHead ??
-                  Math.max(
-                    assumedHead,
-                    latestHeadPosition(response, latestSide, assumedHead),
-                  ),
+                sharedHead ?? Math.max(assumedHead, placement.head),
               )
         if (latestHead !== assumedHead) moveLatestStart(latestHead)
+        const readMessages =
+          placement === null
+            ? response.messages
+            : cutWindow(response, placement.windowEnd).messages
         const allNewerMessages = [
           ...newerMessagesRef.current,
-          ...response.messages,
+          ...readMessages,
         ].slice(0, Math.max(0, latestHead - newerCursorStartRef.current))
         const allNewerImageSources = mergeMessageImageSources(
           newerMessageImageSourcesRef.current,

@@ -38,3 +38,40 @@
   height: 44px;
   min-height: 44px;
 }
+
+.composer-send-actions:has(> .composer-when-idle-button) {
+  gap: 8px;
+}
+
+.composer-when-idle-button[data-slot='button'] {
+  display: flex;
+  height: 36px;
+  min-height: 36px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--aw-border-control);
+  border-radius: var(--aw-radius);
+  background: transparent;
+  color: var(--aw-text-primary);
+  font-size: 12.5px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.composer-when-idle-button[data-slot='button']:disabled {
+  opacity: 0.5;
+}
+
+.composer-when-idle-button kbd {
+  color: var(--aw-text-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+}
+
+.composer-shell[data-mobile='true']
+  .composer-when-idle-button[data-slot='button'] {
+  height: 44px;
+  min-height: 44px;
+  font-size: 13px;
+}

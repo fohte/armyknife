@@ -7,7 +7,7 @@ import { isConversationResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
 import {
   cutWindow,
-  latestHeadPosition,
+  placeLatestSide,
   sharedHeadPosition,
   transcriptEnd,
 } from '#components/linked-message-window-position'
@@ -112,17 +112,22 @@ export function useLinkedMessageWindow({
     [],
   )
 
-  const resetPages = useCallback(() => {
+  // Drops the pages of the gap, both read and being read.
+  const resetGap = useCallback(() => {
     newerRequestGeneration.current += 1
-    olderRequestGeneration.current += 1
     loadingNewerRef.current = false
-    loadingWindowOlderRef.current = false
     setLoadingNewer(false)
     setLoadingNewerCount(0)
-    setLoadingWindowOlder(false)
-    setWindow(null)
     setGapMessages([])
     newerMessageImageSourcesRef.current = undefined
+  }, [setGapMessages])
+
+  const resetPages = useCallback(() => {
+    resetGap()
+    olderRequestGeneration.current += 1
+    loadingWindowOlderRef.current = false
+    setLoadingWindowOlder(false)
+    setWindow(null)
     newerStartRef.current = 0
     setNewerStart(0)
     newerCursorStartRef.current = 0
@@ -131,7 +136,7 @@ export function useLinkedMessageWindow({
     setLatestStart(0)
     latestSideRef.current = null
     linkedWindowDisplayOffsetRef.current = 0
-  }, [setGapMessages, setWindow])
+  }, [resetGap, setWindow])
 
   const exitLinkedWindow = useCallback(() => {
     linkedWindowRef.current = false
@@ -170,20 +175,27 @@ export function useLinkedMessageWindow({
         previous !== null &&
         previous.epoch === latestConversation.epoch &&
         previous.start === latestConversation.start
-      const head =
-        sharedHeadPosition(current, latestConversation) ??
-        (startsAsBefore
-          ? latestCursorStartRef.current
-          : latestHeadPosition(current, latestConversation))
-      const window = cutWindow(current, head)
-      if (window !== current) setWindow(window)
+      const keptHead = startsAsBefore
+        ? (sharedHeadPosition(current, latestConversation) ??
+          latestCursorStartRef.current)
+        : undefined
+      const { windowEnd, head } =
+        keptHead === undefined
+          ? placeLatestSide(current, latestConversation)
+          : { windowEnd: keptHead, head: keptHead }
+      const window = cutWindow(current, windowEnd)
+      if (window !== current) {
+        setWindow(window)
+        // The pages of the gap continue from where the window ended.
+        resetGap()
+      }
       const cursorStart = window.start + window.messages.length
       newerCursorStartRef.current = cursorStart
       newerStartRef.current = cursorStart + linkedWindowDisplayOffsetRef.current
       setNewerStart(newerStartRef.current)
       moveLatestStart(Math.max(cursorStart, head))
     },
-    [moveLatestStart, setWindow],
+    [moveLatestStart, resetGap, setWindow],
   )
 
   const shiftLatestStart = useCallback(
@@ -295,14 +307,17 @@ export function useLinkedMessageWindow({
 
       if (messageResult.isOk()) {
         const response = messageResult.value
+        const placement =
+          loadedConversation === null
+            ? null
+            : placeLatestSide(response, loadedConversation)
         const latestSideStart =
-          loadedConversation === null
-            ? Math.max(response.start, transcriptEnd(response) - pageLimit)
-            : latestHeadPosition(response, loadedConversation)
+          placement?.head ??
+          Math.max(response.start, transcriptEnd(response) - pageLimit)
         const window =
-          loadedConversation === null
+          placement === null
             ? response
-            : cutWindow(response, latestSideStart)
+            : cutWindow(response, placement.windowEnd)
         // An open window stays on screen until here, and takes its pages along.
         if (linkedWindowRef.current) exitLinkedWindow()
         linkedWindowRef.current = true

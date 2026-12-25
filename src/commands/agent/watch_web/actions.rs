@@ -28,6 +28,7 @@ mod api_error;
 mod bang_commands;
 mod close;
 mod close_checks;
+mod codex_rush;
 mod delivery_record;
 mod held_prompts;
 mod interrupt;
@@ -68,6 +69,8 @@ pub(super) use bang_commands::{
 use interrupt_locks::InterruptLocks;
 use keyed_mutex_registry::KeyedMutexRegistry;
 pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;
+#[cfg(test)]
+pub(super) use codex_rush::CodexDeliveries;
 pub(super) use messages::lock_session_action;
 use permission_denied_locks::PermissionDeniedLocks;
 use proposal_answer_locks::ProposalAnswerLocks;
@@ -373,6 +376,9 @@ mod tests {
     #[path = "held_prompts.rs"]
     mod held_prompts;
 
+    #[path = "queued_delivery.rs"]
+    mod queued_delivery;
+
     #[path = "send_message.rs"]
     mod send_message;
 
@@ -439,6 +445,11 @@ mod tests {
         pub(super) tasks_root: Mutex<Option<PathBuf>>,
         pub(super) restart_notifications: tokio::sync::Notify,
         message_error: Mutex<Option<String>>,
+        codex_deliveries: CodexDeliveries,
+        // Consumed one per message, before `message_error`.
+        pub(super) codex_failures:
+            Mutex<std::collections::VecDeque<crate::commands::agent::codex_steer::DeliveryError>>,
+        pub(super) codex_interrupt_error: Mutex<Option<String>>,
         restart_error: Mutex<Option<String>>,
         restart_errors_by_session: Mutex<std::collections::HashMap<String, String>>,
         restart_agent_not_running: Mutex<bool>,
@@ -493,6 +504,9 @@ mod tests {
                 tasks_root: Mutex::new(None),
                 restart_notifications: tokio::sync::Notify::new(),
                 message_error: Mutex::new(None),
+                codex_deliveries: CodexDeliveries::default(),
+                codex_failures: Mutex::default(),
+                codex_interrupt_error: Mutex::new(None),
                 restart_error: Mutex::new(None),
                 restart_errors_by_session: Mutex::new(std::collections::HashMap::new()),
                 restart_agent_not_running: Mutex::new(false),
@@ -610,6 +624,9 @@ mod tests {
             if let Some((started, release)) = self.message_gate.lock().unwrap().take() {
                 let _ = started.send(());
                 let _ = release.blocking_recv();
+            }
+            if let Some(error) = self.codex_failures.lock().unwrap().pop_front() {
+                return Err(error.into());
             }
             if let Some(message) = self.message_error.lock().unwrap().clone() {
                 return Err(anyhow::anyhow!(message));
@@ -808,7 +825,14 @@ mod tests {
                 "kind": "codex-interrupt",
                 "threadId": thread_id,
             }));
+            if let Some(message) = self.codex_interrupt_error.lock().unwrap().clone() {
+                return Err(anyhow::anyhow!(message));
+            }
             Ok(())
+        }
+
+        fn codex_deliveries(&self) -> &CodexDeliveries {
+            &self.codex_deliveries
         }
 
         fn focus(&self, tmux_info: &TmuxInfo) -> Result<()> {

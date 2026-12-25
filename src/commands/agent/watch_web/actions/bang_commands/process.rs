@@ -12,7 +12,7 @@ use tempfile::TempPath;
 use super::super::CommandResult;
 use super::OUTPUT_TAIL_BYTES;
 use super::control::{CommandControl, Shell, Wake};
-use super::stop::Stop;
+use crate::commands::agent::process_stop::Stop;
 use crate::infra::process::wait_for_process_exit_event;
 use crate::shared::command;
 use crate::shared::output_tail::read_tail;

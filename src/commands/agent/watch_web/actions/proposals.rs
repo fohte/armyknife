@@ -12,7 +12,7 @@ use super::super::super::{
 use super::super::attachments;
 use super::request_fields::deserialize_present;
 use super::{
-    ActionState, ApiError, Success, load_session,
+    ActionState, ApiError, Success, codex_rush, load_session,
     messages::{remove_attachments, watch_web_message_content},
     resolve_sessions_dir, run_blocking,
 };
@@ -124,7 +124,11 @@ pub(super) async fn answer_proposal(
     let resolved_at = Utc::now();
     let runtime = state.runtime;
     let send_session = session.clone();
-    if let Err(error) = run_blocking(move || runtime.send_message(&send_session, &content)).await {
+    if let Err(error) = run_blocking(move || {
+        codex_rush::send_message(runtime.as_ref(), &send_session, None, &content)
+    })
+    .await
+    {
         remove_attachments(attachment_paths).await;
         return Err(error);
     }

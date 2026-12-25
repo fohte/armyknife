@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { isSessionActions } from '#components/conversation-pane-response'
-import { postQueuedPromptAction } from '#queued-prompt-http'
+import { isOkResponse, postQueuedPromptAction } from '#queued-prompt-http'
 import { requestGetJson } from '#session-operation-http'
 
 type BusyAction = 'resend' | 'discard'
@@ -88,15 +88,6 @@ function isResendResponse(
     value.ok === true &&
     'queuedPromptId' in value &&
     typeof value.queuedPromptId === 'string'
-  )
-}
-
-function isDiscardResponse(value: unknown): value is { ok: true } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'ok' in value &&
-    value.ok === true
   )
 }
 
@@ -270,7 +261,7 @@ export function useUndeliveredPromptActions({
             runSessionId,
             messageId,
             action,
-            action === 'resend' ? isResendResponse : isDiscardResponse,
+            action === 'resend' ? isResendResponse : isOkResponse,
             signal,
           )
           if (isRunStale()) {

@@ -1356,13 +1356,18 @@ mod tests {
                         text: "before".to_string(),
                         timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                     },
-                    question_group(vec![super::super::super::QuestionPrompt {
-                        header: Some("Display".to_string()),
-                        question: "Which display mode?".to_string(),
-                        choices: vec![question_choice("Option A"), question_choice("Option B")],
-                        multi_select: false,
-                        answer: Some("Option A".to_string()),
-                    }]),
+                    ChatItem::Question {
+                        request_id: None,
+                        cancelled: false,
+                        questions: vec![super::super::super::QuestionPrompt {
+                            header: Some("Display".to_string()),
+                            question: "Which display mode?".to_string(),
+                            choices: vec![question_choice("Option A"), question_choice("Option B"),],
+                            multi_select: false,
+                            answer: Some("Option A".to_string()),
+                        }],
+                        timestamp: Some("2026-06-01T12:02:00+00:00".to_string()),
+                    },
                     ChatItem::ToolSummary {
                         summary: "Bash ×1".to_string(),
                         operations: vec![ToolOperation {
@@ -1605,6 +1610,7 @@ mod tests {
             request_id: None,
             cancelled,
             questions,
+            timestamp: None,
         }
     }
 

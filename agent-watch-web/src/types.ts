@@ -204,6 +204,10 @@ export type ChatItem =
       type: 'queued_user'
       content: UserContentPart[]
       queuedPromptId?: string
+      // The server keeps the message until the session is idle.
+      whenIdle?: boolean
+      // Set only on the stand-in shown until the server has the message.
+      sending?: boolean
       undelivered?: boolean
       from?: string
       timestamp?: string
@@ -232,6 +236,7 @@ export type ChatItem =
       agent_name: string
       description?: string
       text: string
+      timestamp?: string
     }
   | {
       type: 'event'
@@ -290,6 +295,7 @@ export type ChatItem =
       requestId?: string
       cancelled?: boolean
       questions: QuestionPrompt[]
+      timestamp?: string
     }
   | {
       type: 'proposal'
