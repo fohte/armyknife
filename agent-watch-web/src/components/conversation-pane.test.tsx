@@ -994,6 +994,7 @@ function wholeConversationSource(
   const entries = ownEntries([...messages], 0, 0)
   return {
     sessionId,
+    head: 0,
     prefix: [],
     latest: entries,
     complete: true,
@@ -19952,7 +19953,7 @@ it('hides successful terminal feedback after three seconds', async () => {
 })
 
 it('clears terminal feedback timers when the session changes or unmounts', async () => {
-  vi.useFakeTimers()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const fetcher = vi.fn<typeof fetch>().mockImplementation((input) => {
     const url =
       typeof input === 'string'

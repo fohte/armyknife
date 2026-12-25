@@ -1,0 +1,90 @@
+.own-message-ticks {
+  position: absolute;
+  /* In front of the loading placeholder, which comes before it on the page. */
+  z-index: 5;
+  /* Below the band, whether or not it is shown. */
+  top: 48px;
+  bottom: 12px;
+  left: 0;
+  /* Never over the column of the messages. */
+  width: min(28px, max(24px, calc((100% - 672px) / 2)));
+  cursor: pointer;
+}
+
+.own-message-ticks > * {
+  position: absolute;
+}
+
+.own-message-ticks-view {
+  left: 0;
+  width: 100%;
+  background: var(--aw-bg-selected);
+}
+
+.own-message-ticks svg {
+  /* A line is drawn around its position, and a tick starts there. */
+  top: 1px;
+  left: 6px;
+  width: 10px;
+  height: 100%;
+  overflow: visible;
+  shape-rendering: crispedges;
+  stroke: var(--aw-text-disabled);
+  stroke-width: 2px;
+}
+
+.own-message-ticks path {
+  vector-effect: non-scaling-stroke;
+}
+
+.own-message-ticks-bright {
+  left: 6px;
+  width: 16px;
+  height: 2px;
+  background: var(--aw-text-primary);
+}
+
+.own-message-ticks-tooltip {
+  position: absolute;
+  /* Above the band and the hover menu of a message. */
+  z-index: 6;
+  left: 34px;
+  width: min(400px, calc(100% - 34px));
+  box-sizing: border-box;
+  padding: 4px 0;
+  border: 1px solid var(--aw-border-control);
+  background: var(--aw-bg-popover);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 24%);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.55;
+  pointer-events: none;
+}
+
+.own-message-ticks-row {
+  display: flex;
+  gap: 10px;
+  padding: 5px 12px;
+  color: var(--aw-text-body);
+}
+
+.own-message-ticks-row[data-bright] {
+  background: var(--aw-bg-active);
+  color: var(--aw-text-primary);
+}
+
+.own-message-ticks-row time {
+  flex: none;
+  color: var(--aw-text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 19px;
+  white-space: nowrap;
+}
+
+.own-message-ticks-row span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

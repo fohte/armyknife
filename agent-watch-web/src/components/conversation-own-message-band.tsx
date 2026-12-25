@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { subscribeUserScroll } from '#components/conversation-user-scroll'
+import { forwardWheel } from '#components/forward-wheel'
 import { formatMessageTime } from '#components/message-time'
+import { observeConversation } from '#components/observe-conversation'
 import { OwnMessageBand } from '#components/own-message-band'
 import {
   type OwnMessageEntry,
@@ -9,6 +11,7 @@ import {
   ownNeighbor,
 } from '#components/own-message-list'
 import { OwnMessageLoading } from '#components/own-message-loading'
+import { partitionPoint } from '#components/partition-point'
 import { useAwayFromLatest } from '#components/use-away-from-latest'
 import {
   isOwnMessageElement,
@@ -93,15 +96,12 @@ function findHiddenOwnMessage(
     '[data-own-message="true"]',
   )
   // The messages are in order, so a binary search measures only a few of them.
-  let low = 0
-  let high = messages.length
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2)
-    const top = messages[middle]?.getBoundingClientRect().top ?? bandBottom
-    if (top < bandBottom) low = middle + 1
-    else high = middle
-  }
-  const message = messages[low - 1]
+  const started = partitionPoint(
+    messages.length,
+    (i) =>
+      (messages[i]?.getBoundingClientRect().top ?? bandBottom) < bandBottom,
+  )
+  const message = messages[started - 1]
   const gap = scroll.querySelector('.conversation-message-gap')
   // Messages not loaded yet may hold a later one of yours. A gap that starts
   // under the band counts as hidden as a whole.
@@ -167,13 +167,7 @@ function useBandMessage(
 
   useEffect(() => {
     const scroll = scrollRef.current
-    if (
-      scroll === null ||
-      typeof ResizeObserver === 'undefined' ||
-      typeof MutationObserver === 'undefined'
-    ) {
-      return
-    }
+    if (scroll === null) return
     const readBand = (): Band => {
       let pin = pinRef.current
       if (pin !== null) {
@@ -219,27 +213,8 @@ function useBandMessage(
       onMove()
     }
 
-    const resizeObserver = new ResizeObserver(update)
-    resizeObserver.observe(scroll)
-    for (const child of scroll.children) resizeObserver.observe(child)
-    const mutationObserver = new MutationObserver((records) => {
-      for (const record of records) {
-        if (record.target !== scroll) continue
-        for (const node of record.removedNodes) {
-          if (node instanceof Element) resizeObserver.unobserve(node)
-        }
-        for (const node of record.addedNodes) {
-          if (node instanceof Element) resizeObserver.observe(node)
-        }
-      }
-      update()
-    })
-    mutationObserver.observe(scroll, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    })
-    scroll.addEventListener('scroll', update, { passive: true })
+    const unobserve = observeConversation(scroll, update)
+    if (unobserve === null) return
     const unsubscribeUserScroll = subscribeUserScroll(scroll, onUserScroll)
     const unsubscribeMoves = subscribeMoves(onMove)
     update()
@@ -247,9 +222,7 @@ function useBandMessage(
     return () => {
       unsubscribeMoves()
       unsubscribeUserScroll()
-      scroll.removeEventListener('scroll', update)
-      mutationObserver.disconnect()
-      resizeObserver.disconnect()
+      unobserve()
     }
   }, [scrollRef, subscribeMoves])
 
@@ -324,12 +297,7 @@ export function ConversationOwnMessageBand({
         // ↓ leads to the latest after your last message.
         nextDisabled={!away}
         onWheel={(event) => {
-          const scroll = scrollRef.current
-          // Ctrl with the wheel zooms the page.
-          if (scroll === null || event.ctrlKey) return
-          // The listeners of the scroll container have to see the wheel too.
-          scroll.dispatchEvent(new WheelEvent('wheel', event))
-          scroll.scrollBy({ top: event.deltaY })
+          forwardWheel(scrollRef.current, event)
         }}
         onSelect={() => {
           if (source?.linkOpening !== true) move.moveTo(message)
