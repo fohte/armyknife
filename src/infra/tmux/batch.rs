@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 
-use super::{Result, TmuxError, run_tmux, run_tmux_output};
+use super::{Result, TmuxError, run_tmux, run_tmux_output, run_tmux_output_untrimmed};
 
 /// Builds the tmux command to set or unset a pane-scoped user option.
 pub(crate) fn pane_option_command(pane_id: &str, option: &str, value: Option<&str>) -> Vec<String> {
@@ -89,7 +89,8 @@ pub struct PaneInfoWithPid {
     pub window_index: u32,
     pub pane_index: u32,
     pub pane_id: String,
-    pub pane_pid: u32,
+    /// `None` for a pane without a process, such as a dead pane.
+    pub pane_pid: Option<u32>,
     pub pane_current_path: String,
 }
 
@@ -97,11 +98,13 @@ pub struct PaneInfoWithPid {
 /// id in one `list-panes -a` call, for restoring state without per-pane tmux
 /// client forks.
 pub fn list_all_panes() -> Result<Vec<PaneInfoWithPid>> {
-    let output = run_tmux_output(&[
+    // Trimming would eat the empty trailing fields of a dead pane on the last line.
+    let output = run_tmux_output_untrimmed(&[
         "list-panes",
         "-a",
         "-F",
-        "#{session_name}\t#{window_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t#{pane_pid}\t#{pane_current_path}",
+        // A dead pane has no current path, so its start path stands in.
+        "#{session_name}\t#{window_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t#{pane_pid}\t#{?pane_dead,#{pane_start_path},#{pane_current_path}}",
     ])?;
 
     Ok(output
@@ -154,7 +157,10 @@ fn parse_pane_with_pid_line(line: &str) -> Option<PaneInfoWithPid> {
         window_index: parts.next()?.parse().ok()?,
         pane_index: parts.next()?.parse().ok()?,
         pane_id: parts.next()?.to_string(),
-        pane_pid: parts.next()?.parse().ok()?,
+        pane_pid: match parts.next()? {
+            "" => None,
+            pid => Some(pid.parse().ok()?),
+        },
         pane_current_path: parts.next()?.to_string(),
     })
 }
@@ -203,7 +209,7 @@ mod tests {
             window_index: 0,
             pane_index: 1,
             pane_id: "%5".to_string(),
-            pane_pid: 12345,
+            pane_pid: Some(12345),
             pane_current_path: "/fixture/worktree".to_string(),
         })
     )]
@@ -215,7 +221,7 @@ mod tests {
             window_index: 1,
             pane_index: 2,
             pane_id: "%3".to_string(),
-            pane_pid: 99999,
+            pane_pid: Some(99999),
             pane_current_path: "/fixture/repo".to_string(),
         })
     )]
@@ -227,8 +233,20 @@ mod tests {
             window_index: 0,
             pane_index: 1,
             pane_id: "%5".to_string(),
-            pane_pid: 12345,
+            pane_pid: Some(12345),
             pane_current_path: "/fixture/work tree\tcopy".to_string(),
+        })
+    )]
+    #[case::dead_pane(
+        "main\teditor\t0\t1\t%5\t\t/fixture/worktree",
+        Some(PaneInfoWithPid {
+            session_name: "main".to_string(),
+            window_name: "editor".to_string(),
+            window_index: 0,
+            pane_index: 1,
+            pane_id: "%5".to_string(),
+            pane_pid: None,
+            pane_current_path: "/fixture/worktree".to_string(),
         })
     )]
     #[case::missing_current_path("main\twindow\t0\t1\t%5\t12345", None)]

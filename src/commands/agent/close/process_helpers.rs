@@ -17,9 +17,11 @@ pub(super) fn resolve_agent_pid_for_pane(
     tmux_info: &TmuxInfo,
     engine: Engine,
 ) -> Result<Option<u32>> {
-    let Some(pane_pid) =
-        tmux::get_pane_pid_for_socket(tmux_info.socket_path.as_deref(), &tmux_info.pane_id)?
-    else {
+    let socket_path = tmux_info.socket_path.as_deref();
+    if tmux::is_pane_dead_for_socket(socket_path, &tmux_info.pane_id)? {
+        return Ok(None);
+    }
+    let Some(pane_pid) = tmux::get_pane_pid_for_socket(socket_path, &tmux_info.pane_id)? else {
         return Ok(None);
     };
     let snapshot = ProcessSnapshot::capture().context("Could not inspect running processes")?;
