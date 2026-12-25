@@ -6,7 +6,7 @@ import { CommandPaletteHints } from '#components/command-palette-hints'
 
 const meta = {
   component: CommandPaletteHints,
-  args: { openBesideModifier: '⌘' },
+  args: { modifierLabel: '⌘' },
   decorators: [
     (Story) => (
       <div className="command-palette">
@@ -25,7 +25,7 @@ export const Session: Story = {
 }
 
 export const Task: Story = {
-  name: 'A selected task shows its sessions',
+  name: 'A selected task shows its sessions or opens in tq',
   args: { selectedType: 'task' },
 }
 
@@ -44,6 +44,11 @@ export const InsideAPickedRow: Story = {
 }
 
 export const ActionsMenu: Story = {
-  name: 'The actions menu offers select, back, and navigate',
+  name: 'The actions menu offers run and back beside the prefixes',
   args: { actionsOpen: true },
+}
+
+export const ActionsMenuInsideAPickedRow: Story = {
+  name: 'The actions menu inside a picked row hides the prefixes',
+  args: { actionsOpen: true, picked: true },
 }

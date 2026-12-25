@@ -1,5 +1,6 @@
 import '#components/session-task-links.css'
 
+import { tqTaskHref } from '#tq-task-href'
 import type { SessionTask } from '#types'
 
 function SessionTaskId({
@@ -40,7 +41,7 @@ export function SessionTaskLinks({
     <div className="session-task-line">
       <a
         className="conversation-task-link"
-        href={`https://tq.fohte.net/tasks/${encodeURIComponent(task.id)}`}
+        href={tqTaskHref(task.id)}
         target="_blank"
         rel="noreferrer"
         title={`tq-${String(task.number)} ${task.title}`}

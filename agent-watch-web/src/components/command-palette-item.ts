@@ -3,7 +3,7 @@ import { sessionKindTone } from '#session-kind-label'
 import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session } from '#types'
 
-export function itemTitle(item: PaletteItem) {
+function itemTitle(item: PaletteItem) {
   switch (item.type) {
     case 'session':
       return item.session.title

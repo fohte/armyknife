@@ -4,6 +4,7 @@ import '#components/session-info.css'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 
+import { tqTaskHref } from '#tq-task-href'
 import type { SessionTask } from '#types'
 
 const INITIAL_COMPLETED_TASKS = 4
@@ -85,7 +86,7 @@ export function SessionTasksPanel({
               <span className="session-info-mark" aria-hidden="true" />
               <a
                 className="session-info-row-title"
-                href={`https://tq.fohte.net/tasks/${encodeURIComponent(task.id)}`}
+                href={tqTaskHref(task.id)}
                 target="_blank"
                 rel="noreferrer"
                 title={title}
