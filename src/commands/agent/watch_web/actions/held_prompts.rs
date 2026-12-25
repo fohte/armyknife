@@ -371,20 +371,7 @@ async fn interrupt_for_queued(
     // A sender may finish between the reading of the conversation and the check for it, so a
     // missing sender is confirmed by reading again.
     for _ in 0..2 {
-        let loaders = state.message_loaders.clone();
-        let queued = run_blocking({
-            let sessions_dir = sessions_dir.clone();
-            let id = id.clone();
-            move || {
-                conversation::handed_over_queued_messages(
-                    &id,
-                    |id| store::load_session_from(&sessions_dir, id),
-                    |id| store::watch_web_user_marker_from(&sessions_dir, id),
-                    &loaders,
-                )
-            }
-        })
-        .await?;
+        let queued = handed_over(state, sessions_dir.clone(), id.clone()).await?;
         match queued
             .iter()
             .find(|(queued_id, _)| *queued_id == message_id)
@@ -424,6 +411,24 @@ async fn interrupt_for_queued(
     Err(ApiError::conflict(
         "cannot send now because watch-web restarted; the agent will still read the message",
     ))
+}
+
+/// The messages handed to the agent that the conversation still lists, read from disk.
+async fn handed_over(
+    state: &ActionState,
+    sessions_dir: PathBuf,
+    session_id: String,
+) -> Result<Vec<(String, bool)>, ApiError> {
+    let loaders = state.message_loaders.clone();
+    run_blocking(move || {
+        conversation::handed_over_queued_messages(
+            &session_id,
+            |id| store::load_session_from(&sessions_dir, id),
+            |id| store::watch_web_user_marker_from(&sessions_dir, id),
+            &loaders,
+        )
+    })
+    .await
 }
 
 async fn find(

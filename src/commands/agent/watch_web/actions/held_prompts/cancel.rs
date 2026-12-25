@@ -7,10 +7,10 @@ use axum::extract::{Path as RoutePath, State};
 use serde::Serialize;
 
 use super::super::{ActionState, ApiError, load_session, resolve_sessions_dir, run_blocking};
-use super::{find, not_held, process_if_idle};
-use crate::commands::agent::store::{self, WatchWebPromptHold, held_prompts};
+use super::{find, handed_over, not_held, process_if_idle};
+use crate::commands::agent::store::{WatchWebPromptHold, held_prompts};
 use crate::commands::agent::types::Engine;
-use crate::commands::agent::watch_web::{attachments, messages as conversation};
+use crate::commands::agent::watch_web::attachments;
 
 /// Takes back a message the agent has not read. Repeating the request returns the same message.
 ///
@@ -87,16 +87,7 @@ async fn is_queued(
     session_id: String,
     message_id: &str,
 ) -> Result<bool, ApiError> {
-    let message_loaders = state.message_loaders.clone();
-    let queued = run_blocking(move || {
-        conversation::handed_over_queued_messages(
-            &session_id,
-            |id| store::load_session_from(&sessions_dir, id),
-            |id| store::watch_web_user_marker_from(&sessions_dir, id),
-            &message_loaders,
-        )
-    })
-    .await?;
+    let queued = handed_over(state, sessions_dir, session_id).await?;
     Ok(queued
         .iter()
         .any(|(queued_id, undelivered)| queued_id == message_id && !undelivered))
