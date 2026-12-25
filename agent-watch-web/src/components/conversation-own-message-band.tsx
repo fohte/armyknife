@@ -131,6 +131,9 @@ export function ConversationOwnMessageBand({
     <OwnMessageBand
       time={message.time}
       text={message.text}
+      onWheel={(deltaY) => {
+        scrollRef.current?.scrollBy({ top: deltaY })
+      }}
       onSelect={() => {
         message.element.scrollIntoView({
           block: 'center',

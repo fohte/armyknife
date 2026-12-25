@@ -32,6 +32,7 @@ const meta = {
     time: '11:30',
     text: 'Make the log output consistent.',
     onSelect: () => undefined,
+    onWheel: () => undefined,
   },
   decorators: [desktopDecorator],
 } satisfies Meta<typeof OwnMessageBand>

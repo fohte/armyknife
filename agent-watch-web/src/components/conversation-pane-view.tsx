@@ -24,7 +24,10 @@ import { PendingCards } from '#components/pending-cards'
 import { PinnableSessionInfoColumn } from '#components/pinnable-session-info-column'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
 import { SessionInfoSheet } from '#components/session-info-sheet'
-import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
+import {
+  SessionLinkElapsedSecondsContext,
+  useSessionElapsedSecondsById,
+} from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
 import { SessionViewPanelStack } from '#components/session-view-panel-stack'
 import {
@@ -211,13 +214,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     resumeFollowingLatest()
     onBackToLatest()
   }, [onBackToLatest, resumeFollowingLatest])
-  const sessionElapsedSecondsById = useMemo(
-    () =>
-      new Map(
-        sessions.map(({ id, elapsedSeconds }) => [id, elapsedSeconds] as const),
-      ),
-    [sessions],
-  )
+  const sessionElapsedSecondsById = useSessionElapsedSecondsById(sessions)
   // Keep memoized message props stable while the App selection callback changes.
   const onSelectSessionRef = useRef(onSelectSession)
   onSelectSessionRef.current = onSelectSession

@@ -4,11 +4,23 @@ type OwnMessageBandProps = {
   time: string | null
   text: string
   onSelect: () => void
+  onWheel: (deltaY: number) => void
 }
 
-export function OwnMessageBand({ time, text, onSelect }: OwnMessageBandProps) {
+export function OwnMessageBand({
+  time,
+  text,
+  onSelect,
+  onWheel,
+}: OwnMessageBandProps) {
   return (
-    <div className="own-message-band">
+    <div
+      className="own-message-band"
+      // The band is outside the scroll container, which the wheel would miss.
+      onWheel={(event) => {
+        onWheel(event.deltaY)
+      }}
+    >
       <button
         type="button"
         aria-label={`Go to this message: ${text}`}

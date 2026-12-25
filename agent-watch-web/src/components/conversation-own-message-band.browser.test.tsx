@@ -194,6 +194,34 @@ it('shows nothing when messages not loaded yet come after your message', async (
   })
 })
 
+it('shows your message that comes after the messages not loaded yet', async () => {
+  await render({
+    messages: [ownMessage('second', 'Second request'), ...replies],
+    latestStart: 100,
+    linkedWindow: true,
+    linkedWindowMessages: [ownMessage('first', 'First request'), ...replies],
+    linkedWindowStart: 0,
+    newerStart: 21,
+  })
+  await scrollTo(second, 'bottom', -1)
+
+  expect(band()).toEqual(secondBand)
+})
+
+it('scrolls the conversation by the wheel over the band', async () => {
+  await render()
+  const scroll = find('.conversation-scroll')
+  const before = scroll.scrollTop
+  act(() => {
+    find('.own-message-band').dispatchEvent(
+      new WheelEvent('wheel', { bubbles: true, deltaY: -100 }),
+    )
+  })
+  await nextFrames()
+
+  expect(Math.round(before - scroll.scrollTop)).toEqual(100)
+})
+
 it('brings your message to the middle when the band is pressed', async () => {
   await render()
   await scrollTo(second, 'bottom', -1)
@@ -211,8 +239,9 @@ it('brings your message to the middle when the band is pressed', async () => {
       Math.abs(middle(second) - middle('.conversation-scroll')) / 2,
     ),
     band: band(),
+    focused: document.activeElement === find('.conversation-scroll'),
   })
-  expect(actual()).toEqual({ offCenter: 0, band: null })
+  expect(actual()).toEqual({ offCenter: 0, band: null, focused: true })
 })
 
 it('hides while the iPhone keyboard is open', async () => {
@@ -237,13 +266,17 @@ it('hides while the iPhone keyboard is open', async () => {
   })
 })
 
-it('keeps a focused link and the missing link notice out from under the band', async () => {
+it('keeps the missing link notice below the band', async () => {
   await render({ linkedMessageMissing: true })
-  const bandBottom = () =>
-    find('.own-message-band').getBoundingClientRect().bottom
-  const noticeClear =
+
+  expect(
     find('.conversation-link-missing-notice').getBoundingClientRect().top >=
-    bandBottom()
+      find('.own-message-band').getBoundingClientRect().bottom,
+  ).toEqual(true)
+})
+
+it('scrolls a focused link out from under the band', async () => {
+  await render()
   const link = 'a[href="https://example.com"]'
   await scrollTo(link, 'top', 10)
   act(() => {
@@ -251,9 +284,8 @@ it('keeps a focused link and the missing link notice out from under the band', a
   })
   await nextFrames()
 
-  const actual = () => ({
-    noticeClear,
-    linkClear: find(link).getBoundingClientRect().top >= bandBottom() - 1,
-  })
-  expect(actual()).toEqual({ noticeClear: true, linkClear: true })
+  expect(
+    find(link).getBoundingClientRect().top >=
+      find('.own-message-band').getBoundingClientRect().bottom - 1,
+  ).toEqual(true)
 })
