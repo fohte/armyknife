@@ -412,6 +412,72 @@ it('outlines the delete button of a saved view without lighting up its row', asy
   })
 })
 
+const yellow = 'rgb(251, 191, 36)'
+const red = 'rgb(248, 113, 113)'
+
+const savedViewCounts = [
+  { name: 'gray', modifier: '', resting: codeResting, focused: codeFocused },
+  {
+    name: 'yellow',
+    modifier: ' is-needs-action',
+    resting: yellow,
+    focused: yellow,
+  },
+  {
+    name: 'red',
+    modifier: ' is-error',
+    resting: red,
+    focused: 'rgb(252, 165, 165)',
+  },
+]
+
+function renderSavedViewCount(modifier: string) {
+  const [button] = renderButtons(
+    <div className="inbox-filter-dialog">
+      <Button variant="plain" className="inbox-filter-view-select">
+        <span className={`inbox-filter-view-count${modifier}`}>3</span>
+      </Button>
+    </div>,
+  )
+  const count = container.querySelector<HTMLElement>('.inbox-filter-view-count')
+  if (button === undefined || count === null) {
+    throw new Error('Expected the saved view count to render')
+  }
+  return { button, readColor: () => getComputedStyle(count).color }
+}
+
+it.each(savedViewCounts)(
+  'keeps a $name saved view count readable while the keyboard focuses it',
+  async ({ modifier, resting, focused }) => {
+    const { readColor } = renderSavedViewCount(modifier)
+
+    const readAroundTab = async () => {
+      const before = readColor()
+      await act(async () => userEvent.tab())
+      return { before, focused: readColor() }
+    }
+
+    expect(await readAroundTab()).toEqual({ before: resting, focused })
+  },
+)
+
+it.each(savedViewCounts)(
+  'leaves a $name saved view count as it is after a mouse click',
+  async ({ modifier, resting }) => {
+    const { button, readColor } = renderSavedViewCount(modifier)
+
+    const readAfterClick = async () => {
+      await act(async () => userEvent.click(button))
+      return {
+        focused: document.activeElement === button,
+        color: readColor(),
+      }
+    }
+
+    expect(await readAfterClick()).toEqual({ focused: true, color: resting })
+  },
+)
+
 it('shows no outline after a mouse click, even when the click moves focus', async () => {
   const targetRef = createRef<HTMLButtonElement>()
   const [elementButton, clickedButton, movingButton, targetButton] =
