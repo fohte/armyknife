@@ -22184,6 +22184,102 @@ it('keeps repeated tool summaries attached to their batch when older rows arrive
   ])
 })
 
+// Rows that look the same when closed.
+const lookalikeRows = [
+  {
+    type: 'tool_summary',
+    row: (minute: number): ChatItem => ({
+      type: 'tool_summary',
+      summary: 'Shell ×1',
+      operations: [{ tool: 'exec', target: 'node fixture.js', failed: false }],
+      timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
+    }),
+  },
+  {
+    type: 'subagent_report',
+    row: (minute: number): ChatItem => ({
+      type: 'subagent_report',
+      agent_id: 'fixture-agent',
+      agent_name: 'Explore',
+      description: 'Check the fixture',
+      text: `Report ${String(minute)}.`,
+    }),
+  },
+]
+
+function toolSummaryElements() {
+  return Array.from(
+    container.querySelectorAll<HTMLDetailsElement>('.chat-tool-summary'),
+  )
+}
+
+function clickToolSummary(position: number) {
+  act(() => {
+    requireElement(
+      toolSummaryElements()[position]?.querySelector<HTMLElement>('summary') ??
+        null,
+    ).click()
+  })
+}
+
+it.each(lookalikeRows)(
+  'keeps each $type row opened or closed when older rows arrive',
+  ({ row }) => {
+    renderConversationMessages([row(2), row(3)], 1)
+    clickToolSummary(0)
+
+    renderConversationMessages([row(1), row(2), row(3)], 0)
+
+    expect(toolSummaryElements().map((details) => details.open)).toEqual([
+      false,
+      true,
+      false,
+    ])
+  },
+)
+
+it.each(lookalikeRows)(
+  'keeps each $type row opened or closed when gap rows join the linked window',
+  ({ row }) => {
+    const render = (
+      linkedWindowMessages: readonly ChatItem[],
+      newerMessages: readonly ChatItem[],
+    ) => {
+      root ??= createRoot(container)
+      act(() => {
+        root?.render(
+          <ConversationPaneView
+            session={session}
+            messages={[]}
+            latestStart={100}
+            linkedWindow
+            linkedWindowMessages={linkedWindowMessages}
+            linkedWindowStart={0}
+            newerMessages={newerMessages}
+            newerStart={linkedWindowMessages.length}
+            actions={actions}
+            loading={false}
+            error={null}
+            onAction={() => Promise.resolve(true)}
+            onSelectSession={() => undefined}
+          />,
+        )
+      })
+    }
+    render([row(1)], [row(3)])
+    clickToolSummary(1)
+
+    render([row(1), row(2), row(3)], [row(4)])
+
+    expect(toolSummaryElements().map((details) => details.open)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ])
+  },
+)
+
 it('keeps message rows memoized when linked session metadata changes', async () => {
   const message: ChatItem = {
     type: 'peer',
