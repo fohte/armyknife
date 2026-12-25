@@ -602,13 +602,19 @@ it.each([
   },
 )
 
-it('changes only the URL of a link in a document', () => {
-  expect(
-    transform(linkNode(taskUrl, textNode('#12')), { asWritten: true }),
-  ).toEqual([
-    linkNode('https://watch-reference.invalid/tq-12', textNode('#12')),
-  ])
-})
+it.each([
+  { name: 'number', url: taskUrl },
+  { name: 'UUID', url: taskIdUrl },
+])(
+  'changes only the URL of a link to a task $name in a document',
+  ({ url }) => {
+    expect(
+      transform(linkNode(url, textNode('#12')), { asWritten: true }),
+    ).toEqual([
+      linkNode('https://watch-reference.invalid/tq-12', textNode('#12')),
+    ])
+  },
+)
 
 it('marks a task linked after it was written bare as repeated', () => {
   const tree = {

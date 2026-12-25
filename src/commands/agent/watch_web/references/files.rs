@@ -333,6 +333,7 @@ mod tests {
                         },
                     ],
                     "tasks": none,
+                    "taskIds": none,
                     "taskSessions": none,
                     "github": none,
                     "cards": none,

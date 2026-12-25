@@ -241,7 +241,7 @@ export function createReferenceStore<T>({
 
 const subscribeToNothing = () => () => undefined
 const noKeys: ReadonlySet<string> = new Set()
-const noValues: ReadonlyMap<string, never> = new Map()
+const noValues: ReadonlyMap<string, never> = new Map<string, never>()
 
 export function useReference<T>(
   store: Pick<ReferenceStore<T>, 'subscribe' | 'get'> | undefined,
