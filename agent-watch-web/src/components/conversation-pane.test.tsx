@@ -21162,7 +21162,8 @@ it('keeps the current page when older history ends and clears its scroll anchor'
     ],
     questionCards: 0,
     messages: ['Reset fixture response.', 'Current fixture response.'],
-    scrollTop: 10,
+    // "Start of session" takes the place of the button and is 1px shorter.
+    scrollTop: 9,
     olderButton: null,
   })
 })
