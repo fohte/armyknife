@@ -44,8 +44,8 @@ pub(crate) fn insert(
 ) -> Result<()> {
     connection(sessions_dir, session_id)?.execute(
         "INSERT INTO watch_web_queued_prompt
-             (session_id, message_id, content, attachments, sent_at, hold_state)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'held')",
+             (session_id, message_id, content, attachments, sent_at, hold_state, resolved)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'held', 0)",
         params![
             session_id,
             message_id,
