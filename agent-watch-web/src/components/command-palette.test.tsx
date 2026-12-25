@@ -1495,7 +1495,6 @@ it.each([
   })
 })
 
-// The list behind the menu, the menu, and where the keys go.
 function overlaySnapshot() {
   return {
     rows: Array.from(
