@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -8,11 +8,15 @@ use chrono::{DateTime, Utc};
 use super::super::types::{
     Engine, Session, TMUX_SESSION_OPTION, TMUX_SESSION_OPTION_LEGACY, TmuxInfo,
 };
+use super::leftover_processes::{first_known_session, serving_crit_pids};
 use crate::commands::agent::bg_tasks;
+use crate::commands::agent::crit::daemon_registry::crit_sessions_dir;
+use crate::commands::agent::store;
 use crate::infra::process::{ProcessSnapshot, ProcessStartInfo};
 use crate::shared::active_session::{DraftObservation, DraftProbe, TmuxDraftProbe};
 
 mod resolution;
+mod used_server;
 
 use resolution::{
     ResumePidAction, ResumePidLookup, resolve_pane_process_pid,
@@ -34,6 +38,7 @@ pub(super) fn with_live_probe<R>(
         pane_snapshots: RefCell::default(),
         claude_registry_pids: RefCell::default(),
         remote_control_observations: RefCell::default(),
+        process_owners: RefCell::default(),
         tasks_dir,
         dry_run,
     })
@@ -100,6 +105,12 @@ pub(crate) trait SessionProbe: DraftProbe {
     fn has_remote_control(&self, _session: &Session, _pid: u32) -> bool {
         false
     }
+
+    /// Returns whether something outside the session is connected to a TCP
+    /// server that the session started.
+    fn has_used_server(&self, _sessions_dir: &Path, _session: &Session) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 pub(super) struct TmuxSessionProbe<'a, A: DraftProbe> {
@@ -108,6 +119,8 @@ pub(super) struct TmuxSessionProbe<'a, A: DraftProbe> {
     pane_snapshots: RefCell<HashMap<Option<String>, PaneProcessSnapshot>>,
     claude_registry_pids: RefCell<Option<std::result::Result<HashMap<String, u32>, String>>>,
     remote_control_observations: RefCell<HashMap<u32, Result<bool, String>>>,
+    /// The session each process was started in, read once per pass.
+    process_owners: RefCell<Option<HashMap<u32, String>>>,
     tasks_dir: PathBuf,
     dry_run: bool,
 }
@@ -263,6 +276,26 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
                 true
             }
         }
+    }
+
+    fn has_used_server(&self, sessions_dir: &Path, session: &Session) -> Result<bool> {
+        let snapshot = self
+            .snapshot
+            .context("Could not inspect running processes during agent sweep")?;
+        let mut cache = self.process_owners.borrow_mut();
+        let owners = match &mut *cache {
+            Some(owners) => owners,
+            empty => {
+                let statuses = store::all_session_statuses_from(sessions_dir)?;
+                let mut current_ids = HashMap::new();
+                empty.insert(snapshot.environment_owners(|ids| {
+                    first_known_session(sessions_dir, &statuses, &mut current_ids, ids)
+                })?)
+            }
+        };
+        let serving = serving_crit_pids(&crit_sessions_dir()?, session)?;
+        let pids = snapshot.processes_of_session(&session.session_id, owners, &serving);
+        used_server::serves_outside_client(&pids, used_server::run_lsof)
     }
 
     fn resolve_pid(&self, session: &Session) -> Result<Option<u32>> {

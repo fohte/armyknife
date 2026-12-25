@@ -38,7 +38,8 @@ pub struct SweepReport {
     /// Stopped sessions whose timeout has not yet elapsed.
     pub waiting: usize,
     /// Sessions left running because they are active or cleanup is blocked by
-    /// pending work, an unresolved process identity, a draft, or Remote Control.
+    /// pending work, an unresolved process identity, a draft, Remote Control, or
+    /// a server in use.
     pub active: usize,
 }
 
@@ -272,6 +273,8 @@ mod tests {
         remote_control_pids: HashSet<u32>,
         outside_pane_pids: HashSet<u32>,
         process_start_token_mismatches: HashSet<u32>,
+        /// What checking for a used server finds; `None` is a failed check.
+        used_server: HashMap<String, Option<bool>>,
     }
 
     struct ResumingProbe {
@@ -340,6 +343,11 @@ mod tests {
 
         fn with_remote_control(mut self, pids: &[u32]) -> Self {
             self.remote_control_pids.extend(pids);
+            self
+        }
+
+        fn with_used_server(mut self, session_id: &str, found: Option<bool>) -> Self {
+            self.used_server.insert(session_id.to_string(), found);
             self
         }
 
@@ -454,6 +462,14 @@ mod tests {
             self.remote_control_pids.contains(&pid)
         }
 
+        fn has_used_server(&self, _sessions_dir: &Path, session: &Session) -> Result<bool> {
+            self.used_server
+                .get(&session.session_id)
+                .copied()
+                .unwrap_or(Some(false))
+                .ok_or_else(|| anyhow::anyhow!("fixture connection query failure"))
+        }
+
         fn pid_is_in_session_pane(&self, session: &Session, _pid: u32) -> bool {
             session.tmux_info.is_some() && !self.outside_pane_pids.contains(&_pid)
         }
@@ -549,6 +565,22 @@ mod tests {
         false,
         FakeProbe::with_pids(&[("fixture-session", 4242)]).with_remote_control(&[4242]),
         Some(30),
+        None
+    )]
+    #[case::server_in_use(
+        60,
+        false,
+        FakeProbe::with_pids(&[("fixture-session", 4242)])
+            .with_used_server("fixture-session", Some(true)),
+        Some(30),
+        None
+    )]
+    #[case::failed_server_check(
+        60,
+        false,
+        FakeProbe::with_pids(&[("fixture-session", 4242)])
+            .with_used_server("fixture-session", None),
+        Some(5),
         None
     )]
     #[case::failed_query(

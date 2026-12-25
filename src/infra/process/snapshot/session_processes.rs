@@ -45,6 +45,60 @@ pub(crate) fn running_session_processes(
 }
 
 impl ProcessSnapshot {
+    /// Returns the session `owner_of` names for each process, given the session
+    /// IDs in its environment.
+    pub(crate) fn environment_owners(
+        &self,
+        mut owner_of: impl FnMut(Vec<String>) -> Result<Option<String>>,
+    ) -> Result<HashMap<u32, String>> {
+        let mut owners = HashMap::new();
+        for &pid in self.comms.keys() {
+            let ids = session_id_env(pid);
+            if !ids.is_empty()
+                && let Some(owner) = owner_of(ids)?
+            {
+                owners.insert(pid, owner);
+            }
+        }
+        Ok(owners)
+    }
+
+    /// Returns every process of `session`: those `owners` gives it and their
+    /// descendants, up to those of another session. `serving` and what
+    /// armyknife runs are left out with their descendants.
+    pub(crate) fn processes_of_session(
+        &self,
+        session: &str,
+        owners: &HashMap<u32, String>,
+        serving: &HashSet<u32>,
+    ) -> Vec<u32> {
+        let mut pids: Vec<u32> = self
+            .comms
+            .keys()
+            .copied()
+            .filter(|&pid| {
+                let ancestry = self.ancestors(pid);
+                if !serving.is_disjoint(&ancestry) || self.runs_under_armyknife(&ancestry) {
+                    return false;
+                }
+                // The shared app server passes no owner on to what it runs.
+                std::iter::successors(Some(pid), |&pid| self.parent_pid(pid))
+                    .take(ancestry.len())
+                    .take_while(|&pid| !self.is_codex_app_server(pid))
+                    .find_map(|pid| owners.get(&pid))
+                    .is_some_and(|owner| owner == session)
+            })
+            .collect();
+        pids.sort_unstable();
+        pids
+    }
+
+    fn runs_under_armyknife(&self, ancestry: &HashSet<u32>) -> bool {
+        ancestry
+            .iter()
+            .any(|&pid| matches!(self.comm_basename(pid), Some("a" | "armyknife")))
+    }
+
     fn session_processes(
         &self,
         mut session_of: impl FnMut(u32) -> Result<Option<String>>,
@@ -58,10 +112,7 @@ impl ProcessSnapshot {
             }
             let ancestry = self.ancestors(pid);
             // What runs under armyknife is shown or cleaned up elsewhere.
-            if ancestry
-                .iter()
-                .any(|&pid| matches!(self.comm_basename(pid), Some("a" | "armyknife")))
-            {
+            if self.runs_under_armyknife(&ancestry) {
                 continue;
             }
             let Some(session) = session_of(pid)? else {
@@ -185,6 +236,84 @@ mod tests {
         );
     }
 
+    /// A snapshot in which every `codex` is the shared app server.
+    fn snapshot(processes: &str) -> ProcessSnapshot {
+        let args = processes
+            .lines()
+            .filter_map(|line| {
+                let mut columns = line.split_whitespace();
+                let pid = columns.next()?;
+                Some(match columns.nth(2)? {
+                    "codex" => format!("{pid} codex app-server --managed-daemon\n"),
+                    command => format!("{pid} {command}\n"),
+                })
+            })
+            .collect::<String>();
+        ProcessSnapshot::from_ps_outputs_with_groups(processes, &args)
+    }
+
+    #[rstest]
+    #[case::descendants_with_unreadable_environments(
+        indoc! {"
+            20 1 20 claude
+            21 20 20 zsh
+            22 21 20 node
+        "},
+        &[(20, "s")],
+        &[],
+        &[20, 21, 22],
+    )]
+    #[case::another_session_and_its_descendants(
+        indoc! {"
+            20 1 20 node
+            21 20 20 claude
+            22 21 20 node
+        "},
+        &[(20, "s"), (21, "t")],
+        &[],
+        &[20],
+    )]
+    #[case::armyknife_and_serving_daemon(
+        indoc! {"
+            20 1 20 /opt/tools/a
+            21 20 20 node
+            30 1 30 crit
+            31 30 30 git
+        "},
+        &[(20, "s"), (30, "s")],
+        &[30],
+        &[],
+    )]
+    #[case::shared_app_server(
+        indoc! {"
+            20 1 20 codex
+            21 20 21 node
+            22 20 22 node
+        "},
+        &[(20, "s"), (21, "s")],
+        &[],
+        &[21],
+    )]
+    fn selects_every_process_of_a_session(
+        #[case] processes: &str,
+        #[case] owners: &[(u32, &str)],
+        #[case] serving: &[u32],
+        #[case] expected: &[u32],
+    ) {
+        let owners = owners
+            .iter()
+            .map(|&(pid, session)| (pid, session.to_string()))
+            .collect();
+
+        let found = snapshot(processes).processes_of_session(
+            "s",
+            &owners,
+            &serving.iter().copied().collect(),
+        );
+
+        assert_eq!(found, expected);
+    }
+
     #[rstest]
     #[case::daemonized_server_without_its_workers(
         indoc! {"
@@ -249,18 +378,7 @@ mod tests {
         #[case] serving: &[(&str, u32)],
         #[case] expected: &[(&str, &[u32])],
     ) {
-        let args = processes
-            .lines()
-            .filter_map(|line| {
-                let mut columns = line.split_whitespace();
-                let pid = columns.next()?;
-                Some(match columns.nth(2)? {
-                    "codex" => format!("{pid} codex app-server --managed-daemon\n"),
-                    command => format!("{pid} {command}\n"),
-                })
-            })
-            .collect::<String>();
-        let snapshot = ProcessSnapshot::from_ps_outputs_with_groups(processes, &args);
+        let snapshot = snapshot(processes);
         let owners = owners.iter().copied().collect::<HashMap<_, _>>();
         let serving = serving
             .iter()

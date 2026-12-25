@@ -298,6 +298,27 @@ where
             return Ok(blocked);
         }
         Ok(Some(pid)) => {
+            match probe.has_used_server(sessions_dir, session) {
+                Ok(false) => {}
+                Ok(true) => {
+                    tracing::info!(
+                        event = "agent.sweep.server_in_use",
+                        session = %session.session_id,
+                    );
+                    report.active += 1;
+                    return Ok(blocked);
+                }
+                // Stopping a server in use is worse than pausing late.
+                Err(error) => {
+                    tracing::warn!(
+                        event = "agent.sweep.server_check_failed",
+                        session = %session.session_id,
+                        error = %format!("{error:#}"),
+                    );
+                    report.active += 1;
+                    return Ok(retry);
+                }
+            }
             // A shutdown request does not guarantee prompt exit (see the `sweep`
             // module docs), so a live pid cannot be confirmed as Paused yet.
             if dry_run {
