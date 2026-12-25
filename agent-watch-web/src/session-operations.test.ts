@@ -1702,6 +1702,7 @@ const conversationReducerCases: [
               available: true,
             },
           ],
+          sending: true,
         },
       ],
       total: 5,

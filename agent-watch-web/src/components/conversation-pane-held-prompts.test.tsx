@@ -116,6 +116,10 @@ async function renderPane(
           typeof init.body === 'string' ? JSON.parse(init.body) : null
         return Promise.resolve(respond(url, body))
       }
+      // The gap between the two ranges stays unread, so that both remain.
+      if (url.includes('/messages?from=') && linked !== undefined) {
+        return new Promise<Response>(() => undefined)
+      }
       if (url.includes('/messages?')) {
         const around = url.includes('around=')
         const current = around && linked !== undefined ? linked : messages()
@@ -395,15 +399,17 @@ it('keeps a failing send after messages are cancelled during it', async () => {
       return jsonResponse({ ok: true, content: id, attachments: [] })
     },
   )
-  const cancelButtons = () => document.querySelectorAll('.chat-held-cancel')
+  // The message being sent has a disabled Cancel of its own.
+  const cancelButtons = () =>
+    document.querySelectorAll('.chat-held-cancel:enabled')
   await waitFor(() => cancelButtons().length === 2)
   await act(async () => userEvent.fill(replyField(), 'A message'))
   await act(async () => userEvent.keyboard('{Enter}'))
 
-  await act(async () => userEvent.click(find('.chat-held-cancel')))
+  await act(async () => userEvent.click(find('.chat-held-cancel:enabled')))
   await waitFor(() => replyField().value === 'first')
   await waitFor(() => cancelButtons().length === 1)
-  await act(async () => userEvent.click(find('.chat-held-cancel')))
+  await act(async () => userEvent.click(find('.chat-held-cancel:enabled')))
   await waitFor(() => replyField().value === 'second\n\nfirst')
   await act(async () => {
     resolveSend(jsonResponse({ error: 'send failed' }, 500))
