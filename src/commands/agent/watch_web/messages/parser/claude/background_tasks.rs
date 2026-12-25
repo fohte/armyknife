@@ -226,6 +226,13 @@ fn is_background_tool(name: &str, input: Option<&Value>, record: &Value) -> bool
             .and_then(|input| input.get("run_in_background"))
             .and_then(Value::as_bool)
             == Some(true))
+        // A Bash command moved to the background by its timeout has no
+        // `run_in_background` input; only its structured result tells.
+        || (name == "Bash"
+            && record
+                .get("toolUseResult")
+                .and_then(|result| result.get("backgroundTaskId"))
+                .is_some_and(Value::is_string))
         || (name == "Agent" && is_async_agent_result(record.get("toolUseResult")))
 }
 
@@ -350,11 +357,43 @@ mod tests {
     }
 
     #[rstest]
-    #[case::completed("completed", Vec::new(), true, false)]
-    #[case::failed_status_field_marks_event_failed("failed", Vec::new(), true, true)]
-    #[case::killed("killed", Vec::new(), true, false)]
-    #[case::stopped("stopped", Vec::new(), true, false)]
-    #[case::still_running("running", vec![BackgroundTask {
+    fn lists_bash_tasks_moved_to_background_by_timeout(
+        timed_out_bash_transcript: String,
+        running_background_task: BackgroundTask,
+    ) {
+        assert_eq!(
+            parse_with_background_tasks_and_peer_out_messages(
+                Cursor::new(timed_out_bash_transcript),
+                None,
+                None,
+                None,
+                timestamp("2026-01-01T00:01:30Z"),
+                &[],
+            )
+            .unwrap(),
+            (background_bash_messages(), vec![running_background_task]),
+        );
+    }
+
+    #[rstest]
+    #[case::completed(background_bash_transcript(), "completed", Vec::new(), true, false)]
+    #[case::timed_out_bash_completed(
+        timed_out_bash_transcript(),
+        "completed",
+        Vec::new(),
+        true,
+        false
+    )]
+    #[case::failed_status_field_marks_event_failed(
+        background_bash_transcript(),
+        "failed",
+        Vec::new(),
+        true,
+        true
+    )]
+    #[case::killed(background_bash_transcript(), "killed", Vec::new(), true, false)]
+    #[case::stopped(background_bash_transcript(), "stopped", Vec::new(), true, false)]
+    #[case::still_running(background_bash_transcript(), "running", vec![BackgroundTask {
         id: "fixture-task-id".to_string(),
         description: "Watch the synthetic build".to_string(),
         elapsed_seconds: 90,
@@ -362,9 +401,15 @@ mod tests {
         agent_type: None,
         output_path: Some(PathBuf::from("/fixture/task-output.log")),
     }], true, false)]
-    #[case::legacy_notification("completed", Vec::new(), false, false)]
+    #[case::legacy_notification(
+        background_bash_transcript(),
+        "completed",
+        Vec::new(),
+        false,
+        false
+    )]
     fn task_notifications_only_remove_finished_tasks(
-        background_bash_transcript: String,
+        #[case] transcript: String,
         #[case] status: &str,
         #[case] expected_tasks: Vec<BackgroundTask>,
         #[case] include_origin: bool,
@@ -388,12 +433,7 @@ mod tests {
             timestamp: None,
             failed: expected_failed,
         });
-        assert_notification_transcript(
-            background_bash_transcript,
-            notification,
-            expected_messages,
-            expected_tasks,
-        );
+        assert_notification_transcript(transcript, notification, expected_messages, expected_tasks);
     }
 
     #[rstest]
@@ -996,6 +1036,16 @@ mod tests {
             {"uuid":"fixture-prompt-row","parentUuid":null,"type":"user","message":{"content":"Watch the fixture build."}}
             {"uuid":"fixture-bash-call-row","parentUuid":"fixture-prompt-row","type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","id":"fixture-bash-tool-use-id","name":"Bash","input":{"command":"watch fixture build","description":"Watch the synthetic build","run_in_background":true}}]}}
             {"uuid":"fixture-bash-result-row","parentUuid":"fixture-bash-call-row","type":"user","sourceToolAssistantUUID":"fixture-bash-call-row","toolUseResult":{},"message":{"content":[{"type":"tool_result","tool_use_id":"fixture-bash-tool-use-id","content":"Command running in background with ID: fixture-task-id. Output is being written to: /fixture/task-output.log"}]}}
+        "#}
+        .to_string()
+    }
+
+    #[fixture]
+    fn timed_out_bash_transcript() -> String {
+        indoc! {r#"
+            {"uuid":"fixture-prompt-row","parentUuid":null,"type":"user","message":{"content":"Watch the fixture build."}}
+            {"uuid":"fixture-bash-call-row","parentUuid":"fixture-prompt-row","type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","id":"fixture-bash-tool-use-id","name":"Bash","input":{"command":"watch fixture build","description":"Watch the synthetic build"}}]}}
+            {"uuid":"fixture-bash-result-row","parentUuid":"fixture-bash-call-row","type":"user","sourceToolAssistantUUID":"fixture-bash-call-row","toolUseResult":{"backgroundTaskId":"fixture-task-id","timedOutAfterMs":3000},"message":{"content":[{"type":"tool_result","tool_use_id":"fixture-bash-tool-use-id","content":"Command did not complete within its 3s timeout and was moved to the background (ID: fixture-task-id). Output is being written to: /fixture/task-output.log"}]}}
         "#}
         .to_string()
     }
