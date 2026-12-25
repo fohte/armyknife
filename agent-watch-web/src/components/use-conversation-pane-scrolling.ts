@@ -115,12 +115,19 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
   handleBackToLatestRef.current = handleBackToLatest
   // Where a move down leads with no own message of yours left. It stays the
   // same function, so that the key listener does not give up a waiting move.
-  const moveDownToLatest = useCallback(() => {
-    const scroll = scrollRef.current
-    if (scroll === null || isConversationAtBottom(scroll)) return false
-    handleBackToLatestRef.current()
-    return true
-  }, [scrollRef])
+  const moveDownToLatest = useCallback(
+    (onTheWay: boolean) => {
+      const scroll = scrollRef.current
+      // At the bottom there is nowhere to go, but a move that has not arrived
+      // is still given up.
+      if (scroll === null || (!onTheWay && isConversationAtBottom(scroll))) {
+        return false
+      }
+      handleBackToLatestRef.current()
+      return true
+    },
+    [scrollRef],
+  )
   useOwnMessageKeyboardNavigation({
     isConversationTabActive: activeSessionTabId === 'conversation',
     isMobile,

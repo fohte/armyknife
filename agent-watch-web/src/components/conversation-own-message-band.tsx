@@ -273,7 +273,7 @@ export function ConversationOwnMessageBand({
   hidden: boolean
   source?: OwnMessageSource | undefined
   move: ReturnType<typeof useOwnMessageMove>
-  moveDownToLatest: () => boolean
+  moveDownToLatest: (onTheWay: boolean) => boolean
 }) {
   const { message, origin } = useBandMessage(
     scrollRef,
@@ -304,17 +304,18 @@ export function ConversationOwnMessageBand({
   }
   // While a message is opening, ↑ and ↓ count from it.
   const opening = move.openingMessage()
-  const hasNone = (up: boolean) =>
-    source !== undefined && ownNeighbor(source, opening ?? origin, up) === null
 
   return (
     <>
       <OwnMessageBand
         time={message.time}
         text={message.text}
-        previousDisabled={hasNone(true)}
+        previousDisabled={
+          source !== undefined &&
+          ownNeighbor(source, opening ?? origin, true) === null
+        }
         // ↓ leads to the latest after your last message.
-        nextDisabled={opening === null ? !away : hasNone(false)}
+        nextDisabled={opening === null && !away}
         onWheel={(event) => {
           const scroll = scrollRef.current
           // Ctrl with the wheel zooms the page.

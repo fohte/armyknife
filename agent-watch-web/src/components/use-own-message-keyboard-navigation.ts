@@ -13,7 +13,7 @@ type UseOwnMessageKeyboardNavigationOptions = {
   source?: OwnMessageSource | undefined
   moves: ReturnType<typeof useOwnMessageMove>
   // Returns whether there was anywhere to go.
-  moveDownToLatest: () => boolean
+  moveDownToLatest: (onTheWay: boolean) => boolean
 }
 
 export function useOwnMessageKeyboardNavigation({
@@ -59,7 +59,9 @@ export function useOwnMessageKeyboardNavigation({
               return true
             }
           : // Moving to the latest would drop a link that is opening.
-            () => sourceRef.current?.linkOpening !== true && moveDownToLatest(),
+            (onTheWay: boolean) =>
+              sourceRef.current?.linkOpening !== true &&
+              moveDownToLatest(onTheWay),
       )
 
     const onKeyDown = (event: KeyboardEvent) => {

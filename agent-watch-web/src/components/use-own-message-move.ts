@@ -38,6 +38,9 @@ type Press = {
   up: boolean
   find: () => OwnMessageEntry | null | undefined
   go: (entry: OwnMessageEntry) => void
+  // What a press with nothing to pick does. `onTheWay` says it follows a move
+  // that has not arrived. Returns whether the press is taken.
+  nowhere?: ((onTheWay: boolean) => boolean) | undefined
 }
 
 export function ownMessagesIn(scrollContainer: HTMLElement) {
@@ -248,23 +251,26 @@ export function useOwnMessageMove(
 
   // Moves with `go` one message up or down, from the one being opened or else
   // as `find` picks, after loading the list when that cannot be told. Calls
-  // `nowhere` when there is nothing to pick and no move is on the way. Returns
-  // whether the press is taken.
+  // `nowhere` when there is nothing to pick, except for a move up from the
+  // message being opened. Returns whether the press is taken.
   const request = useCallback(
     (
       up: boolean,
       find: Press['find'],
       go: Press['go'],
-      nowhere?: () => boolean,
+      nowhere?: Press['nowhere'],
     ): boolean => {
-      const press = { up, find, go }
+      const press = { up, find, go, nowhere }
       if (pressesRef.current !== null) {
         pressesRef.current.push(press)
         return true
       }
       const opening = openingMessage()
       const target = opening === null ? find() : neighbor(opening, up)
-      if (target === null) return opening !== null || (nowhere?.() ?? false)
+      if (target === null) {
+        if (up && opening !== null) return true
+        return nowhere?.(opening !== null) ?? false
+      }
       if (target !== undefined) {
         go(target)
         return true
@@ -289,21 +295,34 @@ export function useOwnMessageMove(
           source.setError(error)
           return
         }
-        // The screen may have moved while waiting, so it is read again. A
-        // press with no message to lead to counts for nothing.
-        let from: OwnMessageKey | null = opening
-        let last: { entry: OwnMessageEntry; go: Press['go'] } | null = null
+        // The screen may have moved while waiting, so it is read again. Past
+        // your last message is the latest, and before your first is nothing.
+        let from: OwnMessageKey | 'latest' | null = opening
+        let arrive: (() => void) | null = null
         for (const press of presses) {
-          const entry = from === null ? press.find() : neighbor(from, press.up)
-          if (entry === null || entry === undefined) continue
-          from = entry
-          last = { entry, go: press.go }
+          let entry: OwnMessageEntry | null | undefined
+          if (from === 'latest') {
+            // Read from the source as it is now, not as it was when asked.
+            entry = press.up ? sourceRef.current?.read().entries.at(-1) : null
+          } else {
+            entry = from === null ? press.find() : neighbor(from, press.up)
+          }
+          if (entry === null && !press.up) {
+            from = 'latest'
+            arrive = () => press.nowhere?.(true)
+          } else if (entry !== null && entry !== undefined) {
+            const target = entry
+            from = target
+            arrive = () => {
+              press.go(target)
+            }
+          }
         }
-        if (last !== null) last.go(last.entry)
+        if (arrive !== null) arrive()
         // The opening given up above is taken up again.
         else if (opening !== null) moveTo(opening)
         // No press led anywhere, so the first one answers for them all.
-        else if (find() === null) nowhere?.()
+        else if (find() === null) nowhere?.(false)
       })
       return true
     },

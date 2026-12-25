@@ -9722,6 +9722,53 @@ it('keeps one placeholder until the message of a second Alt-ArrowUp has opened',
   })
 })
 
+it('stays at the latest after Alt-ArrowDown gives up opening your last message', async () => {
+  const opened = deferredResponse()
+  const { aroundRequests } = await renderLatestOwnMessage(
+    (url) => {
+      if (url.includes('/own-messages?')) {
+        return Promise.resolve(jsonResponse(ownMessageList([10, 60])))
+      }
+      if (url.includes('around=fixture-own-60')) return opened.response
+      // None of your messages is among the latest ones.
+      if (url.includes('/messages?') && !url.includes('&limit=')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(
+              [{ type: 'assistant', id: 'fixture-reply-100', text: 'Done.' }],
+              [],
+              { start: 100, total: 101, epoch: unloadedOwnEpoch },
+            ),
+          ),
+        )
+      }
+      return undefined
+    },
+    undefined,
+    'fixture-reply-100',
+  )
+
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => aroundRequests().length === 1)
+  const opening = loadingPlaceholders()
+  dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
+  const givenUp = loadingPlaceholders()
+  await opened.resolve(ownMessagePage(60, 'A middle message.', 1, 39))
+
+  const actual = () => ({
+    opening,
+    givenUp,
+    messages: renderedMessageIds(),
+    highlighted: highlightedMessageIds(),
+  })
+  expect(actual()).toEqual({
+    opening: 1,
+    givenUp: 0,
+    messages: ['fixture-reply-100'],
+    highlighted: [],
+  })
+})
+
 it('keeps one placeholder from Alt-ArrowUp until the message has opened', async () => {
   const list = deferredResponse()
   const lookup = deferredResponse()
