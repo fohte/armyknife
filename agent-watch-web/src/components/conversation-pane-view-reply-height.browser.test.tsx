@@ -89,7 +89,13 @@ function lines(count: number) {
   ).join('\n')
 }
 
-// Renders with a saved draft and images, while the keyboard is closed.
+const sampleMessages = Array.from({ length: 20 }, (_, index) => ({
+  type: 'assistant' as const,
+  text: `Sample message ${String(index)}`,
+}))
+
+// Renders with a saved draft and images, while the keyboard is closed. Returns
+// how to show other messages in the same pane.
 async function render(
   draft: string,
   {
@@ -98,12 +104,14 @@ async function render(
     sending = false,
     interrupt = true,
     onAction = () => Promise.resolve(true),
+    messages = sampleMessages,
   }: {
     error?: string | null
     images?: number
     sending?: boolean
     interrupt?: boolean
     onAction?: ConversationPaneViewProps['onAction']
+    messages?: ConversationPaneViewProps['messages']
   } = {},
 ) {
   window.localStorage.setItem(
@@ -111,41 +119,41 @@ async function render(
     draft,
   )
   root = createRoot(container)
-  act(() => {
-    root.render(
-      <ConversationPaneView
-        session={session}
-        sessions={[session]}
-        messages={Array.from({ length: 20 }, (_, index) => ({
-          type: 'assistant' as const,
-          text: `Sample message ${String(index)}`,
-        }))}
-        // Left out, each would be a new value on every render of the pane, which
-        // reads the conversation again as if it had changed.
-        newerMessages={[]}
-        linkedWindowMessages={[]}
-        onPruneOldMessages={() => undefined}
-        actions={{
-          message: true,
-          answerQuestion: true,
-          permission: { approve: true, reject: true },
-          interrupt,
-          openInTerminal: true,
-          rewind: false,
-        }}
-        skills={Array.from({ length: 8 }, (_, index) => ({
-          name: `sample-${String(index + 1)}`,
-          description: 'A sample skill',
-        }))}
-        isMobile
-        loading={false}
-        error={error}
-        sending={sending}
-        onAction={onAction}
-        onSelectSession={() => undefined}
-      />,
-    )
-  })
+  const show = (shown: ConversationPaneViewProps['messages']) => {
+    act(() => {
+      root.render(
+        <ConversationPaneView
+          session={session}
+          sessions={[session]}
+          messages={shown}
+          // Left out, each would be a new value on every render of the pane,
+          // which reads the conversation again as if it had changed.
+          newerMessages={[]}
+          linkedWindowMessages={[]}
+          onPruneOldMessages={() => undefined}
+          actions={{
+            message: true,
+            answerQuestion: true,
+            permission: { approve: true, reject: true },
+            interrupt,
+            openInTerminal: true,
+            rewind: false,
+          }}
+          skills={Array.from({ length: 8 }, (_, index) => ({
+            name: `sample-${String(index + 1)}`,
+            description: 'A sample skill',
+          }))}
+          isMobile
+          loading={false}
+          error={error}
+          sending={sending}
+          onAction={onAction}
+          onSelectSession={() => undefined}
+        />,
+      )
+    })
+  }
+  show(messages)
   // Waits before pasting: a scroll event from opening the pane that arrives
   // after the image has grown the reply counts as a scroll away from the latest
   // message.
@@ -177,6 +185,7 @@ async function render(
     })
   }
   await nextFrames()
+  return show
 }
 
 async function openKeyboard() {
@@ -440,6 +449,54 @@ it('brings the latest message to the bottom as the reply grows over spacing', as
   await openKeyboard()
 
   expect(below()).toEqual(resting)
+})
+
+it('keeps following after a wheel that moves nothing and a taller reply', async () => {
+  const todo = {
+    type: 'todo' as const,
+    seq: 1,
+    title: 'Sample todo',
+    detail: lines(6).replaceAll('\n', '\n\n'),
+    completed: false,
+    resolution: null,
+    comment: null,
+  }
+  const show = await render('Sample reply', {
+    images: 0,
+    error: null,
+    messages: [...sampleMessages, todo],
+  })
+  const scroll = find('.conversation-scroll')
+  const below = () => {
+    const latest = scroll.lastElementChild
+    if (latest === null) throw new Error('Missing the latest message')
+    return Math.round(
+      scroll.getBoundingClientRect().bottom -
+        latest.getBoundingClientRect().bottom,
+    )
+  }
+  const resting = below()
+  // The card shrinks as it is completed, which leaves spacing under it.
+  show([
+    ...sampleMessages,
+    { ...todo, completed: true, resolution: 'completed' as const },
+  ])
+  await nextFrames()
+  const spacing = below() - resting
+  // Nothing is left to scroll, so no scroll event follows the wheel.
+  act(() => {
+    scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
+  })
+  const closed = height('.conversation-composer')
+  await openKeyboard()
+  const growth = height('.conversation-composer') - closed
+  await type('{Shift>}{Enter>6/}{/Shift}')
+
+  const actual = () => ({
+    spacingOutgrowsReply: spacing > growth,
+    below: below(),
+  })
+  expect(actual()).toEqual({ spacingOutgrowsReply: true, below: resting })
 })
 
 it('shows the start of a scrolled draft in the one line', async () => {
