@@ -58,10 +58,8 @@
   height: 36px;
 }
 
-/* The candidates lie over the rest of the form. The list is positioned against
-   the form body, so its height stops short of the body's end and it scrolls
-   instead of being clipped by the dialog. The role selector outranks the panel's
-   own list rules. */
+/* max-height keeps the list inside the form body, so it scrolls instead of being
+   clipped. [role] outranks the panel's own list rules. */
 .directory-field .directory-search .session-directory-results[role='listbox'] {
   position: absolute;
   z-index: 3;
@@ -94,8 +92,4 @@
   right: 10px;
   left: 10px;
   max-height: calc(100% - 93px);
-}
-
-.is-mobile .directory-search-box input {
-  font-size: 16px;
 }

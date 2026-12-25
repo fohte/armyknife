@@ -30,6 +30,10 @@
   font-size: 14px;
 }
 
+.is-mobile .directory-search-box input {
+  font-size: 16px;
+}
+
 .directory-search-box input::placeholder {
   color: var(--aw-text-secondary);
 }
