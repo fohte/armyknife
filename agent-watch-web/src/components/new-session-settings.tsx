@@ -46,7 +46,7 @@ const ENGINE_OPTIONS: readonly SettingOption[] = [
   { value: 'codex', label: 'Codex' },
 ]
 
-// The value of the "Default" and "Loading…" options.
+// The value of options that pin nothing: an unlisted default and "Loading…".
 const UNSET = ''
 
 function SettingValue({
