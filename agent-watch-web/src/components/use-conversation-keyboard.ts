@@ -2,6 +2,7 @@ import { type MouseEvent, type RefObject, useEffect } from 'react'
 
 import { isConversationAtBottom } from '#components/conversation-scroll-anchor'
 import {
+  cardBodyOf,
   keepFieldFocused,
   useRevealedField,
 } from '#components/use-pending-cards-layout'
@@ -22,9 +23,11 @@ function keyboardOf(field: HTMLElement): ConversationKeyboard | null {
 // Keeps the focus on a press inside the card of the focused field, outside of
 // which a press still closes the keyboard.
 export function keepCardFieldFocused(event: MouseEvent) {
+  const field = document.activeElement
   if (
+    field instanceof HTMLElement &&
     event.target instanceof Node &&
-    document.activeElement?.closest('article')?.contains(event.target) === true
+    cardBodyOf(field)?.contains(event.target) === true
   ) {
     keepFieldFocused(event)
   }

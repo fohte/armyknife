@@ -501,6 +501,18 @@ async function tap(selector: string) {
   return held
 }
 
+it('keeps the keyboard on a tap in the frame around the card being typed in', async () => {
+  await render()
+  await focus(comment)
+  const held = await tap('.pending-card-body')
+
+  const actual = () => ({
+    held,
+    focused: document.activeElement === find(comment),
+  })
+  expect(actual()).toEqual({ held: true, focused: true })
+})
+
 it.each([
   {
     name: 'a button of the item',
