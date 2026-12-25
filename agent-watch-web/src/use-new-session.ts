@@ -93,9 +93,11 @@ export function useNewSession(active: boolean) {
   const skillSuggestionsSequence = useRef(0)
   const selectionsRef = useRef(selections)
   selectionsRef.current = selections
+  // A search over an already chosen directory is not part of the draft.
+  const draftQuery = selectedDirectory === null ? directoryQuery : ''
   const currentFields: NewSessionDraftFields = {
     directory: selectedDirectory,
-    directoryQuery,
+    directoryQuery: draftQuery,
     engine,
     selections,
     worktree,
@@ -114,7 +116,7 @@ export function useNewSession(active: boolean) {
   useEffect(() => {
     const fields: NewSessionDraftFields = {
       directory: selectedDirectory,
-      directoryQuery,
+      directoryQuery: draftQuery,
       engine,
       selections,
       worktree,
@@ -130,7 +132,7 @@ export function useNewSession(active: boolean) {
     const savedAt = new Date().toISOString()
     updateDraft(encodeNewSessionDraft(fields, savedAt))
   }, [
-    directoryQuery,
+    draftQuery,
     engine,
     initialMessage,
     selectedDirectory,
