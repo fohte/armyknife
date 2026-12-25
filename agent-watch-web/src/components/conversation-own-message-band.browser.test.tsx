@@ -618,6 +618,31 @@ it.each([
   },
 )
 
+it('forgets a queued message moved to that is taken back', async () => {
+  const kept = [ownMessage('first', 'First request'), ...replies]
+  const before: ChatItem[] = [
+    ...kept,
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Queued request' }],
+      queuedPromptId: 'sample-prompt',
+    },
+  ]
+  await render({
+    messages: before,
+    ownMessageSource: listSource(before, []),
+  })
+  await press(nextArrow)
+  const moved = band()
+  await render({ messages: kept, ownMessageSource: listSource(kept, []) })
+
+  const actual = () => ({ moved, after: band() })
+  expect(actual()).toEqual({
+    moved: ['You', 'Queued request'],
+    after: firstBand,
+  })
+})
+
 it('keeps the band as it was when a message fails to open', async () => {
   const shown = [ownMessage('second', 'Second request'), ...replies]
   const source = (opening: boolean) => listSource(shown, [earlier], { opening })

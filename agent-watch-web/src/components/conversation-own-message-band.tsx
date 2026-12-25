@@ -147,12 +147,15 @@ function useBandMessage(
       return
     }
     const update = () => {
-      const pin = pinRef.current
+      let pin = pinRef.current
       if (pin !== null) {
         const element = findPinned(scroll, pin)
         if (element !== undefined) {
           pin.element = element
           pin.to = fromElement(element)
+        } else if (pin.element !== undefined && pin.to.id === undefined) {
+          // A queued message can be taken back, leaving nothing to stay on.
+          pin = pinRef.current = null
         }
       }
       const next =
