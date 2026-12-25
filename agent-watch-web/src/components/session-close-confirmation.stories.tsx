@@ -49,6 +49,18 @@ export const QuestionSession: Story = {
   },
 }
 
+export const WaitingSessionWithBackgroundTasks: Story = {
+  name: 'The dialog warns that closing a waiting session stops its background work',
+  args: {
+    session: {
+      ...session,
+      category: 'waiting',
+      activityStatus: 'waiting',
+      waitingForBackgroundTasks: true,
+    },
+  },
+}
+
 export const SessionWithLivingChildren: Story = {
   name: 'The dialog lists living children and requires a choice',
   args: {

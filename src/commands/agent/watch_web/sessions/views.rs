@@ -335,19 +335,19 @@ pub(super) async fn session_views<S: SessionSource>(
                 is_archived: session.archived_at.is_some(),
                 is_closed: snapshot.closed_session_ids.contains(&session.session_id),
                 is_sweep_signaled: session.sweep_signaled,
-                activity_status: if matches!(
+                // A registered wait outranks the background tasks it leaves running.
+                activity_status: if waiting {
+                    SessionActivityStatus::Waiting
+                } else if matches!(
                     display_status,
                     DisplayStatus::Running | DisplayStatus::Background
                 ) {
                     SessionActivityStatus::Working
-                } else if waiting {
-                    SessionActivityStatus::Waiting
                 } else {
                     SessionActivityStatus::Stopped
                 },
                 waiting_reason: if agent_is_waiting
                     && (category_when_not_later == SessionCategory::Waiting
-                        || category_when_not_later == SessionCategory::InProgress
                         || is_waiting_for_crit_review)
                 {
                     session
@@ -361,7 +361,10 @@ pub(super) async fn session_views<S: SessionSource>(
                 },
                 waiting_for_background_tasks: session.status == SessionStatus::Stopped
                     && has_running_background_task
-                    && category_when_not_later == SessionCategory::InProgress,
+                    && matches!(
+                        category_when_not_later,
+                        SessionCategory::InProgress | SessionCategory::Waiting
+                    ),
                 category_when_not_later,
                 updated_at: session.updated_at,
                 unread: display_status == DisplayStatus::UnreadStopped,

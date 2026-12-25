@@ -11476,7 +11476,7 @@ it('shows elapsed time while the session is working without an active tool', () 
 it('shows the agent status reason while the stopped session is waiting', () => {
   renderView(vi.fn().mockResolvedValue(true), {
     ...session,
-    category: 'in_progress',
+    category: 'waiting',
     activityStatus: 'waiting',
     waitingReason: 'waiting for an external build',
   })

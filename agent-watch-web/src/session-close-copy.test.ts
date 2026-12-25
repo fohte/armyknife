@@ -45,6 +45,39 @@ it.each([
     },
   },
   {
+    name: 'waiting sessions with background tasks',
+    session: {
+      ...session,
+      category: 'waiting',
+      activityStatus: 'waiting',
+      waitingForBackgroundTasks: true,
+    } satisfies Session,
+    expected: {
+      state: 'Waiting',
+      title: 'Stop and close this session?',
+      description:
+        'It is working now. Closing stops the work in progress and ends the session.',
+      confirmLabel: 'Stop and close',
+    },
+  },
+  {
+    name: 'waiting sessions with background tasks and no terminal pane',
+    session: {
+      ...session,
+      category: 'waiting',
+      activityStatus: 'waiting',
+      waitingForBackgroundTasks: true,
+      canOpenInTerminal: false,
+    } satisfies Session,
+    expected: {
+      state: 'Waiting',
+      title: 'Close without stopping the work?',
+      description:
+        'This session has no terminal pane to stop. Closing marks it ended, but the work in progress may continue.',
+      confirmLabel: 'Close session',
+    },
+  },
+  {
     name: 'question sessions',
     session: {
       ...session,
@@ -142,7 +175,11 @@ it.each([
   },
   {
     name: 'waiting sessions',
-    session: { ...session, activityStatus: 'waiting' } satisfies Session,
+    session: {
+      ...session,
+      category: 'waiting',
+      activityStatus: 'waiting',
+    } satisfies Session,
     expected: {
       state: 'Waiting',
       title: 'Close this session?',

@@ -212,12 +212,7 @@ pub(super) fn category_for(
     ) {
         match agent_status_state {
             Some(AgentStatusState::User) => SessionCategory::NeedsAction,
-            Some(AgentStatusState::Waiting)
-                if session.status == SessionStatus::Paused || !has_running_background_task =>
-            {
-                SessionCategory::Waiting
-            }
-            Some(AgentStatusState::Waiting) => SessionCategory::InProgress,
+            Some(AgentStatusState::Waiting) => SessionCategory::Waiting,
             Some(AgentStatusState::Done) | None if session.status == SessionStatus::Paused => {
                 SessionCategory::Done
             }
@@ -565,7 +560,7 @@ mod tests {
         AgentStatusState::Waiting,
         None,
         true,
-        SessionCategory::InProgress,
+        SessionCategory::Waiting,
         None
     )]
     #[case::configured_done(
@@ -623,8 +618,12 @@ mod tests {
             (expected_turn, expected_category, expected_kind),
         );
     }
-    #[test]
-    fn running_session_returns_to_in_progress_while_waiting_status_is_set() {
+    #[rstest]
+    #[case::without_background_task(false)]
+    #[case::with_background_task(true)]
+    fn running_session_returns_to_in_progress_while_waiting_status_is_set(
+        #[case] has_running_background_task: bool,
+    ) {
         let mut session = session(SessionStatus::Running);
         session.agent_status = Some(AgentStatus {
             kind: "fixture_waiting_status".to_string(),
@@ -634,7 +633,12 @@ mod tests {
         });
 
         assert_eq!(
-            category_for(&session, None, false, Some(AgentStatusState::Waiting)),
+            category_for(
+                &session,
+                None,
+                has_running_background_task,
+                Some(AgentStatusState::Waiting)
+            ),
             SessionCategory::InProgress,
         );
     }
@@ -685,8 +689,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn active_later_state_keeps_precedence_over_waiting_status() {
+    #[rstest]
+    #[case::without_background_task(false)]
+    #[case::with_background_task(true)]
+    fn active_later_state_keeps_precedence_over_waiting_status(
+        #[case] has_running_background_task: bool,
+    ) {
         let mut session = session(SessionStatus::Stopped);
         session.agent_status = Some(AgentStatus {
             kind: "fixture_waiting_status".to_string(),
@@ -714,7 +722,7 @@ mod tests {
                 &session,
                 None,
                 false,
-                false,
+                has_running_background_task,
                 Some(AgentStatusState::Waiting),
                 Some(&state),
                 Utc.timestamp_opt(2_000, 0).unwrap(),
