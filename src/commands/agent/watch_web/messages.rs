@@ -3304,6 +3304,7 @@ mod tests {
                 "handbackReportText": "The fictional task is complete.",
             },
             "message": {"content": "[Subagent hand-back] boilerplate"},
+            "timestamp": "2030-01-02T03:04:05Z",
         });
         let transcript = serde_json::to_vec(&transcript).unwrap();
         let transcript = if is_compressed {
@@ -3334,6 +3335,7 @@ mod tests {
                 agent_name: "general-purpose".to_string(),
                 description: expected_description.map(str::to_string),
                 text: "The fictional task is complete.".to_string(),
+                timestamp: Some("2030-01-02T03:04:05+00:00".to_string()),
             }])
         );
     }
@@ -3446,6 +3448,7 @@ mod tests {
                     multi_select: false,
                     answer: None,
                 }],
+                timestamp: None,
             })
             .unwrap(),
             json!({
@@ -3519,6 +3522,7 @@ mod tests {
                     multi_select: true,
                     answer: None,
                 }],
+                timestamp: None,
             }])
         );
     }
@@ -3568,6 +3572,7 @@ mod tests {
                         multi_select: true,
                         answer: None,
                     }],
+                    timestamp: None,
                 },
                 ChatItem::Permission {
                     request_id: Some("permission-request-subagent".to_string()),
@@ -3684,6 +3689,7 @@ mod tests {
                         multi_select: true,
                         answer: None,
                     }],
+                    timestamp: None,
                 },
             ],
         );

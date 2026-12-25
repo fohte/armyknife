@@ -1433,6 +1433,7 @@ fn chained_tool_results_match_a_full_parse_at_every_split_point() {
                     multi_select: false,
                     answer: Some("Second option".to_owned()),
                 }],
+                timestamp: Some("2026-01-01T00:00:02+00:00".to_owned()),
             },
             ChatItem::ToolSummary {
                 summary: "Read ×2".to_owned(),
@@ -2097,6 +2098,7 @@ fn chained_tool_results_from_a_rewound_branch_match_master_output() {
                         multi_select: false,
                         answer: Some("Second option".to_owned()),
                     }],
+                    timestamp: Some("2026-01-01T00:00:02+00:00".to_owned()),
                 },
                 ChatItem::ToolSummary {
                     summary: "Read ×2".to_owned(),

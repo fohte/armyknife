@@ -232,6 +232,7 @@ export type ChatItem =
       agent_name: string
       description?: string
       text: string
+      timestamp?: string
     }
   | {
       type: 'event'
@@ -290,6 +291,7 @@ export type ChatItem =
       requestId?: string
       cancelled?: boolean
       questions: QuestionPrompt[]
+      timestamp?: string
     }
   | {
       type: 'proposal'

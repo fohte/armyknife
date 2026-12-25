@@ -216,7 +216,8 @@ function isChatItem(value: unknown): value is ChatItem {
         typeof value['agent_name'] === 'string' &&
         (value['description'] === undefined ||
           typeof value['description'] === 'string') &&
-        typeof value['text'] === 'string'
+        typeof value['text'] === 'string' &&
+        hasValidOptionalTimestamp(value)
       )
     case 'event':
       return (
@@ -302,6 +303,7 @@ function isChatItem(value: unknown): value is ChatItem {
           typeof value['requestId'] === 'string') &&
         (value['cancelled'] === undefined ||
           typeof value['cancelled'] === 'boolean') &&
+        hasValidOptionalTimestamp(value) &&
         Array.isArray(value['questions']) &&
         value['questions'].length > 0 &&
         value['questions'].every(

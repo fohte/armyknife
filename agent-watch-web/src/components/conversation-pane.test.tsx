@@ -1216,6 +1216,7 @@ function renderLinkedWindowView(
   messages: readonly ChatItem[],
   latestMessages: readonly ChatItem[],
   onBackToLatest: () => void,
+  newerMessages: readonly ChatItem[] = [],
 ) {
   renderedSessionIds.add(session.id)
   root ??= createRoot(container)
@@ -1232,6 +1233,7 @@ function renderLinkedWindowView(
           latestStart={100}
           linkedWindowMessages={messages}
           linkedWindowStart={0}
+          newerMessages={newerMessages}
           newerStart={messages.length}
           linkedWindow
           onBackToLatest={onBackToLatest}
@@ -22626,6 +22628,129 @@ it('keeps repeated tool summaries attached to their batch when older rows arrive
     { sameDetails: false, open: false, operationCount: 2 },
     { sameDetails: true, open: true, operationCount: 1 },
   ])
+})
+
+// Rows that look the same when closed.
+const lookalikeRows = [
+  {
+    type: 'tool_summary',
+    row: (minute: number): ChatItem => ({
+      type: 'tool_summary',
+      summary: 'Shell ×1',
+      operations: [{ tool: 'exec', target: 'node fixture.js', failed: false }],
+      timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
+    }),
+  },
+  {
+    type: 'subagent_report',
+    row: (minute: number): ChatItem => ({
+      type: 'subagent_report',
+      agent_id: 'fixture-agent',
+      agent_name: 'Explore',
+      description: 'Check the fixture',
+      text: 'Report.',
+      timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
+    }),
+  },
+  {
+    type: 'assistant',
+    row: (minute: number): ChatItem => ({
+      type: 'assistant',
+      text: '<details>\n<summary>Log</summary>\n\nBody\n\n</details>',
+      timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
+    }),
+  },
+  {
+    type: 'question',
+    row: (minute: number): ChatItem => ({
+      type: 'question',
+      cancelled: true,
+      questions: [
+        {
+          question: 'Should the sample report include a chart?',
+          choices: [{ label: 'Yes' }, { label: 'No' }],
+          multi_select: false,
+          answer: null,
+        },
+      ],
+      timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
+    }),
+  },
+]
+
+function foldToggles() {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      '.chat-tool-summary > summary, .markdown-details-summary, .chat-ended-question-toggle',
+    ),
+  )
+}
+
+function clickFold(position: number) {
+  act(() => {
+    requireElement(foldToggles()[position] ?? null).click()
+  })
+}
+
+function foldStates() {
+  return foldToggles().map((toggle) =>
+    toggle.hasAttribute('aria-expanded')
+      ? toggle.getAttribute('aria-expanded') === 'true'
+      : toggle.closest('details')?.open,
+  )
+}
+
+it.each(lookalikeRows)(
+  'keeps each $type row opened or closed when older rows arrive',
+  ({ row }) => {
+    renderConversationMessages([row(2), row(3)], 1)
+    clickFold(0)
+
+    renderConversationMessages([row(1), row(2), row(3)], 0)
+
+    expect(foldStates()).toEqual([false, true, false])
+  },
+)
+
+it.each(lookalikeRows)(
+  'keeps each $type row opened or closed when gap rows join the linked window',
+  ({ row }) => {
+    const render = (
+      linkedWindowMessages: readonly ChatItem[],
+      newerMessages: readonly ChatItem[],
+    ) => {
+      renderLinkedWindowView(
+        linkedWindowMessages,
+        [],
+        () => undefined,
+        newerMessages,
+      )
+    }
+    render([row(1)], [row(3)])
+    clickFold(1)
+
+    render([row(1), row(2), row(3)], [row(4)])
+
+    expect(foldStates()).toEqual([false, false, true, false])
+  },
+)
+
+it('keeps a subagent report open when its description arrives later', () => {
+  const report: ChatItem = {
+    type: 'subagent_report',
+    agent_id: 'fixture-agent',
+    agent_name: 'Explore',
+    text: 'Report.',
+  }
+  renderConversationMessages([report], 0)
+  clickFold(0)
+
+  renderConversationMessages(
+    [{ ...report, description: 'Check the fixture' }],
+    0,
+  )
+
+  expect(foldStates()).toEqual([true])
 })
 
 it('keeps message rows memoized when linked session metadata changes', async () => {

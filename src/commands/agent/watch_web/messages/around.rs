@@ -716,6 +716,7 @@ mod tests {
             request_id: None,
             cancelled: false,
             questions: Vec::new(),
+            timestamp: None,
         };
         let found = apply(&mut source, "message-99");
 
@@ -725,6 +726,7 @@ mod tests {
                     request_id: None,
                     cancelled: false,
                     questions: Vec::new(),
+                    timestamp: None,
                 }
             } else {
                 message(index)

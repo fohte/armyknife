@@ -279,7 +279,11 @@ fn render_timed_event(
             }
             ClaudeEffect::Question { id, item } => {
                 let index = items.len();
-                items.push(item.clone());
+                let mut item = item.clone();
+                if let ChatItem::Question { timestamp, .. } = &mut item {
+                    *timestamp = event.timestamp.map(|timestamp| timestamp.to_rfc3339());
+                }
+                items.push(item);
                 if let Some(id) = id {
                     question_indices.entry(id.clone()).or_default().push(index);
                 }

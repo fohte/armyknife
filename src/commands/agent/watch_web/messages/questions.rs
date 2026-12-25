@@ -113,5 +113,6 @@ pub(super) fn question_item_from_input(
         request_id,
         cancelled: false,
         questions,
+        timestamp: None,
     })
 }

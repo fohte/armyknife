@@ -76,6 +76,8 @@ pub(super) enum ChatItem {
         #[serde(skip_serializing_if = "Option::is_none")]
         description: Option<String>,
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp: Option<String>,
     },
     Event {
         kind: EventKind,
@@ -170,6 +172,8 @@ pub(super) enum ChatItem {
         #[serde(skip_serializing_if = "is_false")]
         cancelled: bool,
         questions: Vec<QuestionPrompt>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp: Option<String>,
     },
     Proposal {
         seq: i64,
