@@ -22,10 +22,10 @@
   height: 100%;
   flex: 0 0 auto;
   align-items: center;
-  gap: 6px;
+  /* Widens the click target and focus background without moving the text. */
+  margin: 0 -8px;
   border: 0;
-  border-bottom: 2px solid transparent;
-  padding: 0;
+  padding: 0 8px;
   background: transparent;
   color: #a1a1aa;
   cursor: pointer;
@@ -34,15 +34,28 @@
   white-space: nowrap;
 }
 
+.session-view-tab-label {
+  display: inline-flex;
+  box-sizing: border-box;
+  height: 100%;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 2px solid transparent;
+}
+
 .session-view-tab[aria-selected='true'] {
-  border-bottom-color: #fafafa;
   color: #fafafa;
   font-weight: 700;
 }
 
+.session-view-tab[aria-selected='true'] .session-view-tab-label {
+  border-bottom-color: #fafafa;
+}
+
 .session-view-tab:focus-visible {
-  outline: 2px solid #fbbf24;
-  outline-offset: -3px;
+  outline: none;
+  background: var(--aw-bg-active);
+  color: #fafafa;
 }
 
 .session-view-tab-count {

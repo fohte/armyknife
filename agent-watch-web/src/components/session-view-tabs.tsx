@@ -76,10 +76,12 @@ export function SessionViewTabs({
             onSelect(tab.id)
           }}
         >
-          <span>{tab.label}</span>
-          {tab.count === undefined ? null : (
-            <span className="session-view-tab-count">{tab.count}</span>
-          )}
+          <span className="session-view-tab-label">
+            <span>{tab.label}</span>
+            {tab.count === undefined ? null : (
+              <span className="session-view-tab-count">{tab.count}</span>
+            )}
+          </span>
         </button>
       ))}
     </div>
