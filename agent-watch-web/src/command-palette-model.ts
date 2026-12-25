@@ -294,7 +294,8 @@ export function buildCommandPaletteGroups(
 }
 
 // The list inside a picked task or project: `#`, `@` and `>` are plain text
-// here, unlike in `buildCommandPaletteGroups`.
+// here, unlike in `buildCommandPaletteGroups`. It holds the sessions the row had
+// when it was picked, so later ones are not added.
 export function buildPickedSessionGroups(
   sessions: readonly Session[],
   picked: PickedPaletteItem,

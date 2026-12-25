@@ -1,7 +1,6 @@
 import { act } from 'react'
 
-// Enters the Board through the browser history, which keeps the selected session
-// and focuses no project, unlike the command palette's project and task rows.
+// Enters the Board through the browser history, which keeps the selected session.
 export function openBoard() {
   const url = new URL(window.location.href)
   url.searchParams.delete('message')

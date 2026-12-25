@@ -55,7 +55,8 @@ const session: Session = {
 function renderPalette(
   props: Partial<ComponentProps<typeof CommandPalette>> = {},
 ) {
-  root = createRoot(container)
+  // A second call renders the same palette again with new props.
+  root ??= createRoot(container)
   act(() => {
     root?.render(
       <CommandPalette
@@ -1355,4 +1356,50 @@ it.each([
     ...keys,
     '# task · @ project · > command',
   ])
+})
+
+it('selects the picked row again after the list has changed', async () => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+  await pressKeys('{ArrowDown}', '{Enter}')
+  const earlier: Session = {
+    ...session,
+    id: 'session-rollout',
+    task: {
+      id: 'task-rollout',
+      number: 12,
+      title: 'Plan the notification rollout',
+      priority: 3,
+    },
+  }
+
+  renderPalette({ sessions: [earlier, ...pickSessions] })
+  await pressKeys('{Backspace}')
+
+  expect(paletteSnapshot()).toEqual({
+    ...taskList,
+    rows: [
+      'tq-12 Plan the notification rollout',
+      'tq-42 Improve notifications',
+      '> tq-57 Write the notification guide',
+    ],
+  })
+})
+
+it('keeps the chip on Backspace while the actions of a listed session are open', async () => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+  await pressKeys('{Enter}')
+  await openActionsMenu()
+
+  await pressKeys('{Backspace}')
+
+  const snapshot = () => ({
+    chip: container.querySelector('.command-palette-chip-label')?.textContent,
+    menuOpen: container.querySelector('[role="menu"]') !== null,
+  })
+  expect(snapshot()).toEqual({
+    chip: 'tq-42 Improve notifications',
+    menuOpen: true,
+  })
 })
