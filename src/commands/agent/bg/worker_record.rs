@@ -95,7 +95,11 @@ fn record_path(root: &Path, session_id: &str, task_id: &str) -> Result<PathBuf> 
     Ok(session_dir(root, session_id).join(format!("{task_id}.json")))
 }
 
-fn create_in(root: &Path, session_id: &str, data: &WorkerRecordData) -> Result<WorkerRecord> {
+pub(super) fn create_in(
+    root: &Path,
+    session_id: &str,
+    data: &WorkerRecordData,
+) -> Result<WorkerRecord> {
     let path = record_path(root, session_id, data.task_id())?;
     let dir = path
         .parent()
@@ -138,6 +142,10 @@ fn create_in(root: &Path, session_id: &str, data: &WorkerRecordData) -> Result<W
             Err(error)
         }
     }
+}
+
+pub(super) fn remove_in(root: &Path, session_id: &str, task_id: &str) -> Result<()> {
+    remove_record(&record_path(root, session_id, task_id)?)
 }
 
 fn remove_record(path: &Path) -> Result<()> {

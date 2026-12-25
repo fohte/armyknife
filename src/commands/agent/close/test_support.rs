@@ -86,6 +86,7 @@ pub(super) enum Call {
     LatestTurnStatus(String),
     PendingBgRun(String),
     OrphanedCodexSession(String),
+    StopBackgroundTasks(String),
     GracefulQuit(Option<String>, String, u32),
     Sigterm(u32),
     WaitForExit(u32),
@@ -106,6 +107,7 @@ pub(super) struct FakeRuntime {
     pub(super) orphaned_codex_session: std::result::Result<bool, String>,
     pub(super) pid: Option<u32>,
     pub(super) pid_error: Option<String>,
+    pub(super) stop_tasks_error: Option<String>,
     pub(super) graceful_result: io::Result<bool>,
     pub(super) signal_result: io::Result<()>,
     pub(super) wait_for_exit: bool,
@@ -126,6 +128,7 @@ impl Default for FakeRuntime {
             orphaned_codex_session: Ok(false),
             pid: Some(42),
             pid_error: None,
+            stop_tasks_error: None,
             graceful_result: Ok(true),
             signal_result: Ok(()),
             wait_for_exit: true,
@@ -211,6 +214,16 @@ impl CloseRuntime for FakeRuntime {
         Ok(self.pid)
     }
 
+    fn stop_background_tasks(&self, session_id: &str) -> Result<()> {
+        self.calls
+            .borrow_mut()
+            .push(Call::StopBackgroundTasks(session_id.to_string()));
+        match &self.stop_tasks_error {
+            Some(error) => bail!(error.clone()),
+            None => Ok(()),
+        }
+    }
+
     fn request_graceful_quit(&self, tmux_info: &TmuxInfo, pid: u32) -> io::Result<bool> {
         self.calls.borrow_mut().push(Call::GracefulQuit(
             tmux_info.socket_path.clone(),
@@ -291,6 +304,10 @@ pub(super) fn pane_session_call() -> Call {
 
 pub(super) fn draft_call(engine: Engine) -> Call {
     Call::Draft(test_socket_path(), "%42".to_string(), engine)
+}
+
+pub(super) fn stop_tasks_call() -> Call {
+    Call::StopBackgroundTasks("session-1".to_string())
 }
 
 pub(super) fn graceful_quit_call(pid: u32) -> Call {

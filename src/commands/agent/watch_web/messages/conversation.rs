@@ -25,7 +25,7 @@ mod queries;
 
 use cached::CachedRefresh;
 pub(in crate::commands::agent::watch_web) use queries::{
-    conversation_contains_markdown_source, conversation_shows_queued_prompt,
+    conversation_contains_markdown_source, handed_over_queued_messages,
 };
 
 struct ConversationLoadOptions<'a> {

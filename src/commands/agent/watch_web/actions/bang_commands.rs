@@ -22,7 +22,6 @@ mod output;
 mod process;
 mod result_message;
 mod runs;
-mod stop;
 mod todo_completion;
 mod transcript;
 

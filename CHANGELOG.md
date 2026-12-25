@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1270](https://github.com/fohte/armyknife/compare/v0.1.1269...v0.1.1270) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** support sending when idle ([#3214](https://github.com/fohte/armyknife/issues/3214)) ([fd14769](https://github.com/fohte/armyknife/commit/fd14769ed7c6d85f774b3a65b180e3a6ced61f28))
+
+
+### Bug Fixes
+
+* **watch-web:** keep rows open or closed while more history loads ([#3215](https://github.com/fohte/armyknife/issues/3215)) ([92d965a](https://github.com/fohte/armyknife/commit/92d965ab3f76a7c04c1b8c807da582485b3e44dc))
+
 ## [0.1.1269](https://github.com/fohte/armyknife/compare/v0.1.1268...v0.1.1269) (2026-12-25)
 
 

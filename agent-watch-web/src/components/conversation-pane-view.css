@@ -441,16 +441,20 @@
   right: max(24px, calc((100% - 672px) / 2));
   bottom: 12px;
   z-index: 2;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: 1px solid var(--aw-border-control);
-  background: var(--aw-bg-surface);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 35%);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 400;
+  background: #1f1f1f;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+  color: var(--aw-text-primary);
 }
 
-.conversation-pane[data-mobile='true'] .conversation-back-to-latest {
+.conversation-pane[data-mobile='true']
+  [data-slot='button'].conversation-back-to-latest {
   right: 16px;
+  width: 44px;
+  height: 44px;
 }
 
 .conversation-error {

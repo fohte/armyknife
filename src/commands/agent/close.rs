@@ -237,6 +237,7 @@ trait CloseRuntime {
     fn has_pending_bg_run(&self, session_id: &str) -> Result<bool>;
     fn is_orphaned_codex_session(&self, thread_id: &str) -> Result<bool>;
     fn resolve_agent_pid(&self, tmux_info: &TmuxInfo, engine: Engine) -> Result<Option<u32>>;
+    fn stop_background_tasks(&self, session_id: &str) -> Result<()>;
     fn request_graceful_quit(&self, tmux_info: &TmuxInfo, pid: u32) -> io::Result<bool>;
     fn send_sigterm(&self, pid: u32) -> io::Result<()>;
     fn wait_for_exit(&self, pid: u32) -> bool;
@@ -305,6 +306,10 @@ impl CloseRuntime for LiveCloseRuntime {
 
     fn resolve_agent_pid(&self, tmux_info: &TmuxInfo, engine: Engine) -> Result<Option<u32>> {
         resolve_agent_pid_for_pane(tmux_info, engine)
+    }
+
+    fn stop_background_tasks(&self, session_id: &str) -> Result<()> {
+        super::bg::stop_session_tasks(session_id)
     }
 
     fn request_graceful_quit(&self, tmux_info: &TmuxInfo, pid: u32) -> io::Result<bool> {
@@ -468,7 +473,13 @@ fn close_session_with_stop_and_close_warning_writer<R: CloseRuntime>(
     runtime: &R,
     warning_writer: &mut impl io::Write,
 ) -> Result<()> {
-    let Some(plan) = prepare_close_session(session, force, stop_and_close, runtime)? else {
+    let plan = prepare_close_session(session, force, stop_and_close, runtime)?;
+    // After the checks so that a refused close stops nothing, and before quitting the agent so
+    // that a task that cannot be stopped leaves the session open for a retry.
+    if stop_and_close {
+        runtime.stop_background_tasks(&session.session_id)?;
+    }
+    let Some(plan) = plan else {
         return Ok(());
     };
     if plan.draft_inspection == DraftInspection::Unavailable
@@ -569,7 +580,7 @@ mod tests {
 
     use super::test_support::{
         Call, FakeRuntime, draft_call, graceful_quit_call, kill_pane_call, orphaned_codex_session,
-        pane_exists_call, pane_session_call, resolve_pid_call, session, tmux_info,
+        pane_exists_call, pane_session_call, resolve_pid_call, session, stop_tasks_call, tmux_info,
     };
     use super::*;
 
@@ -581,6 +592,7 @@ mod tests {
         stop_and_close: bool,
         expected_error: Option<&'static str>,
         expected_ended_sessions: Vec<&'static str>,
+        expected_calls: Vec<Call>,
     }
 
     #[rstest]
@@ -630,6 +642,7 @@ mod tests {
             stop_and_close: false,
             expected_error: None,
             expected_ended_sessions: vec!["session-1"],
+            expected_calls: vec![],
         },
     )]
     #[case::active_session_is_rejected(
@@ -641,6 +654,7 @@ mod tests {
             stop_and_close: false,
             expected_error: Some("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command"),
             expected_ended_sessions: vec![],
+            expected_calls: vec![],
         },
     )]
     #[case::pending_tasks_are_rejected(
@@ -656,6 +670,7 @@ mod tests {
                 Finish the pending work, then retry this command.
             "}.trim_end()),
             expected_ended_sessions: vec![],
+            expected_calls: vec![],
         },
     )]
     #[case::recent_activity_is_rejected(
@@ -667,6 +682,7 @@ mod tests {
             stop_and_close: false,
             expected_error: Some("Could not check for an unsent draft in agent session `session-1`; recent activity prevents closing it, pass --force to close it"),
             expected_ended_sessions: vec![],
+            expected_calls: vec![],
         },
     )]
     #[case::forced_close_skips_safety_checks(
@@ -678,6 +694,7 @@ mod tests {
             stop_and_close: false,
             expected_error: None,
             expected_ended_sessions: vec!["session-1"],
+            expected_calls: vec![],
         },
     )]
     #[case::paused_close_skips_safety_checks(
@@ -689,7 +706,20 @@ mod tests {
             stop_and_close: false,
             expected_error: None,
             expected_ended_sessions: vec!["session-1"],
+            expected_calls: vec![],
         },
+    )]
+    #[case::stop_and_close_stops_tasks_of_a_paneless_session(
+        PanelessCloseCase {
+            status: SessionStatus::Stopped,
+            force: false,
+            pending_task: false,
+            recent_activity: false,
+            stop_and_close: true,
+            expected_error: None,
+            expected_ended_sessions: vec!["session-1"],
+            expected_calls: vec![stop_tasks_call()],
+        }
     )]
     #[case::stop_and_close_rejects_an_active_paneless_session(
         PanelessCloseCase {
@@ -700,6 +730,7 @@ mod tests {
             stop_and_close: true,
             expected_error: Some("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command"),
             expected_ended_sessions: vec![],
+            expected_calls: vec![],
         },
     )]
     #[case::stop_and_close_rejects_pending_paneless_work(
@@ -715,6 +746,7 @@ mod tests {
                 Finish the pending work, then retry this command.
             "}.trim_end()),
             expected_ended_sessions: vec![],
+            expected_calls: vec![],
         },
     )]
     fn close_handles_sessions_without_tmux_panes(
@@ -753,7 +785,7 @@ mod tests {
                     .into_iter()
                     .map(str::to_string)
                     .collect(),
-                vec![],
+                case.expected_calls,
             ),
         );
     }
@@ -1035,12 +1067,43 @@ mod tests {
                     pane_session_call(),
                     resolve_pid_call(Engine::Claude),
                     draft_call(Engine::Claude),
+                    stop_tasks_call(),
                     graceful_quit_call(42),
                     pane_exists_call(),
                     pane_session_call(),
                     kill_pane_call(),
                 ],
                 vec!["session-1".to_string()],
+            ),
+        );
+    }
+
+    #[test]
+    fn stop_and_close_keeps_the_session_when_a_task_cannot_be_stopped() {
+        let session = session();
+        let runtime = FakeRuntime {
+            stop_tasks_error: Some("fixture task is still running".to_string()),
+            ..FakeRuntime::default()
+        };
+
+        let result = close_tracked_session_with_runtime_and_stop(&session, false, true, &runtime);
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                runtime.calls.into_inner(),
+                runtime.ended_sessions.into_inner(),
+            ),
+            (
+                Err("fixture task is still running".to_string()),
+                vec![
+                    pane_exists_call(),
+                    pane_session_call(),
+                    resolve_pid_call(Engine::Claude),
+                    draft_call(Engine::Claude),
+                    stop_tasks_call(),
+                ],
+                vec![],
             ),
         );
     }

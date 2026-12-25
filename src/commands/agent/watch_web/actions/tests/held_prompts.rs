@@ -15,13 +15,13 @@ use crate::commands::agent::types::{Engine, Session, SessionStatus};
 use crate::commands::agent::watch_web::{attachments, messages};
 use crate::commands::agent::watch_web_user_marker;
 
-const SESSION_ID: &str = "fixture-session";
+pub(super) const SESSION_ID: &str = "fixture-session";
 
-fn message_id(number: u8) -> String {
+pub(super) fn message_id(number: u8) -> String {
     format!("00000000-0000-4000-8000-00000000000{number}")
 }
 
-fn sessions_dir(context: &ActionContext) -> PathBuf {
+pub(super) fn sessions_dir(context: &ActionContext) -> PathBuf {
     context.temp_dir.path().join("sessions")
 }
 
@@ -34,7 +34,7 @@ fn idle_session(engine: Engine) -> Session {
     session
 }
 
-fn save_idle(context: &ActionContext, engine: Engine) {
+pub(super) fn save_idle(context: &ActionContext, engine: Engine) {
     *context.runtime.codex_idle.lock().unwrap() = true;
     context.save_session(&idle_session(engine));
 }
@@ -45,7 +45,7 @@ fn save_running(context: &ActionContext) {
     context.save_session(&session);
 }
 
-fn insert_held(context: &ActionContext, number: u8, content: &str) {
+pub(super) fn insert_held(context: &ActionContext, number: u8, content: &str) {
     held_prompts::insert(
         &sessions_dir(context),
         SESSION_ID,
@@ -74,7 +74,7 @@ async fn process_with(
     .await
 }
 
-async fn process(context: &ActionContext) {
+pub(super) async fn process(context: &ActionContext) {
     let resume_pending =
         super::super::resume::PendingSessionResumes::new(context.resume_updates.clone());
     process_with(
@@ -87,7 +87,7 @@ async fn process(context: &ActionContext) {
 }
 
 /// The sent texts with the random user marker replaced, and the kinds of the other runtime calls.
-fn calls(context: &ActionContext) -> Vec<String> {
+pub(super) fn calls(context: &ActionContext) -> Vec<String> {
     context
         .runtime
         .calls
@@ -107,7 +107,7 @@ fn calls(context: &ActionContext) -> Vec<String> {
 }
 
 /// The whole text that delivers a held message.
-fn delivery_text(engine: Engine, number: u8, body: &str) -> String {
+pub(super) fn delivery_text(engine: Engine, number: u8, body: &str) -> String {
     let text = formatdoc! {"
         {body}
         <!-- armyknife-queued-prompt-id:{id} -->",
@@ -151,7 +151,7 @@ async fn conversation(context: &ActionContext) -> Value {
     serde_json::from_slice::<Value>(&body).unwrap()["messages"].clone()
 }
 
-fn holds(context: &ActionContext) -> Vec<(String, Option<WatchWebPromptHold>)> {
+pub(super) fn holds(context: &ActionContext) -> Vec<(String, Option<WatchWebPromptHold>)> {
     store::watch_web_queued_prompts_from(&sessions_dir(context), SESSION_ID)
         .unwrap()
         .into_iter()
@@ -159,11 +159,14 @@ fn holds(context: &ActionContext) -> Vec<(String, Option<WatchWebPromptHold>)> {
         .collect()
 }
 
-fn held(content: &str, hold: Option<WatchWebPromptHold>) -> (String, Option<WatchWebPromptHold>) {
+pub(super) fn held(
+    content: &str,
+    hold: Option<WatchWebPromptHold>,
+) -> (String, Option<WatchWebPromptHold>) {
     (content.to_owned(), hold)
 }
 
-fn sample_attachments() -> Value {
+pub(super) fn sample_attachments() -> Value {
     json!([
         { "name": "notes.txt", "size": 5, "data": "aGVsbG8=" },
         { "name": "diagram.png", "mimeType": "image/png", "size": 8, "data": "iVBORw0KGgo=" },
@@ -277,14 +280,12 @@ async fn send_now_delivers_a_held_message_while_the_session_is_busy(action_conte
 }
 
 #[rstest]
-#[case::send_now("send-now")]
-#[case::cancel("cancel")]
 #[tokio::test]
-async fn delivered_message_is_no_longer_held(#[case] action: &str, action_context: ActionContext) {
+async fn delivered_message_cannot_be_cancelled(action_context: ActionContext) {
     hold_while_waiting_until_done(&action_context).await;
     post_action(&action_context, 1, "send-now").await;
 
-    let status = post_action(&action_context, 1, action).await["status"].clone();
+    let status = post_action(&action_context, 1, "cancel").await["status"].clone();
 
     assert_eq!(
         (status, calls(&action_context)),
@@ -900,14 +901,34 @@ async fn cancel_takes_back_a_queued_message(action_context: ActionContext) {
     let second = cancel_with(&action_context, live_loaders(&action_context)).await;
     let shown = conversation(&action_context).await;
     let readable = is_readable_by_agent(&action_context);
+    let calls_before = calls(&action_context);
+    let send_now = post_action(&action_context, 1, "send-now").await;
 
     let cancelled = json!({
         "status": StatusCode::OK.as_u16(),
         "body": { "ok": true, "content": "first", "attachments": attachments },
     });
+    let refused = json!({
+        "status": StatusCode::CONFLICT.as_u16(),
+        "body": { "error": "queued prompt is not held" },
+    });
     assert_eq!(
-        (first, second, shown, readable),
-        (cancelled.clone(), cancelled, json!([]), false),
+        (
+            first,
+            second,
+            shown,
+            readable,
+            send_now,
+            calls(&action_context)
+        ),
+        (
+            cancelled.clone(),
+            cancelled,
+            json!([]),
+            false,
+            refused,
+            calls_before
+        ),
     );
 }
 

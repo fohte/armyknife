@@ -41,7 +41,7 @@ mod transcript_path;
 mod withdrawal;
 
 pub(super) use self::conversation::{
-    conversation_contains_markdown_source, conversation_shows_queued_prompt,
+    conversation_contains_markdown_source, handed_over_queued_messages,
 };
 use self::conversation::{
     load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,

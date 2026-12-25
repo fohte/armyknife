@@ -26,6 +26,16 @@ pub(super) struct TaskRecord {
     pub(super) started_at: Option<DateTime<Utc>>,
 }
 
+/// The processes a task marker names.
+pub(crate) struct RecordedTask {
+    pub(crate) id: String,
+    pub(crate) command: Option<Vec<String>>,
+    /// The worker, the command, then the process that is registering the task.
+    pub(crate) pids: Vec<u32>,
+    /// When the marker was last written, which is after every process in `pids` started.
+    pub(crate) recorded_at: DateTime<Utc>,
+}
+
 struct TaskRegistration<'a> {
     description: &'a str,
     command: &'a [String],
@@ -49,6 +59,58 @@ pub(super) fn session_tasks_dir(tasks_root: &Path, session_id: &str) -> PathBuf 
 pub(super) fn marker_path(tasks_root: &Path, session_id: &str, task_id: &str) -> Result<PathBuf> {
     let task_id = bg_storage::task_id(task_id)?;
     Ok(session_tasks_dir(tasks_root, session_id).join(format!("{task_id}.pending")))
+}
+
+/// The session's tasks as recorded, including ones whose processes are gone.
+pub(crate) fn recorded_tasks_in(tasks_root: &Path, session_id: &str) -> Result<Vec<RecordedTask>> {
+    let dir = session_tasks_dir(tasks_root, session_id);
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    with_registry_lock(tasks_root, || {
+        let entries =
+            fs::read_dir(&dir).with_context(|| format!("failed to read {}", dir.display()))?;
+        let mut tasks = Vec::new();
+        for entry in entries {
+            let path = entry
+                .with_context(|| format!("failed to read an entry in {}", dir.display()))?
+                .path();
+            let (Some(task_id), Some("pending")) = (
+                path.file_stem().and_then(|stem| stem.to_str()),
+                path.extension().and_then(|extension| extension.to_str()),
+            ) else {
+                continue;
+            };
+            let content = fs::read_to_string(&path)
+                .with_context(|| format!("failed to read task marker: {}", path.display()))?;
+            let record = match serde_json::from_str::<TaskRecord>(&content) {
+                Ok(record) => record,
+                // It names no process to stop.
+                Err(error) => {
+                    tracing::warn!(
+                        event = "agent.bg_tasks.task_marker_parse_failed",
+                        marker = %path.display(),
+                        error = %error,
+                    );
+                    continue;
+                }
+            };
+            let recorded_at = fs::metadata(&path)
+                .and_then(|metadata| metadata.modified())
+                .with_context(|| format!("failed to stat task marker: {}", path.display()))?;
+            tasks.push(RecordedTask {
+                id: task_id.to_owned(),
+                command: record.command,
+                pids: [record.worker_pid, record.command_pid, record.parent_pid]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                recorded_at: recorded_at.into(),
+            });
+        }
+        tasks.sort_by(|left, right| left.id.cmp(&right.id));
+        Ok(tasks)
+    })
 }
 
 pub(crate) fn register(
@@ -205,7 +267,7 @@ pub(crate) fn clear_best_effort(session_id: &str, task_id: &str) {
     }
 }
 
-fn clear_in(tasks_root: &Path, session_id: &str, task_id: &str) -> Result<()> {
+pub(crate) fn clear_in(tasks_root: &Path, session_id: &str, task_id: &str) -> Result<()> {
     let marker = marker_path(tasks_root, session_id, task_id)?;
     with_registry_lock(tasks_root, || {
         match fs::remove_file(&marker) {

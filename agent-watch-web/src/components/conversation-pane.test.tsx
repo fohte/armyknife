@@ -852,6 +852,10 @@ function mockAssistantMessageLayout(scroll: HTMLDivElement) {
   )
 }
 
+function isLinkedWindowOpen() {
+  return container.querySelector('[data-linked-window]') !== null
+}
+
 function scrollToPosition(scroll: HTMLDivElement, scrollTop: number) {
   act(() => {
     scroll.scrollTop = scrollTop
@@ -3144,7 +3148,7 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector('[data-message-id="fixture-window-tail-0"]') !==
         null,
   )
@@ -3160,7 +3164,7 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
   )
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') === null &&
+      !isLinkedWindowOpen() &&
       container.querySelector(
         '[data-message-id="fixture-first-linked-message"]',
       ) === null &&
@@ -3188,7 +3192,7 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
   )
 
   const snapshot = () => ({
-    backToLatest: container.querySelector('.conversation-back-to-latest'),
+    linkedWindowOpen: isLinkedWindowOpen(),
     linkedWindowMessageCount: container.querySelectorAll(
       '[data-message-id="fixture-first-linked-message"]',
     ).length,
@@ -3211,7 +3215,7 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
     alert: container.querySelector('[role="alert"]')?.textContent ?? null,
   })
   expect(snapshot()).toEqual({
-    backToLatest: null,
+    linkedWindowOpen: false,
     linkedWindowMessageCount: 0,
     latestMessages: {
       count: 100,
@@ -4345,7 +4349,7 @@ it('refreshes an existing latest message while a linked window is open', async (
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector('[data-message-id="fixture-refresh-latest-99"]')
         ?.textContent === 'Latest message 99.',
   )
@@ -4465,7 +4469,7 @@ it('drops a linked window when the normal latest poll resets its epoch', async (
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector(
         '[data-message-id="fixture-epoch-poll-latest-message"]',
       ) !== null,
@@ -4475,7 +4479,7 @@ it('drops a linked window when the normal latest poll resets its epoch', async (
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') === null &&
+      !isLinkedWindowOpen() &&
       container.querySelector(
         '[data-message-id="fixture-epoch-poll-linked-message"]',
       ) === null &&
@@ -4493,13 +4497,12 @@ it('drops a linked window when the normal latest poll resets its epoch', async (
       container.querySelector(
         '[data-message-id="fixture-epoch-poll-latest-message"]',
       ) !== null,
-    backToLatestVisible:
-      container.querySelector('.conversation-back-to-latest') !== null,
+    linkedWindowOpen: isLinkedWindowOpen(),
   })
   expect(snapshot()).toEqual({
     linkedWindowVisible: false,
     latestMessageVisible: true,
-    backToLatestVisible: false,
+    linkedWindowOpen: false,
   })
 })
 
@@ -4605,9 +4608,7 @@ it('updates latest-side status and proposal state while a linked window is open'
   act(() => {
     renderConversation(0)
   })
-  await waitForState(
-    () => container.querySelector('.conversation-back-to-latest') !== null,
-  )
+  await waitForState(() => isLinkedWindowOpen())
 
   act(() => {
     renderConversation(1)
@@ -4769,8 +4770,7 @@ it('keeps the loaded latest range ahead of the gap as it grows', async () => {
   )
 
   const snapshot = () => ({
-    backToLatestVisible:
-      container.querySelector('.conversation-back-to-latest') !== null,
+    linkedWindowOpen: isLinkedWindowOpen(),
     gapVisible: container.querySelector('.conversation-message-gap') !== null,
     firstLatestCount: container.querySelectorAll(
       '[data-message-id="fixture-growing-latest-0"]',
@@ -4783,7 +4783,7 @@ it('keeps the loaded latest range ahead of the gap as it grows', async () => {
     ).length,
   })
   expect(snapshot()).toEqual({
-    backToLatestVisible: true,
+    linkedWindowOpen: true,
     gapVisible: true,
     firstLatestCount: 1,
     lastLatestCount: 1,
@@ -4875,7 +4875,7 @@ it('places a queued message after the latest range while a linked window is open
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector(
         '[data-message-id="fixture-queued-latest-message"]',
       ) !== null,
@@ -4996,7 +4996,7 @@ it('applies an optimistic answer to a question in the latest range', async () =>
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector('.chat-question-card') !== null,
   )
   setTextareaValue(
@@ -5138,7 +5138,7 @@ it('drops the linked window when loading its gap resets the epoch', async () => 
   scrollMessageGapIntoView()
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') === null &&
+      !isLinkedWindowOpen() &&
       container.querySelector(
         '[data-message-id="fixture-epoch-linked-message"]',
       ) === null,
@@ -5153,8 +5153,7 @@ it('drops the linked window when loading its gap resets the epoch', async () => 
     latestMessageVisible:
       container.querySelector('[data-message-id="fixture-rebased-latest"]') !==
       null,
-    backToLatestVisible:
-      container.querySelector('.conversation-back-to-latest') !== null,
+    linkedWindowOpen: isLinkedWindowOpen(),
   })
   expect(snapshot()).toEqual({
     messageRequestPaths: [
@@ -5164,7 +5163,7 @@ it('drops the linked window when loading its gap resets the epoch', async () => 
     ],
     linkedAnchorVisible: false,
     latestMessageVisible: true,
-    backToLatestVisible: false,
+    linkedWindowOpen: false,
   })
 })
 
@@ -5273,7 +5272,7 @@ it('loads older linked-window messages with the positive start cursor', async ()
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector(
         '[data-message-id="fixture-positive-start-linked-message"]',
       ) !== null,
@@ -5306,15 +5305,14 @@ it('loads older linked-window messages with the positive start cursor', async ()
         )
         ?.textContent.replace('Copy link', ''),
     ],
-    backToLatestVisible:
-      container.querySelector('.conversation-back-to-latest') !== null,
+    linkedWindowOpen: isLinkedWindowOpen(),
   })
   expect(snapshot()).toEqual({
     olderPageRequests: [
       '/api/sessions/sample-session/messages?before=10&limit=100&epoch=fixture-positive-start-around-epoch&olderCursor=fixture-positive-start-around-cursor',
     ],
     linkedMessages: ['An older linked-window message.', 'The linked message.'],
-    backToLatestVisible: true,
+    linkedWindowOpen: true,
   })
 })
 
@@ -5429,11 +5427,7 @@ it('refreshes the normal latest conversation after the message link is consumed'
     )
   })
   await waitForState(() => messageRequestPaths.length === 3)
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.conversation-back-to-latest')
-      ?.click()
-  })
+  await clickBackToLatest()
   await waitForState(
     () =>
       container.querySelector(
@@ -5448,8 +5442,7 @@ it('refreshes the normal latest conversation after the message link is consumed'
       container.querySelector(
         '[data-message-id="fixture-consumed-polled-message"]',
       ) !== null,
-    backToLatestVisible:
-      container.querySelector('.conversation-back-to-latest') !== null,
+    linkedWindowOpen: isLinkedWindowOpen(),
   })
   expect(snapshot()).toEqual({
     messageRequestPaths: [
@@ -5459,7 +5452,7 @@ it('refreshes the normal latest conversation after the message link is consumed'
     ],
     consumedLinkedMessageIds: ['fixture-consumed-linked-message'],
     refreshedLatestMessageVisible: true,
-    backToLatestVisible: false,
+    linkedWindowOpen: false,
   })
 })
 
@@ -5569,7 +5562,7 @@ it('confirms a linked-window message from the normal latest conversation', async
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector('[data-testid="pending-message-operations"]')
         ?.textContent === '',
   )
@@ -5701,7 +5694,7 @@ it('confirms a message sent in a linked window from the latest refresh', async (
       '.conversation-composer textarea',
     )
     return (
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       composer instanceof HTMLTextAreaElement &&
       !composer.disabled
     )
@@ -7929,6 +7922,48 @@ it('moves on from a message of the open window to an earlier one', async () => {
   })
 })
 
+it('moves on from a message opened while the read after the earlier move was running', async () => {
+  const held = deferredResponse()
+  let reads = 0
+  await renderLatestOwnMessage((url) => {
+    if (url.includes('/own-messages?')) {
+      return Promise.resolve(jsonResponse(ownMessageList([3, 10])))
+    }
+    if (url.includes('around=fixture-own-10')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
+      )
+    }
+    if (url.includes('around=fixture-own-3')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(3, 'The first message.', 1, 96)),
+      )
+    }
+    // The first read belongs to the move, the second one follows it.
+    if (url.includes('/messages?from=') && ++reads === 2) return held.response
+    return undefined
+  })
+
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(
+    () => highlightedMessageIds().includes('fixture-own-10') && reads === 2,
+  )
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  // The second move's read ends in the same React update as this one, so
+  // `loading` never renders as true.
+  await held.resolve(ownMessagePage(100, 'The latest message.', 0, 0))
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-3'))
+  const earlier = highlightedMessageIds()
+  dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
+
+  const actual = () => ({ earlier, later: highlightedMessageIds() })
+  expect(actual()).toEqual({
+    earlier: ['fixture-own-3'],
+    later: ['fixture-own-10'],
+  })
+})
+
 function alertText() {
   return container.querySelector('[role="alert"]')?.textContent ?? null
 }
@@ -7953,8 +7988,16 @@ function conversationServer(conversation: {
   latestOlderLength?: number
   // Positions of tool summaries, all with the same content.
   toolSummaries?: number[]
+  // Messages that stand at these positions instead.
+  rows?: Partial<Record<number, ChatItem>>
 }) {
-  const { engine, own, unidentified = [], toolSummaries = [] } = conversation
+  const {
+    engine,
+    own,
+    unidentified = [],
+    toolSummaries = [],
+    rows = {},
+  } = conversation
   const id = (position: number) => `fixture-message-${String(position)}`
   // The messages in `[first, end)` of a conversation of `length` messages, as
   // counted from `head`.
@@ -7975,6 +8018,8 @@ function conversationServer(conversation: {
       Array.from({ length: end - first }, (_, offset): ChatItem => {
         const position = first + offset
         const text = `Message ${String(position)}.`
+        const row = rows[position]
+        if (row !== undefined) return row
         if (unidentified.includes(position)) return { type: 'narration', text }
         if (toolSummaries.includes(position)) {
           return {
@@ -8378,16 +8423,24 @@ it.each([
   async ({ olderLength, first }) => {
     keepGapUnread()
     // Message 205 both ends the linked page and heads the latest one.
+    const conversation = {
+      engine: 'claude' as const,
+      own: [304],
+      latestLength: 305,
+      aroundLength: 305,
+      pagesLength: 305,
+      unidentified: [205],
+      ...(olderLength === undefined ? {} : { olderLength }),
+    }
+    const server = conversationServer(conversation)
+    // It changes after the linked page is read, so that only a page of the gap
+    // tells the overlap.
+    const linkedPage = conversationServer({
+      ...conversation,
+      rows: { 205: { type: 'narration', text: 'Before the change.' } },
+    })
     await renderLatestOwnMessage(
-      conversationServer({
-        engine: 'claude',
-        own: [304],
-        latestLength: 305,
-        aroundLength: 305,
-        pagesLength: 305,
-        unidentified: [205],
-        ...(olderLength === undefined ? {} : { olderLength }),
-      }),
+      (url) => (url.includes('around=') ? linkedPage : server)(url),
       'fixture-message-185',
       'fixture-message-304',
     )
@@ -8416,6 +8469,367 @@ it.each([
       ids: fixtureMessageIds([first, 204], [206, 304]),
       gap: null,
       unidentified: 1,
+    })
+  },
+)
+
+const timestampedRow: ChatItem = {
+  type: 'narration',
+  text: 'Checking the fixture.',
+  timestamp: '2020-01-01T10:20:00.000Z',
+}
+const untimedRow: ChatItem = {
+  type: 'event',
+  kind: 'hook',
+  text: 'Fixture hook ran.',
+  failed: false,
+}
+
+it.each([
+  {
+    row: 'a timestamped row',
+    message: timestampedRow,
+    selector: '.chat-narration-message',
+    aroundLength: 305,
+  },
+  {
+    row: 'a timestamped row of a conversation that grew between the pages',
+    message: timestampedRow,
+    selector: '.chat-narration-message',
+    aroundLength: 306,
+  },
+])(
+  'shows $row that alone overlaps the latest messages once',
+  async ({ message, selector, aroundLength }) => {
+    keepGapUnread()
+    // Position 205 both ends the linked page and heads the latest one.
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [304],
+        latestLength: 305,
+        aroundLength,
+        rows: { 205: message },
+      }),
+      'fixture-message-185',
+      'fixture-message-304',
+    )
+    await waitForState(() =>
+      highlightedMessageIds().includes('fixture-message-185'),
+    )
+
+    const actual = () => ({
+      ...loadedMessages(),
+      rows: container.querySelectorAll(selector).length,
+    })
+    expect(actual()).toEqual({
+      ids: fixtureMessageIds([165, 204], [206, 304]),
+      gap: null,
+      rows: 1,
+    })
+  },
+)
+
+it.each([
+  { opened: 'on loading', linkedOnLoading: true, aroundLength: 305 },
+  { opened: 'after loading', linkedOnLoading: false, aroundLength: 305 },
+  {
+    opened: 'on loading a conversation that grew between the pages',
+    linkedOnLoading: true,
+    aroundLength: 306,
+  },
+])(
+  'leaves a message unread for a row without a timestamp that alone overlaps, $opened',
+  async ({ linkedOnLoading, aroundLength }) => {
+    keepGapUnread()
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [304],
+        latestLength: 305,
+        aroundLength,
+        pagesLength: 305,
+        rows: { 205: untimedRow },
+      }),
+      linkedOnLoading ? 'fixture-message-185' : undefined,
+      'fixture-message-304',
+    )
+    if (!linkedOnLoading) renderPaneWithLink('fixture-message-185')
+    await waitForState(() =>
+      highlightedMessageIds().includes('fixture-message-185'),
+    )
+    const state = () => ({
+      ...loadedMessages(),
+      rows: container.querySelectorAll('.chat-event').length,
+    })
+    const before = state()
+
+    await readGapToEnd()
+
+    const actual = () => ({ before, after: state() })
+    const ids = fixtureMessageIds([165, 204], [206, 304])
+    expect(actual()).toEqual({
+      before: { ids, gap: '1 message not loaded', rows: 1 },
+      after: { ids, gap: null, rows: 1 },
+    })
+  },
+)
+
+// Refreshes of the latest side carry `from` too, without a limit.
+function isGapRead(url: string) {
+  return url.includes('from=') && url.includes('&limit=')
+}
+
+it('shows a row without a timestamp once after a page of the gap ends on it', async () => {
+  keepGapUnread()
+  // The page read from position 106 ends at 205, which heads the latest side.
+  const server = conversationServer({
+    engine: 'claude',
+    own: [304],
+    latestLength: 305,
+    aroundLength: 305,
+    pagesLength: 305,
+    rows: { 205: untimedRow },
+  })
+  let releaseLaterReads: () => void = () => undefined
+  const laterReads = new Promise<void>((resolve) => {
+    releaseLaterReads = resolve
+  })
+  let reads = 0
+  await renderLatestOwnMessage(
+    (url) => {
+      const response = server(url)
+      if (!isGapRead(url) || response === undefined) return response
+      reads += 1
+      // Held back to see what the first page leaves on screen.
+      return reads === 1 ? response : laterReads.then(() => response)
+    },
+    'fixture-message-85',
+    'fixture-message-304',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-85'),
+  )
+  const rows = () => container.querySelectorAll('.chat-event').length
+
+  scrollMessageGapIntoView()
+  await waitForState(() => renderedMessageIds().includes('fixture-message-204'))
+  const afterOnePage = { ids: renderedMessageIds(), rows: rows() }
+  releaseLaterReads()
+  await readGapToEnd()
+
+  const actual = () => ({
+    afterOnePage,
+    after: { ...loadedMessages(), rows: rows() },
+  })
+  expect(actual()).toEqual({
+    afterOnePage: { ids: fixtureMessageIds([65, 204], [206, 304]), rows: 1 },
+    after: {
+      ids: fixtureMessageIds([65, 204], [206, 304]),
+      gap: null,
+      rows: 1,
+    },
+  })
+})
+
+it('keeps every message when the linked page is cut while the gap is being read', async () => {
+  keepGapUnread()
+  // Two different rows that look the same end the linked page and head the
+  // latest side.
+  const server = conversationServer({
+    engine: 'claude',
+    own: [304],
+    latestLength: 305,
+    aroundLength: 305,
+    pagesLength: 305,
+    rows: { 105: untimedRow, 205: untimedRow },
+  })
+  let releaseLatest: () => void = () => undefined
+  const latestHeld = new Promise<void>((resolve) => {
+    releaseLatest = resolve
+  })
+  let releaseFirstRead: () => void = () => undefined
+  const firstReadHeld = new Promise<void>((resolve) => {
+    releaseFirstRead = resolve
+  })
+  let reads = 0
+  await renderLatestOwnMessage(
+    (url) => {
+      const response = server(url)
+      if (response === undefined) return response
+      if (url.includes('/messages?limit=')) {
+        return latestHeld.then(() => response)
+      }
+      if (!isGapRead(url)) return response
+      reads += 1
+      return reads === 1 ? firstReadHeld.then(() => response) : response
+    },
+    'fixture-message-85',
+    'fixture-message-85',
+  )
+
+  scrollMessageGapIntoView()
+  await waitForState(() => reads === 1)
+  const readsBeforeLatest = reads
+  releaseLatest()
+  await waitForState(() => renderedMessageIds().includes('fixture-message-304'))
+  await act(async () => {
+    releaseFirstRead()
+    await new Promise((resolve) => window.setTimeout(resolve, 10))
+  })
+  await readGapToEnd()
+
+  const actual = () => ({
+    readsBeforeLatest,
+    ...loadedMessages(),
+    rows: container.querySelectorAll('.chat-event').length,
+  })
+  expect(actual()).toEqual({
+    readsBeforeLatest: 1,
+    ids: fixtureMessageIds([65, 104], [106, 204], [206, 304]),
+    gap: null,
+    rows: 2,
+  })
+})
+
+it('reads on past a page of the gap that holds only rows equal to the latest ones', async () => {
+  keepGapUnread()
+  const server = conversationServer({
+    engine: 'claude',
+    own: [304],
+    latestLength: 305,
+    aroundLength: 305,
+    // Ends the first page of the gap early.
+    pagesLength: 150,
+    rows: Object.fromEntries(
+      Array.from({ length: 198 }, (_, offset) => [106 + offset, untimedRow]),
+    ),
+  })
+  const reads: (string | null)[] = []
+  await renderLatestOwnMessage(
+    (url) => {
+      if (!isGapRead(url)) return server(url)
+      reads.push(new URL(url, window.location.origin).searchParams.get('from'))
+      return reads.length === 1
+        ? server(url)
+        : new Promise<Response>(() => undefined)
+    },
+    'fixture-message-85',
+    'fixture-message-304',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-85'),
+  )
+
+  scrollMessageGapIntoView()
+  await waitForState(() => loadedMessages().gap === '55 messages not loaded')
+  scrollMessageGapIntoView()
+  await waitForState(() => reads.length === 2)
+
+  // The linked page counts from position 65.
+  expect(reads).toEqual(['41', '85'])
+})
+
+it('keeps the message between equal rows that do not overlap', async () => {
+  keepGapUnread()
+  // The conversation grew by two messages between the pages, so that counting
+  // from the end puts the row at 207 where the one at 205 stands.
+  await renderLatestOwnMessage(
+    conversationServer({
+      engine: 'claude',
+      own: [306],
+      latestLength: 307,
+      aroundLength: 305,
+      pagesLength: 307,
+      rows: { 205: untimedRow, 207: untimedRow },
+    }),
+    'fixture-message-185',
+    'fixture-message-306',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-185'),
+  )
+  const state = () => ({
+    ...loadedMessages(),
+    rows: container.querySelectorAll('.chat-event').length,
+  })
+  const before = state()
+
+  await readGapToEnd()
+
+  const actual = () => ({ before, after: state() })
+  expect(actual()).toEqual({
+    before: {
+      ids: fixtureMessageIds([165, 204], [208, 306]),
+      gap: '1 message not loaded',
+      rows: 1,
+    },
+    after: {
+      ids: fixtureMessageIds([165, 204], [206, 206], [208, 306]),
+      gap: null,
+      rows: 2,
+    },
+  })
+})
+
+it.each([
+  {
+    rows: 'identical rows without a timestamp',
+    message: {
+      type: 'narration',
+      text: 'Checking the fixture.',
+    } satisfies ChatItem,
+    positions: [80, 200],
+    selector: '.chat-narration-message',
+    ids: fixtureMessageIds([40, 79], [201, 299]),
+  },
+  {
+    rows: 'two reports of a subagent with the same text',
+    message: {
+      type: 'subagent_report',
+      agent_id: 'fixture-agent-id',
+      agent_name: 'general-purpose',
+      text: 'The fictional task is complete.',
+    } satisfies ChatItem,
+    positions: [80, 200],
+    selector: '.chat-tool-summary',
+    ids: fixtureMessageIds([40, 79], [201, 299]),
+  },
+  {
+    rows: 'a row that the latest messages hold twice',
+    message: timestampedRow,
+    positions: [80, 200, 210],
+    selector: '.chat-narration-message',
+    ids: fixtureMessageIds([40, 79], [201, 209], [211, 299]),
+  },
+])(
+  'keeps the unread messages between $rows',
+  async ({ message, positions, selector, ids }) => {
+    keepGapUnread()
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [299],
+        rows: Object.fromEntries(
+          positions.map((position) => [position, message]),
+        ),
+      }),
+      'fixture-message-60',
+      'fixture-message-299',
+    )
+    await waitForState(() =>
+      highlightedMessageIds().includes('fixture-message-60'),
+    )
+
+    const actual = () => ({
+      ...loadedMessages(),
+      rows: container.querySelectorAll(selector).length,
+    })
+    // The linked page ends with the row at 80, which is left to the gap.
+    expect(actual()).toEqual({
+      ids,
+      gap: '120 messages not loaded',
+      rows: positions.length - 1,
     })
   },
 )
@@ -8723,13 +9137,22 @@ it.each([
   },
 )
 
+// Back to latest shows only away from the bottom, and these conversations are
+// too short to scroll. Without the scroll event the pane keeps following the
+// latest and moves back down on any resize.
 async function clickBackToLatest() {
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  mockScrollDimensions(scroll, 1000, 100)
+  // Not near the top, where scrolling loads older messages.
+  scrollToPosition(scroll, 500)
   await act(async () =>
     userEvent.click(
       requireElement(
-        Array.from(container.querySelectorAll('button')).find(
-          (button) => button.textContent === 'Back to latest ↓',
-        ) ?? null,
+        container.querySelector<HTMLButtonElement>(
+          '.conversation-back-to-latest',
+        ),
       ),
     ),
   )
