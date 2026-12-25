@@ -33,7 +33,8 @@ type RefreshLinkedMessageWindowOptions = {
   loadedConversation: ConversationResponse | null
   pendingPromptIdsQuery: string
   isCurrent: () => boolean
-  // A keyboard jump reads from a window that a failure has to leave open.
+  // Set for a keyboard jump: the window being read stays open if the lookup
+  // fails, though not if the message turns out to be missing.
   keepWindowOnFailure: boolean
 }
 
