@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { AppWorkspace } from '#app-workspace'
 import {
@@ -154,6 +154,8 @@ function AppContent() {
     doneExpanded,
     setError,
   })
+  // Set below: the navigation actions it needs come after the Later actions.
+  const openSessionRef = useRef<(sessionId: string) => void>(() => undefined)
   const {
     laterSessionId,
     laterTimes,
@@ -175,6 +177,9 @@ function AppContent() {
     navigableSessions: inboxSort.navigableSessions,
     pendingOperations,
     navigate,
+    openSession: (sessionId) => {
+      openSessionRef.current(sessionId)
+    },
     runSessionOperation,
     setError,
     setLaterExpanded,
@@ -303,6 +308,7 @@ function AppContent() {
     openSessionInInbox,
     openMessageInInbox,
   })
+  openSessionRef.current = openSessionFromNavigation
   const showMobileItem = inboxItemPane.pane?.type === 'item'
   useEffect(() => {
     if (!isMobile || showMobileConversation || showMobileItem) closeMobileNav()

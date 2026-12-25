@@ -142,6 +142,7 @@ function WorkspaceProbe({
     navigableSessions: sessions,
     pendingOperations: [],
     navigate: noop,
+    openSession: noop,
     runSessionOperation,
     setError: noop,
     setLaterExpanded: noop,

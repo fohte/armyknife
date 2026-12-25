@@ -40,6 +40,7 @@ export type AsyncActionStatus =
   | 'untilDoneResumed'
   | 'untilDoneFailed'
   | 'untilDoneNotifying'
+  | 'untilDoneSet'
   | 'restartingAll'
   | 'restartedAll'
   | 'restartAllPartial'
@@ -106,6 +107,8 @@ export type AsyncAction = {
   // Epoch ms that places the result line in the conversation instead of createdAt.
   positionedAt?: number
   untilDoneTarget?: string
+  // Shown in place of the session title.
+  sessionLabel?: string
   // The wait ended because a pull request got changes requested.
   changesRequested?: boolean
   workTypeName?: string
@@ -127,6 +130,7 @@ export type UntilDoneActionRecord = Pick<
   AsyncAction,
   | 'sessionId'
   | 'sessionTitle'
+  | 'sessionLabel'
   | 'untilDoneTarget'
   | 'changesRequested'
   | 'status'
@@ -134,7 +138,7 @@ export type UntilDoneActionRecord = Pick<
   | 'error'
 > & {
   kind: 'until_done'
-  status: 'untilDoneResumed' | 'untilDoneFailed'
+  status: 'untilDoneSet' | 'untilDoneResumed' | 'untilDoneFailed'
   onOpenSession: () => void
 }
 

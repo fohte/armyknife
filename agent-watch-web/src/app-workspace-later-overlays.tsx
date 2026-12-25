@@ -1,6 +1,10 @@
 import { type RefObject, useEffect, useRef, useState } from 'react'
 
 import { LaterMenu } from '#components/later-menu'
+import {
+  describeSavedWait,
+  type SavedWait,
+} from '#components/wait-condition-text'
 import { WaitPalette, type WaitPaletteError } from '#components/wait-palette'
 import type { LaterPreset, LaterPresetTimes } from '#session-navigation'
 import type { Session } from '#types'
@@ -19,7 +23,7 @@ type AppWorkspaceLaterOverlaysProps = {
   onCloseWaitPalette: () => void
   onOpenWaitPalette: (sessionId: string) => void
   onSelectLater: (sessionId: string, preset: LaterPreset) => void
-  onSubmitWaitForTargets: (targets: readonly string[]) => void
+  onSubmitWaitForTargets: (targets: readonly string[], saved: SavedWait) => void
   waitPalette: WaitPaletteState
   waitPaletteOpen: boolean
   waitPaletteSubmissionError: string | null
@@ -94,6 +98,11 @@ export function AppWorkspaceLaterOverlays({
               condition === 'approved' ? `approved:${reference}` : reference,
             ]
           }),
+          describeSavedWait(
+            waitPalette.selectedCandidates,
+            waitPalette.sessionTask,
+            waitPalette.linkedSessionCount,
+          ),
         )
       }}
       query={waitPalette.query}

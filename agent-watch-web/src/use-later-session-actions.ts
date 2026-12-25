@@ -2,6 +2,8 @@ import type { Result } from 'neverthrow'
 import type { Dispatch, SetStateAction } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
+import type { SavedWait } from '#components/wait-condition-text'
 import { getLaterPresetTimes } from '#session-actions'
 import type { HistoryMode, SessionHistoryState } from '#session-history'
 import type { LaterPreset, LaterPresetTimes } from '#session-navigation'
@@ -22,6 +24,7 @@ type UseLaterSessionActionsOptions = {
   navigableSessions: readonly Session[]
   pendingOperations: readonly { operation: SessionOperation }[]
   navigate: Navigate
+  openSession: (sessionId: string) => void
   runSessionOperation: (
     operation: SessionOperation,
   ) => Promise<Result<unknown, SessionOperationError>>
@@ -35,6 +38,7 @@ export function useLaterSessionActions({
   navigableSessions,
   pendingOperations,
   navigate,
+  openSession,
   runSessionOperation,
   setError,
   setLaterExpanded,
@@ -53,6 +57,8 @@ export function useLaterSessionActions({
   // function on each list update would render again.
   const sessionsRef = useRef(sessions)
   sessionsRef.current = sessions
+  const recordUntilDoneActions =
+    useOptionalAsyncActionFeedback()?.recordUntilDoneActions
 
   const openLater = useCallback(
     (id: string) => {
@@ -198,7 +204,7 @@ export function useLaterSessionActions({
   )
 
   const submitWaitForTargets = useCallback(
-    (targets: readonly string[]) => {
+    (targets: readonly string[], saved: SavedWait) => {
       if (laterSessionId === null) return
       const uniqueTargets = [
         ...new Set(targets.map((target) => target.trim()).filter(Boolean)),
@@ -217,6 +223,25 @@ export function useLaterSessionActions({
       }).then((result) => {
         result.match(
           () => {
+            recordUntilDoneActions?.(
+              [
+                {
+                  kind: 'until_done',
+                  status: 'untilDoneSet',
+                  sessionId: laterSessionId,
+                  sessionTitle:
+                    sessionsRef.current.find(({ id }) => id === laterSessionId)
+                      ?.title ?? '',
+                  sessionLabel: saved.sessions,
+                  untilDoneTarget: saved.conditions,
+                  createdAt: Date.now(),
+                  onOpenSession: () => {
+                    openSession(laterSessionId)
+                  },
+                },
+              ],
+              { showToast: true },
+            )
             finishLaterMutation()
             closeLater()
             if (isMobile) returnToInbox(laterSessionId)
@@ -236,6 +261,8 @@ export function useLaterSessionActions({
       finishLaterMutation,
       isMobile,
       laterSessionId,
+      openSession,
+      recordUntilDoneActions,
       returnToInbox,
       runSessionOperation,
       setError,

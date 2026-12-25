@@ -4,6 +4,7 @@ import type { BoardProject } from '#board-model'
 import type { PaletteItem } from '#command-palette-model'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
 import type { SessionTabReference } from '#components/session-view-tabs'
+import type { SavedWait } from '#components/wait-condition-text'
 import type { InboxItem } from '#inbox-items'
 import type { InboxSort } from '#inbox-sort'
 import type { LaunchSessionRequest } from '#new-session-api'
@@ -121,7 +122,7 @@ type AppWorkspaceActions = {
   submitLater: (id: string, preset: LaterPreset) => void
   submitBackNow: (id: string) => void
   openWaitPalette: (id: string) => void
-  submitWaitForTargets: (targets: readonly string[]) => void
+  submitWaitForTargets: (targets: readonly string[], saved: SavedWait) => void
   dispatchSessionOperation: (operation: SessionOperation) => void
   restartSession: (
     sessionId: string,

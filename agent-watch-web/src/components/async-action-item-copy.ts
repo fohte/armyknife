@@ -192,6 +192,10 @@ export function copyAsyncAction(action: AsyncAction) {
         }
       case 'untilDoneNotifying':
         return { title: 'Wait result received' }
+      case 'untilDoneSet': {
+        const target = action.untilDoneTarget ?? 'the waited work is done'
+        return { title: `Later until ${target}` }
+      }
       case 'untilDoneResumed': {
         const target = action.untilDoneTarget ?? 'the waited work'
         return { title: `Resumed · ${target}` }
@@ -288,7 +292,7 @@ export function copyAsyncAction(action: AsyncAction) {
           action.status === 'canceledAllRestarts' ||
           action.status === 'workTypeSet'
         ? 'success'
-        : action.status === 'queued'
+        : action.status === 'queued' || action.status === 'untilDoneSet'
           ? 'queued'
           : isAsyncActionFailureStatus(action.status)
             ? 'failure'

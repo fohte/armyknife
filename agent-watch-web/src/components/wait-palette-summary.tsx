@@ -3,6 +3,12 @@ import '#components/wait-palette.css'
 import { Fragment } from 'react'
 
 import { WaitConditionSelect } from '#components/wait-condition-select'
+import {
+  uniqueWaitConditions,
+  waitConditionSeparator,
+  waitConditionSubject,
+  waitConditionText,
+} from '#components/wait-condition-text'
 import type { WaitCandidate } from '#components/wait-palette-types'
 import type { PullRequestCondition } from '#types'
 
@@ -18,41 +24,21 @@ function ConditionText({
   onConditionChange,
   onEscape,
 }: { candidate: WaitCandidate } & ConditionHandlers) {
-  switch (candidate.kind) {
-    case 'task':
-      return candidate.number === undefined
-        ? `${candidate.title} is closed`
-        : `tq-${String(candidate.number)} is closed`
-    case 'pull-request': {
-      const subject =
-        candidate.number === undefined
-          ? candidate.title
-          : `PR #${String(candidate.number)}`
-      return (
-        <>
-          {subject} is{' '}
-          <WaitConditionSelect
-            subject={subject}
-            condition={candidate.condition ?? 'merged'}
-            onChange={(condition) => {
-              onConditionChange?.(candidate, condition)
-            }}
-            onEscape={onEscape}
-          />
-        </>
-      )
-    }
-    case 'issue':
-      return candidate.number === undefined
-        ? `${candidate.title} is closed`
-        : `issue #${String(candidate.number)} is closed`
-    case 'session': {
-      const task = candidate.sessionDetails?.task
-      return task === null || task === undefined
-        ? `the tq task for session “${candidate.title}” is closed`
-        : `tq-${String(task.number)} is closed`
-    }
-  }
+  if (candidate.kind !== 'pull-request') return waitConditionText(candidate)
+  const subject = waitConditionSubject(candidate)
+  return (
+    <>
+      {subject} is{' '}
+      <WaitConditionSelect
+        subject={subject}
+        condition={candidate.condition ?? 'merged'}
+        onChange={(condition) => {
+          onConditionChange?.(candidate, condition)
+        }}
+        onEscape={onEscape}
+      />
+    </>
+  )
 }
 
 function savedBlockersSentence(
@@ -83,26 +69,14 @@ export function WaitPaletteSummary({
   task: WaitCandidate
   linkedSessionCount: number
 } & ConditionHandlers) {
-  // A session and its task are one condition.
-  const conditions = Array.from(
-    new Map(
-      candidates.map((candidate) => [
-        candidate.reference ?? candidate.id,
-        candidate,
-      ]),
-    ).values(),
-  )
+  const conditions = uniqueWaitConditions(candidates)
   return (
     <div aria-label="Wait summary" className="wait-palette-summary">
       <p>
         Waits until{' '}
         {conditions.map((candidate, index) => (
           <Fragment key={candidate.id}>
-            {index === 0
-              ? null
-              : index === conditions.length - 1
-                ? ' and '
-                : ', '}
+            {waitConditionSeparator(index, conditions.length)}
             <ConditionText
               candidate={candidate}
               onConditionChange={onConditionChange}
