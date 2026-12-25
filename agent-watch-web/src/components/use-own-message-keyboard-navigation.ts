@@ -36,9 +36,12 @@ export function useOwnMessageKeyboardNavigation({
   const sourceRef = useRef(source)
   sourceRef.current = source
   const sessionId = source?.sessionId
-  const { moveTo, isLastTarget } = useOwnMessageMove(scrollRef, (messageId) => {
-    sourceRef.current?.open(messageId)
-  })
+  const { moveTo, isLastTarget, clearHighlight } = useOwnMessageMove(
+    scrollRef,
+    (messageId) => {
+      sourceRef.current?.open(messageId)
+    },
+  )
 
   useEffect(() => {
     if (isMobile || !isConversationTabActive || sessionId === undefined) return
@@ -121,8 +124,10 @@ export function useOwnMessageKeyboardNavigation({
     return () => {
       disposed = true
       window.removeEventListener('keydown', onKeyDown)
+      clearHighlight()
     }
   }, [
+    clearHighlight,
     isConversationTabActive,
     isLastTarget,
     isMobile,

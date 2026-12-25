@@ -172,7 +172,7 @@ it('stops message keyboard navigation and own-message scrolling after leaving Co
       ownNavigation: [true, false],
       activeScrollTargets: [messageGroup, ownMessage],
       inactiveScrollTargets: [],
-      ownMessageHighlighted: true,
+      ownMessageHighlighted: false,
       messageActionConnected: true,
     }
   }

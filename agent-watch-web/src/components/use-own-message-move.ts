@@ -84,5 +84,5 @@ export function useOwnMessageMove(
       : element === lastTarget
   }, [])
 
-  return { moveTo, isLastTarget }
+  return { moveTo, isLastTarget, clearHighlight }
 }

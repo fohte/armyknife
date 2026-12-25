@@ -22839,19 +22839,23 @@ it('asks again when the conversation is replaced while the list of own messages 
 
   await staleList.resolve(ownMessageList([10]))
   await settle()
+  const requestsBeforeKey = ownMessageRequests()
   dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
   await waitForState(() => highlightedMessageIds().length > 0)
 
   const actual = () => ({
+    requestsBeforeKey,
     highlighted: highlightedMessageIds(),
     ownMessageRequests: ownMessageRequests(),
   })
+  const requests = [
+    ownMessageListUrl,
+    `/api/sessions/sample-session/own-messages?before=100&epoch=${replacedEpoch}`,
+  ]
   expect(actual()).toEqual({
+    requestsBeforeKey: requests,
     highlighted: ['fixture-own-20'],
-    ownMessageRequests: [
-      ownMessageListUrl,
-      `/api/sessions/sample-session/own-messages?before=100&epoch=${replacedEpoch}`,
-    ],
+    ownMessageRequests: requests,
   })
 })
 
