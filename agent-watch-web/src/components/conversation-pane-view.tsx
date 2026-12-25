@@ -398,6 +398,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           <ConversationBackToLatest
             scrollRef={conversationScrollRef}
             onClick={handleBackToLatest}
+            isMobile={isMobile}
           />
         </div>
 
