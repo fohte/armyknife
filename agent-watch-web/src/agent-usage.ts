@@ -239,6 +239,10 @@ export function formatTokenCount(tokens: number) {
   return `${Number.isInteger(value) ? String(value) : value.toFixed(1)}k`
 }
 
+export function formatVersion(version: string) {
+  return version.startsWith('v') ? version : `v${version}`
+}
+
 export function formatResetTime(resetsAt: number | null, nowSeconds: number) {
   if (resetsAt === null) return '--'
   const remainingSeconds = Math.max(0, resetsAt - nowSeconds)

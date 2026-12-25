@@ -33,7 +33,10 @@ it('asks again about a path only until it is found', async () => {
   })
   files.request(key)
   await vi.waitFor(() => {
-    expect(files.lookup.get(key)).toEqual({ status: 'found', value: true })
+    expect(files.lookup.get(key)).toEqual({
+      status: 'found',
+      value: 'src/retry.ts',
+    })
   })
   files.request(key)
   await nextTask()

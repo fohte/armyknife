@@ -140,6 +140,7 @@ const appTestFiles = [
   'src/components/composer-attachments.browser.test.tsx',
   'src/components/session-info-column.test.tsx',
   'src/components/session-info-sheet.test.tsx',
+  'src/components/session-info-sheet-summary.test.tsx',
   'src/components/session-view-panel-stack.test.tsx',
   'src/components/session-view-tabs.test.tsx',
   'src/components/use-conversation-session-tabs.test.tsx',

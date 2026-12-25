@@ -17,7 +17,8 @@
 }
 
 .conversation-worktree-path-positioner {
-  z-index: 20;
+  /* Above the phone's bottom sheets. */
+  z-index: 1001;
 }
 
 .conversation-worktree-path-popup {
