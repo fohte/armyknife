@@ -133,7 +133,7 @@
   ) {
   box-sizing: border-box;
   max-width: 100%;
-  border: 1px dashed #71717a;
+  border: 1px dashed var(--aw-border-dashed);
   background: transparent;
 }
 

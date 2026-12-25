@@ -155,28 +155,43 @@ const filled = {
   rightGap: 0,
   narrowerThanColumn: true,
 }
+// The fill of an image is the image itself.
+const allFilled = [
+  filled,
+  { ...filled, background: 'rgba(0, 0, 0, 0)' },
+  filled,
+]
 
 it.each([
   {
     name: 'a queued message on a desktop',
     type: 'queued_user' as const,
+    undelivered: false,
     isMobile: false,
     expected: [outlined, outlined, outlined],
   },
   {
     name: 'a queued message on a phone',
     type: 'queued_user' as const,
+    undelivered: false,
     isMobile: true,
     expected: [outlined, outlined, outlined],
   },
   {
     name: 'a read message on a desktop',
     type: 'user_with_content' as const,
+    undelivered: false,
     isMobile: false,
-    // The fill of an image is the image itself.
-    expected: [filled, { ...filled, background: 'rgba(0, 0, 0, 0)' }, filled],
+    expected: allFilled,
   },
-])('frames each part of $name', ({ type, isMobile, expected }) => {
+  {
+    name: 'an undelivered message on a desktop',
+    type: 'queued_user' as const,
+    undelivered: true,
+    isMobile: false,
+    expected: allFilled,
+  },
+])('frames each part of $name', ({ type, undelivered, isMobile, expected }) => {
   container.style.cssText =
     'display: flex; flex-direction: column; width: 600px'
   container.className = 'conversation-scroll'
@@ -188,6 +203,7 @@ it.each([
         { type: 'image', source: imageSource, available: true },
         { type: 'file', name: 'sample.html' },
       ],
+      ...(undelivered ? { undelivered: true } : {}),
     },
     { isMobile },
   )
@@ -215,17 +231,27 @@ it.each([
   expect(frames()).toEqual(expected)
 })
 
-it('labels a queued prompt as Queued without its send time', () => {
+const sentAt = '2026-06-01T12:00:00Z'
+
+it.each([
+  { name: 'queued', undelivered: false, label: 'You · Queued' },
+  {
+    name: 'undelivered',
+    undelivered: true,
+    label: `You · ${formatMessageTime(sentAt, now) ?? 'invalid timestamp'}`,
+  },
+])('labels a $name prompt', ({ undelivered, label }) => {
   render({
     type: 'queued_user',
     content: [{ type: 'text', text: 'Please rerun the example check.' }],
-    timestamp: '2026-06-01T12:00:00Z',
+    timestamp: sentAt,
+    ...(undelivered ? { undelivered: true } : {}),
   })
 
   expect(snapshot()).toEqual([
     {
       className: 'chat-from',
-      text: 'You · Queued',
+      text: label,
       source: null,
     },
     {
