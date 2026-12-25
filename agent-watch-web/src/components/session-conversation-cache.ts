@@ -19,6 +19,13 @@ type SessionConversationCacheValue = {
   getCachedConversation: (sessionId: string) => CachedConversation | undefined
   setCachedConversation: (sessionId: string, cached: CachedConversation) => void
   clearCachedConversation: (sessionId: string) => void
+  subscribeReload: (
+    sessionId: string,
+    reload: () => Promise<void>,
+  ) => () => void
+  reloadConversation: (sessionId: string) => Promise<void>
+  markPromptCancelled: (queuedPromptId: string) => void
+  isPromptCancelled: (queuedPromptId: string) => boolean
 }
 
 const SessionConversationCacheContext =
@@ -26,6 +33,9 @@ const SessionConversationCacheContext =
 
 function createSessionConversationCache(): SessionConversationCacheValue {
   const conversations = new Map<string, CachedConversation>()
+  // The open conversations, which a session can get anew while an action runs.
+  const reloads = new Map<string, Set<() => Promise<void>>>()
+  const cancelledPromptIds = new Set<string>()
 
   return {
     getCachedConversation(sessionId) {
@@ -45,6 +55,23 @@ function createSessionConversationCache(): SessionConversationCacheValue {
     },
     clearCachedConversation(sessionId) {
       conversations.delete(sessionId)
+    },
+    subscribeReload(sessionId, reload) {
+      const listeners = reloads.get(sessionId) ?? new Set()
+      listeners.add(reload)
+      reloads.set(sessionId, listeners)
+      return () => {
+        listeners.delete(reload)
+      }
+    },
+    async reloadConversation(sessionId) {
+      await Promise.all(Array.from(reloads.get(sessionId) ?? [], (r) => r()))
+    },
+    markPromptCancelled(queuedPromptId) {
+      cancelledPromptIds.add(queuedPromptId)
+    },
+    isPromptCancelled(queuedPromptId) {
+      return cancelledPromptIds.has(queuedPromptId)
     },
   }
 }

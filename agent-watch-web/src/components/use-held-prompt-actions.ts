@@ -1,17 +1,20 @@
+import { useEffect, useRef } from 'react'
+
 import {
   type AsyncActionOutcome,
   isAsyncActionRunningStatus,
   useAsyncActionStarter,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
+import { useSessionConversationCache } from '#components/session-conversation-cache'
 import { prependSessionAttachments } from '#components/use-attachments'
 import { prependComposerDraftForSession } from '#components/use-composer-draft'
 import { isOkResponse, postQueuedPromptAction } from '#queued-prompt-http'
 import type { ChatItem } from '#types'
 
 export type HeldPromptProps = {
-  // Send now and Cancel cannot be used: one of them is running, or the server
-  // does not have the message yet.
+  // Send now and Cancel cannot be used: one of them is running, the message is
+  // already cancelled, or the server does not have it yet.
   busy: boolean
   onSendNow: () => void
   onCancel: () => void
@@ -51,7 +54,7 @@ function failure(
   return message === 'queued prompt is not held'
     ? {
         status,
-        error: 'The message was already sent or cancelled.',
+        error: 'The message is no longer waiting.',
         retryable: false,
       }
     : { status, error: message }
@@ -72,6 +75,18 @@ export function useHeldPromptActions({
   // Read from the actions, so it holds after leaving the session and on Retry.
   const actions = useOptionalAsyncActionFeedback()?.actions ?? []
 
+  const cache = useSessionConversationCache()
+  const onRefreshRef = useRef(onRefresh)
+  onRefreshRef.current = onRefresh
+  useEffect(
+    () => cache?.subscribeReload(sessionId, () => onRefreshRef.current()),
+    [cache, sessionId],
+  )
+  // The result can arrive, or be retried, after this conversation is replaced.
+  const reload = async () => {
+    await (cache === null ? onRefresh() : cache.reloadConversation(sessionId))
+  }
+
   const sendNow = (queuedPromptId: string) => {
     startAsyncAction({
       kind: 'send_held_message',
@@ -85,7 +100,7 @@ export function useHeldPromptActions({
           'send-now',
           isOkResponse,
         )
-        await onRefresh()
+        await reload()
         return result.match(
           (): AsyncActionOutcome => ({ status: 'messageSent' }),
           (error) => failure('sendMessageFailed', error),
@@ -108,10 +123,11 @@ export function useHeldPromptActions({
           isCancelResponse,
         )
         if (result.isOk()) {
+          cache?.markPromptCancelled(queuedPromptId)
           prependSessionAttachments(sessionId, result.value.attachments)
           prependComposerDraftForSession(sessionId, result.value.content)
         }
-        await onRefresh()
+        await reload()
         return result.match(
           (): AsyncActionOutcome => ({ status: 'messageCancelled' }),
           (error) => failure('cancelMessageFailed', error),
@@ -128,6 +144,7 @@ export function useHeldPromptActions({
         // The server does not have the message yet.
         message.sending === true ||
         id === undefined ||
+        cache?.isPromptCancelled(id) === true ||
         actions.some(
           (action) =>
             action.queuedPromptId === id &&

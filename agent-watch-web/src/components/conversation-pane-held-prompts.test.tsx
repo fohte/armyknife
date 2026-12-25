@@ -5,6 +5,7 @@ import { userEvent } from 'vitest/browser'
 
 import { AsyncActionFeedbackProvider } from '#async-action-feedback'
 import { ConversationPane } from '#components/conversation-pane'
+import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import { clearSessionAttachments } from '#components/use-composer-message'
 import { SessionOperationProvider } from '#session-operation-context'
 import type { ChatItem, Session, SessionActions } from '#types'
@@ -96,7 +97,8 @@ function replyField(): HTMLTextAreaElement {
   return field
 }
 
-// Renders the conversation, with `respond` answering the POST requests.
+// Renders the conversation, with `respond` answering the POST requests. Returns
+// a function that replaces the pane, as reselecting the session does.
 async function renderPane(
   messages: () => ChatItem[],
   respond: (url: string, body: unknown) => Response | Promise<Response>,
@@ -129,24 +131,80 @@ async function renderPane(
     }),
   )
   root = createRoot(container)
-  act(() =>
-    root?.render(
-      <AsyncActionFeedbackProvider>
-        <SessionOperationProvider>
-          <ConversationPane
-            session={session}
-            shouldSkipSessionTreeFetch
-            initialSessionTree={[]}
-            refreshKey={0}
-            sessionTreeRefreshKey={0}
-            onSelectSession={() => undefined}
-          />
-        </SessionOperationProvider>
-      </AsyncActionFeedbackProvider>,
-    ),
-  )
+  const render = (paneKey: number) => {
+    act(() =>
+      root?.render(
+        <AsyncActionFeedbackProvider>
+          <SessionConversationCacheProvider>
+            <SessionOperationProvider>
+              <ConversationPane
+                key={paneKey}
+                session={session}
+                shouldSkipSessionTreeFetch
+                initialSessionTree={[]}
+                refreshKey={0}
+                sessionTreeRefreshKey={0}
+                onSelectSession={() => undefined}
+              />
+            </SessionOperationProvider>
+          </SessionConversationCacheProvider>
+        </AsyncActionFeedbackProvider>,
+      ),
+    )
+  }
+  render(0)
   await waitFor(() => document.querySelector('textarea:enabled') !== null)
+  return () => {
+    render(1)
+  }
 }
+
+const cancelledResponse = () =>
+  jsonResponse({ ok: true, content: 'Held text', attachments: [] })
+
+it('reloads the conversation opened while a Cancel was running', async () => {
+  let held = [heldMessage]
+  let resolveCancel: (response: Response) => void = () => undefined
+  const cancel = new Promise<Response>((resolve) => {
+    resolveCancel = resolve
+  })
+  const reopen = await renderPane(
+    () => held,
+    () => cancel,
+  )
+  await waitFor(() => document.querySelector('.chat-held-cancel') !== null)
+  await act(async () => userEvent.click(find('.chat-held-cancel')))
+  reopen()
+  await waitFor(() => document.querySelector('.chat-held-cancel') !== null)
+
+  held = []
+  await act(async () => {
+    resolveCancel(cancelledResponse())
+    await cancel
+  })
+  await waitFor(() => document.querySelector('.chat-held-actions') === null)
+
+  expect(document.querySelector('.chat-held-actions')).toBeNull()
+})
+
+it('cannot cancel again a cancelled message that is still shown', async () => {
+  await renderPane(() => [heldMessage], cancelledResponse)
+  await waitFor(() => document.querySelector('.chat-held-cancel') !== null)
+
+  await act(async () => userEvent.click(find('.chat-held-cancel')))
+  await waitFor(
+    () => document.querySelector('.async-action-item--success') !== null,
+  )
+
+  const snapshot = () => ({
+    draft: replyField().value,
+    disabled: Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.chat-held-actions button'),
+      (button) => button.disabled,
+    ),
+  })
+  expect(snapshot()).toEqual({ draft: 'Held text', disabled: [true, true] })
+})
 
 it.each([
   {
@@ -301,7 +359,7 @@ it('offers no retry for a message that is no longer held', async () => {
   expect(snapshot()).toEqual({
     urls: ['/api/sessions/held-session/queued-prompts/held-prompt/send-now'],
     title: 'Could not send message',
-    error: 'The message was already sent or cancelled.',
+    error: 'The message is no longer waiting.',
     buttons: ['Dismiss'],
   })
 })

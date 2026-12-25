@@ -64,7 +64,7 @@
 }
 
 .composer-when-idle-button kbd {
-  color: var(--aw-text-secondary);
+  color: var(--aw-text-muted);
   font-family: inherit;
   font-size: 11.5px;
 }
