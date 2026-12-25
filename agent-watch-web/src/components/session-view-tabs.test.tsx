@@ -197,6 +197,7 @@ it('widens each tab by 8px beside its text while the underline keeps the text wi
       underlineBeforeText: Math.round(textLeft - underline.left),
       underlineAfterText: Math.round(underline.right - textRight),
       underlineWidth: getComputedStyle(label).borderBottomWidth,
+      underlineColor: getComputedStyle(label).borderBottomColor,
     }
   })
 
@@ -207,7 +208,12 @@ it('widens each tab by 8px beside its text while the underline keeps the text wi
     underlineAfterText: 0,
     underlineWidth: '2px',
   }
-  expect(layout).toEqual([expected, expected, expected])
+  const unselected = { ...expected, underlineColor: transparent }
+  expect(layout).toEqual([
+    { ...expected, underlineColor: bright },
+    unselected,
+    unselected,
+  ])
 })
 
 it('scrolls the selected tab only when its selection or tab order changes', () => {
