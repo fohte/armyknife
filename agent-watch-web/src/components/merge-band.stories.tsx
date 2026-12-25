@@ -95,6 +95,11 @@ export const MergeFailedCanBeRetried: Story = {
   args: { rows: [row('mergeFailed', failedReason)] },
 }
 
+export const MergeFailedCannotBeRetried: Story = {
+  name: 'A failed merge that cannot be retried shows its reason and no button',
+  args: { rows: [{ ...row('mergeFailed', 'CI failed'), canRetry: false }] },
+}
+
 export const SeveralPullRequestsCanBeMerged: Story = {
   name: 'The band stacks a row for each mergeable pull request',
   args: {

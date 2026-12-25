@@ -79,6 +79,7 @@ it('shows each merge state with a control only when it can be acted on', () => {
       container.querySelectorAll<HTMLElement>('.merge-band-row'),
       (row) => ({
         status: row.querySelector('.merge-band-heading strong')?.textContent,
+        reason: row.querySelector('.merge-band-reason')?.getAttribute('title'),
         detail: row.querySelector('.merge-band-detail')?.textContent,
         action: (() => {
           const button = row.querySelector<HTMLButtonElement>('button')
@@ -96,7 +97,9 @@ it('shows each merge state with a control only when it can be acted on', () => {
   expect(snapshot()).toEqual([
     {
       status: 'Ready to merge',
-      detail: '#42 Show delivery status in the session header',
+      reason: undefined,
+      detail:
+        'example-org/example-service#42 Show delivery status in the session header',
       action: {
         label: 'Merge',
         disabled: false,
@@ -105,7 +108,9 @@ it('shows each merge state with a control only when it can be acted on', () => {
     },
     {
       status: 'Merging…',
-      detail: '#43 Show delivery status in the session header',
+      reason: undefined,
+      detail:
+        'example-org/example-service#43 Show delivery status in the session header',
       action: {
         label: 'Merging…',
         disabled: true,
@@ -114,7 +119,9 @@ it('shows each merge state with a control only when it can be acted on', () => {
     },
     {
       status: 'Merge failed',
-      detail: '#44 The base branch changed.',
+      reason: 'The base branch changed.',
+      detail:
+        'example-org/example-service#44 Show delivery status in the session header',
       action: {
         label: 'Retry',
         disabled: false,
@@ -123,13 +130,15 @@ it('shows each merge state with a control only when it can be acted on', () => {
     },
     {
       status: 'Merge failed',
-      detail: '#45 CI failed',
+      reason: 'CI failed',
+      detail:
+        'example-org/example-service#45 Show delivery status in the session header',
       action: null,
     },
   ])
 })
 
-it('links the number and title to the pull request, but not the failure reason', () => {
+it('links each pull request with its repository, number, and title', () => {
   render([
     { pullRequest, status: 'ready' },
     {
@@ -147,12 +156,12 @@ it('links the number and title to the pull request, but not the failure reason',
     }))
   expect(links()).toEqual([
     {
-      text: '#42 Show delivery status in the session header',
+      text: 'example-org/example-service#42 Show delivery status in the session header',
       href: 'https://github.com/example-org/example-service/pull/42',
       target: '_blank',
     },
     {
-      text: '#43',
+      text: 'example-org/example-service#43 Show delivery status in the session header',
       href: 'https://github.com/example-org/example-service/pull/43',
       target: '_blank',
     },
