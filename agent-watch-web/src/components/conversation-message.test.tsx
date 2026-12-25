@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 
 import { renderConversationMessage } from '#components/conversation-message'
 import { ConversationMessageRow } from '#components/conversation-message-row'
-import type { ChatItem } from '#types'
+import type { ChatItem, UntilDoneTarget } from '#types'
 
 const localImagePath = '/Users/guest/screenshot.png'
 const servedImageSource =
@@ -138,7 +138,7 @@ const untilDoneDividerCases: {
       },
     },
     expectedMarkup:
-      '<div class="chat-event" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was merged · resumed"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-pr-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was merged · resumed</span></span></div>',
+      '<div class="chat-event" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was merged · resumed"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was merged · resumed</span></span></div>',
   },
   {
     name: 'approved wait',
@@ -165,14 +165,14 @@ const untilDoneDividerCases: {
       },
     },
     expectedMarkup:
-      '<div class="chat-event" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was approved · resumed"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-pr-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was approved · resumed</span></span></div>',
+      '<div class="chat-event" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was approved · resumed"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was approved · resumed</span></span></div>',
   },
   {
     name: 'failed wait',
     message: {
       type: 'event',
       kind: 'armyknife',
-      text: 'Retry uploads after a rate limit was closed without merging · needs action',
+      text: 'Retry uploads after a rate limit was closed without merging · back in Needs action',
       failed: true,
       untilDoneResult: {
         outcome: 'failed',
@@ -192,7 +192,7 @@ const untilDoneDividerCases: {
       },
     },
     expectedMarkup:
-      '<div class="chat-event" data-failed="true" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was closed without merging · needs action"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-pr-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was closed without merging · needs action</span></span></div>',
+      '<div class="chat-event" data-failed="true" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was closed without merging · back in Needs action"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was closed without merging · back in Needs action</span></span></div>',
   },
   {
     // The other target shares the title, so linking it would point at the wrong pull request.
@@ -228,7 +228,7 @@ const untilDoneDividerCases: {
       },
     },
     expectedMarkup:
-      '<div class="chat-event" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was not approved · changes requested · resumed"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-pr-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was not approved · changes requested · resumed</span></span></div>',
+      '<div class="chat-event" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was not approved · changes requested · resumed"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was not approved · changes requested · resumed</span></span></div>',
   },
 ]
 
@@ -238,6 +238,94 @@ it.each(untilDoneDividerCases)(
     expect(renderConversationCardMarkup(message)).toBe(expectedMarkup)
   },
 )
+
+function setTarget(
+  kind: UntilDoneTarget['kind'],
+  url: string,
+  title: string,
+): UntilDoneTarget {
+  return {
+    id: url,
+    kind,
+    reference: url,
+    title,
+    url,
+    state: 'waiting',
+  }
+}
+
+const pullRequestUrl = 'https://example.test/org/service/pull/12'
+const issueUrl = 'https://example.test/org/service/issues/34'
+const pullRequestTarget = setTarget(
+  'github_pull_request',
+  pullRequestUrl,
+  'Retry uploads',
+)
+const pullRequestLink = `<a class="chat-event-target" href="${pullRequestUrl}" title="${pullRequestUrl}"><span class="chat-event-reference">PR #12</span> Retry uploads</a>`
+const untitledLink = `<a class="chat-event-target" href="${pullRequestUrl}" title="${pullRequestUrl}"><span class="chat-event-reference">PR #12</span></a>`
+const issueTarget = setTarget('github_issue', issueUrl, 'Record retries')
+const issueLink = `<a class="chat-event-target" href="${issueUrl}" title="${issueUrl}"><span class="chat-event-reference">issue #34</span> Record retries</a>`
+const taskTarget: UntilDoneTarget = {
+  id: 'fixture-task-58',
+  kind: 'tq_task',
+  reference: '58',
+  title: 'Announce the release',
+  url: null,
+  state: 'waiting',
+}
+const taskLink =
+  '<a class="chat-event-target" href="https://tq.fohte.net/tasks/fixture-task-58" title="58"><span class="chat-event-reference">tq-58</span> Announce the release</a>'
+
+it.each([
+  {
+    name: 'merge wait saved without a condition',
+    targets: [pullRequestTarget],
+    expected: `${pullRequestLink} is merged`,
+  },
+  {
+    name: 'approval wait',
+    targets: [{ ...pullRequestTarget, condition: 'approved' as const }],
+    expected: `${pullRequestLink} is approved`,
+  },
+  {
+    name: 'issue wait',
+    targets: [issueTarget],
+    expected: `${issueLink} is closed`,
+  },
+  {
+    name: 'tq task wait',
+    targets: [taskTarget],
+    expected: `${taskLink} is closed`,
+  },
+  {
+    name: 'wait on several targets',
+    targets: [pullRequestTarget, issueTarget, taskTarget],
+    expected: `${pullRequestLink} is merged, ${issueLink} is closed, ${taskLink} is closed`,
+  },
+  {
+    name: 'wait on an empty title',
+    targets: [{ ...pullRequestTarget, title: '' }],
+    expected: `${untitledLink} is merged`,
+  },
+  {
+    name: 'wait whose title is the URL',
+    targets: [{ ...pullRequestTarget, title: pullRequestUrl }],
+    expected: `${untitledLink} is merged`,
+  },
+])('renders the set line of a $name', ({ targets, expected }) => {
+  const markup = renderConversationCardMarkup({
+    type: 'event',
+    kind: 'armyknife',
+    text: 'Later until fixture targets',
+    failed: false,
+    targets,
+    setAt: '2030-05-02T10:00:00.000Z',
+  })
+
+  expect(markup).toBe(
+    `<div class="chat-event" data-kind="armyknife" data-until-done="true"><span class="chat-event-text">Later until ${expected}</span></div>`,
+  )
+})
 
 it('renders narration as muted conversation text', () => {
   expect(

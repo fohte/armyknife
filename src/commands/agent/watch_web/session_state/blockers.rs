@@ -143,7 +143,8 @@ fn resolve_wait_targets(
                 return store::WatchWebWaitTarget {
                     id: task.id.clone(),
                     kind: store::WatchWebWaitTargetKind::TqTask,
-                    reference: target.clone(),
+                    // The target is the task's internal ID; people know the task by its number.
+                    reference: task.number.to_string(),
                     title: task.title.clone(),
                     url: None,
                     state: task_blocker_state(task.status).to_owned(),
@@ -307,7 +308,7 @@ mod resolve_wait_targets_tests {
             resolve_wait_targets(
                 &details,
                 &[
-                    "42".to_owned(),
+                    "fixture-blocker-task-id".to_owned(),
                     issue_url.to_owned(),
                     pull_request_url.to_owned(),
                 ],

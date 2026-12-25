@@ -232,7 +232,7 @@ export const UntilDoneWaitNeedsAction: Story = {
     message: {
       type: 'event',
       kind: 'armyknife',
-      text: 'Retry uploads after a rate limit was closed without merging · needs action',
+      text: 'Retry uploads after a rate limit was closed without merging · back in Needs action',
       failed: true,
       timestamp: '2030-05-02T10:00:00.000Z',
       untilDoneResult: {

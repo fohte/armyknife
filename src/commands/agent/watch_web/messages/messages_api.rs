@@ -270,7 +270,7 @@ fn until_done_result_text(
     let outcome = match result.outcome {
         _ if ended_by_changes => "changes requested · resumed",
         crate::commands::agent::store::WatchWebUntilDoneOutcome::Resumed => "resumed",
-        crate::commands::agent::store::WatchWebUntilDoneOutcome::Failed => "needs action",
+        crate::commands::agent::store::WatchWebUntilDoneOutcome::Failed => "back in Needs action",
     };
     format!("{targets} · {outcome}")
 }
@@ -403,7 +403,7 @@ mod tests {
     #[case::failure_keeps_every_settled_target(
         WatchWebUntilDoneOutcome::Failed,
         "failed",
-        "Sample change 1 was closed without merging, Sample change 2 was not approved · needs action"
+        "Sample change 1 was closed without merging, Sample change 2 was not approved · back in Needs action"
     )]
     fn until_done_result_text_with_changes_requested(
         #[case] outcome: WatchWebUntilDoneOutcome,
@@ -460,7 +460,7 @@ mod tests {
         WatchWebUntilDoneOutcome::Failed,
         "failed",
         None,
-        "was closed without merging · needs action",
+        "was closed without merging · back in Needs action",
         true
     )]
     fn until_done_results_become_timed_conversation_dividers(
