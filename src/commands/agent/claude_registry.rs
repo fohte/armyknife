@@ -35,6 +35,21 @@ struct RegistryEntry {
     messaging_socket_path: Option<String>,
     #[serde(default)]
     tmux: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default, rename = "statusUpdatedAt")]
+    status_updated_at: Option<u64>,
+}
+
+/// What Claude Code reports about the turn of a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TurnStatus {
+    Idle,
+    /// `since` stays the same throughout a turn, so a new value means another turn.
+    Busy {
+        since: u64,
+    },
+    Other,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -133,6 +148,29 @@ pub(crate) fn running_pids() -> anyhow::Result<HashMap<String, u32>> {
         .into_iter()
         .map(|(session_id, entry)| (session_id, entry.pid))
         .collect())
+}
+
+/// `None` when no running process reports a readable status for `session_id`.
+pub(crate) fn turn_status(session_id: &str) -> Option<TurnStatus> {
+    let home = crate::shared::dirs::home_dir()?;
+    turn_status_in(&home, session_id, is_registrant_running)
+}
+
+fn turn_status_in(
+    home: &Path,
+    session_id: &str,
+    is_running: impl Fn(&RegistryEntry) -> bool,
+) -> Option<TurnStatus> {
+    let entry = load_registry_entries_in(home, is_running)
+        .ok()?
+        .remove(session_id)?;
+    match entry.status.as_deref()? {
+        "idle" => Some(TurnStatus::Idle),
+        "busy" => entry
+            .status_updated_at
+            .map(|since| TurnStatus::Busy { since }),
+        _ => Some(TurnStatus::Other),
+    }
 }
 
 /// Reads every `~/.claude/sessions/*.json` file and returns a
@@ -620,6 +658,8 @@ mod tests {
                 .map(|offset| u64::try_from(own_start + offset).expect("positive timestamp")),
             messaging_socket_path: None,
             tmux: None,
+            status: None,
+            status_updated_at: None,
         };
 
         assert_eq!(is_registrant_running(&entry), expected);
@@ -639,6 +679,27 @@ mod tests {
                 .map_err(|error| error.kind()),
             Err(std::io::ErrorKind::NotADirectory),
         );
+    }
+
+    #[rstest]
+    #[case::idle(r#""status":"idle","statusUpdatedAt":1000"#, Some(TurnStatus::Idle))]
+    #[case::idle_without_update_time(r#""status":"idle""#, Some(TurnStatus::Idle))]
+    #[case::busy(
+        r#""status":"busy","statusUpdatedAt":1000"#,
+        Some(TurnStatus::Busy { since: 1000 })
+    )]
+    #[case::busy_without_update_time(r#""status":"busy""#, None)]
+    #[case::another_status(r#""status":"example""#, Some(TurnStatus::Other))]
+    #[case::no_status(r#""statusUpdatedAt":1000"#, None)]
+    fn turn_status_in_cases(
+        home: TempDir,
+        #[case] fields: &str,
+        #[case] expected: Option<TurnStatus>,
+    ) {
+        let content = format!(r#"{{"pid":111,"sessionId":"aaa",{fields}}}"#);
+        write_files(home.path(), &[("111.json", &content)]);
+
+        assert_eq!(turn_status_in(home.path(), "aaa", |_| true), expected);
     }
 
     #[rstest]

@@ -28,6 +28,7 @@ mod api_error;
 mod bang_commands;
 mod close;
 mod close_checks;
+mod interrupt;
 mod interrupt_locks;
 mod keyed_mutex_registry;
 pub(super) mod later_until_done;
@@ -313,6 +314,7 @@ mod tests {
 
     use super::close_checks::CloseChecks;
     use super::*;
+    use crate::commands::agent::claude_registry::TurnStatus;
     use crate::commands::agent::types::{MAIN_THREAD_AGENT_KEY, TmuxInfo};
 
     fn test_close_checks_inspector() -> CloseChecksInspector {
@@ -403,6 +405,9 @@ mod tests {
     #[path = "merge_pull_request.rs"]
     mod merge_pull_request;
 
+    #[path = "interrupt.rs"]
+    mod interrupt;
+
     #[derive(Clone)]
     enum FakeCloseFailure {
         DirtyWorktree,
@@ -458,6 +463,9 @@ mod tests {
                 tokio::sync::oneshot::Receiver<()>,
             )>,
         >,
+        // Indexed by the number of Escapes sent; the last one repeats.
+        pub(super) turn_statuses: Mutex<Vec<Option<TurnStatus>>>,
+        pub(super) escape_times: Mutex<Vec<tokio::time::Instant>>,
     }
 
     impl Default for FakeRuntime {
@@ -491,6 +499,11 @@ mod tests {
                 merge_error: Mutex::new(None),
                 merge_result: Mutex::new(crate::commands::gh::WatchWebPrMergeResult::Merged),
                 interrupt_gate: Mutex::new(None),
+                turn_statuses: Mutex::new(vec![
+                    Some(TurnStatus::Busy { since: 1 }),
+                    Some(TurnStatus::Idle),
+                ]),
+                escape_times: Mutex::new(Vec::new()),
             }
         }
     }
@@ -754,11 +767,21 @@ mod tests {
                 "socketPath": tmux_info.socket_path,
                 "keys": keys,
             }));
+            self.escape_times
+                .lock()
+                .unwrap()
+                .push(tokio::time::Instant::now());
             if let Some((started, release)) = self.interrupt_gate.lock().unwrap().take() {
                 let _ = started.send(());
                 let _ = release.blocking_recv();
             }
             Ok(true)
+        }
+
+        fn claude_turn_status(&self, _session_id: &str) -> Option<TurnStatus> {
+            let sent = self.escape_times.lock().unwrap().len();
+            let statuses = self.turn_statuses.lock().unwrap();
+            statuses.get(sent).or(statuses.last()).copied().flatten()
         }
 
         fn interrupt_codex(&self, thread_id: &str) -> Result<()> {
