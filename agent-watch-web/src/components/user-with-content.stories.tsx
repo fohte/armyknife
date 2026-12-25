@@ -277,6 +277,23 @@ export const QueuedImageOnly: Story = {
   },
 }
 
+export const QueuedPromptExplainsUnavailableImage: Story = {
+  name: 'A queued prompt explains its unavailable image inside the dashed frame',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [
+        { type: 'text', text: 'Inspect this screenshot.' },
+        {
+          type: 'image',
+          source: '/api/images/00000000-0000-4000-8000-000000000001.png',
+          available: false,
+        },
+      ],
+    },
+  },
+}
+
 export const UndeliveredResend: Story = {
   name: 'An undelivered message offers resend and discard',
   args: {

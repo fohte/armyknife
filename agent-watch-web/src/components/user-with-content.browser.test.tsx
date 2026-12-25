@@ -274,10 +274,11 @@ async function renderQueuedLargeImage(
   width: number,
   props: Partial<ComponentProps<typeof UserWithContent>> = {},
   before: readonly (typeof longTextPart)[] = [],
+  image = largeImagePart,
 ) {
   container.style.cssText = `display: flex; flex-direction: column; width: ${String(width)}px`
   container.className = 'conversation-scroll'
-  render({ type: 'queued_user', content: [...before, largeImagePart] }, props)
+  render({ type: 'queued_user', content: [...before, image] }, props)
   await container.querySelector<HTMLImageElement>('.chat-user-image')?.decode()
 }
 
@@ -312,6 +313,23 @@ it.each([
     expect(widths()).toEqual(expected)
   },
 )
+
+it('fits the outline to a tall image limited by its height', async () => {
+  const source =
+    'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22900%22 height=%221200%22/%3E'
+  await renderQueuedLargeImage(1000, {}, [], { ...imagePart, source })
+
+  const sizes = () => {
+    const image = container
+      .querySelector('.chat-user-image')
+      ?.getBoundingClientRect()
+    return {
+      frame: widthOf('.chat-user-frame'),
+      image: { width: image?.width, height: image?.height },
+    }
+  }
+  expect(sizes()).toEqual({ frame: 390, image: { width: 360, height: 480 } })
+})
 
 it('puts Show all right under its text at the full width of the outline', async () => {
   await renderQueuedLargeImage(1000, {}, [longTextPart])
