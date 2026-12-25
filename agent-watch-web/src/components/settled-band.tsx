@@ -43,8 +43,8 @@ export function SettledBand({
           // button under the pointer on a phone.
           onMouseDown={keepFieldFocused}
           onClick={() => {
-            // Leaving the field moves on. A phone may keep the focus on it
-            // through the press.
+            // Leaving the field moves on, and `keepFieldFocused` holds the
+            // focus there through the press.
             if (document.activeElement instanceof HTMLElement) {
               document.activeElement.blur()
             }

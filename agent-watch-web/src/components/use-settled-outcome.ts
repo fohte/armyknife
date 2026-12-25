@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef } from 'react'
 
 import { cardKey } from '#card-references'
+import { cardTypeOf } from '#components/inbox-item-content'
 import {
   findEndedQuestion,
   type SettledOutcome,
@@ -29,12 +30,7 @@ export function useSettledOutcome({
 }): SettledOutcome | null {
   const cards = useContext(ReferencedItemsContext)?.cards
   const { session, waiting } = item
-  const type =
-    waiting.kind === 'Proposal'
-      ? 'proposal'
-      : waiting.kind === 'Todo'
-        ? 'todo'
-        : null
+  const type = cardTypeOf(waiting.kind)
   const key =
     settled && type !== null && waiting.seq !== undefined
       ? cardKey(session.id, type, waiting.seq)

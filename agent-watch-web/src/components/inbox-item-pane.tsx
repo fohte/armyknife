@@ -33,7 +33,8 @@ export type InboxItemPaneProps = {
   position: InboxItemPaneViewProps['position']
   // Nothing is left to do for the item, which is still shown.
   settled?: boolean
-  // What the list says of a settled item, which only the conversation tells.
+  // Reports the word for how a settled item ended, which the list cannot tell
+  // by itself.
   onSettledWordChange?: (
     settled: { key: string; word: SettledWord } | null,
   ) => void

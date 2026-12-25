@@ -885,29 +885,54 @@ it.each([
 )
 
 it.each([
-  { name: 'its answer', answer: 'East', word: 'answered', detail: ' · East' },
-  { name: 'that it got none', answer: null, word: 'no answer', detail: '' },
+  {
+    name: 'its answer',
+    picked: false,
+    answer: 'East',
+    word: 'answered',
+    detail: ' · East',
+  },
+  {
+    name: 'its answer over the one picked here',
+    picked: true,
+    answer: 'East',
+    word: 'answered',
+    detail: ' · East',
+  },
+  {
+    name: 'that it got none',
+    picked: false,
+    answer: null,
+    word: 'no answer',
+    detail: '',
+  },
 ])(
   'says of a question ended elsewhere $name, and sends nothing from it',
-  async ({ answer, word, detail }) => {
+  async ({ picked, answer, word, detail }) => {
+    const asked = (
+      given: string | null,
+    ): Extract<ChatItem, { type: 'question' }> => ({
+      type: 'question',
+      questions: [
+        {
+          question: 'Which sample region?',
+          choices: [{ label: 'East' }, { label: 'West' }],
+          multi_select: true,
+          answer: given,
+        },
+      ],
+    })
     cardSeqs = []
-    chatMessages = [askedQuestion('sample-request')]
+    chatMessages = [{ ...asked(null), requestId: 'sample-request' }]
     await render([askingSession('sample-request'), session('b', [1])])
+    if (picked) {
+      // The second choice, West.
+      await clickElement(
+        element('.chat-question-choice-row:nth-child(2) button'),
+      )
+    }
     await focus(replyField)
-    chatMessages = [
-      {
-        type: 'question',
-        cancelled: answer === null,
-        questions: [
-          {
-            question: 'Which sample region?',
-            choices: [{ label: 'East' }, { label: 'West' }],
-            multi_select: false,
-            answer,
-          },
-        ],
-      },
-    ]
+    chatMessages = [{ ...asked(answer), cancelled: answer === null }]
     await publish([session('a', [], 'in_progress'), session('b', [1])])
     await press('1')
     await press('Escape', element('.chat-question-card'))
@@ -964,6 +989,8 @@ it('marks the option chosen elsewhere and answers no proposal from a settled ite
   await render([
     waitingFor({ kind: 'Proposal', seq: 1, title: 'Pick a sample' }),
   ])
+  // Picked but not sent, which must not read as the answer given elsewhere.
+  await clickElement(element('.chat-proposal-option'))
   await focus('.chat-proposal-comment')
   await publish([session('a', [], 'in_progress')])
   await act(async () => {
@@ -1004,6 +1031,35 @@ it('keeps the comment of a settled to-do open and its buttons shut', async () =>
     typing: document.activeElement === element(cardComment),
   })
   expect(actual()).toEqual({ disabled: [true, true], typing: true })
+})
+
+it('shuts the buttons of a permission approved elsewhere', async () => {
+  cardSeqs = []
+  chatMessages = [
+    {
+      type: 'permission',
+      requestId: 'sample-request',
+      tool: 'Bash',
+      description: 'Run the sample script',
+    },
+  ]
+  await render([
+    waitingFor({ kind: 'Approve', requestId: 'sample-request', tool: 'Bash' }),
+    session('b', [1]),
+  ])
+  await focus(replyField)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  const actual = () => ({
+    band: readSettled().band,
+    disabled: ['Approve', 'Reject'].map((label) => button(label).disabled),
+    sent: operations,
+  })
+  expect(actual()).toEqual({
+    band: 'Approve · answered now',
+    disabled: [true, true],
+    sent: [],
+  })
 })
 
 it('moves on from a settled item on Next item, which takes its band and row', async () => {
