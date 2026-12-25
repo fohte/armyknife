@@ -230,8 +230,7 @@
   font-size: 14px;
 }
 
-/* The button sizes every icon in it, which the reference icon has its own size
-   for. */
+/* Undoes the button's icon sizing to keep the reference icon at its own size. */
 .merge-band-first .reference-link-icon {
   width: 13px;
   height: 13px;

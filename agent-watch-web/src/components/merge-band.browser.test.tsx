@@ -129,6 +129,38 @@ it.each([
   },
 )
 
+it.each([
+  { status: 'ready', heading: 'Ready to merge', action: 'Merge' },
+  { status: 'merging', heading: 'Merging…', action: 'Merging…' },
+  { status: 'queued', heading: 'In the merge queue', action: 'Queued' },
+] as const)(
+  'keeps a single $status pull request in the two-line form',
+  ({ status, heading, action }) => {
+    render([numbered(42, status)])
+
+    const single = () => ({
+      heading: container.querySelector('.merge-band-heading strong')
+        ?.textContent,
+      detail: container.querySelector('.merge-band-detail')?.textContent,
+      action: container.querySelector('button')?.textContent,
+    })
+    expect(single()).toEqual({ heading, detail: detail(42), action })
+  },
+)
+
+it('closes the list when the line is pressed again', () => {
+  render([numbered(42), numbered(43)])
+  click('.merge-band-line')
+  click('.merge-band-line')
+
+  expect(band()).toEqual({
+    expanded: 'false',
+    counts: ['2 ready to merge'],
+    first: detail(42),
+    rows: 0,
+  })
+})
+
 it('lists failed pull requests first, with a control only when one can be used', () => {
   render([
     numbered(42),
