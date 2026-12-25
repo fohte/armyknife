@@ -1354,6 +1354,46 @@ const clickCases: PanelCase[] = [
     },
   },
   {
+    name: 'Tapping a directory on the iPhone + screen focuses the message',
+    place: 'pane',
+    isMobile: true,
+    action: () =>
+      userEvent.click(
+        requireElement(
+          '[aria-label="Select directory /Users/example/work/service"]',
+        ),
+      ),
+    snapshotFields: ['focused'],
+    expected: {
+      focused: 'First message',
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Composition Escape keeps the directory change open',
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.click(requireElement('[aria-label^="Change directory"]'))
+      dispatchKey({ key: 'Escape', isComposing: true })
+      dispatchKey({ key: 'Escape' }, 229)
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'Directory',
+      inputValue: '',
+      selectedOption: 'Select directory /Users/example/work/service',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
     name: 'Clicking the Directory field searches over the form',
     initial: { selectedDirectory, initialMessage: 'task' },
     action: () =>

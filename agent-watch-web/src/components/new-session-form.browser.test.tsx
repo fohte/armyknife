@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { NewSessionForm } from '#components/new-session-form'
+import { NewSessionPanel } from '#components/new-session-panel'
 import type { LaunchSessionRequest } from '#new-session-api'
 import {
   exampleModelOptions,
@@ -361,6 +362,50 @@ it.each([
       dropPrevented: dropEvent?.defaultPrevented ?? null,
     })
     expect(snapshot()).toEqual(expected)
+  },
+)
+
+it.each([
+  { name: 'the Directory field can be changed while idle', expected: false },
+  {
+    name: 'the Directory field is locked while images are being prepared',
+    isProcessingAttachments: true,
+    expected: true,
+  },
+  {
+    name: 'the Directory field is locked while the launch is being prepared',
+    isPreparingLaunch: true,
+    expected: true,
+  },
+  {
+    name: 'the Directory field is locked while a launch is pending',
+    launchPending: true,
+    expected: true,
+  },
+])(
+  '$name',
+  ({
+    isProcessingAttachments = false,
+    isPreparingLaunch = false,
+    launchPending = false,
+    expected,
+  }) => {
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <NewSessionPanel
+          place="pane"
+          state={makeState({ isProcessingAttachments, isPreparingLaunch })}
+          launchPending={launchPending}
+          onClose={() => undefined}
+          onStart={() => undefined}
+        />,
+      )
+    })
+
+    expect(requireButton('[aria-label^="Change directory"]').disabled).toBe(
+      expected,
+    )
   },
 )
 
