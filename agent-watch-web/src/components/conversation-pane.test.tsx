@@ -7936,6 +7936,7 @@ it.each([
 
 it('opens an own message again after reading on has dropped it', async () => {
   const total = { total: 1001, epoch: unloadedOwnEpoch }
+  let gapRead = false
   const { aroundRequests } = await renderLatestOwnMessage(
     (url) => {
       if (url.includes('/own-message?')) {
@@ -7954,7 +7955,10 @@ it('opens an own message again after reading on has dropped it', async () => {
         )
       }
       // More than the gap and the window hold, so the window drops its start.
-      if (url.includes('from=11&limit=')) {
+      // Once only: scrolling to the reopened message reads the gap again,
+      // which would drop it again.
+      if (url.includes('from=11&limit=') && !gapRead) {
+        gapRead = true
         return Promise.resolve(
           jsonResponse(
             messagesResponse(
@@ -8283,7 +8287,7 @@ it('moves to a queued message past the gap that the server does not count', asyn
           jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
         )
       }
-      if (url.includes('/messages?')) {
+      if (url.includes('/messages?') && !url.includes('&limit=')) {
         return Promise.resolve(
           jsonResponse(
             messagesResponse(
@@ -8299,7 +8303,8 @@ it('moves to a queued message past the gap that the server does not count', asyn
                 },
               ],
               [],
-              { start: 100, total: 101, epoch: unloadedOwnEpoch },
+              // The server counts the queued message in the total.
+              { start: 100, total: 102, epoch: unloadedOwnEpoch },
             ),
           ),
         )
