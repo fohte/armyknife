@@ -10,7 +10,7 @@ use super::{confirmed_queued_prompt_message_ids, supplement_skill_suggestions};
 use crate::commands::agent::store::{AgentTodo, PermissionRequestData, WatchWebQueuedPrompt};
 use crate::commands::agent::types::Session;
 
-/// What can change while an assembled conversation sits in the cache.
+/// Inputs for bringing a cached conversation up to date for the current request.
 pub(super) struct CachedRefresh<'a> {
     pub(super) session_id: &'a str,
     pub(super) session: &'a Session,
