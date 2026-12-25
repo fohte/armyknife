@@ -1,4 +1,6 @@
 .chat-user-group {
+  --chat-user-image-max-width: 560px;
+
   display: flex;
   max-width: 80%;
   align-self: flex-end;
@@ -27,7 +29,7 @@
 
 .chat-user-group .chat-user-image {
   display: block;
-  max-width: min(100%, 560px);
+  max-width: min(100%, var(--chat-user-image-max-width));
   max-height: 480px;
   border-radius: var(--aw-radius);
   object-fit: contain;
@@ -119,7 +121,7 @@
   color: var(--aw-text-muted);
 }
 
-/* One outline around a whole message that the session has not received. */
+/* One outline around a whole queued message that is still waiting to be read. */
 .chat-user-frame {
   display: flex;
   box-sizing: border-box;
@@ -170,7 +172,7 @@
 
 /* Not `100%`: a percentage is ignored when the width of the frame is taken. */
 .chat-user-frame > .image-lightbox-trigger {
-  max-width: 560px;
+  max-width: var(--chat-user-image-max-width);
 }
 
 .chat-user-group[data-undelivered='resend'],

@@ -203,7 +203,7 @@ const longTextPart = {
 
 it.each([
   {
-    name: 'a queued message that ends with a file on a desktop',
+    name: 'outlines the whole of a queued message that ends with a file on a desktop',
     type: 'queued_user' as const,
     content: [textPart, imagePart, filePart],
     undelivered: false,
@@ -211,7 +211,7 @@ it.each([
     expected: outlined('10px 14px', 3),
   },
   {
-    name: 'a queued message that ends with a file on a phone',
+    name: 'outlines the whole of a queued message that ends with a file on a phone',
     type: 'queued_user' as const,
     content: [textPart, imagePart, filePart],
     undelivered: false,
@@ -219,7 +219,7 @@ it.each([
     expected: outlined('10px 14px', 3),
   },
   {
-    name: 'a queued message that ends with an image',
+    name: 'outlines the whole of a queued message that ends with an image',
     type: 'queued_user' as const,
     content: [textPart, imagePart],
     undelivered: false,
@@ -227,7 +227,15 @@ it.each([
     expected: outlined('10px 14px 14px', 2),
   },
   {
-    name: 'a queued message that ends with a folded text',
+    name: 'outlines the whole of a queued message that ends with a short text',
+    type: 'queued_user' as const,
+    content: [textPart],
+    undelivered: false,
+    isMobile: false,
+    expected: outlined('10px 14px', 1),
+  },
+  {
+    name: 'outlines the whole of a queued message that ends with a folded text',
     type: 'queued_user' as const,
     content: [longTextPart],
     undelivered: false,
@@ -235,7 +243,7 @@ it.each([
     expected: outlined('10px 14px 0px', 1),
   },
   {
-    name: 'a read message',
+    name: 'draws no outline around a read message',
     type: 'user_with_content' as const,
     content: [textPart, imagePart, filePart],
     undelivered: false,
@@ -243,27 +251,24 @@ it.each([
     expected: null,
   },
   {
-    name: 'an undelivered message',
+    name: 'draws no outline around an undelivered message',
     type: 'queued_user' as const,
     content: [textPart, imagePart, filePart],
     undelivered: true,
     isMobile: false,
     expected: null,
   },
-])(
-  'outlines the whole of $name',
-  ({ type, content, undelivered, isMobile, expected }) => {
-    container.style.cssText =
-      'display: flex; flex-direction: column; width: 600px'
-    container.className = 'conversation-scroll'
-    render(
-      { type, content, ...(undelivered ? { undelivered: true } : {}) },
-      { isMobile },
-    )
+])('$name', ({ type, content, undelivered, isMobile, expected }) => {
+  container.style.cssText =
+    'display: flex; flex-direction: column; width: 600px'
+  container.className = 'conversation-scroll'
+  render(
+    { type, content, ...(undelivered ? { undelivered: true } : {}) },
+    { isMobile },
+  )
 
-    expect(frameLayout()).toEqual(expected)
-  },
-)
+  expect(frameLayout()).toEqual(expected)
+})
 
 async function renderQueuedLargeImage(
   width: number,
