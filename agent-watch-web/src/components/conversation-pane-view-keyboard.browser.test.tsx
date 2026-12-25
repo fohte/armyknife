@@ -7,6 +7,7 @@ import { userEvent } from 'vitest/browser'
 
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { InboxItemPaneView } from '#components/inbox-item-pane-view'
+import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 import {
   sampleTodo,
   sessionWaitingForCritReview,
@@ -155,32 +156,35 @@ async function render(
   root ??= createRoot(container)
   act(() => {
     root?.render(
-      <ConversationPaneView
-        session={session}
-        sessions={[session]}
-        messages={messages}
-        pendingDescendantCards={[sampleTodo(session, 1)]}
-        actions={actions}
-        isMobile
-        loading={false}
-        error="Sample error"
-        workTypeStatus={{ ...workTypeStatus, session_id: session.id }}
-        mobileUpdateNotice={
-          <div className="update-notice">
-            <input aria-label="Header field" />
-          </div>
-        }
-        sessionTabs={[
-          { id: 'conversation', label: 'Conversation' },
-          { id: 'sample', label: 'Sample' },
-        ]}
-        sessionTabPanels={[
-          { id: 'sample', content: <input aria-label="Tab field" /> },
-        ]}
-        onAction={() => Promise.resolve(true)}
-        onSelectSession={() => undefined}
-        {...overrides}
-      />,
+      // Tells what the messages hold, such as a command, that this is a phone.
+      <MarkdownSessionLinksProvider sessions={[]} isMobile>
+        <ConversationPaneView
+          session={session}
+          sessions={[session]}
+          messages={messages}
+          pendingDescendantCards={[sampleTodo(session, 1)]}
+          actions={actions}
+          isMobile
+          loading={false}
+          error="Sample error"
+          workTypeStatus={{ ...workTypeStatus, session_id: session.id }}
+          mobileUpdateNotice={
+            <div className="update-notice">
+              <input aria-label="Header field" />
+            </div>
+          }
+          sessionTabs={[
+            { id: 'conversation', label: 'Conversation' },
+            { id: 'sample', label: 'Sample' },
+          ]}
+          sessionTabPanels={[
+            { id: 'sample', content: <input aria-label="Tab field" /> },
+          ]}
+          onAction={() => Promise.resolve(true)}
+          onSelectSession={() => undefined}
+          {...overrides}
+        />
+      </MarkdownSessionLinksProvider>,
     )
   })
   await nextFrames()
