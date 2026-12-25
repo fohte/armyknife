@@ -28,6 +28,8 @@ pub(super) fn serves_outside_client(
     let mut command = ExternalTool::Lsof.command();
     command.args([
         "-nP",
+        // A warning on stderr would make an exit status of 1 read as a failure.
+        "-w",
         "-a",
         "-p",
         &pids,

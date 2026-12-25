@@ -28,12 +28,12 @@ Use `a agent sweep --help` for the available commands and flags. A one-shot run 
 
 An idle session is not paused while a TCP server it started has an established connection from outside the session. Sweep checks this when the pause is due and the agent process is alive. While a server is in use, it looks again after the idle timeout, or after five minutes if the timeout is shorter. Sweep lists connections with `lsof`; when it cannot list the processes or connections, it does not pause, and tries again in five minutes.
 
-The session's processes are those found through the [environment variables](#leftover-processes) and their descendants, except armyknife and what it runs (an agent it started, and what runs under that, still count), Crit daemons serving the session's links, the Codex app server itself, and the processes of another session.
+The session's processes are its agent process, those found through the [environment variables](#leftover-processes), and the descendants of both, except armyknife and what it runs (an agent it started, and what runs under that, still count), Crit daemons serving the session's links, the Codex app server itself, and the processes of another session. MCP servers that run under the Codex app server are not counted, as the server is shared.
 
 A server is not seen as in use:
 
 - while no connection is open, for example between the requests of a browser that has its page open
-- when neither its process nor an ancestor has a readable environment naming the session
+- when its process does not run under the agent process, and neither it nor an ancestor has a readable environment naming the session
 
 ## Panes of paused sessions
 

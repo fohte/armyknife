@@ -298,7 +298,7 @@ where
             return Ok(blocked);
         }
         Ok(Some(pid)) => {
-            match probe.has_used_server(sessions_dir, session) {
+            match probe.has_used_server(sessions_dir, session, pid) {
                 Ok(false) => {}
                 Ok(true) => {
                     tracing::info!(

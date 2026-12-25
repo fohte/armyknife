@@ -462,7 +462,12 @@ mod tests {
             self.remote_control_pids.contains(&pid)
         }
 
-        fn has_used_server(&self, _sessions_dir: &Path, session: &Session) -> Result<bool> {
+        fn has_used_server(
+            &self,
+            _sessions_dir: &Path,
+            session: &Session,
+            _pid: u32,
+        ) -> Result<bool> {
             self.used_server
                 .get(&session.session_id)
                 .copied()

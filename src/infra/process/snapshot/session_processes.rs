@@ -63,13 +63,16 @@ impl ProcessSnapshot {
         Ok(owners)
     }
 
-    /// Returns every process of `session`: those `owners` gives it and their
-    /// descendants, up to those of another session. `serving` and its
+    /// Returns every process of `session`: `agent`, those `owners` gives it, and
+    /// their descendants, up to those of another session. `serving` and its
     /// descendants are left out, as is what armyknife runs, except an agent and
     /// what runs under that.
     pub(crate) fn processes_of_session(
         &self,
         session: &str,
+        // Its environment does not name the session, which only the commands
+        // it runs are given.
+        agent: u32,
         owners: &HashMap<u32, String>,
         serving: &HashSet<u32>,
     ) -> Vec<u32> {
@@ -85,7 +88,9 @@ impl ProcessSnapshot {
                 };
                 // `a agent resume` stays the parent of the Codex it resumes.
                 let run_by_armyknife = chain()
-                    .take_while(|&pid| !matches!(self.comm_basename(pid), Some("claude" | "codex")))
+                    .take_while(|&pid| {
+                        pid != agent && !matches!(self.comm_basename(pid), Some("claude" | "codex"))
+                    })
                     .any(|pid| self.is_armyknife(pid));
                 if run_by_armyknife || !serving.is_disjoint(&ancestry) {
                     return false;
@@ -93,7 +98,13 @@ impl ProcessSnapshot {
                 // The shared app server passes no owner on to what it runs.
                 chain()
                     .take_while(|&pid| !self.is_codex_app_server(pid))
-                    .find_map(|pid| owners.get(&pid))
+                    .find_map(|pid| {
+                        if pid == agent {
+                            Some(session)
+                        } else {
+                            owners.get(&pid).map(String::as_str)
+                        }
+                    })
                     .is_some_and(|owner| owner == session)
             })
             .collect();
@@ -265,17 +276,30 @@ mod tests {
             21 20 20 zsh
             22 21 20 node
         "},
+        0,
         &[(20, "s")],
+        &[],
+        &[20, 21, 22],
+    )]
+    #[case::agent_without_a_session_id_and_its_descendants(
+        indoc! {"
+            20 1 20 claude
+            21 20 20 node
+            22 21 20 chrome
+        "},
+        20,
+        &[],
         &[],
         &[20, 21, 22],
     )]
     #[case::another_session_and_its_descendants(
         indoc! {"
-            20 1 20 node
+            20 1 20 claude
             21 20 20 claude
             22 21 20 node
         "},
-        &[(20, "s"), (21, "t")],
+        20,
+        &[(21, "t")],
         &[],
         &[20],
     )]
@@ -286,6 +310,7 @@ mod tests {
             30 1 30 crit
             31 30 30 git
         "},
+        0,
         &[(20, "s"), (30, "s")],
         &[30],
         &[],
@@ -296,7 +321,8 @@ mod tests {
             21 20 20 claude
             22 21 20 node
         "},
-        &[(20, "s"), (21, "s")],
+        21,
+        &[(20, "s")],
         &[],
         &[21, 22],
     )]
@@ -306,12 +332,14 @@ mod tests {
             21 20 21 node
             22 20 22 node
         "},
+        0,
         &[(20, "s"), (21, "s")],
         &[],
         &[21],
     )]
     fn selects_every_process_of_a_session(
         #[case] processes: &str,
+        #[case] agent: u32,
         #[case] owners: &[(u32, &str)],
         #[case] serving: &[u32],
         #[case] expected: &[u32],
@@ -323,6 +351,7 @@ mod tests {
 
         let found = snapshot(processes).processes_of_session(
             "s",
+            agent,
             &owners,
             &serving.iter().copied().collect(),
         );

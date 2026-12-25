@@ -106,9 +106,9 @@ pub(crate) trait SessionProbe: DraftProbe {
         false
     }
 
-    /// Returns whether something outside the session is connected to a TCP
-    /// server that the session started.
-    fn has_used_server(&self, _sessions_dir: &Path, _session: &Session) -> Result<bool> {
+    /// Returns whether something outside the session, whose agent process is
+    /// `pid`, is connected to a TCP server that the session runs.
+    fn has_used_server(&self, _sessions_dir: &Path, _session: &Session, _pid: u32) -> Result<bool> {
         Ok(false)
     }
 }
@@ -278,7 +278,7 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
         }
     }
 
-    fn has_used_server(&self, sessions_dir: &Path, session: &Session) -> Result<bool> {
+    fn has_used_server(&self, sessions_dir: &Path, session: &Session, pid: u32) -> Result<bool> {
         let snapshot = self
             .snapshot
             .context("Could not inspect running processes during agent sweep")?;
@@ -294,7 +294,7 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
             }
         };
         let serving = serving_crit_pids(&crit_sessions_dir()?, session)?;
-        let pids = snapshot.processes_of_session(&session.session_id, owners, &serving);
+        let pids = snapshot.processes_of_session(&session.session_id, pid, owners, &serving);
         used_server::serves_outside_client(&pids, used_server::run_lsof)
     }
 
