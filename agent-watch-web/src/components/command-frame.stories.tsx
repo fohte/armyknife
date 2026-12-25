@@ -4,6 +4,7 @@ import type { CodeBlockRunState } from '#components/code-block-toolbar'
 import { CommandFrame } from '#components/command-frame'
 import { sampleCommandOutput } from '#components/command-output-fixtures.test'
 import { MobileSheet } from '#components/mobile-sheet'
+import { SettledCardContext } from '#components/settled-card-context'
 
 const run = (state: CodeBlockRunState) => ({
   state,
@@ -49,6 +50,25 @@ export const Idle: Story = {
 export const IPhoneIdle: Story = {
   ...phone,
   name: 'The sheet names the directory and offers Run and Copy',
+}
+
+const onSettledCard: NonNullable<Story['decorators']> = [
+  (Story) => (
+    <SettledCardContext.Provider value={{ choice: null, answers: null }}>
+      <Story />
+    </SettledCardContext.Provider>
+  ),
+]
+
+export const Settled: Story = {
+  name: 'The frame of a settled card shows Run faded and disabled',
+  decorators: onSettledCard,
+}
+
+export const IPhoneSettled: Story = {
+  ...phone,
+  name: 'The sheet of a settled card shows Run faded and disabled',
+  decorators: [onSettledCard, phone.decorators ?? []].flat(),
 }
 
 export const Counting: Story = {
