@@ -8814,6 +8814,7 @@ it.each([
     await waitForState(() =>
       renderedMessageIds().includes('fixture-message-50'),
     )
+    const beforeLatest = loadedMessages()
     await latest.release()
     await waitForState(() =>
       renderedMessageIds().includes('fixture-message-299'),
@@ -8821,27 +8822,41 @@ it.each([
     const opened = loadedMessages()
     await readGapToEnd()
 
-    const actual = () => ({ opened, read: loadedMessages() })
+    const actual = () => ({ beforeLatest, opened, read: loadedMessages() })
+    const gap = '89 messages not loaded'
+    const ids = fixtureMessageIds([50, 110], [200, 299])
     expect(actual()).toEqual({
-      opened: {
-        ids: fixtureMessageIds([50, 110], [200, 299]),
-        gap: '89 messages not loaded',
+      beforeLatest: {
+        ids: linkedOnLoading ? fixtureMessageIds([50, 110]) : ids,
+        gap,
       },
+      opened: { ids, gap },
       read: { ids: fixtureMessageIds([50, 299]), gap: null },
     })
   },
 )
 
-// Fails the first page of the latest side, so that a linked window opens alone.
+// Fails the first page of the latest side, so that a linked window opens alone,
+// and holds the retry that follows until released.
 function failFirstLatestPage(
   server: (url: string) => Promise<Response> | undefined,
 ) {
+  const latest = holdLatestSide(server)
   let failed = false
-  return (url: string) => {
-    if (failed || !url.includes('/messages?limit=')) return server(url)
-    failed = true
-    return Promise.resolve(jsonResponse({ error: 'fixture_failure' }, 500))
+  return {
+    respond: (url: string) => {
+      if (failed || !url.includes('/messages?limit=')) {
+        return latest.respond(url)
+      }
+      failed = true
+      return Promise.resolve(jsonResponse({ error: 'fixture_failure' }, 500))
+    },
+    release: latest.release,
   }
+}
+
+function alertText() {
+  return container.querySelector('[role="alert"]')?.textContent ?? null
 }
 
 it('reads the gap only once the latest side loads after failing', async () => {
@@ -8853,15 +8868,16 @@ it('reads the gap only once the latest side loads after failing', async () => {
   await renderLatestOwnMessage(
     (url) => {
       if (isGapRead(url)) reads += 1
-      return server(url)
+      return server.respond(url)
     },
     'fixture-message-60',
     'fixture-message-60',
   )
+  await waitForState(() => alertText() !== null)
   scrollMessageGapIntoView()
   const readsBeforeLatest = reads
 
-  renderPaneWithLink('fixture-message-60', 1)
+  await server.release()
   await waitForState(() => renderedMessageIds().includes('fixture-message-299'))
   await readGapToEnd()
 
@@ -8873,23 +8889,53 @@ it('reads the gap only once the latest side loads after failing', async () => {
   })
 })
 
+it('keeps the error of the latest side when an older linked page arrives', async () => {
+  keepGapUnread()
+  const server = failFirstLatestPage(
+    conversationServer({ engine: 'claude', own: [299], olderLength: 20 }),
+  )
+  await renderLatestOwnMessage(
+    server.respond,
+    'fixture-message-60',
+    'fixture-message-60',
+  )
+  await waitForState(() => alertText() !== null)
+
+  loadOlderMessages()
+  await waitForState(() => renderedMessageIds().includes('fixture-message-20'))
+
+  const actual = () => ({ ids: renderedMessageIds(), alert: alertText() })
+  expect(actual()).toEqual({
+    ids: fixtureMessageIds([20, 80]),
+    alert: 'fixture_failure',
+  })
+})
+
 it.each([
-  { place: 'the linked page', linked: 185, first: 165 },
-  { place: 'the linked message', linked: 250, first: 200 },
+  { place: 'the linked page', linked: 185, first: 145 },
+  { place: 'the linked message', linked: 250, first: 180 },
 ])(
   'shows rows once when the latest side loads into $place after failing',
   async ({ linked, first }) => {
     keepGapUnread()
-    const linkedId = `fixture-message-${String(linked)}`
-    await renderLatestOwnMessage(
-      failFirstLatestPage(conversationServer({ engine: 'claude', own: [299] })),
-      linkedId,
-      linkedId,
+    const server = failFirstLatestPage(
+      conversationServer({
+        engine: 'claude',
+        own: [299],
+        olderLength: 20,
+        latestOlderLength: 20,
+      }),
     )
+    const linkedId = `fixture-message-${String(linked)}`
+    await renderLatestOwnMessage(server.respond, linkedId, linkedId)
 
-    renderPaneWithLink(linkedId, 1)
+    await server.release()
     await waitForState(() =>
       renderedMessageIds().includes('fixture-message-299'),
+    )
+    loadOlderMessages()
+    await waitForState(() =>
+      renderedMessageIds().includes(`fixture-message-${String(first)}`),
     )
 
     expect(loadedMessages()).toEqual({

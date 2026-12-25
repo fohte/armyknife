@@ -185,6 +185,11 @@ export function useLinkedMessageWindow({
           ? placeLatestSide(current, latestConversation)
           : { windowEnd: keptHead, head: keptHead }
       const window = cutWindow(current, windowEnd)
+      if (window.messages.length === 0) {
+        // Kept empty, it would still read the pages that the latest side holds.
+        exitLinkedWindow()
+        return
+      }
       if (window !== current) {
         setWindow(window)
         // The pages of the gap continue from where the window ended.
@@ -199,7 +204,7 @@ export function useLinkedMessageWindow({
       setNewerStart(newerStartRef.current)
       moveLatestStart(Math.max(cursorStart, head - offset))
     },
-    [moveLatestStart, resetGap, setWindow],
+    [exitLinkedWindow, moveLatestStart, resetGap, setWindow],
   )
 
   const shiftLatestStart = useCallback(
