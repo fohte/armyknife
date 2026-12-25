@@ -6,7 +6,12 @@ import {
   useAsyncActionStarter,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
-import { userCommandResult } from '#components/own-message'
+import {
+  isUnread,
+  isWaitingForIdle,
+  userCommandResult,
+  type UserMessage,
+} from '#components/own-message'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import { prependSessionAttachments } from '#components/use-attachments'
 import { prependComposerDraftForSession } from '#components/use-composer-draft'
@@ -65,11 +70,10 @@ function failure(
 }
 
 // Handed to the agent from watch-web and not read yet.
-function isQueued(message: ChatItem) {
+function isQueued(message: UserMessage) {
   return (
-    message.type === 'queued_user' &&
-    message.whenIdle !== true &&
-    message.undelivered !== true &&
+    isUnread(message) &&
+    !isWaitingForIdle(message) &&
     message.queuedPromptId !== undefined &&
     userCommandResult(message) === null
   )
@@ -161,7 +165,7 @@ export function useHeldPromptActions({
   }
 
   const queuedIds = messages.flatMap((message) =>
-    isQueued(message) && message.type === 'queued_user'
+    message.type === 'queued_user' && isQueued(message)
       ? [message.queuedPromptId]
       : [],
   )
