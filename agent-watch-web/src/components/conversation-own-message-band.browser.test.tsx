@@ -418,15 +418,22 @@ it('stays under the menu of the header', async () => {
     await userEvent.click(find('.conversation-more'))
   })
   await nextFrames()
-  const menu = document.querySelector('.conversation-actions-menu')
-  const box = menu?.getBoundingClientRect()
+  const menu = document.querySelector<HTMLElement>('.conversation-actions-menu')
+  if (menu === null) throw new Error('Missing the header menu')
+  // Long enough to reach over the band, however tall the header is.
+  menu.style.minHeight = '300px'
+  await nextFrames()
+  const box = menu.getBoundingClientRect()
+  const bandBox = find('.own-message-band').getBoundingClientRect()
 
-  expect(
-    box !== undefined &&
+  const actual = () => ({
+    reachesBand: box.top < bandBox.top && box.bottom > bandBox.bottom,
+    onTop:
       atBandHeight(box.left + box.width / 2)?.closest(
         '.conversation-actions-menu',
       ) === menu,
-  ).toEqual(true)
+  })
+  expect(actual()).toEqual({ reachesBand: true, onTop: true })
 })
 
 it('stays under the pending cards that cover the conversation', async () => {
