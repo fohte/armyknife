@@ -957,6 +957,8 @@ it.each([{ end: 'pointerup' }, { end: 'pointercancel' }] as const)(
     await renderPhone()
     await userScroll(300)
     finger('pointerdown', 121)
+    // A correction of the position, which scrolls under the finger.
+    await scrollToEdge(250)
     wait(5000)
     const held = ticksVisible()
     finger(end, 121)
@@ -993,8 +995,10 @@ it('keeps the keyboard of the iPhone up under a drag and a tap on the ticks', as
   touchTicks('touchmove', composerTop + 1)
   const dragged = document.activeElement === field()
   finger('pointerdown', 121)
+  // A synthetic event moves no focus, so this tells whether a real one would.
+  let prevented = false
   act(() => {
-    find('.own-message-ticks').dispatchEvent(
+    prevented = !find('.own-message-ticks').dispatchEvent(
       new MouseEvent('mousedown', { bubbles: true, cancelable: true }),
     )
   })
@@ -1003,9 +1007,10 @@ it('keeps the keyboard of the iPhone up under a drag and a tap on the ticks', as
 
   const actual = () => ({
     dragged,
+    prevented,
     tapped: document.activeElement === field(),
   })
-  expect(actual()).toEqual({ dragged: true, tapped: true })
+  expect(actual()).toEqual({ dragged: true, prevented: true, tapped: true })
 })
 
 it('leaves the button to the latest pressable under the ticks', async () => {
