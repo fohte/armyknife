@@ -103,39 +103,73 @@ it.each([
   expect(rows).toEqual(expected)
 })
 
-it('fits long names into the row without clipping it', () => {
-  container.style.width = '390px'
-  act(() => {
-    root.render(
-      <SessionInfoSheetSummary
-        session={{
-          ...session,
-          repo: 'example-organization/long-running-notification-service',
-          branch: 'feature/rebuild-delivery-retry-scheduling-across-regions',
-        }}
-        usage={null}
-        onSelectSession={() => undefined}
-      />,
-    )
-  })
-  const element = (selector: string) => {
-    const found = container.querySelector<HTMLElement>(selector)
-    if (found === null) throw new Error(`Expected ${selector}`)
-    return found
-  }
-  const line = element('.conversation-repo-line')
-  const branch = element('.session-branch')
+const fittingRepo = 'example/notification-service'
+const overflowingRepo =
+  'example/long-running-notification-delivery-retry-scheduling-and-reconciliation-service'
+const worktreePath = '/work/example/service'
 
-  const snapshot = () => ({
-    lineOverflow: window.getComputedStyle(line).overflow,
-    branchFits:
-      branch.getBoundingClientRect().right <=
-      line.getBoundingClientRect().right,
-    branchCut: branch.scrollWidth > branch.clientWidth,
-  })
-  expect(snapshot()).toEqual({
-    lineOverflow: 'visible',
-    branchFits: true,
-    branchCut: true,
-  })
-})
+it.each([
+  {
+    description: 'a repository name that fits',
+    repo: fittingRepo,
+    path: null,
+    repoNameCut: false,
+  },
+  {
+    description: 'a repository name that fits and a worktree path',
+    repo: fittingRepo,
+    path: worktreePath,
+    repoNameCut: false,
+  },
+  {
+    description: 'an overflowing repository name and a worktree path',
+    repo: overflowingRepo,
+    path: worktreePath,
+    repoNameCut: true,
+  },
+])(
+  'cuts a long branch name before $description',
+  ({ repo, path, repoNameCut }) => {
+    container.style.width = '390px'
+    act(() => {
+      root.render(
+        <SessionInfoSheetSummary
+          session={{
+            ...session,
+            repo,
+            branch: 'feature/rebuild-delivery-retry-scheduling-across-regions',
+            worktreePath: path,
+          }}
+          usage={null}
+          onSelectSession={() => undefined}
+        />,
+      )
+    })
+    const element = (selector: string) => {
+      const found = container.querySelector<HTMLElement>(selector)
+      if (found === null) throw new Error(`Expected ${selector}`)
+      return found
+    }
+    const line = element('.conversation-repo-line')
+    const name = element('.session-repo-name')
+    const branch = element('.session-branch')
+    const branchItem =
+      branch.closest('.conversation-worktree-path-trigger') ?? branch
+    const bounds = branchItem.getBoundingClientRect()
+
+    const snapshot = () => ({
+      lineOverflow: window.getComputedStyle(line).overflow,
+      repoNameCut: name.scrollWidth > name.clientWidth,
+      branchShown: bounds.width > 0,
+      branchFits: bounds.right <= line.getBoundingClientRect().right,
+      branchCut: branch.scrollWidth > branch.clientWidth,
+    })
+    expect(snapshot()).toEqual({
+      lineOverflow: 'visible',
+      repoNameCut,
+      branchShown: true,
+      branchFits: true,
+      branchCut: true,
+    })
+  },
+)
