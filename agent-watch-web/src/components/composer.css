@@ -227,16 +227,24 @@
 }
 
 .composer-shell[data-mobile='true'] .composer-attachments {
-  /* `top` and the uneven block padding leave room for the focus ring below the
-     last image without moving the images or the textarea. */
-  position: relative;
-  top: 4px;
   min-height: 0;
   flex: 0 1 auto;
   gap: 12px;
   max-height: min(30dvh, 144px);
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding: 10px 15px 15px 10px;
+}
+
+/* Makes room for the focus ring below the last image without moving the images
+   or the textarea. `:where` keeps the specificity low enough for
+   new-session-panel.css, whose list clips nothing, to override this. */
+.composer-shell[data-mobile='true']
+  .composer-attachments:where(
+    :has(.composer-attachment-image-trigger:focus-visible)
+  ) {
+  position: relative;
+  top: 4px;
   padding: 6px 15px 19px 10px;
 }
 
