@@ -71,7 +71,8 @@ export function useLongPress<T>(
     }
   }
 
-  // Whether the click ends a long press, so that it must do nothing.
+  // Whether the click ends a long press or a touch with two fingers, so that it
+  // must do nothing.
   function consumeClick() {
     const suppressed = suppressClick.current
     suppressClick.current = false

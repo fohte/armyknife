@@ -351,6 +351,48 @@ it.each<[string, (target: HTMLElement) => void]>([
   expect(sheet()).toEqual(null)
 })
 
+it('does not choose the row on the release after a second finger touched it', () => {
+  const mocks = handlers()
+  renderPalette(mocks)
+
+  hold(sessionSheet.target, (target) => {
+    pointer(target, 'pointerdown', { pointerId: 2, isPrimary: false })
+  })
+  release(sessionSheet.target)
+
+  expect(calls(mocks)).toEqual(noCalls)
+})
+
+it('takes the press after a long press that ended without a click', async () => {
+  const mocks = handlers()
+  renderPalette(mocks)
+  hold(sessionSheet.target)
+  await choose('Cancel')
+
+  pointer(row(sessionSheet.target), 'pointerdown')
+  release(sessionSheet.target)
+
+  expect(calls(mocks)).toEqual({
+    ...noCalls,
+    openSession: [['session-kite']],
+  })
+})
+
+it('disables the terminal action of the sheet while the terminal opens', () => {
+  renderPalette({ pendingFocusSessionId: session.id })
+
+  hold(sessionSheet.target)
+
+  expect(
+    Array.from(
+      container.querySelectorAll(
+        '.command-palette-actions-sheet [role="menuitem"]:disabled',
+      ),
+      (item) => item.textContent,
+    ),
+  ).toEqual(['Opening terminal…'])
+})
+
 it('opens the session with a short press', () => {
   const mocks = handlers()
   renderPalette(mocks)
