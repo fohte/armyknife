@@ -2738,6 +2738,43 @@ describe('on a phone', () => {
     },
   )
 
+  // A tap as a finger makes it, which moves no focus when synthesized.
+  async function tap(target: HTMLElement) {
+    act(() => {
+      target.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerType: 'touch',
+        }),
+      )
+      for (const type of ['mousedown', 'mouseup', 'click']) {
+        target.dispatchEvent(
+          new MouseEvent(type, { bubbles: true, cancelable: true }),
+        )
+      }
+    })
+    await settle()
+  }
+
+  it('keeps a settled item after a tap closes the keyboard, until Next item', async () => {
+    await render([session('a', [1]), session('b', [1])])
+    await clickRow('item')
+    await focus(replyField)
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+    await tap(element('.inbox-item-pane-meta'))
+    const tapped = {
+      ...readShell(),
+      typing: document.activeElement === replyBox(),
+    }
+    await tap(button('Next item'))
+
+    const screens = () => ({ tapped, next: readShell() })
+    expect(screens()).toEqual({
+      tapped: { screen: 'item', item: 'Check a 1', typing: false },
+      next: { screen: 'item', item: 'Check b 1' },
+    })
+  })
+
   it('returns to the list after merging the last item', async () => {
     respondToOperation = () => Promise.resolve(json({ result: 'merged' }))
     await render([mergeSession()])

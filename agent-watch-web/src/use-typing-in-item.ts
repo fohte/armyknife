@@ -20,8 +20,20 @@ export function markItemInputsSent(count: number) {
   sentInputs = Math.max(sentInputs, count)
 }
 
+// The content of a settled item whose keyboard a tap closed. The item is kept
+// as if typed in while this is shown, so that what the tap opened stays.
+let held: Element | null = null
+
+export function holdItem(shown: Element | null) {
+  held = shown
+}
+
+export function releaseItem() {
+  held = null
+}
+
 function readTyping() {
-  if (!pressing && !hasFocus()) return 'none'
+  if (!pressing && !hasFocus() && held?.isConnected !== true) return 'none'
   return inputs > sentInputs ? 'typed' : 'focused'
 }
 
@@ -43,15 +55,22 @@ function subscribe(onChange: () => void) {
   const leave = () => {
     window.setTimeout(onChange)
   }
+  // Typing again keeps the item by itself.
+  const enter = () => {
+    if (hasFocus()) releaseItem()
+  }
   document.addEventListener('input', input, true)
   document.addEventListener('mousedown', press, true)
   document.addEventListener('mouseup', release, true)
+  document.addEventListener('focusin', enter, true)
   document.addEventListener('focusout', leave, true)
   return () => {
     pressing = false
+    releaseItem()
     document.removeEventListener('input', input, true)
     document.removeEventListener('mousedown', press, true)
     document.removeEventListener('mouseup', release, true)
+    document.removeEventListener('focusin', enter, true)
     document.removeEventListener('focusout', leave, true)
   }
 }

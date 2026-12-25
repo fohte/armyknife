@@ -943,9 +943,11 @@ async function tap(target: Element, pointerType = 'touch') {
     held = !target.dispatchEvent(
       new MouseEvent('mousedown', { bubbles: true, cancelable: true }),
     )
-    target.dispatchEvent(
-      new MouseEvent('click', { bubbles: true, cancelable: true }),
-    )
+    for (const type of ['mouseup', 'click']) {
+      target.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true }),
+      )
+    }
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
   await nextFrames()
@@ -1017,13 +1019,93 @@ it.each([
   },
 )
 
-it('keeps the keyboard up on a tap inside the card of the typed field', async () => {
-  await render({ messages: [...messages, question] })
-  await focus(answer)
-  await tap(find('.chat-question-actions'))
+const opensFromTap: {
+  name: string
+  added: ChatItem
+  trigger: string
+  opened: string
+  close: () => void
+}[] = [
+  {
+    name: 'an image',
+    added: {
+      type: 'user_with_content',
+      content: [
+        {
+          type: 'image',
+          source:
+            'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+          available: true,
+        },
+      ],
+    },
+    trigger: '.image-lightbox-trigger',
+    opened: '.image-lightbox-dialog',
+    close: () => {
+      document.querySelector<HTMLElement>('.image-lightbox-close')?.click()
+    },
+  },
+  {
+    name: 'the sheet of a command',
+    added: { type: 'assistant', text: 'Run `echo sample` next.' },
+    trigger: '.command-code',
+    opened: '.mobile-sheet',
+    close: () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      )
+    },
+  },
+]
 
-  expect(focusedOn(answer)).toEqual(true)
-})
+it.each(opensFromTap)(
+  'gives the field no focus back once $name opened by a tap is closed',
+  async ({ added, trigger, opened, close }) => {
+    await render({ messages: [...messages, added] })
+    await focus(message)
+    await tap(find(trigger))
+    const isOpen = () => document.querySelector(opened) !== null
+    const before = isOpen()
+    act(close)
+    await nextFrames()
+
+    const actual = () => ({
+      before,
+      after: isOpen(),
+      focused: focusedOn(message),
+    })
+    expect(actual()).toEqual({ before: true, after: false, focused: false })
+  },
+)
+
+it.each([
+  {
+    name: 'a question of the conversation',
+    open: async () => {
+      await render({ messages: [...messages, question] })
+    },
+    field: answer,
+    target: '.chat-question-actions',
+  },
+  {
+    name: 'a pending card',
+    open: async () => {
+      await render()
+      await openItem()
+    },
+    field: comment,
+    target: '.pending-card-item-top',
+  },
+])(
+  'keeps the keyboard up on a tap inside the typed card, $name',
+  async ({ open, field, target }) => {
+    await open()
+    await focus(field)
+    await tap(find(target))
+
+    expect(focusedOn(field)).toEqual(true)
+  },
+)
 
 async function renderInboxItem() {
   root ??= createRoot(container)
