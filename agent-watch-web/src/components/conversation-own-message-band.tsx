@@ -237,9 +237,8 @@ function useBandMessage(
     pinRef.current = { from, to }
     updateRef.current()
   }, [])
-  const read = useCallback(() => sourceRef.current?.read(), [])
 
-  return { message: found, pin, read }
+  return { message: found, pin }
 }
 
 // Holds the state of the band so that scrolling renders nothing else.
@@ -254,7 +253,7 @@ export function ConversationOwnMessageBand({
   source?: OwnMessageSource | undefined
   move: ReturnType<typeof useOwnMessageMove>
 }) {
-  const { message, pin, read } = useBandMessage(
+  const { message, pin } = useBandMessage(
     scrollRef,
     source,
     move.subscribeMoves,
@@ -275,23 +274,17 @@ export function ConversationOwnMessageBand({
   const step = (up: boolean) => {
     if (source?.linkOpening === true) return
     move.request(
-      () => {
-        const list = read()
-        return list === undefined
-          ? null
-          : ownNeighbor(
-              { prefix: [], latest: list.entries, complete: list.complete },
-              message,
-              up,
-            )
-      },
+      up,
+      () => move.neighbor(message, up),
       (target) => {
         go(target, fromEntry(target))
       },
     )
   }
+  // While a message is opening, ↑ and ↓ count from it.
+  const origin = move.openingMessage() ?? message
   const hasNone = (up: boolean) =>
-    source !== undefined && ownNeighbor(source, message, up) === null
+    source !== undefined && ownNeighbor(source, origin, up) === null
 
   return (
     <>

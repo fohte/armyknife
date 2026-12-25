@@ -31,6 +31,7 @@ export function useOwnMessageKeyboardNavigation({
     // Returns whether the key press is taken.
     const move = (up: boolean) =>
       moves.request(
+        up,
         () => {
           const scrollContainer = scrollRef.current
           const source = sourceRef.current
@@ -76,7 +77,8 @@ export function useOwnMessageKeyboardNavigation({
         return
       }
 
-      if (moves.isPending()) {
+      // A held key does not run past what is being moved to.
+      if (event.repeat && moves.isPending()) {
         // Ignored, but the browser must not scroll in its place.
         event.preventDefault()
         return

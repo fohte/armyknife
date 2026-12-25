@@ -884,6 +884,111 @@ it('gives up an opening message for the one pressed after it', async () => {
   })
 })
 
+const older = { id: 'older', index: 5, timestamp, text: 'Older request' }
+
+// Returns whether the browser is kept from scrolling.
+async function altArrow(key: 'ArrowUp' | 'ArrowDown', repeat = false) {
+  const event = new KeyboardEvent('keydown', {
+    key,
+    repeat,
+    altKey: true,
+    cancelable: true,
+  })
+  act(() => {
+    window.dispatchEvent(event)
+  })
+  await nextFrames()
+  return event.defaultPrevented
+}
+
+it('counts the presses made while a message is opening from that message', async () => {
+  const shown = [ownMessage('second', 'Second request'), ...replies]
+  const open = vi.fn()
+  const cancel = vi.fn()
+  const source = (opening: boolean) =>
+    listSource(shown, [older, earlier], { open, cancel, opening })
+  await render({ messages: shown, ownMessageSource: source(false) })
+  await press(previousArrow)
+  await render({ messages: shown, ownMessageSource: source(true) })
+  const openingEarlier = disabledArrows()
+  await altArrow('ArrowUp')
+  await render({ messages: shown, ownMessageSource: source(true) })
+  const openingOlder = disabledArrows()
+  const prevented = [
+    await altArrow('ArrowUp'),
+    await altArrow('ArrowDown', true),
+  ]
+  await altArrow('ArrowDown')
+  await altArrow('ArrowDown')
+
+  const actual = () => ({
+    openingEarlier,
+    openingOlder,
+    prevented,
+    opened: open.mock.calls,
+    cancelled: cancel.mock.calls.length,
+    highlighted: highlighted(),
+  })
+  expect(actual()).toEqual({
+    openingEarlier: [false, false],
+    openingOlder: [true, false],
+    prevented: [true, true],
+    opened: [['earlier'], ['older'], ['earlier']],
+    cancelled: 3,
+    highlighted: ['second'],
+  })
+})
+
+it.each([
+  {
+    name: 'counts a press of the key after one of the band',
+    keys: ['ArrowUp'] as const,
+    expected: { opened: [['older']], highlighted: [] },
+  },
+  {
+    name: 'ignores a press with no message to lead to',
+    keys: ['ArrowUp', 'ArrowUp', 'ArrowDown'] as const,
+    expected: { opened: [['earlier']], highlighted: [] },
+  },
+  {
+    name: 'comes back down to a loaded message',
+    keys: ['ArrowUp', 'ArrowDown', 'ArrowDown'] as const,
+    expected: { opened: [], highlighted: ['second'] },
+  },
+])('$name while the list loads', async ({ keys, expected }) => {
+  const shown = [ownMessage('second', 'Second request'), ...replies]
+  const complete = listSource(shown, [older, earlier])
+  const open = vi.fn()
+  let loaded = false
+  let finishLoad: (error: null) => void = () => undefined
+  const list = new Promise<null>((resolve) => {
+    finishLoad = resolve
+  })
+  await render({
+    messages: shown,
+    ownMessageSource: listSource(shown, [], {
+      complete: false,
+      read: () =>
+        loaded
+          ? complete.read()
+          : { entries: complete.latest, complete: false, gap: null },
+      load: () => list,
+      open,
+    }),
+  })
+  await press(previousArrow)
+  for (const key of keys) await altArrow(key)
+  await act(async () => {
+    loaded = true
+    finishLoad(null)
+    await list
+  })
+  await nextFrames()
+
+  const actual = () => ({ opened: open.mock.calls, highlighted: highlighted() })
+  expect(actual()).toEqual(expected)
+})
+
 it.each([
   {
     name: 'loads the list before moving back past the latest side',
