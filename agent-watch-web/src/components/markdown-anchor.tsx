@@ -1,6 +1,7 @@
 import { type MouseEvent, type ReactNode, useContext } from 'react'
 import type { Components } from 'react-markdown'
 
+import { FileAnchor } from '#components/file-anchor'
 import { isModifiedClick } from '#components/is-modified-click'
 import {
   InLinkContext,
@@ -149,17 +150,19 @@ export const MarkdownAnchor: NonNullable<Components['a']> = ({
   }
   return (
     referenceLink ?? (
-      <a
-        {...props}
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        {...(onSelectMessage === undefined
-          ? {}
-          : { onClick: handleMessageClick })}
-      >
-        {children}
-      </a>
+      <FileAnchor node={node} label={children}>
+        <a
+          {...props}
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          {...(onSelectMessage === undefined
+            ? {}
+            : { onClick: handleMessageClick })}
+        >
+          {children}
+        </a>
+      </FileAnchor>
     )
   )
 }
@@ -173,7 +176,13 @@ export const StillMarkdownAnchor: NonNullable<Components['a']> = ({
   const { renderAnchor } = useReferenceLinks()
   if (node?.tagName !== 'a') return null
   const children = withoutControls(written)
-  return renderAnchor(href, children) ?? children
+  return (
+    renderAnchor(href, children) ?? (
+      <FileAnchor node={node} label={children}>
+        {children}
+      </FileAnchor>
+    )
+  )
 }
 
 export const InlineMarkdownAnchor: NonNullable<Components['a']> = ({
@@ -186,7 +195,9 @@ export const InlineMarkdownAnchor: NonNullable<Components['a']> = ({
   const children = withoutControls(written)
   return (
     renderAnchor(href, children) ?? (
-      <span className="markdown-link-text">{href ?? children}</span>
+      <FileAnchor node={node} label={children}>
+        <span className="markdown-link-text">{href ?? children}</span>
+      </FileAnchor>
     )
   )
 }

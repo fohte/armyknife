@@ -1,7 +1,7 @@
 import '#components/markdown-message.css'
 
 import { createContext, memo, useContext, useEffect } from 'react'
-import ReactMarkdown, { type Components } from 'react-markdown'
+import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
 import { codeLanguage } from '#components/code-block-commands'
@@ -43,6 +43,7 @@ import {
 import { findSessionIds } from '#components/markdown-references'
 import { useMarkdownSessionLinks } from '#components/markdown-session-links'
 import { StillReferences } from '#components/reference-link'
+import { rehypeFileLinks } from '#components/rehype-file-links'
 import { rehypeHighlightLines } from '#components/rehype-highlight-lines'
 import { remarkMarkdownDetails } from '#components/remark-markdown-details'
 import { RunnableCodeBlock } from '#components/runnable-code-block'
@@ -297,11 +298,14 @@ export const MarkdownMessage = memo(function MarkdownMessage({
           remarkTrimNonAsciiAutolinks,
           remarkReferenceLinks,
         ]}
-        rehypePlugins={
-          highlightedLines === undefined || highlightedLines === null
+        rehypePlugins={[
+          rehypeFileLinks,
+          ...(highlightedLines === undefined || highlightedLines === null
             ? todoCommands.rehypePlugins
-            : [[rehypeHighlightLines, highlightedLines]]
-        }
+            : ([
+                [rehypeHighlightLines, highlightedLines],
+              ] satisfies Options['rehypePlugins'])),
+        ]}
       >
         {shownSource}
       </ReactMarkdown>

@@ -24,6 +24,15 @@ pub(super) struct FileReference {
     path: String,
 }
 
+#[derive(Serialize)]
+pub(super) struct FoundFile {
+    #[serde(flatten)]
+    reference: FileReference,
+    /// The path from the root of the repository, for a file named by its absolute path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relative_path: Option<String>,
+}
+
 /// `content` is null when the path names no readable text file, so that the client can tell that
 /// apart from a request that failed.
 #[derive(Serialize)]
@@ -35,7 +44,7 @@ pub(super) struct FileContent {
 pub(super) async fn lookup(
     store: store::WatchWebReadStore,
     references: Vec<FileReference>,
-) -> Result<Vec<FileReference>, StatusCode> {
+) -> Result<Vec<FoundFile>, StatusCode> {
     blocking(move || {
         // One request names many paths of the same few sessions.
         let mut roots = HashMap::new();
@@ -45,12 +54,14 @@ pub(super) async fn lookup(
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => entry.insert(session_root(&store, &reference.session_id)?),
             };
-            if root
-                .as_deref()
-                .and_then(|root| read_text_file(root, &reference.path))
-                .is_some()
+            if let Some(root) = root.as_deref()
+                && read_text_file(root, &reference.path).is_some()
             {
-                found.push(reference);
+                let relative_path = relative_path(root, &reference.path);
+                found.push(FoundFile {
+                    reference,
+                    relative_path,
+                });
             }
         }
         Ok(found)
@@ -131,6 +142,24 @@ fn read_text_file(root: &Path, path: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// `path` from `root`, if `path` is absolute.
+fn relative_path(root: &Path, path: &str) -> Option<String> {
+    let path = Path::new(path);
+    if !path.is_absolute() {
+        return None;
+    }
+    let relative = match path.strip_prefix(root) {
+        Ok(relative) => relative.to_path_buf(),
+        // The path reaches the repository through a symlink.
+        Err(_) => fs::canonicalize(path)
+            .ok()?
+            .strip_prefix(root)
+            .ok()?
+            .to_path_buf(),
+    };
+    relative.to_str().map(str::to_owned)
+}
+
 /// Logs why a file could not be read, unless it is only not there. The client reports every
 /// failure as a file that is gone, so the log is the one place that tells them apart.
 fn log_unreadable<T>(result: std::io::Result<T>, path: &str) -> Option<T> {
@@ -197,6 +226,7 @@ mod tests {
         write(&root.join("large.txt"), "a".repeat(MAX_BYTES as usize + 1));
         symlink(root.join("src/retry.ts"), root.join("alias.ts")).unwrap();
         symlink(directory.path().join("outside.ts"), root.join("escape.ts")).unwrap();
+        symlink(&root, directory.path().join("repo-link")).unwrap();
         Repo {
             _directory: directory,
             root,
@@ -259,6 +289,9 @@ mod tests {
     #[tokio::test]
     async fn the_lookup_returns_only_the_files_that_can_be_read(repo: Repo) {
         let found = json!({"session_id": "fixture-session", "path": "src/retry.ts"});
+        let absolute = repo.root.join("src/retry.ts");
+        let linked = repo.root.with_file_name("repo-link").join("src/retry.ts");
+        let outside = repo.root.with_file_name("outside.ts");
         let request = Request::builder()
             .method("POST")
             .uri("/api/references")
@@ -268,6 +301,9 @@ mod tests {
             .body(Body::from(
                 json!({"files": [
                     found,
+                    {"session_id": "fixture-session", "path": absolute},
+                    {"session_id": "fixture-session", "path": linked},
+                    {"session_id": "fixture-session", "path": outside},
                     {"session_id": "fixture-session", "path": "src/gone.ts"},
                     {"session_id": "unknown", "path": "src/retry.ts"},
                     {"session_id": "uds:/fixture.sock", "path": "src/retry.ts"},
@@ -283,7 +319,19 @@ mod tests {
                 StatusCode::OK,
                 json!({
                     "sessions": [],
-                    "files": [found],
+                    "files": [
+                        found,
+                        {
+                            "session_id": "fixture-session",
+                            "path": absolute,
+                            "relative_path": "src/retry.ts",
+                        },
+                        {
+                            "session_id": "fixture-session",
+                            "path": linked,
+                            "relative_path": "src/retry.ts",
+                        },
+                    ],
                     "tasks": none,
                     "taskSessions": none,
                     "github": none,
