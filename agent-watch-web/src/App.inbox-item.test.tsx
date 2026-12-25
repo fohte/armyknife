@@ -1154,18 +1154,43 @@ it('starts no command from a settled card, and leaves a count to be cancelled', 
 
   const disabled = (selector: string) =>
     document.querySelector<HTMLButtonElement>(selector)?.disabled ?? null
+  // The command frame is portaled out of `container`.
+  const look = (selector: string) => {
+    const found = document.querySelector(selector)
+    if (found === null) return null
+    const { opacity, cursor } = getComputedStyle(found)
+    return { opacity, cursor }
+  }
   const actual = () => ({
     cardRun: disabled('.chat-todo-card .code-block-run-button'),
     inlineRun: disabled('.command-frame-run'),
+    inlineRunLook: look('.command-frame-run'),
     replyRun: disabled('.inbox-item-pane-reply .code-block-run-button'),
     cancel: disabled('.chat-todo-card .code-block-cancel-button'),
   })
   expect(actual()).toEqual({
     cardRun: true,
     inlineRun: true,
+    inlineRunLook: { opacity: '0.45', cursor: 'default' },
     replyRun: false,
     cancel: false,
   })
+})
+
+it('keeps both buttons of a question that could be answered here, shut once settled', async () => {
+  cardSeqs = []
+  chatMessages = [askedQuestion('sample-request')]
+  await render([askingSession('sample-request'), session('b', [1])])
+  await focus(replyField)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  const actual = () => ({
+    disabled: ['No answer (Esc)', 'Send answers'].map(
+      (label) => button(label).disabled,
+    ),
+    typing: document.activeElement === element(replyField),
+  })
+  expect(actual()).toEqual({ disabled: [true, true], typing: true })
 })
 
 it('keeps the row of a settled item between its neighbours', async () => {
