@@ -87,7 +87,6 @@ export function PeerMessage({
     <article
       className={`chat-peer-message chat-peer-message-${message.direction}`}
       data-mobile={isMobile ? 'true' : undefined}
-      data-failed={isFailed ? 'true' : undefined}
     >
       <div className="chat-peer-row">
         <span className="chat-peer-direction">
