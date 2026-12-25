@@ -370,20 +370,14 @@ async fn holding_for_an_idle_session_delivers_without_another_event(action_conte
 #[derive(Debug, Clone, Copy)]
 enum Busy {
     Running,
-    BackgroundTask,
-    Subagent,
     Permission,
     CodexThread,
 }
 
 #[rstest]
 #[case::claude_running(Engine::Claude, Busy::Running)]
-#[case::claude_background_task(Engine::Claude, Busy::BackgroundTask)]
-#[case::claude_subagent(Engine::Claude, Busy::Subagent)]
 #[case::claude_permission(Engine::Claude, Busy::Permission)]
 #[case::codex_running(Engine::Codex, Busy::Running)]
-#[case::codex_background_task(Engine::Codex, Busy::BackgroundTask)]
-#[case::codex_subagent(Engine::Codex, Busy::Subagent)]
 #[case::codex_permission(Engine::Codex, Busy::Permission)]
 #[case::codex_active_thread(Engine::Codex, Busy::CodexThread)]
 #[tokio::test]
@@ -396,16 +390,6 @@ async fn held_message_waits_until_the_session_is_idle(
     let mut session = idle_session(engine);
     match busy {
         Busy::Running => session.status = SessionStatus::Running,
-        Busy::BackgroundTask => {
-            session
-                .pending_bg_task_ids
-                .insert("fixture-task".to_owned());
-        }
-        Busy::Subagent => {
-            session
-                .pending_agent_task_ids
-                .insert("fixture-agent".to_owned());
-        }
         Busy::Permission => {
             session
                 .pending_permission_agent_ids
@@ -424,6 +408,94 @@ async fn held_message_waits_until_the_session_is_idle(
     assert_eq!(
         (while_busy, calls(&action_context)),
         (Vec::new(), vec![delivery_text(engine, 1, "first")]),
+    );
+}
+
+#[derive(Debug, Clone, Copy)]
+enum LeftOver {
+    BackgroundTask,
+    Subagent,
+}
+
+fn leave_over(session: &mut Session, left_over: LeftOver) {
+    let ids = match left_over {
+        LeftOver::BackgroundTask => &mut session.pending_bg_task_ids,
+        LeftOver::Subagent => &mut session.pending_agent_task_ids,
+    };
+    ids.insert("fixture-task".to_owned());
+}
+
+#[rstest]
+#[case::claude_background_task(Engine::Claude, LeftOver::BackgroundTask)]
+#[case::claude_subagent(Engine::Claude, LeftOver::Subagent)]
+#[case::codex_background_task(Engine::Codex, LeftOver::BackgroundTask)]
+#[case::codex_subagent(Engine::Codex, LeftOver::Subagent)]
+#[tokio::test]
+async fn held_message_does_not_wait_for_work_left_after_the_turn(
+    #[case] engine: Engine,
+    #[case] left_over: LeftOver,
+    action_context: ActionContext,
+) {
+    save_idle(&action_context, engine);
+    let mut session = idle_session(engine);
+    leave_over(&mut session, left_over);
+    action_context.save_session(&session);
+    insert_held(&action_context, 1, "first");
+
+    process(&action_context).await;
+
+    assert_eq!(
+        calls(&action_context),
+        vec![delivery_text(engine, 1, "first")]
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn subagent_hooks_do_not_extend_the_wait_after_the_turn(action_context: ActionContext) {
+    save_idle(&action_context, Engine::Claude);
+    let mut session = idle_session(Engine::Claude);
+    leave_over(&mut session, LeftOver::Subagent);
+    session.updated_at = Utc::now();
+    action_context.save_session(&session);
+    let session_lock =
+        store::lock_session_for_update(&sessions_dir(&action_context), SESSION_ID).unwrap();
+    session_lock
+        .record_agent_response_at(Utc::now() - chrono::Duration::seconds(11))
+        .unwrap();
+    session_lock.save(&session).unwrap();
+    insert_held(&action_context, 1, "first");
+
+    process(&action_context).await;
+
+    assert_eq!(
+        calls(&action_context),
+        vec![delivery_text(Engine::Claude, 1, "first")]
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn held_message_goes_out_while_a_background_task_holds_back_a_restart(
+    action_context: ActionContext,
+) {
+    save_idle(&action_context, Engine::Claude);
+    let mut session = idle_session(Engine::Claude);
+    leave_over(&mut session, LeftOver::BackgroundTask);
+    action_context.save_session(&session);
+    insert_held(&action_context, 1, "first");
+    store::set_watch_web_restart_when_idle(&sessions_dir(&action_context), SESSION_ID, true)
+        .unwrap();
+
+    process(&action_context).await;
+
+    assert_eq!(
+        (
+            calls(&action_context),
+            store::watch_web_restart_when_idle_from(&sessions_dir(&action_context), SESSION_ID)
+                .unwrap(),
+        ),
+        (vec![delivery_text(Engine::Claude, 1, "first")], true),
     );
 }
 
