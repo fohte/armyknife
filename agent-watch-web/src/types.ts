@@ -115,6 +115,8 @@ export type Session = {
   activityStatus?: 'working' | 'waiting' | 'stopped'
   waitingReason?: string | null
   waitingForBackgroundTasks?: boolean
+  // Absent when nothing is running.
+  runningTaskCounts?: { backgroundTasks: number; subagents: number }
   isCompacting?: boolean
   categoryWhenNotLater?: SessionCategory
   kind: SessionKind | null

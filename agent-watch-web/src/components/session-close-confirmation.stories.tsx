@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { SessionCloseConfirmation } from '#components/session-close-confirmation'
-import type { Session } from '#types'
+import type { BackgroundTask, Session } from '#types'
 
 const session: Session = {
   id: 'sample-session',
@@ -49,16 +49,106 @@ export const QuestionSession: Story = {
   },
 }
 
-export const WaitingSessionWithBackgroundTasks: Story = {
-  name: 'The dialog warns that closing a waiting session stops its background work',
+const stoppedSession: Session = {
+  ...session,
+  category: 'waiting',
+  activityStatus: 'working',
+  waitingForBackgroundTasks: true,
+  runningTaskCounts: { backgroundTasks: 2, subagents: 1 },
+}
+
+const tasks: BackgroundTask[] = [
+  {
+    id: 'sample-benchmark',
+    description: 'Run the sample benchmark',
+    elapsedSeconds: 250,
+    kind: 'background_task',
+  },
+  {
+    id: 'sample-server',
+    description:
+      'Serve the sample documentation site with every optional section enabled',
+    elapsedSeconds: 760,
+    kind: 'background_task',
+  },
+  {
+    id: 'sample-subagent',
+    description: 'Look for unused sample settings',
+    elapsedSeconds: 112,
+    kind: 'subagent',
+  },
+]
+
+export const RunningWorkLoading: Story = {
+  name: 'The dialog shows counted placeholder rows while the running work loads',
+  args: { session: stoppedSession, runningWork: { status: 'loading' } },
+}
+
+export const RunningWorkLoadingMobile: Story = {
+  name: 'The mobile sheet shows counted placeholder rows while the running work loads',
+  args: { ...RunningWorkLoading.args, mobile: true },
+}
+
+export const RunningWorkListed: Story = {
+  name: 'The dialog lists every running task that closing stops',
+  args: {
+    session: stoppedSession,
+    runningWork: { status: 'loaded', tasks, loadedAt: null },
+  },
+}
+
+export const RunningWorkListedMobile: Story = {
+  name: 'The mobile sheet lists every running task that closing stops',
+  args: { ...RunningWorkListed.args, mobile: true },
+}
+
+export const OneRunningTask: Story = {
+  name: 'The dialog speaks of a single running task',
+  args: {
+    session: {
+      ...stoppedSession,
+      runningTaskCounts: { backgroundTasks: 1, subagents: 0 },
+    },
+    runningWork: {
+      status: 'loaded',
+      tasks: tasks.slice(0, 1),
+      loadedAt: null,
+    },
+  },
+}
+
+export const OneRunningTaskMobile: Story = {
+  name: 'The mobile sheet speaks of a single running task',
+  args: { ...OneRunningTask.args, mobile: true },
+}
+
+export const RunningWorkFailed: Story = {
+  name: 'The dialog offers a retry when the running work cannot be loaded',
+  args: { session: stoppedSession, runningWork: { status: 'failed' } },
+}
+
+export const RunningWorkFailedMobile: Story = {
+  name: 'The mobile sheet offers a retry when the running work cannot be loaded',
+  args: { ...RunningWorkFailed.args, mobile: true },
+}
+
+export const QuestionSessionWithRunningWork: Story = {
+  name: 'The question dialog adds the tasks that closing also stops',
   args: {
     session: {
       ...session,
-      category: 'waiting',
+      category: 'needs_action',
+      kind: 'Question',
       activityStatus: 'waiting',
-      waitingForBackgroundTasks: true,
+      runningTaskCounts: { backgroundTasks: 2, subagents: 1 },
     },
+    runningWork: { status: 'loaded', tasks, loadedAt: null },
   },
+}
+
+export const QuestionSessionWithRunningWorkMobile: Story = {
+  name: 'The mobile question sheet adds the tasks that closing also stops',
+  args: { ...QuestionSessionWithRunningWork.args, mobile: true },
 }
 
 export const SessionWithLivingChildren: Story = {

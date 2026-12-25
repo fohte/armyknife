@@ -51,6 +51,8 @@ use self::blocker_summary::{
 };
 mod sorting;
 use self::sorting::sort_session_views;
+mod running_tasks;
+use self::running_tasks::RunningTaskCounts;
 mod recent_ended;
 use self::recent_ended::recent_ended_session_ids;
 use super::blockers::SessionBlockerView;
@@ -242,6 +244,8 @@ pub(super) struct SessionView {
     activity_status: SessionActivityStatus,
     waiting_reason: Option<String>,
     waiting_for_background_tasks: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    running_task_counts: Option<RunningTaskCounts>,
     category_when_not_later: SessionCategory,
     updated_at: DateTime<Utc>,
     unread: bool,
@@ -336,6 +340,7 @@ pub(super) struct SessionSnapshot {
     /// Waiting items that come from the session store.
     stored_waiting_items: HashMap<String, Vec<WaitingItem>>,
     folded_todo_waiting_items: HashMap<String, Vec<WaitingItem>>,
+    registry_task_counts: HashMap<String, usize>,
     pending_card_revisions: HashMap<String, String>,
     agent_config: AgentConfig,
     vibe_config: Arc<Config>,
@@ -759,14 +764,16 @@ async fn list_sessions<S: SessionSource>(
 
 fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<SessionSnapshot> {
     let mut all_sessions = read_store.list_all_sessions()?;
-    match bg_tasks::tasks_dir() {
+    let registry_task_counts = match bg_tasks::tasks_dir() {
         Ok(tasks_root) => include_pending_status_for_snapshot(&mut all_sessions, &tasks_root),
-        Err(_) => {
-            for session in &mut all_sessions {
+        Err(_) => all_sessions
+            .iter_mut()
+            .map(|session| {
                 session_status::include_pending_status(session);
-            }
-        }
-    }
+                (session.session_id.clone(), 1)
+            })
+            .collect(),
+    };
     let sessions = all_sessions
         .iter()
         .filter(|session| session.is_living())
@@ -838,6 +845,7 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         folded_todo_summaries,
         stored_waiting_items,
         folded_todo_waiting_items: folded_todo_waiting_items(&incomplete_todos),
+        registry_task_counts,
         pending_card_revisions,
         agent_config,
         vibe_config: Arc::new(config),
@@ -886,28 +894,32 @@ fn build_pending_card_revisions(
         .collect()
 }
 
-fn include_pending_status_for_snapshot(sessions: &mut [Session], tasks_root: &std::path::Path) {
+/// Returns the registry task counts of the sessions that have pending markers.
+fn include_pending_status_for_snapshot(
+    sessions: &mut [Session],
+    tasks_root: &std::path::Path,
+) -> HashMap<String, usize> {
+    let include = |session: &mut Session| {
+        let count = session_status::include_pending_status_in(session, tasks_root);
+        (session.session_id.clone(), count)
+    };
     let session_ids = sessions
         .iter()
         .map(|session| session.session_id.as_str())
         .collect::<Vec<_>>();
     match bg_tasks::pending_marker_sessions_in(tasks_root, &session_ids) {
-        Ok(pending_sessions) => {
-            for session in sessions {
-                if pending_sessions.contains(&session.session_id) {
-                    session_status::include_pending_status_in(session, tasks_root);
-                }
-            }
-        }
+        Ok(pending_sessions) => sessions
+            .iter_mut()
+            .filter(|session| pending_sessions.contains(&session.session_id))
+            .map(include)
+            .collect(),
         Err(error) => {
             tracing::warn!(
                 event = "agent.watch_web.pending_marker_scan_failed",
                 error = %error,
                 "failed to scan pending task markers; falling back to per-session checks"
             );
-            for session in sessions {
-                session_status::include_pending_status_in(session, tasks_root);
-            }
+            sessions.iter_mut().map(include).collect()
         }
     }
 }
@@ -937,7 +949,8 @@ fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
 mod tests {
     use super::*;
     use crate::commands::agent::types::{
-        AgentStatus, AgentWait, MAIN_THREAD_AGENT_KEY, TmuxInfo, WaitTarget,
+        AgentStatus, AgentWait, BG_RUN_PENDING_TASK_MARKER, MAIN_THREAD_AGENT_KEY, TmuxInfo,
+        WaitTarget,
     };
     use crate::commands::agent::watch_web::blockers::{SessionBlockerKind, SessionBlockerState};
     use crate::infra::tq::{
@@ -1069,6 +1082,39 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::two_tasks(
+        &["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"],
+        2
+    )]
+    #[case::unreadable_registry(&["not-a-task-id"], 1)]
+    fn snapshot_counts_registry_tasks(#[case] task_ids: &[&str], #[case] expected: usize) {
+        let tasks_root = tempfile::tempdir().expect("task registry directory should be created");
+        let session_id = "fixture-session-with-counted-tasks";
+        let session_dir = tasks_root
+            .path()
+            .join(crate::shared::hex::encode(session_id.as_bytes()));
+        std::fs::create_dir_all(&session_dir).expect("session task directory should be created");
+        for task_id in task_ids {
+            std::fs::write(
+                session_dir.join(format!("{task_id}.pending")),
+                serde_json::to_vec(&serde_json::json!({
+                    "parent_pid": std::process::id(),
+                    "worker_pid": null,
+                    "command_pid": null,
+                }))
+                .expect("task marker should serialize"),
+            )
+            .expect("task marker should be written");
+        }
+        let mut sessions = vec![session(SessionStatus::Stopped)];
+        sessions[0].session_id = session_id.to_owned();
+
+        let counts = include_pending_status_for_snapshot(&mut sessions, tasks_root.path());
+
+        assert_eq!(counts, HashMap::from([(session_id.to_owned(), expected)]));
+    }
+
     #[test]
     fn snapshot_without_pending_markers_does_not_create_registry_lock() {
         let tasks_root = tempfile::tempdir().expect("task registry directory should be created");
@@ -1103,6 +1149,7 @@ mod tests {
         unanswered_todo_titles: HashMap<String, String>,
         folded_todo_summaries: HashMap<String, FoldedTodoSummary>,
         folded_todos: Vec<store::IncompleteAgentTodo>,
+        registry_task_counts: HashMap<String, usize>,
         pending_card_revisions: HashMap<String, String>,
         task_links: HashMap<String, Vec<LinkedSessionTask>>,
         task_updated_at: HashMap<String, DateTime<Utc>>,
@@ -1214,6 +1261,7 @@ mod tests {
                 },
                 folded_todo_summaries: self.folded_todo_summaries.clone(),
                 folded_todo_waiting_items: folded_todo_waiting_items(&self.folded_todos),
+                registry_task_counts: self.registry_task_counts.clone(),
                 pending_card_revisions,
                 agent_config,
                 vibe_config: self.vibe_config.clone(),
@@ -1520,6 +1568,7 @@ mod tests {
             unanswered_todo_titles: HashMap::new(),
             folded_todo_summaries: HashMap::new(),
             folded_todos: Vec::new(),
+            registry_task_counts: HashMap::new(),
             pending_card_revisions: HashMap::new(),
             task_links: HashMap::from([
                 (
@@ -2555,6 +2604,52 @@ mod tests {
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
 
+    #[rstest]
+    #[case::claude_tasks_only(
+        &["fixture-bash-task"],
+        &[],
+        0,
+        serde_json::json!({"backgroundTasks": 1, "subagents": 0})
+    )]
+    #[case::registry_tasks_only(
+        &[BG_RUN_PENDING_TASK_MARKER],
+        &[],
+        2,
+        serde_json::json!({"backgroundTasks": 2, "subagents": 0})
+    )]
+    #[case::claude_and_registry_tasks(
+        &["fixture-bash-task", BG_RUN_PENDING_TASK_MARKER],
+        &[],
+        1,
+        serde_json::json!({"backgroundTasks": 2, "subagents": 0})
+    )]
+    #[case::with_subagents(
+        &["fixture-bash-task"],
+        &["fixture-agent-a", "fixture-agent-b"],
+        0,
+        serde_json::json!({"backgroundTasks": 1, "subagents": 2})
+    )]
+    #[case::nothing_running(&[], &[], 0, serde_json::Value::Null)]
+    #[tokio::test]
+    async fn sessions_feed_counts_what_closing_would_stop(
+        mut source: TestSessionSource,
+        #[case] bg_task_ids: &[&str],
+        #[case] agent_task_ids: &[&str],
+        #[case] registry_task_count: usize,
+        #[case] expected: serde_json::Value,
+    ) {
+        let session = &mut source.sessions[0];
+        session.pending_bg_task_ids = bg_task_ids.iter().map(|id| (*id).to_owned()).collect();
+        session.pending_agent_task_ids = agent_task_ids.iter().map(|id| (*id).to_owned()).collect();
+        source
+            .registry_task_counts
+            .insert(session.session_id.clone(), registry_task_count);
+
+        let (_, response) = sessions_response(source).await;
+
+        assert_eq!(response["sessions"][0]["runningTaskCounts"], expected);
+    }
+
     fn write_transcript(records: &[serde_json::Value]) -> (tempfile::TempDir, PathBuf) {
         let directory = tempfile::tempdir().unwrap();
         let transcript_path = directory.path().join("transcript.jsonl");
@@ -3389,6 +3484,10 @@ mod tests {
             expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Stopped");
         }
         expected
+    }
+
+    fn one_background_task() -> serde_json::Value {
+        serde_json::json!({ "backgroundTasks": 1, "subagents": 0 })
     }
 
     /// `waitingItems` holding one untitled item that started with the fixture's last conversation.
@@ -5007,6 +5106,7 @@ mod tests {
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
         expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
+        expected["sessions"][0]["runningTaskCounts"] = one_background_task();
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -5061,6 +5161,7 @@ mod tests {
         expected["sessions"][0]["activityStatus"] =
             serde_json::json!(if is_waiting { "waiting" } else { "working" });
         expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
+        expected["sessions"][0]["runningTaskCounts"] = one_background_task();
         if is_waiting {
             expected["sessions"][0]["waitingReason"] =
                 serde_json::json!("The synthetic task is complete.");
@@ -5101,7 +5202,7 @@ mod tests {
         );
         source.web_states[0].later_until = None;
 
-        let expected = expected_response(
+        let mut expected = expected_response(
             "in_progress",
             None,
             true,
@@ -5121,6 +5222,9 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        if has_background_task {
+            expected["sessions"][0]["runningTaskCounts"] = one_background_task();
+        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -5202,6 +5306,7 @@ mod tests {
             serde_json::json!("waiting for an external build");
         if has_background_task {
             expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
+            expected["sessions"][0]["runningTaskCounts"] = one_background_task();
         }
         if let Some(agent_wait) = agent_wait {
             expected["sessions"][0]["agentWait"] = agent_wait;
@@ -5400,6 +5505,7 @@ mod tests {
             "url": "https://crit.example/review/1"
         }]);
         expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Review");
+        expected["sessions"][0]["runningTaskCounts"] = one_background_task();
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
