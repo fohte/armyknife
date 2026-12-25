@@ -9,11 +9,13 @@ export function ConversationOwnMessageOverlays({
   bandHidden,
   viewProps: { isMobile = false, ownMessageSource: source, messages },
   move,
+  moveDownToLatest,
 }: {
   scrollRef: { current: HTMLDivElement | null }
   bandHidden: boolean
   viewProps: ConversationPaneViewProps
   move: ReturnType<typeof useOwnMessageMove>
+  moveDownToLatest: () => boolean
 }) {
   return (
     <>
@@ -22,6 +24,7 @@ export function ConversationOwnMessageOverlays({
         hidden={bandHidden}
         source={source}
         move={move}
+        moveDownToLatest={moveDownToLatest}
       />
       {isMobile || source === undefined ? null : (
         <ConversationOwnMessageTicks

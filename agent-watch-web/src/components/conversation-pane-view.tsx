@@ -59,7 +59,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     gapLoadingCount,
     onLoadNewer = () => undefined,
     linkedWindow = false,
-    onBackToLatest = () => undefined,
     linkedMessageMissing = false,
     onDismissLinkedMessageMissing = () => undefined,
     linkedMessageLookupFailed = false,
@@ -200,6 +199,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     resumeFollowingLatest,
     scrollRef: conversationScrollRef,
     ownMessageMove,
+    handleBackToLatest,
+    moveDownToLatest,
   } = useConversationPaneScrolling(props)
   const paneRef = useRef<HTMLElement>(null)
   const keyboardDismiss = useKeyboardDismiss(isMobile)
@@ -213,11 +214,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
   useEffect(() => {
     if (linkedMessageMissing) resumeFollowingLatest()
   }, [linkedMessageMissing, resumeFollowingLatest])
-  const handleBackToLatest = useCallback(() => {
-    ownMessageMove.giveUp()
-    resumeFollowingLatest()
-    onBackToLatest()
-  }, [onBackToLatest, ownMessageMove, resumeFollowingLatest])
   useBackToLatestKeyboard({
     isConversationTabActive: activeSessionTabId === 'conversation',
     isMobile,
@@ -364,6 +360,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
             bandHidden={keyboard !== null}
             viewProps={props}
             move={ownMessageMove}
+            moveDownToLatest={moveDownToLatest}
           />
           <ConversationTimeline
             actions={actionFeedback?.actions ?? []}

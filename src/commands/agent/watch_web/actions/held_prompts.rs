@@ -1,4 +1,4 @@
-//! Messages kept until the session is idle: saving, delivering, and cancelling them. Also
+//! Messages kept until the turn ends: saving, delivering, and cancelling them. Also
 //! "Send now", which covers the messages already handed to the agent too.
 
 mod cancel;

@@ -23,6 +23,15 @@ impl Session {
         !self.pending_bg_task_ids.is_empty() || !self.pending_agent_task_ids.is_empty()
     }
 
+    pub(crate) fn is_turn_running(&self) -> bool {
+        self.status == SessionStatus::Running
+    }
+
+    /// Background tasks and subagents may outlive the turn.
+    pub(crate) fn has_turn_ended(&self) -> bool {
+        matches!(self.status, SessionStatus::Stopped | SessionStatus::Paused)
+    }
+
     pub(crate) fn has_active_work(&self, status: SessionStatus) -> bool {
         matches!(status, SessionStatus::Running | SessionStatus::WaitingInput)
             || self.has_pending_bg_tasks()

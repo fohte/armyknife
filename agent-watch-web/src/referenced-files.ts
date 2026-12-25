@@ -30,13 +30,24 @@ function isRequestedFile(value: unknown): value is RequestedFile {
   )
 }
 
-function isFilesResponse(value: unknown): value is { files: RequestedFile[] } {
+// `relative_path` is the path from the root of the repository, for a file that
+// was requested by its absolute path.
+type FoundFile = RequestedFile & { relative_path?: string }
+
+function isFoundFile(value: unknown): value is FoundFile {
+  return (
+    isRequestedFile(value) &&
+    (!('relative_path' in value) || typeof value.relative_path === 'string')
+  )
+}
+
+function isFilesResponse(value: unknown): value is { files: FoundFile[] } {
   return (
     typeof value === 'object' &&
     value !== null &&
     'files' in value &&
     Array.isArray(value.files) &&
-    value.files.every(isRequestedFile)
+    value.files.every(isFoundFile)
   )
 }
 
@@ -105,17 +116,17 @@ function createFileContentStore() {
 export type ReferencedFiles = ReturnType<typeof createReferencedFiles>
 
 export function createReferencedFiles() {
-  // Which paths name a file, and so are shown as links.
-  const lookup = createReferenceStore<true>({
+  // Which paths name a file, and so are shown as links, with the path to show.
+  const lookup = createReferenceStore<string>({
     lookUp: (keys) =>
       requestPostJson('/api/references', isFilesResponse, {
         payload: { files: keys.map(requestedFile) },
       }).map(
         ({ files }) =>
           new Map(
-            files.map(({ session_id, path }) => [
+            files.map(({ session_id, path, relative_path }) => [
               fileKey(session_id, path),
-              true as const,
+              relative_path ?? path,
             ]),
           ),
       ),

@@ -70,6 +70,8 @@ export function isSession(value: unknown): value is Session {
     typeof value['isPaused'] === 'boolean' &&
     (value['restartWhenIdle'] === undefined ||
       typeof value['restartWhenIdle'] === 'boolean') &&
+    (value['isTurnRunning'] === undefined ||
+      typeof value['isTurnRunning'] === 'boolean') &&
     (value['activityStatus'] === undefined ||
       value['activityStatus'] === 'working' ||
       value['activityStatus'] === 'waiting' ||

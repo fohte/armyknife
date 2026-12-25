@@ -54,6 +54,7 @@ function ConversationKeyboardSurface() {
     scrollRef,
     source: ownMessageSource,
     moves,
+    moveDownToLatest: () => false,
   })
   const selectionReply = useConversationSelectionReply({
     draft: '',

@@ -224,14 +224,11 @@ export function useOwnMessageMove(
     function request(
       find: () => OwnMessageEntry | null | undefined,
       go: (entry: OwnMessageEntry) => void,
-      nowhere?: () => void,
+      nowhere?: () => boolean,
       mayLoad = true,
     ): boolean {
       const target = find()
-      if (target === null) {
-        nowhere?.()
-        return nowhere !== undefined
-      }
+      if (target === null) return nowhere?.() ?? false
       if (target !== undefined) {
         go(target)
         return true

@@ -6,7 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
 import { ConversationMessageRow } from '#components/conversation-message-row'
+import { FileReferenceScope } from '#components/file-reference-scope'
 import { retrySource } from '#components/file-story-fixtures.test'
+import { MarkdownMessage } from '#components/markdown-message'
+import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 import { PendingCards } from '#components/pending-cards'
 import { ReferencedFilesProvider } from '#referenced-files-provider'
@@ -223,6 +226,134 @@ it('shows the referenced line and the lines around it in a card on hover', async
     ],
   })
 })
+
+it('shows every way of writing a file as the same file link', async () => {
+  const relative = 'src/notify/retry.ts'
+  const absolute = `/repo/${relative}`
+  const files = [
+    { session_id: 'session-a', path: relative },
+    { session_id: 'session-a', path: absolute, relative_path: relative },
+    // react-markdown empties the first as a link, and encodes the second.
+    { session_id: 'session-a', path: 'Cargo.toml' },
+    { session_id: 'session-a', path: 'docs/my notes.md' },
+  ]
+  vi.stubGlobal('fetch', (url: string) =>
+    Promise.resolve(
+      Response.json(
+        url === '/api/references'
+          ? { sessions: [], files }
+          : { content: retrySource },
+      ),
+    ),
+  )
+  root.render(
+    messageRow({
+      type: 'assistant',
+      text: [
+        `\`${absolute}:12\``,
+        `[**retry.ts**](${absolute}#L12)`,
+        `[\`notify/retry.ts:12\`](${relative})`,
+        `[the retry loop](${relative}#L12-L14)`,
+        '[manifest](Cargo.toml:12)',
+        '[notes](<docs/my notes.md>)',
+        '[gone](src/gone.ts)',
+        `[![diagram](/fixture-illustration.png)](${relative})`,
+      ].join(' / '),
+    }),
+  )
+  const shown = () => ({
+    text: texts('.markdown-message'),
+    others: texts('.markdown-message a:not(.reference-link)'),
+    expanded: [...container.querySelectorAll('a.reference-link')].map((link) =>
+      link.getAttribute('aria-expanded'),
+    ),
+  })
+  const same = `${relative}:12`
+  const closed = {
+    text: [
+      [
+        same,
+        same,
+        same,
+        `the retry loop ${relative}:12-14`,
+        'manifest Cargo.toml:12',
+        'notes docs/my notes.md',
+        'gone',
+        'Open link',
+      ].join(' / '),
+    ],
+    others: ['gone', 'Open link'],
+    expanded: ['false', 'false', 'false', 'false', 'false', 'false'],
+  }
+  await expect.poll(shown).toEqual(closed)
+
+  container.querySelector<HTMLElement>('a.reference-link')?.click()
+
+  await expect.poll(shown).toEqual({
+    ...closed,
+    expanded: ['true', 'true', 'true', 'false', 'false', 'false'],
+  })
+})
+
+it('keeps a link in a document as written', async () => {
+  root.render(
+    <>
+      <ReferencesAsWritten value>
+        {messageRow({
+          type: 'assistant',
+          text: '[the source](src/notify/retry.ts)',
+        })}
+      </ReferencesAsWritten>
+      {messageRow({
+        type: 'assistant',
+        text: 'See `src/notify/retry.ts:12`.',
+      })}
+    </>,
+  )
+
+  await expect
+    .poll(() => ({
+      text: texts('.markdown-message'),
+      links: texts('.reference-link'),
+    }))
+    .toEqual({
+      text: ['the source', 'See src/notify/retry.ts:12.'],
+      links: ['src/notify/retry.ts:12'],
+    })
+})
+
+it.each([
+  {
+    name: 'a pressable title',
+    props: { asTitle: 'link' },
+    pressable: 'a',
+  },
+  { name: 'a still title', props: { asTitle: 'still' }, pressable: 'span' },
+  { name: 'an inline text', props: { inline: true }, pressable: 'a' },
+] as const)(
+  'shows a link to a file as a file link in $name',
+  async ({ props, pressable }) => {
+    root.render(
+      <ReferencedFilesProvider>
+        <FileReferenceScope sessionId="session-a">
+          <MarkdownMessage {...props}>
+            [the retry loop](src/notify/retry.ts#L12)
+          </MarkdownMessage>
+        </FileReferenceScope>
+      </ReferencedFilesProvider>,
+    )
+
+    await expect
+      .poll(() => ({
+        text: texts('.markdown-message'),
+        links: texts(`${pressable}.reference-link`),
+      }))
+      .toEqual({
+        text: ['the retry loop src/notify/retry.ts:12'],
+        links: ['src/notify/retry.ts:12'],
+      })
+  },
+)
 
 it('keeps the height of the excerpt while loading and after a failure, and loads again when reopened', async () => {
   // How the server answers for the content; while null, requests are held back.

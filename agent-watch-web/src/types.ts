@@ -112,6 +112,8 @@ export type Session = {
   isSweepSignaled?: boolean
   isPaused: boolean
   restartWhenIdle?: boolean
+  // The main turn is running. Background tasks alone leave it absent.
+  isTurnRunning?: boolean
   activityStatus?: 'working' | 'waiting' | 'stopped'
   waitingReason?: string | null
   waitingForBackgroundTasks?: boolean
@@ -206,7 +208,7 @@ export type ChatItem =
       type: 'queued_user'
       content: UserContentPart[]
       queuedPromptId?: string
-      // The server keeps the message until the session is idle.
+      // The server keeps the message until the turn ends.
       whenIdle?: boolean
       // Set only on the stand-in shown until the server has the message.
       sending?: boolean

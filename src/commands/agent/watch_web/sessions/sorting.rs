@@ -50,6 +50,7 @@ mod tests {
             is_archived: false,
             is_closed: false,
             is_sweep_signaled: false,
+            is_turn_running: false,
             row: super::super::SessionRowView {
                 id: id.to_string(),
                 engine: Engine::Claude,
