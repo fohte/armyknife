@@ -1,4 +1,5 @@
 import { errAsync, okAsync, type ResultAsync } from 'neverthrow'
+import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -113,13 +114,19 @@ function items(selector: string) {
   )
 }
 
-async function setWait(run: () => ResultAsync<unknown, SessionOperationError>) {
+async function openPalette(
+  run: () => ResultAsync<unknown, SessionOperationError>,
+) {
   root.render(
     <AsyncActionFeedbackProvider>
       <Probe run={run} />
     </AsyncActionFeedbackProvider>,
   )
   await vi.waitFor(() => click('[data-action="open"]'))
+}
+
+async function setWait(run: () => ResultAsync<unknown, SessionOperationError>) {
+  await openPalette(run)
   await click('[data-action="wait"]')
 }
 
@@ -133,6 +140,8 @@ beforeEach(() => {
 afterEach(() => {
   root.unmount()
   container.remove()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 it('adds one toast and Activity row for a saved wait', async () => {
@@ -163,6 +172,36 @@ it('adds one toast and Activity row for a saved wait', async () => {
       },
     ],
     opened: [['session-imaginary']],
+  })
+})
+
+it('dismisses the toast of a saved wait after five seconds and keeps its Activity row', async () => {
+  await openPalette(() => okAsync(undefined))
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const counts = () => ({
+    toasts: items('.async-action-toast-stack').length,
+    rows: items('.async-action-activity-list').length,
+  })
+  const press = (action: string, elapsedMs: number) =>
+    act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(`[data-action="${action}"]`)
+        ?.click()
+      await vi.advanceTimersByTimeAsync(elapsedMs)
+    })
+
+  await press('wait', 4_999)
+  const beforeDeadline = counts()
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1)
+  })
+  await press('activity', 0)
+
+  const snapshot = () => ({ beforeDeadline, afterDeadline: counts() })
+  expect(snapshot()).toEqual({
+    beforeDeadline: { toasts: 1, rows: 0 },
+    afterDeadline: { toasts: 0, rows: 1 },
   })
 })
 

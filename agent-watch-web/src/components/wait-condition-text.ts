@@ -1,5 +1,3 @@
-// The words for what a wait waits for, shared by the palette and the notice of a
-// saved wait.
 import type { WaitCandidate } from '#components/wait-palette-types'
 
 export type SavedWait = {
