@@ -43,7 +43,7 @@ pub use snapshot::{
 };
 pub(crate) use snapshot::{
     SessionProcess, WorktreeProcessInspection, current_caller_pane_pid, inspect_worktree_processes,
-    is_histdb_query, running_session_processes, terminal_pids,
+    running_session_processes,
 };
 
 pub(crate) fn new_command(program: impl AsRef<OsStr>) -> Command {

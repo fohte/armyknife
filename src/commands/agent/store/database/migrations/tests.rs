@@ -10,8 +10,6 @@ use rusqlite::Connection;
 use rusqlite_migration::{Error as MigrationError, M, MigrationDefinitionError, Migrations};
 
 use super::*;
-use crate::commands::agent::test_support::deferred_stop_delegate;
-use crate::commands::agent::types::{Session, SessionStatus};
 
 const RELEASED_MIGRATION_COUNT: usize = 47;
 const PREVIOUS_RELEASED_MIGRATION_COUNT: usize = RELEASED_MIGRATION_COUNT - 1;
@@ -2069,48 +2067,28 @@ fn deleting_a_session_removes_its_review_state(database_fixture: DatabaseFixture
 }
 
 #[rstest]
-fn exempts_sessions_paused_before_the_update_until_they_leave_paused(
+#[case::exemption_applied("create_agent_pane_release_exemption")]
+#[case::exemption_not_applied("add_watch_web_leftover_processes")]
+fn removes_the_pane_release_exemption(
     mut database_fixture: DatabaseFixture,
+    #[case] last_applied: &str,
 ) {
-    fn save(connection: &Connection, session_id: &str, status: SessionStatus) {
-        let session = Session {
-            session_id: session_id.to_string(),
-            status,
-            ..deferred_stop_delegate()
-        };
-        super::super::write_session(connection, &session).expect("save session");
-    }
     let connection = &mut database_fixture.connection;
-    let added = MIGRATION_ENTRIES
+    let applied = MIGRATION_ENTRIES
         .iter()
-        .position(|migration| migration.name == "create_agent_pane_release_exemption")
-        .expect("exemption migration");
-    migrate_named_entries(connection, &MIGRATION_ENTRIES[..added]).expect("previous schema");
-    for session_id in ["fixture-kept", "fixture-resumed", "fixture-deleted"] {
-        save(connection, session_id, SessionStatus::Paused);
-    }
-    save(connection, "fixture-running", SessionStatus::Running);
+        .position(|migration| migration.name == last_applied)
+        .expect("last applied migration");
+    migrate_named_entries(connection, &MIGRATION_ENTRIES[..=applied]).expect("previous schema");
 
     migrate_if_needed(connection).expect("migrate");
-    // Saving a session that stays paused keeps its exemption.
-    save(connection, "fixture-kept", SessionStatus::Paused);
-    save(connection, "fixture-resumed", SessionStatus::Running);
-    save(connection, "fixture-resumed", SessionStatus::Paused);
-    save(connection, "fixture-running", SessionStatus::Paused);
-    connection
-        .execute(
-            "DELETE FROM sessions WHERE session_id = 'fixture-deleted'",
-            [],
-        )
-        .expect("delete session");
 
-    let exempt = connection
-        .prepare("SELECT session_id FROM agent_pane_release_exemption")
+    let remaining = connection
+        .prepare("SELECT name FROM sqlite_master WHERE name LIKE 'agent_pane_release%'")
         .and_then(|mut statement| {
             statement
                 .query_map([], |row| row.get(0))?
                 .collect::<rusqlite::Result<Vec<String>>>()
         })
-        .expect("exemptions");
-    assert_eq!(exempt, vec!["fixture-kept".to_string()]);
+        .expect("schema");
+    assert_eq!(remaining, Vec::<String>::new());
 }

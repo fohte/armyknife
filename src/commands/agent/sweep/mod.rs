@@ -59,7 +59,6 @@ mod deferred_stop;
 mod leftover_processes;
 mod lock;
 mod merged_close;
-mod pane_release;
 mod pause;
 mod paused_process;
 mod paused_reap_grace;
@@ -83,8 +82,8 @@ pub struct SweepArgs {
     pub timeout: Option<String>,
 
     /// Dry-run: log what would be paused, marked failed or stopped, closed,
-    /// redelivered, or removed, and how many panes would be released, without
-    /// sending signals, deleting directories, or updating session records.
+    /// redelivered, or removed without sending signals, deleting directories,
+    /// or updating session records.
     #[arg(long, global = true)]
     pub dry_run: bool,
 }
@@ -148,16 +147,16 @@ fn parse_pause_timeout(value: &str) -> Result<Duration> {
         .with_context(|| format!("invalid agent.auto_pause.timeout `{value}`"))
 }
 
-/// `agent.auto_pause.timeout`, also when auto-pause is off, or 30 minutes if
-/// it is invalid.
-fn configured_pause_timeout(config: &Config) -> Duration {
+/// Idle time after which a running Codex session without a process is taken
+/// to be orphaned.
+fn orphan_timeout(config: &Config) -> Duration {
     match auto_pause::parse_duration(&config.agent.auto_pause.timeout) {
         Ok(timeout) => timeout,
         Err(error) => {
             tracing::warn!(
                 event = "agent.sweep.auto_pause_timeout_invalid",
                 error = %error,
-                "Using the default timeout"
+                "Using the default timeout when checking for orphaned Codex sessions"
             );
             Duration::from_secs(30 * 60)
         }
@@ -174,7 +173,7 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
     let (auto_pause_on, timeout_str) = pause_setting(args, &config);
     let run_pause_pass = !daemon_startup;
     let auto_pause_stopped = run_pause_pass && auto_pause_on;
-    let orphan_timeout = configured_pause_timeout(&config);
+    let orphan_timeout = orphan_timeout(&config);
     let sessions_dir = store::sessions_dir()?;
     tracing::info!(
         event = "agent.sweep.start",
@@ -273,17 +272,6 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
             &mut |warning| eprintln!("{warning}"),
         );
     }
-    // A starting daemon leaves this to its first cycle.
-    let (panes_released, panes_would_release) = if daemon_startup {
-        (0, 0)
-    } else {
-        recover_sweep_pass(
-            pane_release::release_all(&sessions_dir, args.dry_run),
-            "agent.sweep.pane_release_failed",
-            "paused pane release failed",
-            &mut |warning| eprintln!("{warning}"),
-        )
-    };
     let agent_tmpdir_cleanup = recover_sweep_pass(
         tmpdir_cleanup::remove_stale_agent_tmpdirs(Path::new("/tmp"), &sessions_dir, args.dry_run),
         "agent.sweep.agent_tmpdir_cleanup_failed",
@@ -325,8 +313,6 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         crit_links_cleared,
         review_markers_cleared,
         dead_sessions_paused,
-        panes_released,
-        panes_would_release,
         redelivery_started,
         deferred_stop_notifications,
         timeout = %timeout_str,
@@ -349,17 +335,14 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         || crit_links_cleared > 0
         || review_markers_cleared > 0
         || dead_sessions_paused > 0
-        || panes_released > 0
         || deferred_stop_notifications > 0
         || args.dry_run
     {
         eprintln!(
-            "[armyknife] agent sweep: scanned={} paused={} dead_sessions_paused={} panes_released={} panes_would_release={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} waits_resumed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} bg_task_dirs_removed={} bg_task_dirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
+            "[armyknife] agent sweep: scanned={} paused={} dead_sessions_paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} waits_resumed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} bg_task_dirs_removed={} bg_task_dirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
             report.scanned,
             report.paused,
             dead_sessions_paused,
-            panes_released,
-            panes_would_release,
             codex_updates.failed,
             codex_updates.interrupted,
             codex_updates.orphaned,

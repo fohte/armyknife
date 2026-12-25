@@ -16,16 +16,14 @@ mod libproc;
 #[cfg(any(not(target_os = "macos"), test))]
 mod ps;
 mod session_processes;
-mod terminal;
 mod worktree;
 
 use command_line::resume_process_key;
 
 pub use caller::find_caller_pids_in_path;
 pub(crate) use session_processes::{SessionProcess, running_session_processes};
-pub(crate) use terminal::terminal_pids;
 pub use worktree::{ProcessInPath, SHELL_COMMANDS, find_non_shell_processes_in_path};
-pub(crate) use worktree::{WorktreeProcessInspection, inspect_worktree_processes, is_histdb_query};
+pub(crate) use worktree::{WorktreeProcessInspection, inspect_worktree_processes};
 
 /// Process topology and command names captured from the process table.
 ///
