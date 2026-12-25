@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1263](https://github.com/fohte/armyknife/compare/v0.1.1262...v0.1.1263) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** allow folding your long messages ([#3193](https://github.com/fohte/armyknife/issues/3193)) ([57ea589](https://github.com/fohte/armyknife/commit/57ea589a895b1e4ca4009cdd494e0d71f09e5601))
+
 ## [0.1.1262](https://github.com/fohte/armyknife/compare/v0.1.1261...v0.1.1262) (2026-12-25)
 
 
