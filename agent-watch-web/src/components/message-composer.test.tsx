@@ -328,6 +328,15 @@ it('passes pasted files to the attachment handler and prevents text insertion', 
   })
 })
 
+it('shows no tooltip on the + button', () => {
+  const button = requireElement(
+    container.querySelector('[aria-label="Add attachment"]'),
+  )
+
+  const snapshot = () => ({ title: button.getAttribute('title') })
+  expect(snapshot()).toEqual({ title: null })
+})
+
 it('opens a multi-file picker and sends selected files to the attachment handler', () => {
   const onPasteFiles = vi.fn()
   renderFreshComposer({ onPasteFiles })

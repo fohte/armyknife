@@ -1,6 +1,6 @@
 import '#index.css'
 
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -39,9 +39,10 @@ type PanelCase = {
   name: string
   place?: 'palette' | 'pane'
   initial?: PanelInitial
-  modelOptions?: SessionModelOptions
-  defaultRow?: 'engine' | 'worktree' | 'model' | 'effort'
+  modelOptions?: ModelOptionsResponse
   launchPending?: boolean
+  // The session stays in the launching state once started.
+  startLaunches?: boolean
   isMobile?: boolean
   action: () => Promise<void>
   expected: {
@@ -51,7 +52,9 @@ type PanelCase = {
     inputLabel: string | null
     inputValue: string | null
     selectedOption: string | null
-    checkedValues: string[]
+    // Engine, Model, Effort and the worktree checkbox.
+    settings: (string | null)[]
+    selection?: (string | null)[]
     skillOptions?: string[]
     activeSkill?: string
     attachments?: string[]
@@ -68,8 +71,11 @@ type PanelCase = {
     | 'footer'
     | 'focused'
     | 'status'
+    | 'selection'
   )[]
 }
+
+type ModelOptionsResponse = SessionModelOptions | 'loading' | 'failed'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -96,26 +102,31 @@ function createCallbackMock() {
 let start: ReturnType<typeof createStartMock>
 let openForm: ReturnType<typeof createCallbackMock>
 let close: ReturnType<typeof createCallbackMock>
-let modelOptionsResponse = exampleModelOptions
+let modelOptionsResponse: ModelOptionsResponse = exampleModelOptions
+let setLaunchPending: (pending: boolean) => void = () => undefined
 
 function PanelHarness({
   place = 'palette',
-  defaultRow = 'engine',
   launchPending = false,
+  startLaunches = false,
   isMobile = false,
-}: Pick<PanelCase, 'place' | 'defaultRow' | 'launchPending' | 'isMobile'>) {
+}: Pick<PanelCase, 'place' | 'launchPending' | 'startLaunches' | 'isMobile'>) {
   const state = useNewSession(true)
   currentState = state
+  const [pending, setPending] = useState(launchPending)
+  setLaunchPending = setPending
 
   return (
     <NewSessionPanel
       {...(place === 'palette' ? { place, onOpenForm: openForm } : { place })}
-      defaultRow={defaultRow}
       isMobile={isMobile}
       {...(place === 'pane' ? { autoFocus: !isMobile } : {})}
-      launchPending={launchPending}
+      launchPending={pending}
       onClose={close}
-      onStart={start}
+      onStart={(request) => {
+        start(request)
+        if (startLaunches) setPending(true)
+      }}
       state={state}
       now={new Date('2026-05-06T12:00:00Z')}
     />
@@ -157,8 +168,8 @@ async function renderPanel(
     | 'place'
     | 'initial'
     | 'modelOptions'
-    | 'defaultRow'
     | 'launchPending'
+    | 'startLaunches'
     | 'isMobile'
   >,
 ) {
@@ -171,9 +182,9 @@ async function renderPanel(
   act(() => {
     root?.render(
       <PanelHarness
-        {...(testCase.defaultRow === undefined
+        {...(testCase.startLaunches === undefined
           ? {}
-          : { defaultRow: testCase.defaultRow })}
+          : { startLaunches: testCase.startLaunches })}
         {...(testCase.isMobile === undefined
           ? {}
           : { isMobile: testCase.isMobile })}
@@ -190,7 +201,14 @@ async function renderPanel(
         container.querySelector('[aria-label="Directories"] [role="option"]'),
       ).not.toBeNull()
     } else {
-      expect(requireRadio('Orbit').textContent.trim()).toBe('Orbit')
+      const engines = Object.values(currentState?.engineOptions ?? {})
+      if (modelOptionsResponse === 'failed') {
+        expect(engines.map(({ error }) => error !== null)).toEqual([true, true])
+      } else if (modelOptionsResponse !== 'loading') {
+        expect(
+          engines.map(({ modelOptions }) => modelOptions !== null),
+        ).toEqual([true, true])
+      }
       expect(directoryRequestCount).toBeGreaterThan(0)
       expect(currentState?.isLoadingDirectories).toBe(false)
       if ((currentState?.skillSuggestions.length ?? 0) === 0) {
@@ -213,12 +231,37 @@ function requireInput() {
   return input
 }
 
-function snapshot() {
-  const selected = Array.from(
-    container.querySelectorAll<HTMLElement>(
-      '[role="option"][aria-selected="true"]',
+function settingValues() {
+  const worktree = container.querySelector<HTMLInputElement>(
+    '.new-session-worktree input',
+  )
+  if (worktree === null) return []
+  return [
+    ...Array.from(
+      container.querySelectorAll('.new-session-setting-value'),
+      (value) =>
+        value.querySelector('select')?.selectedOptions[0]?.textContent ??
+        value.textContent,
     ),
-  ).find((option) => option.closest('[aria-label="Available skills"]') === null)
+    worktree.checked ? 'on' : 'off',
+  ]
+}
+
+function controlName(element: Element) {
+  return (
+    element.getAttribute('aria-label') ??
+    element.closest('label')?.textContent ??
+    element.textContent
+  )
+}
+
+function focusedName() {
+  const element = document.activeElement
+  if (element === null || element === document.body) return null
+  return controlName(element)
+}
+
+function snapshot() {
   const skillList = container.querySelector('[aria-label="Available skills"]')
   const skillOptions = Array.from(
     skillList?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [],
@@ -227,10 +270,11 @@ function snapshot() {
     '[role="option"][aria-selected="true"]',
   )
   const selectedOption =
-    selected === undefined
-      ? null
-      : (selected.getAttribute('aria-label') ??
-        selected.id.split('-').slice(-2).join('-'))
+    container
+      .querySelector(
+        '[aria-label="Directories"] [role="option"][aria-selected="true"]',
+      )
+      ?.getAttribute('aria-label') ?? null
   return {
     startCalls: start.mock.calls,
     openFormCalls: openForm.mock.calls,
@@ -238,11 +282,7 @@ function snapshot() {
     inputLabel: findInput()?.getAttribute('aria-label') ?? null,
     inputValue: findInput()?.value ?? null,
     selectedOption,
-    checkedValues: Array.from(
-      container.querySelectorAll<HTMLElement>(
-        '[role="radio"][aria-checked="true"]',
-      ),
-    ).map((radio) => radio.textContent.trim()),
+    settings: settingValues(),
     ...(skillOptions.length === 0
       ? {}
       : {
@@ -277,12 +317,16 @@ function snapshotWithFields(fields: PanelCase['snapshotFields'] = []) {
       : {}),
     ...(fields.includes('fileChooserOpened') ? { fileChooserOpened } : {}),
     ...(fields.includes('footer') ? { footer: footerSnapshot() } : {}),
-    ...(fields.includes('focused')
+    ...(fields.includes('focused') ? { focused: focusedName() } : {}),
+    ...(fields.includes('status') ? { status: statusSnapshot() } : {}),
+    ...(fields.includes('selection')
       ? {
-          focused: document.activeElement?.getAttribute('aria-label') ?? null,
+          selection: [
+            currentState?.engineOptions.claude.selectedModel ?? null,
+            currentState?.engineOptions.claude.selectedEffort ?? null,
+          ],
         }
       : {}),
-    ...(fields.includes('status') ? { status: statusSnapshot() } : {}),
   }
 }
 
@@ -363,12 +407,44 @@ function requireFileInput() {
   return input
 }
 
-function requireRadio(label: string) {
-  const radio = Array.from(
-    container.querySelectorAll<HTMLElement>('[role="radio"]'),
-  ).find((element) => element.textContent.trim() === label)
-  if (radio === undefined) throw new Error(`Expected radio not found: ${label}`)
-  return radio
+// Select lists are portaled out of the container, and a closed one stays in the
+// DOM, hidden.
+const listOptions = () =>
+  Array.from(
+    document.querySelectorAll<HTMLElement>(
+      '[data-slot="select-content"] [role="option"]',
+    ),
+  ).filter((option) => option.checkVisibility())
+
+async function findOption(label: string) {
+  return vi.waitFor(() => {
+    const option = listOptions().find(
+      ({ textContent }) => textContent === label,
+    )
+    if (option === undefined) throw new Error(`Expected option: ${label}`)
+    return option
+  })
+}
+
+async function waitForListToClose() {
+  await vi.waitFor(() => {
+    expect(listOptions()).toEqual([])
+  })
+}
+
+async function chooseSetting(setting: string, label: string) {
+  await userEvent.click(requireElement(`[aria-label="${setting}"]`))
+  await userEvent.click(await findOption(label))
+  await waitForListToClose()
+}
+
+async function highlight(label: string) {
+  await vi.waitFor(() => {
+    expect(
+      listOptions().find((option) => option.hasAttribute('data-highlighted'))
+        ?.textContent,
+    ).toBe(label)
+  })
 }
 
 function mockApi() {
@@ -377,6 +453,16 @@ function mockApi() {
     if (url.pathname === '/api/directories') {
       directoryRequestCount += 1
       lastDirectoryQuery = url.searchParams.get('q') ?? ''
+    }
+    if (url.pathname === '/api/model-options') {
+      if (modelOptionsResponse === 'loading') {
+        return new Promise<Response>(() => undefined)
+      }
+      if (modelOptionsResponse === 'failed') {
+        return Promise.resolve(
+          Response.json({ error: 'Fixture failure' }, { status: 503 }),
+        )
+      }
     }
     const body =
       url.pathname === '/api/directories'
@@ -436,6 +522,8 @@ afterEach(() => {
 })
 
 const selectedDirectory = exampleSessionDirectories[0] ?? null
+const claudeSettings = ['Claude Code', 'Orbit', 'medium', 'off']
+const codexSettings = ['Codex', 'Orbit', 'medium', 'off']
 
 it('announces a launch error through the status line', async () => {
   await renderPanel({ initial: { selectedDirectory } })
@@ -500,7 +588,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/handbook',
-      checkedValues: [],
+      settings: [],
     },
   },
   {
@@ -519,7 +607,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: 'service',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      settings: [],
     },
   },
   {
@@ -532,7 +620,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      settings: [],
     },
   },
   {
@@ -545,8 +633,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -560,8 +648,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -574,8 +662,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -588,7 +676,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      settings: [],
     },
   },
   {
@@ -601,7 +689,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      settings: [],
     },
   },
   {
@@ -614,7 +702,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      settings: [],
     },
   },
   {
@@ -630,7 +718,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      settings: [],
     },
   },
   {
@@ -646,11 +734,11 @@ const keyCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      settings: [],
     },
   },
   {
-    name: 'ArrowDown selects the next skill instead of moving panel rows',
+    name: 'ArrowDown selects the next skill',
     initial: { selectedDirectory },
     action: async () => {
       await userEvent.type(requireInput(), '/de')
@@ -662,8 +750,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '/de',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
       skillOptions: ['/deploy', '/describe'],
       activeSkill: '/describe',
     },
@@ -681,8 +769,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '/describe ',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -695,8 +783,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '/deploy ',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -709,8 +797,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '/de',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -726,14 +814,14 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '/de',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
       skillOptions: ['/deploy', '/describe'],
       activeSkill: '/deploy',
     },
   },
   {
-    name: 'Codex suggestions appear for a dollar query when Codex is highlighted',
+    name: 'Codex suggestions appear for a dollar query when Codex is selected',
     initial: {
       selectedDirectory,
       engine: 'codex',
@@ -748,8 +836,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '$de',
-      selectedOption: 'codex-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: codexSettings,
       skillOptions: ['$develop'],
       activeSkill: '$develop',
     },
@@ -769,7 +857,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '/de',
       selectedOption: null,
-      checkedValues: [],
+      settings: [],
     },
   },
   {
@@ -782,28 +870,13 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
-    name: 'ArrowDown then Enter starts Codex',
-    initial: { selectedDirectory },
-    action: () => key('{ArrowDown}{Enter}'),
-    expected: {
-      startCalls: [[startRequest('codex')]],
-      openFormCalls: [],
-      closeCalls: [],
-      inputLabel: 'First message',
-      inputValue: '',
-      selectedOption: 'codex-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
-    },
-  },
-  {
-    name: 'Enter on a Codex option row starts Codex',
+    name: 'Enter starts Codex while Codex is selected',
     initial: { selectedDirectory, engine: 'codex' },
-    defaultRow: 'model',
     action: () => key('{Enter}'),
     expected: {
       startCalls: [[startRequest('codex')]],
@@ -811,165 +884,27 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'codex-model',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: codexSettings,
     },
   },
   {
-    name: 'ArrowDown reaches the worktree row',
-    initial: { selectedDirectory },
-    action: () => key('{ArrowDown}{ArrowDown}'),
-    expected: {
-      startCalls: [],
-      openFormCalls: [],
-      closeCalls: [],
-      inputLabel: 'First message',
-      inputValue: '',
-      selectedOption: 'claude-worktree',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
-    },
-  },
-  {
-    name: 'ArrowRight turns worktree on',
-    initial: { selectedDirectory },
-    defaultRow: 'worktree',
-    action: () => key('{ArrowRight}'),
-    expected: {
-      startCalls: [],
-      openFormCalls: [],
-      closeCalls: [],
-      inputLabel: 'First message',
-      inputValue: '',
-      selectedOption: 'claude-worktree',
-      checkedValues: ['on', 'Orbit', 'medium', 'on', 'Orbit', 'medium'],
-    },
-  },
-  {
-    name: 'ArrowRight picks the next model',
-    initial: { selectedDirectory },
-    defaultRow: 'model',
-    action: () => key('{ArrowRight}'),
-    expected: {
-      startCalls: [],
-      openFormCalls: [],
-      closeCalls: [],
-      inputLabel: 'First message',
-      inputValue: '',
-      selectedOption: 'claude-model',
-      checkedValues: ['off', 'Comet', 'high', 'off', 'Orbit', 'medium'],
-    },
-  },
-  {
-    name: 'ArrowLeft lowers effort',
-    initial: {
-      selectedDirectory,
-      selections: {
-        claude: { model: null, effort: 'high' },
-        codex: { model: null, effort: null },
-      },
-    },
-    defaultRow: 'effort',
-    action: () => key('{ArrowLeft}'),
-    expected: {
-      startCalls: [],
-      openFormCalls: [],
-      closeCalls: [],
-      inputLabel: 'First message',
-      inputValue: '',
-      selectedOption: 'claude-effort',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
-    },
-  },
-  {
-    name: 'Enter on an option row starts the selected engine',
-    initial: { selectedDirectory },
-    defaultRow: 'model',
-    action: () => key('{Enter}'),
-    expected: {
-      startCalls: [[startRequest()]],
-      openFormCalls: [],
-      closeCalls: [],
-      inputLabel: 'First message',
-      inputValue: '',
-      selectedOption: 'claude-model',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
-    },
-  },
-  {
-    name: 'ArrowDown moves rows after typing a message',
-    initial: { selectedDirectory },
-    action: async () => {
-      await userEvent.type(requireInput(), 'task')
-      await key('{ArrowDown}')
+    name: 'Arrows move the caret in the message',
+    initial: { selectedDirectory, initialMessage: 'task' },
+    action: () => {
+      const input = requireInput()
+      input.focus()
+      input.setSelectionRange(4, 4)
+      return key('{ArrowLeft}{ArrowLeft}x')
     },
     expected: {
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
       inputLabel: 'First message',
-      inputValue: 'task',
-      selectedOption: 'codex-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
-    },
-  },
-  {
-    name: 'ArrowUp moves rows after typing a message',
-    initial: { selectedDirectory },
-    defaultRow: 'worktree',
-    action: async () => {
-      await userEvent.type(requireInput(), 'task')
-      await key('{ArrowUp}')
-    },
-    expected: {
-      startCalls: [],
-      openFormCalls: [],
-      closeCalls: [],
-      inputLabel: 'First message',
-      inputValue: 'task',
-      selectedOption: 'codex-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
-    },
-  },
-  {
-    name: 'ArrowRight changes the model after typing a message',
-    initial: { selectedDirectory },
-    defaultRow: 'model',
-    action: async () => {
-      await userEvent.type(requireInput(), 'task')
-      await key('{ArrowRight}')
-    },
-    expected: {
-      startCalls: [],
-      openFormCalls: [],
-      closeCalls: [],
-      inputLabel: 'First message',
-      inputValue: 'task',
-      selectedOption: 'claude-model',
-      checkedValues: ['off', 'Comet', 'high', 'off', 'Orbit', 'medium'],
-    },
-  },
-  {
-    name: 'ArrowLeft changes effort after typing a message',
-    initial: {
-      selectedDirectory,
-      selections: {
-        claude: { model: null, effort: 'high' },
-        codex: { model: null, effort: null },
-      },
-    },
-    defaultRow: 'effort',
-    action: async () => {
-      await userEvent.type(requireInput(), 'task')
-      await key('{ArrowLeft}')
-    },
-    expected: {
-      startCalls: [],
-      openFormCalls: [],
-      closeCalls: [],
-      inputLabel: 'First message',
-      inputValue: 'task',
-      selectedOption: 'claude-effort',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      inputValue: 'taxsk',
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -985,8 +920,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: 'task\n\n',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -999,8 +934,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1013,8 +948,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1032,8 +967,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: 'tas',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1047,8 +982,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1064,8 +999,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1080,8 +1015,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '\n',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1094,8 +1029,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [[]],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
 ]
@@ -1114,14 +1049,13 @@ it.each([
     expected: {
       inputLabel: 'Directory',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      settings: [],
     },
   },
   {
     name: 'Composition keys are left to the IME while writing a message',
     testCase: {
       initial: { selectedDirectory },
-      defaultRow: 'model' as const,
     },
     keys: [
       'ArrowDown',
@@ -1134,8 +1068,8 @@ it.each([
     ],
     expected: {
       inputLabel: 'First message',
-      selectedOption: 'claude-model',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
 ])('$name', async ({ testCase, keys, expected }) => {
@@ -1190,16 +1124,6 @@ it.each([
   expect(outcome()).toEqual({ defaultPrevented: false, startCalls: [] })
 })
 
-it('The PC option list shows options for both engines', async () => {
-  await renderPanel({ initial: { selectedDirectory } })
-  expect(
-    Array.from(
-      container.querySelectorAll('.new-session-option-list h2'),
-      (heading) => heading.textContent,
-    ),
-  ).toEqual(['START WITH', 'CLAUDE CODE OPTIONS', 'CODEX OPTIONS'])
-})
-
 it('Pane focuses the directory search when it opens on PC', async () => {
   await renderPanel({ place: 'pane' })
   const snapshot = () => ({
@@ -1210,53 +1134,183 @@ it('Pane focuses the directory search when it opens on PC', async () => {
 
 const clickCases: PanelCase[] = [
   {
-    name: 'Clicking an engine row starts it',
+    name: 'Switching the engine shows its own model and keeps the message',
+    initial: {
+      selectedDirectory,
+      initialMessage: 'task',
+      selections: {
+        claude: { model: null, effort: null },
+        codex: { model: 'fixture-model-comet', effort: 'high' },
+      },
+    },
+    action: () => chooseSetting('Engine', 'Codex'),
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: 'task',
+      selectedOption: null,
+      settings: ['Codex', 'Comet', 'high', 'off'],
+    },
+  },
+  {
+    name: 'Switching the engine keeps the attached image',
+    initial: { selectedDirectory },
+    action: async () => {
+      await pasteFiles([
+        new File(['fixture image bytes'], 'diagram.png', { type: 'image/png' }),
+      ])
+      await chooseSetting('Engine', 'Codex')
+    },
+    snapshotFields: ['attachments', 'thumbnails'],
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: null,
+      settings: codexSettings,
+      attachments: ['diagram.png'],
+      thumbnails: ['diagram.png'],
+    },
+  },
+  {
+    name: 'Choosing a model moves effort to its default',
+    initial: { selectedDirectory },
+    action: () => chooseSetting('Model', 'Comet'),
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: null,
+      settings: ['Claude Code', 'Comet', 'high', 'off'],
+    },
+  },
+  {
+    name: 'a failed model list shows Default for model and effort',
+    initial: { selectedDirectory },
+    modelOptions: 'failed',
+    action: () => Promise.resolve(),
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: null,
+      settings: ['Claude Code', 'Default', 'Default', 'off'],
+    },
+  },
+  {
+    name: 'model and effort show loading until the list arrives',
+    initial: { selectedDirectory },
+    modelOptions: 'loading',
+    action: () => Promise.resolve(),
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: null,
+      settings: ['Claude Code', 'Loading…', 'Loading…', 'off'],
+    },
+  },
+  {
+    name: 'Enter on the worktree checkbox does not start a session',
+    initial: { selectedDirectory },
+    action: async () => {
+      requireElement('input[type="checkbox"]').focus()
+      await userEvent.keyboard('{Enter}')
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: null,
+      settings: claudeSettings,
+    },
+  },
+  {
+    name: 'Space turns the worktree checkbox on without starting',
+    initial: { selectedDirectory },
+    action: async () => {
+      requireElement('input[type="checkbox"]').focus()
+      await userEvent.keyboard(' ')
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: null,
+      settings: ['Claude Code', 'Orbit', 'medium', 'on'],
+    },
+  },
+  {
+    name: 'the send button starts the session',
     initial: { selectedDirectory },
     action: () =>
-      userEvent.click(requireElement('[role="option"][id$="claude-engine"]')),
+      userEvent.click(requireElement('[aria-label="Start session"]')),
     expected: {
       startCalls: [[startRequest()]],
       openFormCalls: [],
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
-    name: 'Clicking a Codex model switches the active engine from Claude',
-    initial: {
-      selectedDirectory,
-      selections: {
-        claude: { model: null, effort: null },
-        codex: { model: 'fixture-model-comet', effort: 'high' },
-      },
-    },
-    action: () =>
-      userEvent.click(requireElement('[id$="codex-model"] [role="radio"]')),
-    expected: {
-      startCalls: [],
-      openFormCalls: [],
-      closeCalls: [],
-      inputLabel: 'First message',
-      inputValue: '',
-      selectedOption: 'codex-model',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'high'],
-    },
-  },
-  {
-    name: 'Clicking a model value selects it',
+    name: 'Escape closes the panel after the send button started the session',
     initial: { selectedDirectory },
-    action: () => userEvent.click(requireRadio('Comet')),
+    startLaunches: true,
+    action: async () => {
+      await userEvent.click(requireElement('[aria-label="Start session"]'))
+      await userEvent.keyboard('{Escape}')
+    },
+    snapshotFields: ['status'],
     expected: {
-      startCalls: [],
+      startCalls: [[startRequest()]],
+      openFormCalls: [],
+      closeCalls: [[]],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: null,
+      settings: claudeSettings,
+      status: { role: 'status', text: 'Waiting for session feed…' },
+    },
+  },
+  {
+    name: 'a failed launch keeps the message and focuses it again',
+    initial: { selectedDirectory, initialMessage: 'task' },
+    startLaunches: true,
+    action: async () => {
+      await userEvent.click(requireElement('[aria-label="Start session"]'))
+      act(() => {
+        currentState?.setLaunchError('The session could not be started.')
+        setLaunchPending(false)
+      })
+    },
+    snapshotFields: ['focused', 'status'],
+    expected: {
+      startCalls: [[startRequest('claude', 'task')]],
       openFormCalls: [],
       closeCalls: [],
       inputLabel: 'First message',
-      inputValue: '',
-      selectedOption: 'claude-model',
-      checkedValues: ['off', 'Comet', 'high', 'off', 'Orbit', 'medium'],
+      inputValue: 'task',
+      selectedOption: null,
+      settings: claudeSettings,
+      focused: 'First message',
+      status: { role: 'alert', text: 'The session could not be started.' },
     },
   },
   {
@@ -1273,16 +1327,17 @@ const clickCases: PanelCase[] = [
         codex: { model: null, effort: null },
       },
     },
-    action: () =>
-      userEvent.click(requireElement('[id$="claude-model"] [role="radio"]')),
+    action: () => chooseSetting('Model', 'Default'),
+    snapshotFields: ['selection'],
     expected: {
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-model',
-      checkedValues: ['off', 'Default', 'high', 'off', 'Default', 'Default'],
+      selectedOption: null,
+      settings: ['Claude Code', 'Default', 'high', 'off'],
+      selection: [null, 'high'],
     },
   },
   {
@@ -1301,16 +1356,17 @@ const clickCases: PanelCase[] = [
         codex: { model: null, effort: null },
       },
     },
-    action: () =>
-      userEvent.click(requireElement('[id$="claude-effort"] [role="radio"]')),
+    action: () => chooseSetting('Effort', 'Default'),
+    snapshotFields: ['selection'],
     expected: {
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-effort',
-      checkedValues: ['off', 'Orbit', 'Default', 'off', 'Orbit', 'Default'],
+      selectedOption: null,
+      settings: ['Claude Code', 'Orbit', 'Default', 'off'],
+      selection: [null, null],
     },
   },
   {
@@ -1329,8 +1385,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1348,8 +1404,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1370,8 +1426,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1389,7 +1445,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      settings: claudeSettings,
     },
   },
   {
@@ -1406,7 +1462,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      settings: claudeSettings,
     },
   },
   {
@@ -1424,8 +1480,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1437,14 +1493,14 @@ const clickCases: PanelCase[] = [
     },
     snapshotFields: ['focused'],
     expected: {
-      focused: 'First message',
+      focused: 'New worktree from main',
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1464,7 +1520,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      settings: claudeSettings,
     },
   },
   {
@@ -1480,8 +1536,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1499,8 +1555,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1521,7 +1577,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: 'service',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      settings: claudeSettings,
       status: { role: 'alert', text: 'The session could not be started.' },
     },
   },
@@ -1543,7 +1599,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      settings: [],
     },
   },
   {
@@ -1557,8 +1613,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '/de',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
     },
   },
   {
@@ -1578,8 +1634,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
       attachments: ['diagram.png'],
       thumbnails: ['diagram.png'],
     },
@@ -1601,7 +1657,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      settings: [],
       attachments: ['diagram.png'],
       footer: {
         images: ['diagram.png'],
@@ -1628,8 +1684,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
       thumbnails: ['diagram.png'],
     },
   },
@@ -1654,7 +1710,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      settings: [],
       footer: {
         images: [],
         role: 'alert',
@@ -1679,8 +1735,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
       attachments: ['diagram.png'],
       thumbnails: ['diagram.png'],
     },
@@ -1693,7 +1749,7 @@ const clickCases: PanelCase[] = [
       const click = vi
         .spyOn(HTMLInputElement.prototype, 'click')
         .mockImplementation(() => undefined)
-      await userEvent.click(requireElement('[aria-label="Add attachment"]'))
+      await userEvent.click(requireElement('[aria-label="Attach files"]'))
       fileChooserOpened = click.mock.calls.length > 0
       const input = requireFileInput()
       Object.defineProperty(input, 'files', {
@@ -1718,8 +1774,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
       attachments: ['brief.txt', 'diagram.png'],
       fileChooserOpened: true,
     },
@@ -1743,8 +1799,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
       attachments: [],
       thumbnails: [],
     },
@@ -1770,8 +1826,8 @@ const clickCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: null,
+      settings: claudeSettings,
       status: {
         role: 'alert',
         text: 'brief-17.txt exceeds the limit of 16 attachments per message',
@@ -1790,4 +1846,546 @@ it.each(clickCases)('$name', async (testCase) => {
     }
   })
   expect(snapshotWithFields(testCase.snapshotFields)).toEqual(testCase.expected)
+})
+
+const places = [{ place: 'palette' as const }, { place: 'pane' as const }]
+
+it.each(places)(
+  'choosing an engine by keyboard does not start a session: $place',
+  async ({ place }) => {
+    await renderPanel({ place, initial: { selectedDirectory } })
+
+    await act(async () => {
+      requireElement('[aria-label="Engine"]').focus()
+      await userEvent.keyboard(' ')
+      await highlight('Claude Code')
+      await userEvent.keyboard('{ArrowDown}')
+      await highlight('Codex')
+      await userEvent.keyboard('{Enter}')
+      await waitForListToClose()
+    })
+
+    const outcome = () => ({
+      startCalls: start.mock.calls,
+      settings: settingValues(),
+      focused: focusedName(),
+    })
+    await vi.waitFor(() => {
+      expect(outcome()).toEqual({
+        startCalls: [],
+        settings: codexSettings,
+        focused: 'Engine',
+      })
+    })
+  },
+)
+
+it.each(places)(
+  'Escape closes an open list before it closes the panel: $place',
+  async ({ place }) => {
+    await renderPanel({ place, initial: { selectedDirectory } })
+
+    await act(async () => {
+      requireElement('[aria-label="Model"]').focus()
+      await userEvent.keyboard(' ')
+      await highlight('Orbit')
+      await userEvent.keyboard('{Escape}')
+      await waitForListToClose()
+    })
+    const closeCallsAfterList = close.mock.calls.length
+    await act(async () => {
+      requireElement('[aria-label="Model"]').focus()
+      await userEvent.keyboard('{Escape}')
+    })
+
+    const outcome = () => ({
+      closeCallsAfterList,
+      closeCalls: close.mock.calls.length,
+      startCalls: start.mock.calls,
+    })
+    expect(outcome()).toEqual({
+      closeCallsAfterList: 0,
+      closeCalls: 1,
+      startCalls: [],
+    })
+  },
+)
+
+it.each(places)(
+  'letters typed on a setting or its list reach no window shortcut: $place',
+  async ({ place }) => {
+    await renderPanel({ place, initial: { selectedDirectory } })
+    const reached: string[] = []
+    const record = (event: KeyboardEvent) => {
+      if (event.key.length === 1 && event.key !== ' ') reached.push(event.key)
+    }
+    window.addEventListener('keydown', record)
+
+    await act(async () => {
+      requireElement('[aria-label="Model"]').focus()
+      await userEvent.keyboard('jk/')
+      await userEvent.keyboard(' ')
+      await highlight('Orbit')
+      await userEvent.keyboard('jk')
+    })
+    window.removeEventListener('keydown', record)
+
+    expect(reached).toEqual([])
+  },
+)
+
+const openFailedModel = async () => {
+  requireElement('[aria-label="Model"]').focus()
+  await userEvent.keyboard('{Enter}')
+  await vi.waitFor(() => {
+    expect(document.querySelector('.new-session-model-failed')).not.toBeNull()
+  })
+}
+
+it('Retry restores the saved model and keeps focus on Model', async () => {
+  await renderPanel({
+    initial: {
+      selectedDirectory,
+      selections: {
+        claude: { model: 'fixture-model-comet', effort: 'high' },
+        codex: { model: null, effort: null },
+      },
+    },
+    modelOptions: 'failed',
+  })
+  const failure = () => ({
+    reason:
+      document.querySelector('.new-session-model-failed p')?.textContent ??
+      null,
+    focused: focusedName(),
+    settings: settingValues(),
+  })
+
+  await act(openFailedModel)
+  const opened = failure()
+  await act(async () => {
+    await userEvent.keyboard('{Tab}')
+  })
+  const tabbed = focusedName()
+  modelOptionsResponse = exampleModelOptions
+  await act(async () => {
+    await userEvent.keyboard('{Enter}')
+  })
+
+  const history = () => ({ opened, tabbed, retried: failure() })
+  await vi.waitFor(() => {
+    expect(history()).toEqual({
+      opened: {
+        reason: 'Could not load models. Starts with the default model.',
+        focused: 'Model',
+        settings: ['Claude Code', 'Default', 'Default', 'off'],
+      },
+      tabbed: 'Retry',
+      retried: {
+        reason: null,
+        focused: 'Model',
+        settings: ['Claude Code', 'Comet', 'high', 'off'],
+      },
+    })
+  })
+})
+
+it('starts with the default model while the model list is unavailable', async () => {
+  await renderPanel({
+    initial: {
+      selectedDirectory,
+      selections: {
+        claude: { model: 'fixture-model-comet', effort: 'high' },
+        codex: { model: null, effort: null },
+      },
+    },
+    modelOptions: 'failed',
+  })
+
+  await act(async () => key('{Enter}'))
+
+  expect(start.mock.calls).toEqual([[startRequest()]])
+})
+
+it('starts with the settings picked from the iPhone selects', async () => {
+  await renderPanel({
+    place: 'pane',
+    isMobile: true,
+    initial: { selectedDirectory },
+  })
+  const pick = (setting: string, value: string) =>
+    act(async () => {
+      await userEvent.selectOptions(
+        requireElement(`[aria-label="${setting}"]`),
+        value,
+      )
+    })
+
+  await pick('Engine', 'codex')
+  await pick('Model', 'fixture-model-comet')
+  await pick('Effort', 'low')
+  await act(async () => {
+    await userEvent.click(requireElement('[aria-label="Start session"]'))
+  })
+
+  const outcome = () => ({
+    settings: settingValues(),
+    startCalls: start.mock.calls,
+  })
+  expect(outcome()).toEqual({
+    settings: ['Codex', 'Comet', 'low', 'off'],
+    startCalls: [
+      [
+        {
+          ...startRequest('codex'),
+          model: 'fixture-model-comet',
+          reasoningEffort: 'low',
+        },
+      ],
+    ],
+  })
+})
+
+// Gives the form a height its long message overflows.
+function shrinkScroller() {
+  const scroller = requireElement('.new-session-panel-body')
+  Object.assign(scroller.style, {
+    flex: 'none',
+    height: '300px',
+    overflowY: 'auto',
+  })
+  return scroller
+}
+
+const longMessage = 'line\n'.repeat(40)
+
+it('keeps the scroll position while the message field is resized', async () => {
+  await renderPanel({
+    initial: { selectedDirectory, initialMessage: longMessage },
+  })
+  requireInput().blur()
+  const scroller = shrinkScroller()
+  scroller.scrollTop = 100
+
+  act(() => {
+    currentState?.setInitialMessage(`${longMessage}more`)
+  })
+
+  expect(scroller.scrollTop).toBe(100)
+})
+
+it('keeps the skill list inside the form when little room is above', async () => {
+  await renderPanel({
+    initial: { selectedDirectory, initialMessage: `${longMessage}/de` },
+  })
+  const scroller = shrinkScroller()
+  const input = requireInput()
+  input.setSelectionRange(input.value.length, input.value.length)
+
+  await act(async () => key('p'))
+
+  const list = requireElement('[aria-label="Available skills"]')
+  expect(
+    list.getBoundingClientRect().top >= scroller.getBoundingClientRect().top,
+  ).toBe(true)
+})
+
+it('disables the form while the session is launching', async () => {
+  await renderPanel({ initial: { selectedDirectory }, launchPending: true })
+
+  expect(
+    Array.from(
+      container.querySelectorAll<
+        HTMLButtonElement | HTMLInputElement | HTMLTextAreaElement
+      >(
+        '.new-session-panel-form button, .new-session-panel-form input:not([type="file"]):not([aria-hidden]), .new-session-panel-form textarea',
+      ),
+      (control) => [controlName(control), control.matches(':disabled')],
+    ),
+  ).toEqual([
+    ['Change directory, currently /Users/example/work/service', true],
+    ['New worktree from main', true],
+    ['First message', true],
+    ['Attach files', true],
+    ['Engine', true],
+    ['Model', true],
+    ['Effort', true],
+    ['Start session', true],
+    ['Clear', true],
+  ])
+})
+
+// The worktree checkbox, the message field and the settings, then the send
+// button.
+function disabledControls() {
+  return [
+    '.new-session-worktree input',
+    ...['First message', 'Engine', 'Model', 'Effort', 'Start session'].map(
+      (name) => `[aria-label="${name}"]`,
+    ),
+  ].map((selector) => requireElement(selector).matches(':disabled'))
+}
+
+const clickStart = () =>
+  act(async () => {
+    await userEvent.click(requireElement('[aria-label="Start session"]'))
+  })
+
+const textFile = () =>
+  new File(['fixture bytes'], 'brief.txt', { type: 'text/plain' })
+
+it.each(places)(
+  'locks the form while attachments are prepared for a launch: $place',
+  async ({ place }) => {
+    await renderPanel({ place, initial: { selectedDirectory } })
+    await act(async () => pasteFiles([textFile()]))
+    vi.spyOn(Blob.prototype, 'arrayBuffer').mockReturnValue(
+      new Promise(() => undefined),
+    )
+
+    await clickStart()
+    const preparing = {
+      disabled: disabledControls(),
+      status: statusSnapshot(),
+    }
+    await act(async () => {
+      await userEvent.keyboard('{Escape}')
+    })
+
+    const outcome = () => ({
+      preparing,
+      startCalls: start.mock.calls,
+      closeCalls: close.mock.calls,
+    })
+    expect(outcome()).toEqual({
+      preparing: {
+        disabled: [true, true, true, true, true, true],
+        status: { role: 'status', text: 'Preparing attachments…' },
+      },
+      startCalls: [],
+      closeCalls: [[]],
+    })
+  },
+)
+
+it.each(places)(
+  'focuses the message again when preparing a launch fails: $place',
+  async ({ place }) => {
+    await renderPanel({ place, initial: { selectedDirectory } })
+    await act(async () => pasteFiles([textFile()]))
+    let fail: (error: Error) => void = () => undefined
+    vi.spyOn(Blob.prototype, 'arrayBuffer').mockReturnValue(
+      new Promise((_, reject) => {
+        fail = reject
+      }),
+    )
+
+    await clickStart()
+    await act(() => {
+      fail(new Error('The file could not be read.'))
+      return Promise.resolve()
+    })
+
+    const outcome = () => ({
+      startCalls: start.mock.calls,
+      focused: focusedName(),
+      status: statusSnapshot(),
+    })
+    await vi.waitFor(() => {
+      expect(outcome()).toEqual({
+        startCalls: [],
+        focused: 'First message',
+        status: { role: 'alert', text: 'The file could not be read.' },
+      })
+    })
+  },
+)
+
+it('keeps the form editable but does not start while an image is processed', async () => {
+  await renderPanel({ initial: { selectedDirectory } })
+  // An image that never loads keeps the attachment in processing.
+  const images: HTMLImageElement[] = []
+  vi.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(
+    function (this: HTMLImageElement) {
+      images.push(this)
+    },
+  )
+  const clipboard = new DataTransfer()
+  clipboard.items.add(
+    new File(['fixture image bytes'], 'diagram.png', { type: 'image/png' }),
+  )
+  await act(() => {
+    requireInput().dispatchEvent(
+      new ClipboardEvent('paste', {
+        bubbles: true,
+        clipboardData: clipboard,
+      }),
+    )
+    return Promise.resolve()
+  })
+  await vi.waitFor(() => {
+    expect(images.length).toBe(1)
+  })
+
+  await act(async () => key('{Enter}'))
+  const snapshot = () => ({
+    disabled: disabledControls(),
+    status: statusSnapshot(),
+    startCalls: start.mock.calls.length,
+  })
+  const processing = snapshot()
+  // Attachments are queued across tests, so let this one finish.
+  await act(() => {
+    images.forEach((image) => image.dispatchEvent(new Event('error')))
+    return Promise.resolve()
+  })
+  await vi.waitFor(() => {
+    expect(currentState?.isProcessingAttachments).toBe(false)
+  })
+
+  expect(processing).toEqual({
+    disabled: [false, false, false, false, false, true],
+    status: { role: 'status', text: 'Preparing attachments…' },
+    startCalls: 0,
+  })
+})
+
+it.each([{ setting: 'Engine' }, { setting: 'Model' }, { setting: 'Effort' }])(
+  'Enter on the closed $setting select opens it without starting',
+  async ({ setting }) => {
+    await renderPanel({ initial: { selectedDirectory } })
+
+    await act(async () => {
+      requireElement(`[aria-label="${setting}"]`).focus()
+      await userEvent.keyboard('{Enter}')
+    })
+    await vi.waitFor(() => {
+      expect(listOptions().length).toBeGreaterThan(0)
+    })
+
+    expect(start.mock.calls).toEqual([])
+  },
+)
+
+it('Tab moves from the message along the footer controls', async () => {
+  await renderPanel({ initial: { selectedDirectory } })
+  requireInput().focus()
+
+  const sequence: (string | null)[] = []
+  for (let count = 0; count < 5; count += 1) {
+    await act(async () => {
+      await userEvent.keyboard('{Tab}')
+    })
+    sequence.push(focusedName())
+  }
+
+  expect(sequence).toEqual([
+    'Attach files',
+    'Engine',
+    'Model',
+    'Effort',
+    'Start session',
+  ])
+})
+
+function keyHints() {
+  return Array.from(
+    container.querySelectorAll('.new-session-panel-key-hints span'),
+    (hint) => hint.textContent,
+  )
+}
+
+const chooseHints = ['↑↓ Move', '↵ Choose', 'Esc Close']
+
+it.each([
+  {
+    name: 'while the directory is searched',
+    initial: {},
+    act: () => Promise.resolve(),
+    hints: chooseHints,
+  },
+  {
+    name: 'while skill suggestions are open',
+    initial: { selectedDirectory },
+    act: () => userEvent.type(requireInput(), '/de'),
+    hints: chooseHints,
+  },
+  {
+    name: 'while a list is open',
+    initial: { selectedDirectory },
+    act: async () => {
+      requireElement('[aria-label="Engine"]').focus()
+      await userEvent.keyboard(' ')
+      await highlight('Claude Code')
+    },
+    hints: chooseHints,
+  },
+  {
+    name: 'on Retry',
+    initial: { selectedDirectory },
+    modelOptions: 'failed' as const,
+    act: async () => {
+      await openFailedModel()
+      await userEvent.keyboard('{Tab}')
+    },
+    hints: ['Tab Retry', 'Esc Close'],
+  },
+  {
+    name: 'while a launch is pending',
+    initial: { selectedDirectory },
+    launchPending: true,
+    act: () => Promise.resolve(),
+    hints: ['Esc Close'],
+  },
+  {
+    name: 'after the focus leaves every control',
+    initial: { selectedDirectory },
+    act: () => {
+      const checkbox = requireElement('input[type="checkbox"]')
+      checkbox.focus()
+      checkbox.blur()
+      return Promise.resolve()
+    },
+    hints: ['Space Toggle', 'Tab Next field', 'Esc Close'],
+  },
+])('the key hints $name', async (testCase) => {
+  await renderPanel(testCase)
+
+  await act(async () => testCase.act())
+
+  expect(keyHints()).toEqual(testCase.hints)
+})
+
+it.each([
+  {
+    target: 'textarea',
+    hints: ['↵ Start', '⇧↵ / ⌥↵ New line', 'Tab Next field', 'Esc Close'],
+  },
+  { target: '[aria-label="Start session"]', hints: ['↵ Start', 'Esc Close'] },
+  {
+    target: 'input[type="checkbox"]',
+    hints: ['Space Toggle', 'Tab Next field', 'Esc Close'],
+  },
+  {
+    target: '[aria-label="Engine"]',
+    hints: ['Space Open', 'Tab Next field', 'Esc Close'],
+  },
+  {
+    target: '[aria-label^="Change directory"]',
+    hints: ['Space Open', 'Tab Next field', 'Esc Close'],
+  },
+  {
+    target: '.new-session-restored-notice button',
+    hints: ['Tab Next field', 'Esc Close'],
+  },
+])('the key hints follow the focus: $target', async ({ target, hints }) => {
+  await renderPanel({
+    initial: { selectedDirectory, initialMessage: 'task' },
+  })
+
+  act(() => {
+    requireElement(target).focus()
+  })
+
+  expect(keyHints()).toEqual(hints)
 })

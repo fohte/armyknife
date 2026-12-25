@@ -204,6 +204,13 @@
   height: min(420px, calc(100vh - 116px));
 }
 
+/* The form sets the height, up to the dialog's max-height. */
+@media (min-width: 761px) {
+  .new-session-picker.is-writing {
+    height: auto;
+  }
+}
+
 @media (max-width: 760px) {
   .new-session-picker.is-choosing {
     height: 100%;

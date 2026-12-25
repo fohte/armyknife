@@ -1,5 +1,5 @@
 .directory-field {
-  padding: 12px 16px 0;
+  position: relative;
 }
 
 .directory-field-label {
@@ -58,21 +58,16 @@
   height: 36px;
 }
 
-/* max-height keeps the list inside the form body, so it scrolls instead of being
-   clipped. [role] outranks the panel's own list rules. */
+/* [role] outranks the panel's own list rules. */
 .directory-field .directory-search .session-directory-results[role='listbox'] {
   position: absolute;
   z-index: 3;
-  right: 16px;
-  left: 16px;
-  max-height: calc(100% - 87px);
-  margin-top: 6px;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  max-height: min(320px, 40dvh);
   border: 1px solid var(--aw-border-control);
   background: #1c1c1f;
-}
-
-.is-mobile .directory-field {
-  padding: 8px 10px 0;
 }
 
 .is-mobile .directory-field-label {
@@ -83,13 +78,4 @@
 .is-mobile .directory-field-button,
 .is-mobile .directory-field .directory-search-box {
   height: 44px;
-}
-
-.is-mobile
-  .directory-field
-  .directory-search
-  .session-directory-results[role='listbox'] {
-  right: 10px;
-  left: 10px;
-  max-height: calc(100% - 93px);
 }

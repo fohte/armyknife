@@ -5,6 +5,6 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [tailwindcss(), react()],
   optimizeDeps: {
-    include: ['@base-ui/react/popover'],
+    include: ['@base-ui/react/popover', '@base-ui/react/select'],
   },
 })

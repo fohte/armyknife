@@ -1,28 +1,38 @@
 import '#components/new-session-panel.css'
 import '#components/new-session.css'
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 
 import {
   handleAttachmentFileInputChange,
   handleAttachmentPaste,
 } from '#components/attachment-preview-list'
-import { isImeKey } from '#components/compose-keys'
+import { handleComposeEnter, isImeKey } from '#components/compose-keys'
 import { Composer } from '#components/composer'
 import { DirectoryField } from '#components/directory-field'
 import { DirectorySearch } from '#components/directory-search'
-import { NewSessionOptionList } from '#components/new-session-option-list'
+import {
+  type NewSessionKeyHintMode,
+  newSessionKeyHintModeOf,
+  NewSessionKeyHints,
+} from '#components/new-session-key-hints'
 import { NewSessionRestoredNotice } from '#components/new-session-restored-notice'
+import {
+  type NewSessionSetting,
+  NewSessionSettings,
+} from '#components/new-session-settings'
 import {
   skillCompletionTextareaAttributes,
   SkillSuggestionList,
   useSkillCompletion,
 } from '#components/skill-completion'
 import { useDismissableLayer } from '#components/use-dismissable-layer'
-import { useNewSessionPanelKeys } from '#components/use-new-session-panel-keys'
+import {
+  resizeMessageField,
+  useNewSessionMessageLayout,
+} from '#components/use-new-session-message-layout'
 import type { LaunchSessionRequest, SessionDirectory } from '#new-session-api'
-import type { NewSessionRow } from '#new-session-rows'
 import type { NewSessionState } from '#use-new-session'
 
 type NewSessionPanelBaseProps = {
@@ -31,8 +41,9 @@ type NewSessionPanelBaseProps = {
   launchPending?: boolean
   autoFocus?: boolean
   now?: Date
-  defaultRow?: NewSessionRow
   defaultChangingDirectory?: boolean
+  defaultOpenSetting?: NewSessionSetting
+  defaultFocusedSetting?: NewSessionSetting
   onClose: () => void
   onStart: (request: LaunchSessionRequest) => void
 }
@@ -51,20 +62,25 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     launchPending = false,
     autoFocus = place === 'palette' && !isMobile,
     now,
-    defaultRow = 'engine',
     defaultChangingDirectory = false,
+    defaultOpenSetting,
+    defaultFocusedSetting,
     onClose,
     onStart,
   } = props
-  const panelId = useId()
   const sectionRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const [activeRow, setActiveRow] = useState<NewSessionRow>(defaultRow)
   const [isChangingDirectory, setIsChangingDirectory] = useState(
     defaultChangingDirectory,
   )
+  const [openSetting, setOpenSetting] = useState<NewSessionSetting | null>(
+    defaultOpenSetting ?? null,
+  )
+  const [focusedMode, setFocusedMode] =
+    useState<NewSessionKeyHintMode>('message')
   const choosingDirectory = state.selectedDirectory === null
   const inputValue = state.initialMessage
+  const locked = launchPending || state.isPreparingLaunch
   const statusText =
     state.attachmentError ??
     state.launchError ??
@@ -73,21 +89,25 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
       : launchPending
         ? 'Waiting for session feed…'
         : undefined)
-  const listId = `${panelId}-list`
-  const handleKeyDown = useNewSessionPanelKeys({
-    state,
-    activeRow,
-    setActiveRow,
-    launchPending,
-    isMobile,
-    onStart,
-  })
+
+  const start = () => {
+    if (launchPending || choosingDirectory || state.isPreparingLaunch) return
+    void state.start(onStart)
+  }
+
   const skillCompletion = useSkillCompletion({
     draft: inputValue,
     engine: choosingDirectory ? undefined : state.engine,
     skills: state.skillSuggestions,
     onDraftChange: state.setInitialMessage,
-    onKeyDown: handleKeyDown,
+    onKeyDown: (event) => {
+      if (isImeKey(event) || event.key !== 'Enter') return
+      handleComposeEnter(event, {
+        isMobile,
+        updateDraft: state.setInitialMessage,
+        submit: start,
+      })
+    },
   })
   const inputRef = skillCompletion.textareaRef
   useDismissableLayer(skillCompletion.isOpen, skillCompletion.dismiss, [
@@ -100,21 +120,40 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
         id: skillCompletion.suggestionsId,
         selectedIndex: skillCompletion.selectedSkillIndex,
       })
-    : {
-        'aria-controls': listId,
-        'aria-activedescendant': `${listId}-${state.engine}-${activeRow}`,
-      }
+    : {}
 
-  useEffect(() => {
-    const input = inputRef.current
-    if (input === null) return
-    input.style.height = 'auto'
-    input.style.height = `${String(input.scrollHeight)}px`
-  }, [inputValue, choosingDirectory])
+  useNewSessionMessageLayout(
+    inputRef,
+    skillCompletion.suggestionsRef,
+    inputValue,
+    choosingDirectory,
+  )
+
+  // Disabled controls drop the focus, and Escape has to keep closing.
+  useLayoutEffect(() => {
+    if (!locked) return
+    const section = sectionRef.current
+    const focused = document.activeElement
+    if (focused === document.body || section?.contains(focused) === true) {
+      section?.focus()
+    }
+  }, [locked])
+
+  useLayoutEffect(() => {
+    if (state.launchError !== null && !locked) inputRef.current?.focus()
+  }, [inputRef, locked, state.launchError])
+
+  // A failed image preparation is reported as an attachment error, which also
+  // comes up while editing, so only the end of a launch moves the focus.
+  const wasLockedRef = useRef(locked)
+  useLayoutEffect(() => {
+    const unlocked = wasLockedRef.current && !locked
+    wasLockedRef.current = locked
+    if (unlocked && state.attachmentError !== null) inputRef.current?.focus()
+  }, [inputRef, locked, state.attachmentError])
 
   const chooseDirectory = (directory: SessionDirectory) => {
     state.chooseDirectory(directory)
-    setActiveRow('engine')
     setIsChangingDirectory(false)
   }
 
@@ -128,17 +167,17 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     else inputRef.current?.focus()
   }
 
-  const start = () => {
-    if (launchPending || choosingDirectory || state.isPreparingLaunch) return
-    void state.start(onStart, state.engine)
-  }
-
   return (
     <section
       aria-label={place === 'palette' ? 'New session' : undefined}
       className={`new-session-panel${isMobile ? ' is-mobile' : ''}${place === 'palette' ? ' is-palette' : ' is-pane'}`}
+      onFocus={(event) => {
+        const mode = newSessionKeyHintModeOf(event.target)
+        if (mode !== null) setFocusedMode(mode)
+      }}
       onKeyDown={(event) => {
-        if (event.key !== 'Escape') return
+        // An open list or popover has already taken its own Escape.
+        if (event.key !== 'Escape' || event.defaultPrevented) return
         if (isImeKey(event)) {
           // The document-level listener that dismisses suggestions must not see it.
           event.stopPropagation()
@@ -151,6 +190,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
         event.stopPropagation()
       }}
       ref={sectionRef}
+      tabIndex={-1}
     >
       {isMobile && place === 'palette' ? (
         <header className="new-session-panel-mobile-header">
@@ -194,82 +234,94 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
         </div>
       ) : (
         <div className="new-session-panel-body">
-          <DirectoryField
-            directory={state.selectedDirectory}
-            disabled={
-              launchPending ||
-              state.isProcessingAttachments ||
-              state.isPreparingLaunch
-            }
-            isMobile={isMobile}
-            {...(now === undefined ? {} : { now })}
-            onOpenChange={setIsChangingDirectory}
-            onSelect={(directory) => {
-              // iOS shows the keyboard only for focus moved while the tap is
-              // handled.
-              inputRef.current?.focus()
-              chooseDirectory(directory)
-            }}
-            open={isChangingDirectory}
-            state={state}
-          />
           <form
-            aria-label="First message"
+            aria-label="New session"
             className="new-session-panel-form"
             onSubmit={(event) => {
+              // Only the send button and the message field start a session.
               event.preventDefault()
-              start()
             }}
           >
-            <Composer
+            <DirectoryField
+              directory={state.selectedDirectory}
+              disabled={locked || state.isProcessingAttachments}
               isMobile={isMobile}
-              isBusy={
-                launchPending ||
-                state.isProcessingAttachments ||
-                state.isPreparingLaunch
-              }
-              attachments={state.attachments}
-              {...(state.isPreparingLaunch
-                ? {}
-                : { onRemoveAttachment: state.removeAttachment })}
-              onAddAttachments={() => fileInputRef.current?.click()}
-              addDisabled={state.isPreparingLaunch}
-              sendLabel="Start session"
-              sendState={
-                launchPending ||
-                state.isProcessingAttachments ||
-                state.isPreparingLaunch
-                  ? 'dim'
-                  : 'on'
-              }
-              statusRole={
-                state.attachmentError !== null || state.launchError !== null
-                  ? 'alert'
-                  : 'status'
-              }
-              {...(statusText === undefined ? {} : { statusText })}
-            >
-              <div className="new-session-panel-input-row">
+              {...(now === undefined ? {} : { now })}
+              onOpenChange={setIsChangingDirectory}
+              onSelect={(directory) => {
+                // iOS shows the keyboard only for focus moved while the tap is
+                // handled.
+                inputRef.current?.focus()
+                chooseDirectory(directory)
+              }}
+              open={isChangingDirectory}
+              state={state}
+            />
+            <label className="new-session-worktree">
+              <input
+                checked={state.worktree}
+                disabled={locked}
+                onChange={(event) => {
+                  state.setWorktree(event.currentTarget.checked)
+                }}
+                type="checkbox"
+              />
+              New worktree from main
+            </label>
+            <div className="new-session-message">
+              <span className="new-session-message-label">First message</span>
+              <Composer
+                isMobile={isMobile}
+                isBusy={locked || state.isProcessingAttachments}
+                attachments={state.attachments}
+                {...(locked
+                  ? {}
+                  : { onRemoveAttachment: state.removeAttachment })}
+                onAddAttachments={() => fileInputRef.current?.click()}
+                addDisabled={locked}
+                addLabel="Attach files"
+                footerControls={
+                  <NewSessionSettings
+                    disabled={locked}
+                    focusedSetting={defaultFocusedSetting}
+                    isMobile={isMobile}
+                    onOpenSettingChange={setOpenSetting}
+                    openSetting={openSetting}
+                    state={state}
+                  />
+                }
+                onSend={start}
+                sendLabel="Start session"
+                sendState={
+                  locked || state.isProcessingAttachments ? 'dim' : 'on'
+                }
+                statusRole={
+                  state.attachmentError !== null || state.launchError !== null
+                    ? 'alert'
+                    : 'status'
+                }
+                {...(statusText === undefined ? {} : { statusText })}
+              >
                 <textarea
                   ref={inputRef}
                   aria-label="First message"
                   {...textareaAttributes}
                   autoComplete="off"
-                  // The open directory search takes the focus instead.
-                  autoFocus={autoFocus && !isChangingDirectory}
+                  // The open directory search or a setting takes the focus
+                  // instead.
+                  autoFocus={
+                    autoFocus &&
+                    !isChangingDirectory &&
+                    defaultFocusedSetting === undefined
+                  }
                   className="new-session-panel-input"
+                  disabled={locked}
                   onChange={(event) => {
-                    event.currentTarget.style.height = 'auto'
-                    event.currentTarget.style.height = `${String(event.currentTarget.scrollHeight)}px`
+                    resizeMessageField(event.currentTarget)
                     skillCompletion.handleChange(event)
                   }}
                   onSelect={skillCompletion.handleSelect}
                   onPaste={(event) => {
-                    if (state.isPreparingLaunch) {
-                      if (event.clipboardData.files.length > 0)
-                        event.preventDefault()
-                      return
-                    }
                     handleAttachmentPaste(event, state.addAttachments)
                   }}
                   onKeyDown={skillCompletion.handleKeyDown}
@@ -287,14 +339,30 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
                     onSelect={skillCompletion.selectSkill}
                   />
                 ) : null}
-              </div>
-            </Composer>
+              </Composer>
+              {state.restoredAt === null ? null : (
+                <NewSessionRestoredNotice
+                  disabled={locked}
+                  savedAt={state.restoredAt}
+                  {...(now === undefined ? {} : { now })}
+                  isMobile={isMobile}
+                  onClear={() => {
+                    flushSync(state.clearDraft)
+                    sectionRef.current
+                      ?.querySelector<HTMLInputElement>(
+                        'input[role="combobox"]',
+                      )
+                      ?.focus()
+                  }}
+                />
+              )}
+            </div>
             <input
               ref={fileInputRef}
               type="file"
               hidden
               multiple
-              disabled={state.isPreparingLaunch}
+              disabled={locked}
               onChange={(event) => {
                 handleAttachmentFileInputChange(
                   event,
@@ -304,61 +372,25 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
               }}
             />
           </form>
-          {state.restoredAt === null ? null : (
-            <NewSessionRestoredNotice
-              savedAt={state.restoredAt}
-              {...(now === undefined ? {} : { now })}
-              isMobile={isMobile}
-              onClear={() => {
-                flushSync(state.clearDraft)
-                sectionRef.current
-                  ?.querySelector<HTMLInputElement>('input[role="combobox"]')
-                  ?.focus()
-              }}
-            />
-          )}
-          <NewSessionOptionList
-            activeRow={activeRow}
-            id={listId}
-            isMobile={isMobile}
-            onRowChange={setActiveRow}
-            onStart={(engine) => {
-              if (!launchPending) void state.start(onStart, engine)
-            }}
-            state={state}
-          />
         </div>
       )}
       {isMobile ? null : (
-        <div
-          aria-label="Keyboard shortcuts"
-          className="new-session-panel-key-hints"
-        >
-          {choosingDirectory || isChangingDirectory ? (
-            <>
-              <span>↑↓ Move</span>
-              <span>↵ Choose</span>
-              <span>Esc Close</span>
-            </>
-          ) : activeRow === 'engine' ? (
-            <>
-              <span>↵ Start</span>
-              <span>↑↓ Engine and options</span>
-              <span>⇧↵ / ⌥↵ New line</span>
-              <span>Esc Close</span>
-            </>
-          ) : (
-            <>
-              <span>←→ Change</span>
-              <span>↑↓ Move</span>
-              <span>
-                ↵ Start with{' '}
-                {state.engine === 'claude' ? 'Claude Code' : 'Codex'}
-              </span>
-              <span>Esc Close</span>
-            </>
-          )}
-        </div>
+        <NewSessionKeyHints
+          mode={
+            locked
+              ? 'locked'
+              : choosingDirectory ||
+                  isChangingDirectory ||
+                  skillCompletion.isOpen
+                ? 'choose'
+                : openSetting === null
+                  ? focusedMode
+                  : openSetting === 'model' &&
+                      state.engineOptions[state.engine].error !== null
+                    ? 'retry'
+                    : 'choose'
+          }
+        />
       )}
     </section>
   )

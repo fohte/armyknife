@@ -279,10 +279,7 @@ export function useNewSession(active: boolean) {
   }, [])
 
   const start = useCallback(
-    async (
-      onStart: (request: LaunchSessionRequest) => void,
-      engineOverride?: SessionEngine,
-    ) => {
+    async (onStart: (request: LaunchSessionRequest) => void) => {
       if (selectedDirectory === null) return
       if (
         isProcessingAttachments ||
@@ -291,11 +288,14 @@ export function useNewSession(active: boolean) {
       ) {
         return
       }
-      const launchEngine = engineOverride ?? engine
-      const launchSelection = selectionsRef.current[launchEngine]
+      const { error: modelOptionsError, modelOptions } = engineOptions[engine]
+      // A failed model list hides the saved choice, so use the default model.
+      const launchSelection =
+        modelOptionsError === null
+          ? selectionsRef.current[engine]
+          : { model: null, effort: null }
       const launchModel = launchSelection.model
-      const launchOptions = engineOptions[launchEngine].modelOptions
-      const chosenModel = launchOptions?.models.find(
+      const chosenModel = modelOptions?.models.find(
         (option) => option.id === launchModel,
       )
       const launchEffort =
@@ -304,7 +304,7 @@ export function useNewSession(active: boolean) {
       setLaunchError(null)
       const request: LaunchSessionRequest = {
         directory: selectedDirectory.path,
-        engine: launchEngine,
+        engine,
         worktree,
         ...(launchModel === null ? {} : { model: launchModel }),
         ...(launchEffort === null ? {} : { reasoningEffort: launchEffort }),
@@ -362,6 +362,7 @@ export function useNewSession(active: boolean) {
     setEngine: changeEngine,
     chooseModelFor,
     chooseEffortFor,
+    retryModelOptions: retryFailedModelOptionsFor,
     setWorktree,
     setInitialMessage,
     addAttachments: onPasteFiles,

@@ -1,7 +1,7 @@
 import '#components/new-session.css'
 
 import { ChevronLeft } from 'lucide-react'
-import { type ReactNode, useLayoutEffect, useRef } from 'react'
+import type { ReactNode } from 'react'
 
 import { NewSessionPanel } from '#components/new-session-panel'
 import { NewSessionStarting } from '#components/new-session-starting'
@@ -31,25 +31,12 @@ export function NewSessionForm({
   onStart,
   mobileUpdateNotice,
 }: NewSessionFormProps) {
-  const hadPendingLaunch = useRef(false)
-  const viewRef = useRef<HTMLElement>(null)
   const launchPending = pendingLaunch !== null
   const { dropIndicator, fileDropHandlers } = useNewSessionFileDrop(state, {
     isMobile,
     launchPending,
     fileDropActive,
   })
-
-  useLayoutEffect(() => {
-    if (launchPending) {
-      hadPendingLaunch.current = true
-      return
-    }
-    if (hadPendingLaunch.current && state.launchError !== null) {
-      viewRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
-    }
-    hadPendingLaunch.current = false
-  }, [launchPending, state.launchError])
 
   return (
     <section
@@ -63,7 +50,6 @@ export function NewSessionForm({
           onClose()
         }
       }}
-      ref={viewRef}
     >
       {dropIndicator}
       <header className="new-session-header">

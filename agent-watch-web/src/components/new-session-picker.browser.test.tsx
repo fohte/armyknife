@@ -2,8 +2,8 @@ import '#index.css'
 
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
 
 import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
 import { NewSessionForm } from '#components/new-session-form'
@@ -24,6 +24,9 @@ let root: Root | null = null
 let currentState: NewSessionState | null = null
 
 const noop = () => undefined
+
+let start = vi.fn<() => void>()
+let modelOptionsFail = false
 
 function Harness({
   isMobile,
@@ -66,7 +69,7 @@ function Harness({
           onOpenForm={() => {
             setMode('form')
           }}
-          onStart={() => undefined}
+          onStart={start}
         />
       ) : null}
       {mode === 'palette' && activityOpen ? (
@@ -124,7 +127,9 @@ async function openPicker({
   })
   await vi.waitFor(() => {
     expect(currentState?.isLoadingDirectories).toBe(false)
-    expect(currentState?.engineOptions.codex.modelOptions).not.toBeNull()
+    const codex = currentState?.engineOptions.codex
+    if (modelOptionsFail) expect(codex?.error).not.toBeNull()
+    else expect(codex?.modelOptions).not.toBeNull()
   })
 }
 
@@ -150,6 +155,8 @@ const manyDirectories = [
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  start = vi.fn<() => void>()
+  modelOptionsFail = false
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   container = document.createElement('div')
   document.body.append(container)
@@ -162,7 +169,11 @@ beforeEach(() => {
         : url.includes('/api/model-options')
           ? exampleModelOptions
           : { skills: [] }
-      return Promise.resolve(Response.json(body))
+      return Promise.resolve(
+        modelOptionsFail && url.includes('/api/model-options')
+          ? Response.json({ error: 'Fixture failure' }, { status: 503 })
+          : Response.json(body),
+      )
     }),
   )
 })
@@ -281,12 +292,172 @@ it('keeps Tab and Shift+Tab inside the dialog while writing', async () => {
   await openPicker()
   const field = 'Change directory, currently /Users/example/work/service'
 
-  expect(await focusAfter(shiftTab, shiftTab, tab)).toEqual([
+  // The checkbox is named by its label, so it has no text of its own.
+  expect(await focusAfter(shiftTab, shiftTab, shiftTab, tab)).toEqual([
     'First message',
+    '',
     field,
-    'high',
+    'Clear',
     field,
   ])
+})
+
+it('keeps Tab inside the dialog after a setting had focus', async () => {
+  storeChosenDirectory()
+  await openPicker()
+  await act(async () => {
+    requireElement('[aria-label="Engine"]').focus()
+    // The closed list is mounted a tick after its button takes focus.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    requireElement('.new-session-restored-notice button').focus()
+  })
+
+  const field = 'Change directory, currently /Users/example/work/service'
+  expect(await focusAfter(tab)).toEqual(['Clear', field])
+})
+
+// A closed list stays in the DOM, hidden.
+const listOptions = () =>
+  Array.from(
+    document.querySelectorAll<HTMLElement>(
+      '[data-slot="select-content"] [role="option"]',
+    ),
+  ).filter((option) => option.checkVisibility())
+
+async function openModelList() {
+  await act(async () => {
+    await userEvent.click(requireElement('[aria-label="Model"]'))
+  })
+  return vi.waitFor(() => {
+    const option = listOptions()[0]
+    if (option === undefined) throw new Error('The Model list is not open')
+    return option
+  })
+}
+
+// The test viewport is as narrow as a phone's, where the dialog fills it.
+async function useDesktopViewport() {
+  const { innerWidth, innerHeight } = window
+  onTestFinished(() => page.viewport(innerWidth, innerHeight))
+  await page.viewport(1280, 800)
+}
+
+// Returns whether the pressed corner of the screen is outside the dialog.
+async function pressScreenCorner() {
+  const dialog = requireElement('[role="dialog"]').getBoundingClientRect()
+  const target = document.elementFromPoint(5, 5)
+  if (target === null) throw new Error('Nothing is at the corner')
+  await act(async () => {
+    await userEvent.click(target, { position: { x: 5, y: 5 } })
+  })
+  return dialog.left > 5 && dialog.top > 5
+}
+
+it('shows the Model list above the dialog and closes only the list on an outside press', async () => {
+  await useDesktopViewport()
+  storeChosenDirectory()
+  await openPicker()
+  const option = await openModelList()
+
+  const box = option.getBoundingClientRect()
+  const onTop = option.contains(
+    document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
+  )
+  const pressedOutside = await pressScreenCorner()
+
+  const outcome = () => ({
+    onTop,
+    pressedOutside,
+    options: listOptions(),
+    dialog: container.querySelector('[role="dialog"]') !== null,
+  })
+  await vi.waitFor(() => {
+    expect(outcome()).toEqual({
+      onTop: true,
+      pressedOutside: true,
+      options: [],
+      dialog: true,
+    })
+  })
+})
+
+it.each([{ setting: 'Engine' }, { setting: 'Model' }, { setting: 'Effort' }])(
+  'Tab on the open $setting list stays in the dialog and starts nothing',
+  async ({ setting }) => {
+    storeChosenDirectory()
+    await openPicker()
+    await act(async () => {
+      await userEvent.click(requireElement(`[aria-label="${setting}"]`))
+    })
+    await vi.waitFor(() => {
+      expect(listOptions().length).toBeGreaterThan(0)
+    })
+
+    await act(async () => {
+      await userEvent.keyboard('{Tab}')
+      // Let the list move the focus.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+
+    const outcome = () => ({
+      // The list is portaled out of the dialog, and counts as part of it.
+      inDialog:
+        document.activeElement?.closest(
+          '[role="dialog"], .new-session-popup',
+        ) != null,
+      startCalls: start.mock.calls,
+    })
+    expect(outcome()).toEqual({ inDialog: true, startCalls: [] })
+  },
+)
+
+const failedReason = () => document.querySelector('.new-session-model-failed p')
+
+async function openFailedModel() {
+  await act(async () => {
+    requireElement('[aria-label="Model"]').focus()
+    await userEvent.keyboard('{Enter}')
+  })
+  return vi.waitFor(() => {
+    const reason = failedReason()
+    if (reason === null) throw new Error('The failure reason is not shown')
+    return reason
+  })
+}
+
+async function reasonAndDialogClosedState() {
+  await vi.waitFor(() => {
+    expect(failedReason()).toBeNull()
+  })
+  return { dialog: container.querySelector('[role="dialog"]') !== null }
+}
+
+it('shows the model failure above the dialog and closes only it', async () => {
+  modelOptionsFail = true
+  await useDesktopViewport()
+  storeChosenDirectory()
+  await openPicker()
+
+  const reason = await openFailedModel()
+  const box = reason.getBoundingClientRect()
+  const onTop = reason.contains(
+    document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
+  )
+  const pressedOutside = await pressScreenCorner()
+  const afterPress = await reasonAndDialogClosedState()
+  await openFailedModel()
+  await act(async () => {
+    await userEvent.keyboard('{Escape}')
+  })
+  const afterEscape = await reasonAndDialogClosedState()
+
+  const outcome = () => ({ onTop, pressedOutside, afterPress, afterEscape })
+  expect(outcome()).toEqual({
+    onTop: true,
+    pressedOutside: true,
+    afterPress: { dialog: true },
+    afterEscape: { dialog: true },
+  })
 })
 
 const clickDirectory = () =>

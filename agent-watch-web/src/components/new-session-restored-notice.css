@@ -4,8 +4,6 @@
   box-sizing: border-box;
   align-items: center;
   gap: 8px;
-  padding: 0 10px 0 16px;
-  border-bottom: 1px solid #2a2a2a;
   color: #a1a1aa;
   font-size: 12px;
 }
@@ -17,6 +15,11 @@
 .new-session-restored-notice > span {
   min-width: 0;
   flex: 1 1 auto;
+}
+
+.new-session-restored-notice button:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .new-session-restored-notice button {
@@ -31,8 +34,6 @@
 
 .new-session-restored-notice[data-mobile='true'] {
   min-height: 44px;
-  padding: 0 8px 0 16px;
-  font-size: 12px;
 }
 
 .new-session-restored-notice[data-mobile='true'] button {
