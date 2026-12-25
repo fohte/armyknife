@@ -238,3 +238,13 @@ export const SessionActionsOnAPhone: Story = {
   },
   globals: { viewport: { value: 'mobile1' } },
 }
+
+export const TaskSheetOnAPhone: Story = {
+  name: 'On a phone the actions sheet of a task lies over the palette',
+  args: {
+    initialQuery: '#notification',
+    initialSheetItemId: 'task:task-notifications',
+    mobile: true,
+  },
+  globals: { viewport: { value: 'mobile1' } },
+}

@@ -195,6 +195,13 @@
   text-align: left;
 }
 
+/* A long press opens the actions, not the callout or the text selection. */
+.command-palette-item[data-long-press] {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .command-palette-item.session-row {
   display: block;
   min-height: 69px;
@@ -393,5 +400,9 @@
   .command-palette-hints {
     gap: 10px;
     font-size: 9px;
+  }
+
+  .command-palette-hints .command-palette-hint-legend {
+    display: none;
   }
 }

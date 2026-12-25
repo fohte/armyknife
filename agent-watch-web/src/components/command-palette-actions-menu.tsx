@@ -1,5 +1,8 @@
 import type { PaletteItem } from '#command-palette-model'
-import type { PaletteAction } from '#components/command-palette-actions'
+import {
+  getPaletteActionState,
+  type PaletteAction,
+} from '#components/command-palette-actions'
 import { itemResultTitle } from '#components/command-palette-item'
 import type { useCopySessionId } from '#components/use-copy-session-id'
 
@@ -33,10 +36,12 @@ export function CommandPaletteActionsMenu({
     >
       <div className="command-palette-actions-target">{title}</div>
       {actions.map((action, index) => {
-        const openingTerminal =
-          action.id === 'terminal' &&
-          item.type === 'session' &&
-          pendingFocusSessionId === item.session.id
+        const { label, busy } = getPaletteActionState(
+          action,
+          item,
+          pendingFocusSessionId,
+          copyStatus,
+        )
         const key =
           index === 0
             ? '↵'
@@ -59,21 +64,13 @@ export function CommandPaletteActionsMenu({
             <button
               role="menuitem"
               type="button"
-              aria-busy={openingTerminal}
-              disabled={openingTerminal}
+              aria-busy={busy}
+              disabled={busy}
               onClick={() => {
                 onSelect(action)
               }}
             >
-              {openingTerminal
-                ? 'Opening terminal…'
-                : action.id === 'copy'
-                  ? copyStatus === 'copied'
-                    ? 'Copied'
-                    : copyStatus === 'failed'
-                      ? 'Copy failed'
-                      : 'Copy session ID'
-                  : action.label}
+              {label}
               {key === null ? null : <kbd>{key}</kbd>}
             </button>
           </div>
