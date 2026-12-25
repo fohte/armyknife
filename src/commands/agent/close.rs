@@ -128,7 +128,18 @@ pub(super) fn validate_close_session(
     force: bool,
     stop_and_close: bool,
 ) -> Result<()> {
-    prepare_close_session(session, force, stop_and_close, &LiveCloseRuntime).map(|_| ())
+    validate_close_session_with_runtime(session, force, stop_and_close, &LiveCloseRuntime)
+}
+
+fn validate_close_session_with_runtime<R: CloseRuntime>(
+    session: &Session,
+    force: bool,
+    stop_and_close: bool,
+    runtime: &R,
+) -> Result<()> {
+    let mut session = session.clone();
+    runtime.include_pending_status(&mut session);
+    prepare_close_session(&session, force, stop_and_close, runtime).map(|_| ())
 }
 
 fn close_tracked_session_with_runtime_and_stop<R: CloseRuntime>(
@@ -170,7 +181,7 @@ fn close_tracked_session_with_runtime_and_stop_locked<R: CloseRuntime>(
     _delivery_lock: Option<LockedFile>,
 ) -> Result<()> {
     let mut session = session.clone();
-    super::session_status::include_pending_status(&mut session);
+    runtime.include_pending_status(&mut session);
     if stop_and_close {
         close_session_with_stop_and_close(&session, force, true, runtime)?;
     } else {
@@ -235,6 +246,9 @@ trait CloseRuntime {
     fn has_draft(&self, tmux_info: &TmuxInfo, engine: Engine) -> Option<bool>;
     fn latest_codex_turn_status(&self, thread_id: &str) -> Result<Option<String>>;
     fn has_pending_bg_run(&self, session_id: &str) -> Result<bool>;
+    /// `a agent bg run` tasks are not stored in the session record, so a loaded session
+    /// needs this before a safety check.
+    fn include_pending_status(&self, session: &mut Session);
     fn is_orphaned_codex_session(&self, thread_id: &str) -> Result<bool>;
     fn resolve_agent_pid(&self, tmux_info: &TmuxInfo, engine: Engine) -> Result<Option<u32>>;
     fn stop_background_tasks(&self, session_id: &str) -> Result<()>;
@@ -298,6 +312,10 @@ impl CloseRuntime for LiveCloseRuntime {
 
     fn has_pending_bg_run(&self, session_id: &str) -> Result<bool> {
         orphan::has_pending_bg_run(session_id)
+    }
+
+    fn include_pending_status(&self, session: &mut Session) {
+        super::session_status::include_pending_status(session);
     }
 
     fn is_orphaned_codex_session(&self, thread_id: &str) -> Result<bool> {
@@ -989,6 +1007,34 @@ mod tests {
                 expected_calls,
             ),
         );
+    }
+
+    #[rstest]
+    #[case::refused(
+        false,
+        false,
+        Err(indoc! {"
+            Agent session `session-1` has pending background or agent tasks:
+              Background task details are unavailable.
+            Finish the pending work, then retry this command."}
+        .to_string()),
+    )]
+    #[case::forced(true, false, Ok(()))]
+    #[case::stop_and_close(false, true, Ok(()))]
+    fn validation_sees_pending_background_runs(
+        session: Session,
+        #[case] force: bool,
+        #[case] stop_and_close: bool,
+        #[case] expected: std::result::Result<(), String>,
+    ) {
+        let runtime = FakeRuntime {
+            pending_bg_run: Ok(true),
+            ..FakeRuntime::default()
+        };
+
+        let result = validate_close_session_with_runtime(&session, force, stop_and_close, &runtime);
+
+        assert_eq!(result.map_err(|error| error.to_string()), expected);
     }
 
     #[rstest]
