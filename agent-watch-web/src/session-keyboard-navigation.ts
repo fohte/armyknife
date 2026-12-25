@@ -12,7 +12,6 @@ import {
   type LaterPreset,
   moveSessionNavigationRow,
   type SessionNavigationRow,
-  type SessionView,
 } from '#session-navigation'
 import type { Session } from '#types'
 
@@ -37,7 +36,6 @@ type SessionKeyboardNavigationOptions = {
       groupId: string | null
     } | null,
   ) => void
-  view: SessionView
   conversationOpen: boolean
   newSessionMode: SessionHistoryState['newSessionMode']
   navigate: (
@@ -67,7 +65,6 @@ export function useSessionKeyboardNavigation({
   selectedId,
   selectedGroupId,
   setSelectedInboxRow,
-  view,
   conversationOpen,
   newSessionMode,
   navigate,
@@ -78,10 +75,11 @@ export function useSessionKeyboardNavigation({
 }: SessionKeyboardNavigationOptions) {
   useEffect(() => {
     // The new session form hides the selected session, so no key may act on it.
-    const sessionShown = view === 'inbox' && newSessionMode !== 'form'
-    const inboxListShown =
-      view === 'inbox' &&
-      !isInboxListHidden({ conversationOpen, newSessionMode })
+    const sessionShown = newSessionMode !== 'form'
+    const inboxListShown = !isInboxListHidden({
+      conversationOpen,
+      newSessionMode,
+    })
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -208,7 +206,6 @@ export function useSessionKeyboardNavigation({
     sessionInfoAvailable,
     focusComposer,
     openNewSession,
-    view,
     conversationOpen,
     newSessionMode,
   ])

@@ -284,6 +284,32 @@ it('keeps the height of the excerpt while loading and after a failure, and loads
   expect(found).toEqual({ status: undefined, lines: 9, height })
 })
 
+it('drops the excerpt of a peer message when it is folded', async () => {
+  root.render(
+    messageRow({
+      type: 'peer',
+      direction: 'from',
+      session_id: 'session-b',
+      content: [{ type: 'text', text: 'See `src/notify/retry.ts:12`.' }],
+    }),
+  )
+  const toggle = () => {
+    container.querySelector<HTMLButtonElement>('.chat-peer-toggle')?.click()
+  }
+  const excerptLines = () => shownInConversation().excerptLines.length
+
+  await expect.poll(() => texts('.reference-link').length).toBe(1)
+  toggle()
+  const link = '.chat-peer-content a.reference-link'
+  await expect.poll(() => texts(link).length).toBe(1)
+  container.querySelector<HTMLElement>(link)?.click()
+  await expect.poll(excerptLines).toBeGreaterThan(0)
+
+  toggle()
+
+  await expect.poll(excerptLines).toBe(0)
+})
+
 it("looks up the paths of a received message in the sender's repository", async () => {
   root.render(
     messageRow({

@@ -28,27 +28,16 @@ import { toSessionLinkTarget } from '#session-link-targets'
 import type { SessionLinkTarget } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
-type SessionLinkBaseProps = {
+export type SessionLinkProps = {
   children: ReactNode
+  sessionId: string
   onSelectSession?: ((id: string) => void) | undefined
   open?: boolean | undefined
-  title?: string | undefined
   // Shows the state icon and the session title in place of the children.
   titled?: boolean | undefined
+  // The title to show until the session is looked up.
+  fallbackTitle?: string | undefined
   sheet?: boolean | undefined
-}
-
-export type SessionLinkProps = SessionLinkBaseProps &
-  (
-    | { session: SessionLinkTarget; sessionId?: never }
-    | { sessionId: string; session?: never }
-  )
-
-function getSessionLinkTarget(props: SessionLinkProps) {
-  if (props.sessionId !== undefined) {
-    return { id: props.sessionId, fallback: undefined }
-  }
-  return { id: props.session.id, fallback: props.session }
 }
 
 function taskReference(task: NonNullable<SessionLinkTarget['task']>) {
@@ -106,22 +95,24 @@ function cardMeta(
   return endedAt === null ? undefined : <EndedAgo endedAt={endedAt} />
 }
 
-export function SessionLink(props: SessionLinkProps) {
-  const { id: sessionId, fallback } = getSessionLinkTarget(props)
-  const { children, onSelectSession, open, title, titled, sheet } = props
+export function SessionLink({
+  children,
+  sessionId,
+  onSelectSession,
+  open,
+  titled,
+  fallbackTitle,
+  sheet,
+}: SessionLinkProps) {
   const currentSession = useCurrentSessionLinkTarget(sessionId)
   const references = useContext(ReferencedSessionsContext)
   const sessionOpener = useSessionOpener(onSelectSession)
-  // The heading of a peer message passes its session, and only a reference in
-  // text changes with the session being closed or missing from the list.
-  const isTextReference = props.sessionId !== undefined
   const lookup = useReference(
     references?.store,
-    isTextReference && currentSession === undefined ? sessionId : null,
+    currentSession === undefined ? sessionId : null,
   )
   const session =
     currentSession ??
-    fallback ??
     (lookup?.status === 'found' ? toSessionLinkTarget(lookup.value) : undefined)
   const pending =
     lookup?.status === 'loading' || lookup?.status === 'failed'
@@ -130,7 +121,7 @@ export function SessionLink(props: SessionLinkProps) {
   if (session === undefined && pending === undefined) return <>{children}</>
 
   const targetId = session?.id ?? sessionId
-  const endedAt = isTextReference ? session?.endedAt : undefined
+  const endedAt = session?.endedAt
   const closed = endedAt !== undefined
   const state = closed
     ? closedSessionState
@@ -139,9 +130,7 @@ export function SessionLink(props: SessionLinkProps) {
       : sessionReferenceState(session)
   const sessionTitle =
     session === undefined || session.title === '' ? undefined : session.title
-  const openSession = isTextReference
-    ? sessionOpener(currentSession)
-    : onSelectSession
+  const openSession = sessionOpener(currentSession)
   const openBesideModifier = getCommandPaletteModifierLabel(
     getCommandPaletteShortcut(navigator.platform),
   )
@@ -189,14 +178,15 @@ export function SessionLink(props: SessionLinkProps) {
       card={card}
       open={open}
       sheet={sheet}
-      anchorTitle={title}
       {...(titled === true
         ? {
             state,
             // A session without a title is told apart by its ID.
-            ...(sessionTitle === undefined
-              ? { identifier: shortSessionId(targetId) }
-              : { title: sessionTitle }),
+            ...(sessionTitle !== undefined
+              ? { title: sessionTitle }
+              : session === undefined && fallbackTitle !== undefined
+                ? { title: fallbackTitle }
+                : { identifier: shortSessionId(targetId) }),
           }
         : { children })}
     />

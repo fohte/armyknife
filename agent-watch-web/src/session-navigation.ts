@@ -1,7 +1,5 @@
 import type { Session } from '#types'
 
-export type SessionView = 'inbox' | 'board'
-
 export type SessionNavigationRow = {
   session: Session
   groupId: string | null

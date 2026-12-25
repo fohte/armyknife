@@ -22,7 +22,6 @@ export function useAppSelectedSession({
   navigationAnchorRows,
   navigableSessions,
   isMobile,
-  view,
   conversationOpen,
   itemOpen,
   navigate,
@@ -36,7 +35,6 @@ export function useAppSelectedSession({
   navigationAnchorRows: readonly SessionNavigationRow[]
   navigableSessions: readonly Session[]
   isMobile: boolean
-  view: ReturnType<typeof useSessionHistory>['view']
   conversationOpen: boolean
   itemOpen: boolean
   navigate: ReturnType<typeof useSessionHistory>['navigate']
@@ -117,12 +115,7 @@ export function useAppSelectedSession({
   useEffect(() => {
     if (urlSelection === null || !loaded || isLookingUp) return
     setUrlSelection(null)
-    if (
-      view === 'inbox' &&
-      !conversationOpen &&
-      urlSelection === selectedId &&
-      opensFromUrl
-    ) {
+    if (!conversationOpen && urlSelection === selectedId && opensFromUrl) {
       navigate((current) => ({ ...current, conversationOpen: true }), 'replace')
     }
   }, [
@@ -133,7 +126,6 @@ export function useAppSelectedSession({
     opensFromUrl,
     selectedId,
     urlSelection,
-    view,
   ])
 
   const latestRef = useRef({ sessions, openSession })

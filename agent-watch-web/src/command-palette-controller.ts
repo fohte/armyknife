@@ -41,7 +41,6 @@ type CommandPaletteControllerOptions = {
   setLaterExpanded: (expanded: boolean) => void
   selectedId: string | null
   selectedSessionExists: boolean
-  view: SessionHistoryState['view']
   isMobile: boolean
   conversationOpen: boolean
   runOperation: (
@@ -60,7 +59,6 @@ export function useCommandPaletteController({
   setLaterExpanded,
   selectedId,
   selectedSessionExists,
-  view,
   isMobile,
   conversationOpen,
   runOperation,
@@ -292,7 +290,6 @@ export function useCommandPaletteController({
     if (
       selectedId !== null &&
       selectedSessionExists &&
-      view === 'inbox' &&
       (!isMobile || conversationOpen)
     ) {
       recordRecentSession(selectedId)
@@ -303,7 +300,6 @@ export function useCommandPaletteController({
     recordRecentSession,
     selectedId,
     selectedSessionExists,
-    view,
   ])
   const runCommand = useCallback(
     async (command: Extract<PaletteItem, { type: 'command' }>) => {

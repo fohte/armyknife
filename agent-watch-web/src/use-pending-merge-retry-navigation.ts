@@ -15,7 +15,6 @@ import type { Session } from '#types'
 
 type PendingMergeRetryNavigationOptions = {
   isMobile: boolean
-  view: 'inbox' | 'board'
   selectedId: string | null
   conversationOpen: boolean
   newSessionMode: 'form' | 'palette' | null
@@ -30,7 +29,6 @@ type PendingMergeRetryNavigationOptions = {
 type ConversationVisibility = Pick<
   PendingMergeRetryNavigationOptions,
   | 'isMobile'
-  | 'view'
   | 'selectedId'
   | 'conversationOpen'
   | 'newSessionMode'
@@ -41,7 +39,6 @@ function isConversationVisibleFor(
   sessionId: string,
   {
     isMobile,
-    view,
     selectedId,
     conversationOpen,
     newSessionMode,
@@ -49,7 +46,6 @@ function isConversationVisibleFor(
   }: ConversationVisibility,
 ) {
   return (
-    view === 'inbox' &&
     selectedId === sessionId &&
     newSessionMode === null &&
     (!isMobile || conversationOpen) &&
@@ -59,7 +55,6 @@ function isConversationVisibleFor(
 
 export function usePendingMergeRetryNavigation({
   isMobile,
-  view,
   selectedId,
   conversationOpen,
   newSessionMode,
@@ -87,7 +82,6 @@ export function usePendingMergeRetryNavigation({
   )
   const visibility = {
     isMobile,
-    view,
     selectedId,
     conversationOpen,
     newSessionMode,

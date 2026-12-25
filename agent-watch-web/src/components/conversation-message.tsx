@@ -152,11 +152,7 @@ function renderMessageContent({
   }
   if (message.type === 'peer') {
     return (
-      <PeerMessage
-        message={message}
-        onSelectSession={onSelectSession}
-        {...(now === undefined ? {} : { now })}
-      />
+      <PeerMessage message={message} {...(now === undefined ? {} : { now })} />
     )
   }
   if (message.type === 'subagent_report') {

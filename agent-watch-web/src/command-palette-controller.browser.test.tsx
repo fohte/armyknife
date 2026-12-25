@@ -43,7 +43,6 @@ function ControllerHarness({
     setLaterExpanded: () => undefined,
     selectedId: null,
     selectedSessionExists: false,
-    view: 'inbox',
     isMobile: false,
     conversationOpen: false,
     runOperation,

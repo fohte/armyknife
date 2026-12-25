@@ -124,7 +124,7 @@ async function renderPanel(
 }
 
 // Shows one session's pane at a time as the app does. `null` stands for a screen
-// without a pane, such as an Inbox item or the Board.
+// without a pane, such as an Inbox item.
 async function showSession(sessionId: string | null) {
   act(() => {
     root?.render(

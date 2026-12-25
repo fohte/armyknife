@@ -5,207 +5,174 @@ import { PeerMessage } from '#components/peer-message'
 import { longPeerSessionTitle } from '#components/peer-message-fixtures.test'
 import type { ChatItem, SessionLinkTarget } from '#types'
 
+type PeerItem = Extract<ChatItem, { type: 'peer' }>
+
 const target: SessionLinkTarget = {
   id: 'linked-session',
   title: 'Build verification',
+  category: 'in_progress',
   task: null,
   repo: 'example/project',
 }
-const longDestinationTarget = { ...target, title: longPeerSessionTitle }
+const endedTarget: SessionLinkTarget = {
+  ...target,
+  id: 'ended-session',
+  title: longPeerSessionTitle,
+  isEnded: true,
+  endedAt: null,
+}
 
-const longDestinationDecorator: Decorator = (Story) => (
-  <MarkdownSessionLinksProvider sessions={[longDestinationTarget]}>
-    <Story />
-  </MarkdownSessionLinksProvider>
-)
+const message: PeerItem = {
+  type: 'peer',
+  direction: 'from',
+  session_id: target.id,
+  timestamp: '2026-06-01T12:00:00Z',
+  content: [{ type: 'text', text: 'The fictional test output passed.' }],
+}
+
+function sessionLinks(isMobile: boolean): Decorator {
+  return (Story) => (
+    <div
+      style={{
+        boxSizing: 'border-box',
+        width: '100%',
+        maxWidth: isMobile ? 390 : 672,
+        padding: 16,
+        background: 'var(--aw-bg-app)',
+      }}
+    >
+      <MarkdownSessionLinksProvider
+        sessions={[target, endedTarget]}
+        isMobile={isMobile}
+      >
+        <Story />
+      </MarkdownSessionLinksProvider>
+    </div>
+  )
+}
 
 const meta = {
   component: PeerMessage,
-  args: {
-    message: {
-      type: 'peer',
-      direction: 'from',
-      session_id: target.id,
-      content: [
-        { type: 'text', text: 'Please review the fictional test output.' },
-      ],
-    } satisfies Extract<ChatItem, { type: 'peer' }>,
-    onSelectSession: () => undefined,
-  },
-  decorators: [
-    (Story) => (
-      <div
-        style={{
-          boxSizing: 'border-box',
-          width: 'min(100%, 672px)',
-          minWidth: 0,
-          maxWidth: '672px',
-          padding: 24,
-          background: 'var(--aw-bg-app)',
-        }}
-      >
-        <MarkdownSessionLinksProvider sessions={[target]}>
-          <Story />
-        </MarkdownSessionLinksProvider>
-      </div>
-    ),
-  ],
+  args: { message, now: new Date('2026-06-01T12:30:00Z') },
+  decorators: [sessionLinks(false)],
 } satisfies Meta<typeof PeerMessage>
 
 export default meta
 type Story = StoryObj<typeof meta>
 
-const longDestinationArgs = {
-  message: {
-    type: 'peer',
-    direction: 'to',
-    session_id: target.id,
-    timestamp: '2026-06-01T12:00:00Z',
-    content: [{ type: 'text', text: 'Please inspect the fictional preview.' }],
-  } satisfies Extract<ChatItem, { type: 'peer' }>,
+const onIPhone = {
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+  decorators: [sessionLinks(true)],
+}
+
+const sent: PeerItem = {
+  ...message,
+  direction: 'to',
+  content: [{ type: 'text', text: 'Please inspect the fictional branch.' }],
+}
+
+const failedToEndedSession: PeerItem = {
+  ...sent,
+  session_id: endedTarget.id,
+  failed: true,
+  content: [
+    {
+      type: 'text',
+      text: 'Please inspect the fictional branch and report which sample checks failed before the release.',
+    },
+  ],
 }
 
 export const PeerMessageArrivesFromAnotherSession: Story = {
-  name: 'A peer message shows its source on the left',
+  name: 'A received message folds into one bright row',
 }
 
 export const PeerMessageArrivesOnIPhone: Story = {
-  name: 'An incoming peer message fits the iPhone conversation width',
-  parameters: { viewport: { defaultViewport: 'mobile2' } },
-  decorators: [
-    (Story) => (
-      <div
-        className="story-mobile-layout"
-        style={{
-          boxSizing: 'border-box',
-          width: '100%',
-          maxWidth: 390,
-          padding: 16,
-        }}
-      >
-        <Story />
-      </div>
-    ),
-  ],
+  name: 'A received message folds into two rows on an iPhone',
+  ...onIPhone,
 }
 
 export const PeerMessageIsSentToAnotherSession: Story = {
-  name: 'A peer message shows its destination on the right',
-  args: {
-    message: {
-      type: 'peer',
-      direction: 'to',
-      session_id: target.id,
-      content: [{ type: 'text', text: 'Please inspect the fictional branch.' }],
-    },
-  },
+  name: 'A sent message folds into one gray row',
+  args: { message: sent },
 }
 
 export const PeerMessageIsSentOnIPhone: Story = {
-  name: 'An outgoing peer message uses a wider dashed iPhone card',
-  parameters: { viewport: { defaultViewport: 'mobile2' } },
-  args: {
-    message: {
-      type: 'peer',
-      direction: 'to',
-      session_id: target.id,
-      content: [{ type: 'text', text: 'Please inspect the fictional branch.' }],
-    },
-  },
-  decorators: [
-    (Story) => (
-      <div
-        className="story-mobile-layout"
-        style={{
-          boxSizing: 'border-box',
-          width: '100%',
-          maxWidth: 390,
-          padding: 16,
-        }}
-      >
-        <Story />
-      </div>
-    ),
-  ],
+  name: 'A sent message folds into two gray rows on an iPhone',
+  args: { message: sent },
+  ...onIPhone,
 }
 
 export const PeerMessageDeliveryFails: Story = {
-  name: 'A failed peer message shows its destination and body',
-  args: {
-    message: {
-      type: 'peer',
-      direction: 'to',
-      session_id: target.id,
-      content: [
-        { type: 'text', text: 'The fictional request could not be sent.' },
-      ],
-      failed: true,
-    },
-  },
+  name: 'A failed send to an ended session cuts its long title and keeps Failed',
+  args: { message: failedToEndedSession },
 }
 
-export const PeerMessageNamesAnUntrackedSession: Story = {
-  name: 'A peer message shows an untracked session ID as plain text',
-  args: {
-    message: {
-      type: 'peer',
-      direction: 'to',
-      session_id: 'fixture-untracked-session',
-      content: [{ type: 'text', text: 'Please inspect the fictional branch.' }],
-    },
-  },
+export const PeerMessageDeliveryFailsOnIPhone: Story = {
+  name: 'A failed send with a long title fits the iPhone width',
+  args: { message: failedToEndedSession },
+  ...onIPhone,
 }
 
-export const PeerMessageLongDestinationName: Story = {
-  name: 'A long destination name is cut to one line with an ellipsis',
-  args: longDestinationArgs,
-  decorators: [longDestinationDecorator],
+const opened = {
+  defaultOpen: true,
+  message: {
+    ...message,
+    content: [
+      {
+        type: 'text',
+        text: '<sample-report>\n\n## Build **result**\n\n- 24 tests passed\n- The sample value appears\n</sample-report>',
+      },
+      { type: 'image', source: '/missing.png', available: false },
+      { type: 'file', name: 'fixture-peer-layout.html' },
+    ],
+  } satisfies PeerItem,
 }
 
-export const PeerMessageLongDestinationNameOnIPhone: Story = {
-  name: 'A long destination name stays on one line on an iPhone',
-  parameters: { viewport: { defaultViewport: 'mobile2' } },
-  args: longDestinationArgs,
-  decorators: [
-    longDestinationDecorator,
-    (Story) => (
-      <div
-        className="story-mobile-layout"
-        style={{
-          boxSizing: 'border-box',
-          width: '100%',
-          maxWidth: 390,
-          padding: 16,
-        }}
-      >
-        <Story />
-      </div>
-    ),
-  ],
+export const PeerMessageIsOpen: Story = {
+  name: 'An opened message shows its full text, image and file under the row',
+  args: opened,
 }
 
-export const PeerMessageNamesArmyknife: Story = {
-  name: 'A peer notification identifies armyknife as its source',
-  args: {
-    message: {
-      type: 'peer',
-      direction: 'from',
-      session_id: 'unknown',
-      content: [{ type: 'text', text: 'The fictional result is ready.' }],
-    },
-  },
+export const PeerMessageIsOpenOnIPhone: Story = {
+  name: 'An opened message sits apart from its two rows on an iPhone',
+  args: opened,
+  ...onIPhone,
 }
 
 export const PeerMessageShowsPreviousDay: Story = {
-  name: 'A peer message shows its date when it was sent the previous day',
+  name: 'A message sent the previous day shows its date in the row',
   args: {
     message: {
-      type: 'peer',
-      direction: 'from',
-      session_id: target.id,
+      ...message,
       timestamp: new Date(2030, 8, 11, 18, 58).toISOString(),
-      content: [{ type: 'text', text: 'Please review the fictional changes.' }],
-    } satisfies Extract<ChatItem, { type: 'peer' }>,
+    },
+    now: new Date(2030, 8, 12, 12),
   },
-  render: (args) => <PeerMessage {...args} now={new Date(2030, 8, 12, 12)} />,
+}
+
+export const PeerMessageHasNoText: Story = {
+  name: 'A message without text leaves its first line empty',
+  args: {
+    message: {
+      ...message,
+      content: [{ type: 'file', name: 'fixture-peer-layout.html' }],
+    },
+  },
+}
+
+export const PeerMessageNamesAnUnrecordedSession: Story = {
+  name: 'A session with no record is named in plain text',
+  args: {
+    message: {
+      ...sent,
+      session_id: 'fixture-untracked-session',
+      session_title: 'Update the sample guide',
+    },
+  },
+}
+
+export const PeerMessageNamesArmyknife: Story = {
+  name: 'A notification names armyknife as its source',
+  args: { message: { ...message, session_id: 'unknown' } },
 }

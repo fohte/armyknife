@@ -11,7 +11,6 @@ import {
   encodeNewSessionDraft,
   NEW_SESSION_DRAFT_STORAGE_KEY,
 } from '#new-session-draft'
-import { openBoard } from '#open-board-fixtures.test'
 import { readSavedInboxViews } from '#saved-inbox-views'
 import { useSessionHistory } from '#session-history'
 import type {
@@ -203,10 +202,7 @@ function SessionHistoryProbe() {
       <button
         data-serialize-link="true"
         onClick={() => {
-          history.navigate(
-            (current) => ({ ...current, view: 'board' }),
-            'replace',
-          )
+          history.navigate((current) => current, 'replace')
         }}
         type="button"
       >
@@ -280,18 +276,6 @@ function projectSessions(): Session[] {
 
 const openSessionCases = [
   {
-    target: 'Board card',
-    selector: '[aria-label="Open in Inbox: Handle an alert"]',
-    expectedTitle: 'Handle an alert',
-    activation: 'click',
-  },
-  {
-    target: 'Board card',
-    selector: '[aria-label="Open in Inbox: Handle an alert"]',
-    expectedTitle: 'Handle an alert',
-    activation: 'keyboard',
-  },
-  {
     target: 'navigation row',
     selector:
       '.repository-nav .nav-row-button:has([title="Prepare a launch checklist"])',
@@ -333,7 +317,7 @@ it('reads and serializes the linked message URL parameter', () => {
     parsedState:
       '{"selectedId":"fixture-session","messageId":"fixture-message","conversationOpen":true}',
     serializedUrl:
-      '?session=fixture-session&message=fixture-message&view=board&screen=conversation',
+      '?session=fixture-session&message=fixture-message&screen=conversation',
   })
 })
 
@@ -362,51 +346,6 @@ it('clears the linked message when the selected session changes', () => {
     state:
       '{"selectedId":"fixture-next-session","messageId":null,"conversationOpen":true}',
     url: '?session=fixture-next-session&screen=conversation',
-  })
-})
-
-it('keeps the Board updated from the session feed while it is active', () => {
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session('session-a', 'First session', 'needs_action', 8, 'alpha'),
-      session('session-quiet', 'Quiet session', 'done', 30, 'quiet project'),
-    ],
-  })
-
-  openBoard()
-  const projectsBeforeUpdate = Array.from(
-    container.querySelectorAll<HTMLElement>('.board-project'),
-    (element) => element.getAttribute('aria-label'),
-  )
-
-  publishSessions({
-    revision: 2,
-    sessions: [
-      session('session-a', 'Updated session', 'in_progress', 10, 'alpha'),
-      session('session-b', 'New session', 'needs_action', 20, 'beta'),
-    ],
-  })
-
-  const snapshot = () => ({
-    projectsBeforeUpdate,
-    projectsAfterUpdate: Array.from(
-      container.querySelectorAll<HTMLElement>('.board-project'),
-      (element) => element.getAttribute('aria-label'),
-    ),
-    updatedCardTitles: Array.from(
-      container.querySelectorAll<HTMLElement>('.board-card .session-title'),
-      (element) => element.textContent,
-    ),
-    activeView: readActiveView(),
-  })
-
-  expect(snapshot()).toEqual({
-    projectsBeforeUpdate: ['alpha'],
-    projectsAfterUpdate: ['beta', 'alpha'],
-    updatedCardTitles: ['New session', 'Updated session'],
-    activeView: 'Board',
   })
 })
 
@@ -454,7 +393,7 @@ it('keeps a stale result in Activity when the iPhone opens with a hidden tab', (
   expect(actual).toBe('0\nWait failed · PR #42\nReview the example rollout')
 })
 
-it('keeps ended sessions out of Board projects and the navigation', () => {
+it('keeps ended sessions out of the navigation', () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -475,60 +414,12 @@ it('keeps ended sessions out of Board projects and the navigation', () => {
     ],
   })
 
-  openBoard()
-
-  const snapshot = () => ({
-    boardProjects: Array.from(
-      container.querySelectorAll<HTMLElement>('.board-project'),
-      (project) => project.getAttribute('aria-label'),
-    ),
-    navigationTitles: Array.from(
+  expect(
+    Array.from(
       container.querySelectorAll('.repository-nav .nav-row-title'),
       (title) => title.textContent,
     ),
-  })
-
-  expect(snapshot()).toEqual({ boardProjects: [], navigationTitles: [] })
-})
-
-it('hides quiet projects by default and lets the filter reveal them', () => {
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session('session-active', 'Waiting session', 'needs_action', 8, 'active'),
-      session('session-quiet', 'Finished session', 'done', 30, 'quiet'),
-    ],
-  })
-  openBoard()
-
-  const visibleBeforeToggle = Array.from(
-    container.querySelectorAll<HTMLElement>('.board-project'),
-    (element) => element.getAttribute('aria-label'),
-  )
-  const quietToggle = container.querySelector<HTMLInputElement>(
-    '.board-quiet-toggle input',
-  )
-  act(() => {
-    quietToggle?.click()
-  })
-
-  const snapshot = () => ({
-    visibleBeforeToggle,
-    visibleAfterToggle: Array.from(
-      container.querySelectorAll<HTMLElement>('.board-project'),
-      (element) => element.getAttribute('aria-label'),
-    ),
-    toggleChecked: quietToggle?.checked,
-    label: container.querySelector('.board-quiet-toggle')?.textContent,
-  })
-
-  expect(snapshot()).toEqual({
-    visibleBeforeToggle: ['active'],
-    visibleAfterToggle: ['active', 'quiet'],
-    toggleChecked: false,
-    label: 'Hide quiet projects (1)',
-  })
+  ).toEqual([])
 })
 
 it('ignores shifted B', () => {
@@ -556,88 +447,6 @@ it('ignores shifted B', () => {
   })
 })
 
-it('shows the cached conversation after switching to the Board and back', async () => {
-  const messages = Array.from({ length: 21 }, (_, index) => ({
-    type: 'assistant' as const,
-    text: `Fixture message ${String(index + 1)}`,
-  }))
-  const initialResponse = {
-    messages,
-    backgroundTasks: [],
-    start: 0,
-    total: messages.length,
-    hasUnansweredProposal: false,
-    activeQuestionIndex: null,
-    stableStart: 0,
-    stableEnd: 1,
-    stableDigest: 'fixture-digest',
-  }
-  const jsonResponse = (body: unknown) =>
-    new Response(JSON.stringify(body), {
-      headers: { 'Content-Type': 'application/json' },
-    })
-  const fetcher = vi.fn<typeof fetch>((input) => {
-    const url = requestUrl(input)
-    if (url === '/api/sessions/session-a/messages?limit=100') {
-      return Promise.resolve(jsonResponse(initialResponse))
-    }
-    if (
-      url ===
-      '/api/sessions/session-a/messages?from=0&stableStart=0&stableEnd=1&stableDigest=fixture-digest'
-    ) {
-      return mockPendingResponse()
-    }
-    if (url === '/api/sessions/session-a/actions') {
-      return Promise.resolve(
-        jsonResponse({
-          message: true,
-          answerQuestion: true,
-          permission: { approve: true, reject: true },
-          interrupt: true,
-          openInTerminal: true,
-          rewind: false,
-        }),
-      )
-    }
-    return Promise.resolve(jsonResponse({}))
-  })
-  vi.stubGlobal('fetch', fetcher)
-  selectFromUrl('session-a')
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [session('session-a', 'Sample session', 'later')],
-  })
-  await act(async () => {
-    for (let index = 0; index < 12; index += 1) await Promise.resolve()
-  })
-
-  openBoard()
-  const viewAfterSwitchToBoard = readActiveView()
-  clickButton('.view-switch-button')
-  await act(async () => {
-    for (let index = 0; index < 12; index += 1) await Promise.resolve()
-  })
-
-  const snapshot = () => ({
-    viewAfterSwitchToBoard,
-    viewAfterReturn: readActiveView(),
-    cachedMessageVisible: container.textContent.includes('Fixture message 1'),
-    messageRequests: fetcher.mock.calls
-      .map(([input]) => requestUrl(input))
-      .filter((url) => url.includes('/messages')),
-  })
-  expect(snapshot()).toEqual({
-    viewAfterSwitchToBoard: 'Board',
-    viewAfterReturn: 'Inbox',
-    cachedMessageVisible: true,
-    messageRequests: [
-      '/api/sessions/session-a/messages?limit=100',
-      '/api/sessions/session-a/messages?from=0&stableStart=0&stableEnd=1&stableDigest=fixture-digest',
-    ],
-  })
-})
-
 it.each(openSessionCases)(
   'opens $target without the Inbox list with $activation activation',
   async ({ selector, expectedTitle, activation }) => {
@@ -646,7 +455,6 @@ it.each(openSessionCases)(
       revision: 1,
       sessions: projectSessions(),
     })
-    openBoard()
 
     const target = container.querySelector<HTMLButtonElement>(selector)
     if (activation === 'click') {
@@ -756,6 +564,31 @@ it('ignores j and k while the conversation takes the full width', () => {
     prevented: [false, false],
     title: 'First session',
     url: '?session=session-a&screen=conversation',
+  })
+})
+
+it('scrolls the selected row into view when the hidden Inbox list comes back', () => {
+  const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'First session'),
+      session('session-b', 'Second session'),
+    ],
+  })
+  clickButton('.repository-nav .nav-row-button:has([title="Second session"])')
+  scrollIntoView.mockClear()
+
+  clickButton('.view-switch-button')
+
+  const snapshot = () => ({
+    selectedTitle: readSelectedTitle(),
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+  })
+  expect(snapshot()).toEqual({
+    selectedTitle: 'Second session',
+    scrollOptions: [{ block: 'nearest' }],
   })
 })
 
@@ -1646,13 +1479,13 @@ it('lists an ended starred session in the navigation only while it is open', () 
       (title) => title.textContent,
     )
 
-  const inInbox = titles()
-  openBoard()
+  const whileOpen = titles()
+  clickButton('.view-switch-button')
 
-  const snapshot = () => ({ inInbox, onBoard: titles() })
+  const snapshot = () => ({ whileOpen, afterLeaving: titles() })
   expect(snapshot()).toEqual({
-    inInbox: ['Ended session', 'service', 'Ended session'],
-    onBoard: [],
+    whileOpen: ['Ended session', 'service', 'Ended session'],
+    afterLeaving: [],
   })
 })
 
@@ -1688,7 +1521,6 @@ function readSavedViewNames() {
 }
 
 function readActiveView() {
-  if (container.querySelector('#board-title') !== null) return 'Board'
   const inbox = container.querySelector(
     '.view-switch-button[aria-pressed="true"]',
   )
@@ -1773,12 +1605,11 @@ async function clickMobileSessionAction(label: string) {
   })
 }
 
-function renderMobileApp(view: 'Inbox' | 'Board' = 'Inbox') {
+function renderMobileApp() {
   renderApp()
   act(() => {
     setMobileViewport(true)
   })
-  if (view === 'Board') openBoard()
 }
 
 function swipeMobileInboxRow() {
@@ -2338,38 +2169,26 @@ it('scrolls the selected row when the Inbox filter changes', async () => {
   })
 })
 
-it('restores the Board from its URL and browser history', async () => {
+it('opens the Inbox from a ?view=board URL, and drops view on leaving', () => {
   window.history.replaceState(null, '', '/?view=board')
   renderApp()
   publishSessions({
     revision: 1,
     sessions: [session('session-a', 'First session')],
   })
-  const initialView = readActiveView()
-  const inboxPressedOnBoard = container
-    .querySelector('.view-switch-button')
-    ?.getAttribute('aria-pressed')
+  const opened = readDesktopScreen()
 
-  clickButton('.view-switch-button')
-  const inboxUrl = window.location.search
+  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
 
-  await act(async () => {
-    await changeHistory('back')
-  })
-
-  const snapshot = () => ({
-    initialView,
-    inboxPressedOnBoard,
-    inboxUrl,
-    restoredView: readActiveView(),
-    restoredUrl: window.location.search,
-  })
+  const snapshot = () => ({ opened, url: window.location.search })
   expect(snapshot()).toEqual({
-    initialView: 'Board',
-    inboxPressedOnBoard: 'false',
-    inboxUrl: '?session=session-a',
-    restoredView: 'Board',
-    restoredUrl: '?view=board',
+    opened: {
+      activeView: 'Inbox',
+      inboxList: true,
+      conversationTitle: null,
+      shadedRows: [],
+    },
+    url: '?session=session-a&screen=conversation',
   })
 })
 
@@ -3480,11 +3299,6 @@ it.each([
     headerSelector: '.mobile-inbox-brand',
   },
   {
-    screen: 'Board',
-    viewSelector: '.board-view',
-    headerSelector: '.board-header',
-  },
-  {
     screen: 'conversation',
     viewSelector: '.conversation-pane',
     headerSelector: '.conversation-header',
@@ -3505,7 +3319,7 @@ it.each([
         ),
       )
     }
-    renderMobileApp(screen === 'Board' ? 'Board' : 'Inbox')
+    renderMobileApp()
     if (screen === 'conversation') {
       publishSessions({
         revision: 1,
@@ -4241,36 +4055,6 @@ it.each([
   window.localStorage.removeItem('agent-watch:session-info-pinned')
 })
 
-it('closes the session info when the view switches to the Board', () => {
-  selectFromUrl('session-review')
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [session('session-review', 'Review the retry policy', 'later')],
-  })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
-  act(() => {
-    dispatchKey(window, '.', { metaKey: true })
-  })
-  const openBefore = container.querySelector('.session-info') !== null
-
-  openBoard()
-  clickButton('.view-switch-button')
-
-  const snapshot = () => ({
-    openBefore,
-    view: readActiveView(),
-    openAfter: container.querySelector('.session-info') !== null,
-  })
-  expect(snapshot()).toEqual({
-    openBefore: true,
-    view: 'Inbox',
-    openAfter: false,
-  })
-})
-
 it('opens the session info by keyboard after moving with j', () => {
   selectFromUrl('session-review')
   renderApp()
@@ -4369,12 +4153,10 @@ it('ignores desktop keyboard shortcuts at the mobile breakpoint', () => {
     laterMenuCount: container.querySelectorAll(
       '.later-menu, .later-menu--mobile',
     ).length,
-    boardViewCount: container.querySelectorAll('.board-view').length,
   })
   expect(snapshot()).toEqual({
     selectedTitle: 'First session',
     laterMenuCount: 0,
-    boardViewCount: 0,
   })
 })
 
@@ -5102,27 +4884,24 @@ it('opens the command palette from the navigation shortcut', async () => {
   })
 })
 
-it.each(['Inbox', 'Board'] as const)(
-  'opens the mobile navigation from the %s header',
-  (view) => {
-    renderMobileApp(view)
+it('opens the mobile navigation from the Inbox header', () => {
+  renderMobileApp()
 
-    clickButton('[aria-label="Open navigation"]')
+  clickButton('[aria-label="Open navigation"]')
 
-    const snapshot = () => ({
-      drawerOpen:
-        container.querySelector<HTMLDialogElement>(
-          '[aria-label="Mobile navigation"]',
-        )?.open ?? false,
-      shortcutLabel: container.querySelector('.agent-watch-command-key span')
-        ?.textContent,
-    })
-    expect(snapshot()).toEqual({
-      drawerOpen: true,
-      shortcutLabel: undefined,
-    })
-  },
-)
+  const snapshot = () => ({
+    drawerOpen:
+      container.querySelector<HTMLDialogElement>(
+        '[aria-label="Mobile navigation"]',
+      )?.open ?? false,
+    shortcutLabel: container.querySelector('.agent-watch-command-key span')
+      ?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    drawerOpen: true,
+    shortcutLabel: undefined,
+  })
+})
 
 it('opens mobile navigation from the conversation header', () => {
   renderMobileApp()
@@ -5199,26 +4978,23 @@ it('returns focus to the navigation button after closing a mobile conversation d
   expect(document.activeElement === navigationButton).toEqual(true)
 })
 
-it.each(['Inbox', 'Board'] as const)(
-  'opens the command palette from the %s header',
-  async (view) => {
-    renderMobileApp(view)
-    const paletteButton = container.querySelector<HTMLButtonElement>(
-      '.mobile-inbox-brand [aria-label="Open command palette"], .board-header [aria-label="Open command palette"]',
-    )
-    if (paletteButton === null) {
-      throw new Error('Mobile header palette button was not rendered')
-    }
+it('opens the command palette from the Inbox header', async () => {
+  renderMobileApp()
+  const paletteButton = container.querySelector<HTMLButtonElement>(
+    '.mobile-inbox-brand [aria-label="Open command palette"]',
+  )
+  if (paletteButton === null) {
+    throw new Error('Mobile header palette button was not rendered')
+  }
 
-    await act(async () => {
-      await userEvent.click(paletteButton)
-    })
+  await act(async () => {
+    await userEvent.click(paletteButton)
+  })
 
-    expect(container.querySelector('[aria-label="Jump to"]') !== null).toEqual(
-      true,
-    )
-  },
-)
+  expect(container.querySelector('[aria-label="Jump to"]') !== null).toEqual(
+    true,
+  )
+})
 
 it('omits the command palette action from the mobile navigation', () => {
   renderMobileApp()
@@ -5330,14 +5106,13 @@ it('keeps Inbox filters out of the command palette', async () => {
   ).toEqual('No results found')
 })
 
-it('opens a session full width when selected from the palette on Board', async () => {
+it('opens a session full width when selected from the palette', async () => {
   setPlatform('MacIntel')
   renderApp()
   publishSessions({
     revision: 1,
     sessions: [session('session-palette', 'Distinctive review session')],
   })
-  openBoard()
   act(() => {
     dispatchKey(window, 'k', { metaKey: true })
   })
@@ -5361,15 +5136,15 @@ it('opens a session full width when selected from the palette on Board', async (
   })
 })
 
-it('restores the Board with Back after opening a mobile new-session form', async () => {
+it('returns to the Inbox with Back after opening a mobile new-session form', async () => {
   vi.stubGlobal(
     'fetch',
     createSessionLaunchFetcher(jsonResponse({ launchId: 'launch-fixture' })),
   )
-  renderMobileApp('Board')
+  renderMobileApp()
   publishSessions({ revision: 1, sessions: [] })
 
-  clickButton('.board-header [aria-label="New session"]')
+  clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
 
   const openedForm = {
@@ -5386,7 +5161,7 @@ it('restores the Board with Back after opening a mobile new-session form', async
 
   const snapshot = () => ({
     openedForm,
-    returnedToBoard: {
+    returnedToInbox: {
       activeView: readActiveView(),
       newSessionFormOpen: container.querySelector('.new-session-view') !== null,
       url: window.location.search,
@@ -5398,38 +5173,11 @@ it('restores the Board with Back after opening a mobile new-session form', async
       newSessionFormOpen: true,
       mobileScreen: 'conversation',
     },
-    returnedToBoard: {
-      activeView: 'Board',
+    returnedToInbox: {
+      activeView: 'Inbox',
       newSessionFormOpen: false,
-      url: '?view=board',
+      url: '',
     },
-  })
-})
-
-it('returns to the Board when a new-session form is closed', async () => {
-  vi.stubGlobal(
-    'fetch',
-    createSessionLaunchFetcher(jsonResponse({ launchId: 'launch-fixture' })),
-  )
-  renderMobileApp('Board')
-  publishSessions({ revision: 1, sessions: [] })
-  clickButton('.board-header [aria-label="New session"]')
-  await waitForDirectoryResults()
-  const returnedToBoard = waitForPopState()
-  clickButton('[aria-label="Back to Inbox"]')
-  await act(async () => {
-    await returnedToBoard
-  })
-
-  const snapshot = () => ({
-    activeView: readActiveView(),
-    newSessionFormOpen: container.querySelector('.new-session-view') !== null,
-    url: window.location.search,
-  })
-  expect(snapshot()).toEqual({
-    activeView: 'Board',
-    newSessionFormOpen: false,
-    url: '?view=board',
   })
 })
 
@@ -5438,13 +5186,17 @@ it('returns to the previous screen after closing a new-session form from Inbox',
     'fetch',
     createSessionLaunchFetcher(jsonResponse({ launchId: 'launch-fixture' })),
   )
-  renderMobileApp('Board')
+  window.history.replaceState(
+    null,
+    '',
+    '/?session=session-before&screen=conversation',
+  )
+  renderMobileApp()
   publishSessions({
     revision: 1,
     sessions: [session('session-before', 'Earlier session')],
   })
-  const boardUrl = window.location.search
-  clickButton('[aria-label="Open navigation"]')
+  clickButton('.mobile-conversation-nav-toggle')
   clickButton('.mobile-nav-drawer .view-switch-button')
   const inboxUrl = window.location.search
   clickButton('[aria-label="New session"]')
@@ -5467,7 +5219,9 @@ it('returns to the previous screen after closing a new-session form from Inbox',
   const snapshot = () => ({
     closedForm: closedFormState,
     previousScreen: {
-      activeView: readActiveView(),
+      mobileScreen: container
+        .querySelector('.agent-watch-shell')
+        ?.getAttribute('data-mobile-screen'),
       url: window.location.search,
     },
   })
@@ -5478,9 +5232,51 @@ it('returns to the previous screen after closing a new-session form from Inbox',
       url: inboxUrl,
     },
     previousScreen: {
-      activeView: 'Board',
-      url: boardUrl,
+      mobileScreen: 'conversation',
+      url: '?session=session-before&screen=conversation',
     },
+  })
+})
+
+it('closes the session info when the new session form opens', async () => {
+  vi.stubGlobal(
+    'fetch',
+    createSessionLaunchFetcher(jsonResponse({ launchId: 'launch-fixture' })),
+  )
+  selectFromUrl('session-review')
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-review', 'Review the retry policy', 'later')],
+  })
+  act(() => {
+    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
+  })
+  act(() => {
+    dispatchKey(window, '.', { metaKey: true })
+  })
+  const openBefore = container.querySelector('.session-info') !== null
+
+  clickButton('[aria-label="New session"]')
+  await waitForDirectoryResults()
+  // An earlier test can leave the pointer where the column comes back, which
+  // opens it on hover.
+  await act(async () => {
+    await userEvent.hover(document.body, { position: { x: 1, y: 1 } })
+  })
+  await act(async () => {
+    await changeHistory('back')
+  })
+
+  const snapshot = () => ({
+    openBefore,
+    formOpen: container.querySelector('.new-session-view') !== null,
+    openAfter: container.querySelector('.session-info') !== null,
+  })
+  expect(snapshot()).toEqual({
+    openBefore: true,
+    formOpen: false,
+    openAfter: false,
   })
 })
 
@@ -5513,7 +5309,7 @@ it('opens the + screen from the phone palette when the draft has a directory', a
     ),
   )
   vi.stubGlobal('fetch', createSessionLaunchFetcher(mockPendingResponse()))
-  renderMobileApp('Board')
+  renderMobileApp()
   publishSessions({ revision: 1, sessions: [] })
   act(() => {
     dispatchKey(window, 'k', { ctrlKey: true })
@@ -5585,7 +5381,7 @@ it('restores the previous screen when a new-session palette is dismissed with Ba
     'fetch',
     createSessionLaunchFetcher(jsonResponse({ launchId: 'launch-fixture' })),
   )
-  renderMobileApp('Board')
+  renderMobileApp()
   publishSessions({ revision: 1, sessions: [] })
   act(() => {
     dispatchKey(window, 'k', { ctrlKey: true })
@@ -5610,7 +5406,7 @@ it('restores the previous screen when a new-session palette is dismissed with Ba
     await changeHistory('back')
   })
 
-  const returnedToBoard = {
+  const dismissedPalette = {
     activeView: readActiveView(),
     newSessionPickerOpen:
       container.querySelector('.new-session-picker') !== null,
@@ -5623,7 +5419,7 @@ it('restores the previous screen when a new-session palette is dismissed with Ba
 
   const snapshot = () => ({
     openedPalette,
-    returnedToBoard,
+    dismissedPalette,
     restoredPalette: {
       activeView: readActiveView(),
       newSessionPickerOpen:
@@ -5634,17 +5430,17 @@ it('restores the previous screen when a new-session palette is dismissed with Ba
   expect(snapshot()).toEqual({
     openedPalette: {
       newSessionPickerOpen: true,
-      url: '?view=board&newSession=palette',
+      url: '?newSession=palette',
     },
-    returnedToBoard: {
-      activeView: 'Board',
+    dismissedPalette: {
+      activeView: 'Inbox',
       newSessionPickerOpen: false,
-      url: '?view=board',
+      url: '',
     },
     restoredPalette: {
-      activeView: 'Board',
+      activeView: 'Inbox',
       newSessionPickerOpen: true,
-      url: '?view=board&newSession=palette',
+      url: '?newSession=palette',
     },
   })
 })
@@ -5978,12 +5774,12 @@ it('opens a launch when its feed entry arrives before the POST response', async 
   })
 })
 
-it('opens a launched session from a new-session palette on the Board', async () => {
+it('opens a launched session from a new-session palette', async () => {
   vi.stubGlobal(
     'fetch',
     createSessionLaunchFetcher(jsonResponse({ launchId: 'launch-fixture' })),
   )
-  window.history.replaceState(null, '', '/?view=board&newSession=palette')
+  window.history.replaceState(null, '', '/?newSession=palette')
   renderApp()
   publishSessions({ revision: 1, sessions: [] })
   await waitForDirectoryResults()
@@ -6124,61 +5920,6 @@ it.each([
     })
   },
 )
-
-it('keeps the Board active and closes a completed form launch', async () => {
-  vi.stubGlobal(
-    'fetch',
-    createSessionLaunchFetcher(jsonResponse({ launchId: 'launch-fixture' })),
-  )
-  renderMobileApp()
-  publishSessions({
-    revision: 1,
-    sessions: [session('session-before', 'Previous session')],
-  })
-  await startNewSessionFromForm()
-  openBoard()
-
-  publishSessions({
-    revision: 2,
-    sessions: [
-      session('session-before', 'Previous session'),
-      {
-        ...session('session-launched', 'Created session'),
-        launchId: 'launch-fixture',
-      },
-    ],
-  })
-  await act(async () => {
-    await flushAsyncState()
-  })
-
-  const boardAfterLaunch = {
-    view: readActiveView(),
-    newSessionFormOpen: container.querySelector('.new-session-view') !== null,
-    selectedId: new URLSearchParams(window.location.search).get('session'),
-  }
-  clickButton('[aria-label="Open navigation"]')
-  clickButton('.mobile-nav-drawer .view-switch-button')
-  const inboxAfterReturn = {
-    view: readActiveView(),
-    newSessionFormOpen: container.querySelector('.new-session-view') !== null,
-    selectedId: new URLSearchParams(window.location.search).get('session'),
-  }
-
-  const snapshot = () => ({ boardAfterLaunch, inboxAfterReturn })
-  expect(snapshot()).toEqual({
-    boardAfterLaunch: {
-      view: 'Board',
-      newSessionFormOpen: false,
-      selectedId: 'session-before',
-    },
-    inboxAfterReturn: {
-      view: 'Inbox',
-      newSessionFormOpen: false,
-      selectedId: 'session-before',
-    },
-  })
-})
 
 it('shows a launch failure and allows another attempt', async () => {
   const fetcher = createSessionLaunchFetcher(
@@ -6566,8 +6307,6 @@ it('lists the sessions of a selected project in the palette on a phone', async (
   })
 
   const snapshot = () => ({
-    boardVisible:
-      container.querySelector('[aria-labelledby="board-title"]') !== null,
     chip: container.querySelector('.command-palette-chip-label')?.textContent,
     sessions: Array.from(
       container.querySelectorAll('.command-palette-item .session-title'),
@@ -6575,7 +6314,6 @@ it('lists the sessions of a selected project in the palette on a phone', async (
     ),
   })
   expect(snapshot()).toEqual({
-    boardVisible: false,
     chip: 'sample project',
     sessions: ['Review mobile project'],
   })
@@ -10945,33 +10683,6 @@ it('focuses the reply field after selecting a session in Inbox', async () => {
   expect(snapshot()).toEqual({ composerExists: true, focused: true })
 })
 
-it('focuses the reply field after opening a Board session', async () => {
-  mockComposerActions(true)
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [session('fixture-board-session', 'Board session')],
-  })
-  openBoard()
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Open in Inbox: Board session"]',
-      )
-      ?.click()
-  })
-  await waitForComposerActions()
-
-  const textarea = container.querySelector<HTMLTextAreaElement>(
-    '.conversation-composer textarea',
-  )
-  const snapshot = () => ({
-    activeView: readActiveView(),
-    focused: document.activeElement === textarea,
-  })
-  expect(snapshot()).toEqual({ activeView: '', focused: true })
-})
-
 it('does not move reply focus when navigating with j and k', async () => {
   mockComposerActions(true)
   renderApp()
@@ -11256,45 +10967,6 @@ it('ignores shortcuts from input fields and events with modifiers', () => {
   textarea.remove()
   select.remove()
   editable.remove()
-})
-
-it('does not move the hidden Inbox selection while Board is active', () => {
-  const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session('session-a', 'First session'),
-      session('session-b', 'Second session'),
-    ],
-  })
-  scrollIntoView.mockClear()
-
-  openBoard()
-  const viewWhileBoardIsActive = readActiveView()
-
-  let event: KeyboardEvent | null = null
-  act(() => {
-    event = dispatchKey(window, 'j')
-  })
-
-  clickButton('.view-switch-button')
-
-  const snapshot = () => ({
-    viewWhileBoardIsActive,
-    defaultPrevented: event?.defaultPrevented,
-    viewAfterReturn: readActiveView(),
-    selectedTitle: readSelectedTitle(),
-    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
-  })
-
-  expect(snapshot()).toEqual({
-    viewWhileBoardIsActive: 'Board',
-    defaultPrevented: false,
-    viewAfterReturn: 'Inbox',
-    selectedTitle: 'First session',
-    scrollOptions: [{ block: 'nearest' }],
-  })
 })
 
 it('selects the first remaining row when an update removes the selected one', () => {

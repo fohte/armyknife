@@ -92,7 +92,6 @@ function AppContent() {
     selectedId,
     messageId,
     linkedMessageRequestId,
-    view,
     conversationOpen,
     itemOpen,
     newSessionMode,
@@ -109,7 +108,6 @@ function AppContent() {
     handleComposerFocusRequest,
     focusComposer,
   } = useComposerFocus({ isMobile, selectedId })
-  const [hideQuietProjects, setHideQuietProjects] = useState(true)
   const [inboxFilterQuery, setInboxFilterQuery] = useState('')
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
   const [sessionTabRequest, setSessionTabRequest] =
@@ -128,7 +126,7 @@ function AppContent() {
   // A column left open would take the focus when the conversation comes back.
   useEffect(() => {
     setSessionInfoOpen(false)
-  }, [view, newSessionMode])
+  }, [newSessionMode])
   const toggleSessionInfo = useCallback(() => {
     setSessionInfoOpen((open) => !open)
   }, [])
@@ -139,7 +137,6 @@ function AppContent() {
     collapsedLaterGroupIds,
     toggleLaterGroup,
     savedViews,
-    projects,
     inboxItemCount,
     inboxSort,
     closableSessions,
@@ -211,7 +208,6 @@ function AppContent() {
     selectedSessionExists:
       selectedId !== null &&
       sessionsWithElapsedTime.some((session) => session.id === selectedId),
-    view,
     isMobile,
     conversationOpen,
     runOperation: runSessionOperation,
@@ -261,7 +257,6 @@ function AppContent() {
     navigationAnchorRows: inboxSort.navigationAnchorRows,
     navigableSessions: inboxSort.navigableSessions,
     isMobile,
-    view,
     conversationOpen,
     itemOpen,
     navigate,
@@ -271,7 +266,6 @@ function AppContent() {
     active:
       loaded &&
       (!isMobile || itemOpen) &&
-      view === 'inbox' &&
       !isInboxListHidden({ conversationOpen, newSessionMode }) &&
       !isOpeningFromUrl,
     items: inboxSort.orderedItems,
@@ -327,7 +321,6 @@ function AppContent() {
     useAppNewSession({
       sessions: sessionsWithElapsedTime,
       newSessionMode,
-      view,
       newSession,
       backFromNewSession,
       closeMobileNav,
@@ -350,7 +343,6 @@ function AppContent() {
     selectedGroupId: inboxItemPane.keyboard.selectedGroupId,
     selectedInboxRow,
     setSelectedInboxRow,
-    view,
     selectedSession,
     setLaterExpanded,
     laterSessionId,
@@ -369,7 +361,6 @@ function AppContent() {
   })
   usePendingMergeRetryNavigation({
     isMobile,
-    view,
     selectedId,
     conversationOpen,
     newSessionMode,
@@ -390,7 +381,6 @@ function AppContent() {
         <AppWorkspace
           state={{
             isMobile,
-            view,
             selectedId,
             selectedGroupId,
             listSelection: inboxItemPane.listSelection,
@@ -417,8 +407,6 @@ function AppContent() {
             sessionInfoOpen,
             sessionTabRequest,
             pendingLaunch,
-            projects,
-            hideQuietProjects,
             inboxItemCount,
             composerFocusRequest,
             laterSession,
@@ -448,7 +436,6 @@ function AppContent() {
             setMobileNavOpen,
             setSessionInfoOpen,
             setSessionTabRequest,
-            setHideQuietProjects,
             setCommandPaletteOpen,
             onStart: startSessionLaunch,
             toggleSessionInfo,

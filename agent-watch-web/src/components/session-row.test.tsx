@@ -51,7 +51,6 @@ function renderRow(
   density: 'full' | 'compact',
   viewSession: Session = session,
   isMobile = false,
-  showWaitingReason = false,
 ) {
   if (root !== null) act(() => root?.unmount())
   root = createRoot(container)
@@ -61,7 +60,6 @@ function renderRow(
         session={viewSession}
         density={density}
         isMobile={isMobile}
-        showWaitingReason={showWaitingReason}
       />,
     )
   })
@@ -160,24 +158,6 @@ it('hides the waiting reason on compact rows with a gray hourglass', () => {
     icon: true,
     preview: null,
   })
-})
-
-it('shows the waiting reason on compact Board rows', () => {
-  renderRow(
-    'compact',
-    {
-      ...session,
-      category: 'waiting',
-      kind: null,
-      waitingReason: 'Waiting for the checks to finish',
-    },
-    false,
-    true,
-  )
-
-  expect(
-    container.querySelector('.session-preview')?.textContent ?? null,
-  ).toEqual('Waiting for the checks to finish')
 })
 
 it('shows the full Inbox row with role, engine, task and repository', () => {

@@ -197,8 +197,7 @@ html[data-agent-watch-desktop='true']
   flex: 1;
 }
 
-.inbox-view,
-.board-placeholder {
+.inbox-view {
   display: flex;
   width: min(460px, 100%);
   height: 100%;
