@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1249](https://github.com/fohte/armyknife/compare/v0.1.1248...v0.1.1249) (2026-12-25)
+
+
+### Features
+
+* **pr-draft:** support creating stacked PRs from watch-web ([#3130](https://github.com/fohte/armyknife/issues/3130)) ([bf393b7](https://github.com/fohte/armyknife/commit/bf393b75094f945cbef5fa9b19bf8a277cefdb3e))
+
+
+### Bug Fixes
+
+* **agent:** remind about timed-out Bash tasks ([#3129](https://github.com/fohte/armyknife/issues/3129)) ([461fa3f](https://github.com/fohte/armyknife/commit/461fa3f786e86c2d2d22db10cdd2b2f368aad36c))
+
 ## [0.1.1248](https://github.com/fohte/armyknife/compare/v0.1.1247...v0.1.1248) (2026-12-25)
 
 
