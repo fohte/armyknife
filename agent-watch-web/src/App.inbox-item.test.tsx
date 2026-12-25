@@ -1071,6 +1071,20 @@ it('keeps how a question ended while the same one is asked and answered again', 
   })
 })
 
+// Without a request ID, a waiting question looks like one that ended with no
+// result, when the session is heard of before its conversation.
+it('says the answer of a question that arrives after it is settled', async () => {
+  cardSeqs = []
+  chatMessages = [askedQuestion()]
+  await render([askingSession(), session('b', [1])])
+  await focus(replyField)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  chatMessages = [askedQuestion(undefined, 'East')]
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  expect(readSettled().band).toBe('Question · answered now · East')
+})
+
 it.each([
   {
     name: 'a question',

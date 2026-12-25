@@ -124,9 +124,8 @@ export function InboxView({
   const filters = parseInboxFilterQuery(filterQuery)
   const items = listInboxItems(sessions)
   const filteredItems = filterInboxItems(items, filters)
-  // As it was listed, so sorting puts it back where it was.
-  // shortcut: rows waiting since the same instant may swap; keep the listed order
-  // if that shows.
+  // As it was listed, so sorting puts it back where it was, except among rows
+  // waiting since the same instant.
   const settledItems = settledRow === undefined ? [] : [settledRow]
   const shownItems = [
     ...filteredItems,
