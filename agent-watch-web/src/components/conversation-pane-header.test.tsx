@@ -60,6 +60,14 @@ function requireElement<T extends Element>(element: T | null): T {
   return element
 }
 
+function openMergeList() {
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>('.merge-band-line'),
+    ).click()
+  })
+}
+
 function HeaderWithMergeBandTarget(
   props: Parameters<typeof ConversationPaneHeader>[0],
 ) {
@@ -1555,6 +1563,7 @@ it('keeps merge feedback scoped to the repository when PR numbers match', async 
       pullRequests: [firstRepositoryPullRequest, secondRepositoryPullRequest],
     },
   )
+  openMergeList()
 
   act(() => {
     requireElement(
@@ -1642,6 +1651,8 @@ it('keeps pending merge progress scoped to the PR repository identity', async ()
       container.querySelector<HTMLButtonElement>('[aria-label="Session info"]'),
     ).click()
   })
+
+  openMergeList()
 
   const startMerge = () => {
     act(() => {

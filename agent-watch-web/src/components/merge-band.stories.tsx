@@ -26,6 +26,34 @@ const row = (status: MergeBandRow['status'], error?: string): MergeBandRow => ({
   ...(error === undefined ? {} : { error }),
 })
 
+const numberedRow = (
+  number: number,
+  status: MergeBandRow['status'] = 'ready',
+  title = 'Update retry settings',
+): MergeBandRow => ({
+  pullRequest: { ...pullRequest, number, title },
+  status,
+  ...(status === 'mergeFailed' ? { error: failedReason } : {}),
+})
+
+const severalRows = [row('ready'), numberedRow(43)]
+
+const mixedRows = [
+  row('ready'),
+  numberedRow(43),
+  numberedRow(44, 'mergeFailed'),
+  numberedRow(45, 'merging'),
+  numberedRow(
+    46,
+    'queued',
+    'Move the delivery retry policy into a shared module used by every worker',
+  ),
+  numberedRow(47),
+  numberedRow(48),
+  numberedRow(49),
+  numberedRow(50),
+]
+
 const desktopDecorator: Decorator = (Story) => (
   <div className="conversation-pane" style={{ minHeight: 160, paddingTop: 24 }}>
     <Story />
@@ -101,20 +129,18 @@ export const MergeFailedCannotBeRetried: Story = {
 }
 
 export const SeveralPullRequestsCanBeMerged: Story = {
-  name: 'The band stacks a row for each mergeable pull request',
-  args: {
-    rows: [
-      row('ready'),
-      {
-        ...row('ready'),
-        pullRequest: {
-          ...pullRequest,
-          number: 43,
-          title: 'Update retry settings',
-        },
-      },
-    ],
-  },
+  name: 'Several ready pull requests fold into one line that shows the first',
+  args: { rows: severalRows },
+}
+
+export const PullRequestsInMixedStates: Story = {
+  name: 'Pull requests in different states fold into one line of counts',
+  args: { rows: mixedRows },
+}
+
+export const MergeListIsOpen: Story = {
+  name: 'The open list puts the failed pull requests first above the line',
+  args: { rows: mixedRows, defaultOpen: true },
 }
 
 export const AReadyMergeAppearsAboveAnEndedSession: Story = {
@@ -142,20 +168,19 @@ export const PhoneMergeFailedCanBeRetried: Story = {
 }
 
 export const PhoneCanMergeSeveralPullRequests: Story = {
-  name: 'The phone band stacks merge actions for multiple pull requests',
-  args: {
-    isMobile: true,
-    rows: [
-      row('ready'),
-      {
-        ...row('ready'),
-        pullRequest: {
-          ...pullRequest,
-          number: 43,
-          title: 'Update retry settings',
-        },
-      },
-    ],
-  },
+  name: 'The phone line cuts off the first of several ready pull requests',
+  args: { isMobile: true, rows: severalRows },
+  decorators: [phoneDecorator],
+}
+
+export const PhonePullRequestsInMixedStates: Story = {
+  name: 'The phone line shortens the counts of different states',
+  args: { isMobile: true, rows: mixedRows },
+  decorators: [phoneDecorator],
+}
+
+export const PhoneMergeListIsOpen: Story = {
+  name: 'The open phone list wraps titles and scrolls past its height limit',
+  args: { isMobile: true, rows: mixedRows, defaultOpen: true },
   decorators: [phoneDecorator],
 }

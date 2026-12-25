@@ -111,3 +111,128 @@
   height: 44px;
   font-size: 14px;
 }
+
+.merge-band.is-fold {
+  --merge-band-inset: max(24px, calc((100% - 712px) / 2));
+  --merge-band-indent: calc(var(--merge-band-inset) + 15px);
+
+  min-height: 0;
+  flex: 0 1 auto;
+  gap: 0;
+  padding: 0;
+  line-height: 1.5;
+}
+
+.merge-band.is-fold.is-mobile {
+  --merge-band-inset: 14px;
+  --merge-band-indent: 14px;
+}
+
+.merge-band-list {
+  min-height: 0;
+  max-height: 198px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--aw-border);
+}
+
+.merge-band-list .merge-band-row {
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 4px var(--merge-band-inset) 4px var(--merge-band-indent);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.merge-band-list .merge-band-row + .merge-band-row {
+  border-top: 1px solid var(--aw-border);
+}
+
+.merge-band-list .pr-merge-entry.is-band {
+  height: 26px;
+}
+
+.merge-band-failure {
+  color: var(--aw-text-body);
+  font-size: 12.5px;
+}
+
+.merge-band-failure strong {
+  color: var(--aw-color-error);
+}
+
+.merge-band .merge-band-line[data-slot='button'] {
+  display: flex;
+  width: 100%;
+  height: 36px;
+  flex: none;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 var(--merge-band-inset);
+  color: var(--aw-text-primary);
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.merge-band-line.is-merging .merge-band-dot,
+.merge-band-line.is-queued .merge-band-dot {
+  background: var(--aw-color-working);
+}
+
+.merge-band-line.is-mergeFailed .merge-band-dot {
+  background: var(--aw-color-error);
+}
+
+.merge-band-counts {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.merge-band-count {
+  display: flex;
+  gap: 6px;
+}
+
+.merge-band-count.is-mergeFailed strong {
+  color: var(--aw-color-error);
+}
+
+.merge-band-separator {
+  color: var(--aw-text-muted);
+}
+
+.merge-band-first {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.merge-band-toggle {
+  flex: none;
+  margin-left: auto;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+}
+
+.merge-band.is-mobile .merge-band-list {
+  max-height: 286px;
+}
+
+.merge-band.is-mobile .merge-band-list .merge-band-row {
+  min-height: 52px;
+  font-size: 15px;
+}
+
+.merge-band.is-mobile .merge-band-line[data-slot='button'] {
+  height: 44px;
+  font-size: 14px;
+}
+
+/* The button sizes every icon in it, which the reference icon has its own size
+   for. */
+.merge-band-first .reference-link-icon {
+  width: 13px;
+  height: 13px;
+}

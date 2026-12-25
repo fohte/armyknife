@@ -19,10 +19,23 @@ const pullRequest: PullRequest = {
   isCurrentBranch: true,
 }
 
+const numbered = (
+  number: number,
+  status: MergeBandRow['status'] = 'ready',
+  extra: { error?: string; canRetry?: boolean } = {},
+): MergeBandRow => ({
+  pullRequest: { ...pullRequest, number },
+  status,
+  ...extra,
+})
+
+const detail = (number: number) =>
+  `example-org/example-service#${String(number)} Show delivery status in the session header`
+
 let container: HTMLDivElement
 let root: Root | null = null
 
-function render(rows: readonly MergeBandRow[]) {
+function render(rows: readonly MergeBandRow[], isMobile = false) {
   const onMerge = vi.fn()
   const onRetry = vi.fn()
   act(() => {
@@ -30,13 +43,33 @@ function render(rows: readonly MergeBandRow[]) {
       <MergeBand
         rows={rows}
         repo="example-org/example-service"
-        isMobile={false}
+        isMobile={isMobile}
         onMerge={onMerge}
         onRetry={onRetry}
       />,
     )
   })
   return { onMerge, onRetry }
+}
+
+function click(selector: string) {
+  act(() => {
+    container.querySelector<HTMLButtonElement>(selector)?.click()
+  })
+}
+
+function band() {
+  const line = container.querySelector('.merge-band-line')
+  return {
+    expanded: line?.getAttribute('aria-expanded') ?? null,
+    counts: Array.from(
+      container.querySelectorAll('.merge-band-count strong'),
+      (count) => count.textContent,
+    ),
+    first:
+      container.querySelector('.merge-band-first')?.textContent ?? undefined,
+    rows: container.querySelectorAll('.merge-band-row').length,
+  }
 }
 
 beforeEach(() => {
@@ -53,53 +86,100 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('shows each merge state with a control only when it can be acted on', () => {
-  render([
-    { pullRequest, status: 'ready' },
-    { pullRequest: { ...pullRequest, number: 43 }, status: 'merging' },
-    {
-      pullRequest: { ...pullRequest, number: 44 },
-      status: 'mergeFailed',
-      error: 'The base branch changed.',
-    },
-    {
-      pullRequest: {
-        ...pullRequest,
-        number: 45,
-        ciState: 'Failed',
-      },
-      status: 'mergeFailed',
-      error: 'CI failed',
-      canRetry: false,
-    },
-  ])
+it.each([
+  {
+    description: 'one state on a desktop',
+    rows: [numbered(42), numbered(43)],
+    isMobile: false,
+    counts: ['2 ready to merge'],
+    first: detail(42),
+  },
+  {
+    description: 'one state on a phone',
+    rows: [numbered(42), numbered(43)],
+    isMobile: true,
+    counts: ['2 ready to merge'],
+    first: detail(42),
+  },
+  {
+    description: 'every state on a desktop',
+    rows: [
+      numbered(42, 'queued'),
+      numbered(43, 'merging'),
+      numbered(44),
+      numbered(45, 'mergeFailed'),
+    ],
+    isMobile: false,
+    counts: ['1 failed', '1 ready to merge', '1 merging', '1 queued'],
+    first: undefined,
+  },
+  {
+    description: 'two states on a phone',
+    rows: [numbered(42), numbered(43, 'mergeFailed')],
+    isMobile: true,
+    counts: ['1 failed', '1 ready'],
+    first: undefined,
+  },
+])(
+  'folds several pull requests into one line for $description',
+  ({ rows, isMobile, counts, first }) => {
+    render(rows, isMobile)
 
-  const snapshot = () =>
-    Array.from(
-      container.querySelectorAll<HTMLElement>('.merge-band-row'),
-      (row) => ({
-        status: row.querySelector('.merge-band-heading strong')?.textContent,
-        reason: row.querySelector('.merge-band-reason')?.getAttribute('title'),
-        detail: row.querySelector('.merge-band-detail')?.textContent,
-        action: (() => {
-          const button = row.querySelector<HTMLButtonElement>('button')
-          return button === null
+    expect(band()).toEqual({ expanded: 'false', counts, first, rows: 0 })
+  },
+)
+
+it('lists failed pull requests first, with a control only when one can be used', () => {
+  render([
+    numbered(42),
+    numbered(43, 'merging'),
+    numbered(44, 'mergeFailed', { error: 'The base branch changed.' }),
+    numbered(45, 'mergeFailed', { error: 'CI failed', canRetry: false }),
+    numbered(46, 'queued'),
+  ])
+  click('.merge-band-line')
+
+  const listed = () =>
+    Array.from(container.querySelectorAll('.merge-band-row'), (row) => {
+      const link = row.querySelector('a')
+      const button = row.querySelector('button')
+      return {
+        link: {
+          text: link?.textContent,
+          href: link?.getAttribute('href'),
+          target: link?.target,
+        },
+        failure:
+          row.querySelector('.merge-band-failure')?.textContent ?? undefined,
+        action:
+          button === null
             ? null
             : {
                 label: button.textContent,
                 disabled: button.disabled,
                 ariaLabel: button.getAttribute('aria-label'),
-              }
-        })(),
-      }),
-    )
-
-  expect(snapshot()).toEqual([
+              },
+      }
+    })
+  const link = (number: number) => ({
+    text: detail(number),
+    href: `https://github.com/example-org/example-service/pull/${String(number)}`,
+    target: '_blank',
+  })
+  expect(listed()).toEqual([
     {
-      status: 'Ready to merge',
-      reason: undefined,
-      detail:
-        'example-org/example-service#42 Show delivery status in the session header',
+      link: link(44),
+      failure: 'Merge failed The base branch changed.',
+      action: {
+        label: 'Retry',
+        disabled: false,
+        ariaLabel: 'Retry merging PR #44',
+      },
+    },
+    { link: link(45), failure: 'Merge failed CI failed', action: null },
+    {
+      link: link(42),
+      failure: undefined,
       action: {
         label: 'Merge',
         disabled: false,
@@ -107,10 +187,8 @@ it('shows each merge state with a control only when it can be acted on', () => {
       },
     },
     {
-      status: 'Merging…',
-      reason: undefined,
-      detail:
-        'example-org/example-service#43 Show delivery status in the session header',
+      link: link(43),
+      failure: undefined,
       action: {
         label: 'Merging…',
         disabled: true,
@@ -118,85 +196,55 @@ it('shows each merge state with a control only when it can be acted on', () => {
       },
     },
     {
-      status: 'Merge failed',
-      reason: 'The base branch changed.',
-      detail:
-        'example-org/example-service#44 Show delivery status in the session header',
+      link: link(46),
+      failure: undefined,
       action: {
-        label: 'Retry',
-        disabled: false,
-        ariaLabel: 'Retry merging PR #44',
+        label: 'Queued',
+        disabled: true,
+        ariaLabel: 'Queued PR #46',
       },
-    },
-    {
-      status: 'Merge failed',
-      reason: 'CI failed',
-      detail:
-        'example-org/example-service#45 Show delivery status in the session header',
-      action: null,
     },
   ])
 })
 
-it('links each pull request with its repository, number, and title', () => {
-  render([
-    { pullRequest, status: 'ready' },
-    {
-      pullRequest: { ...pullRequest, number: 43 },
-      status: 'mergeFailed',
-      error: 'The base branch changed.',
-    },
-  ])
+it('keeps the list open while rows change, and folds again after one is left', () => {
+  render([numbered(42), numbered(43)])
+  click('.merge-band-line')
+  const seen = [
+    [numbered(42, 'mergeFailed'), numbered(43), numbered(44)],
+    [numbered(43)],
+    [numbered(43), numbered(44)],
+  ].map((rows) => {
+    render(rows)
+    return band()
+  })
 
-  const links = () =>
-    Array.from(container.querySelectorAll('a'), (link) => ({
-      text: link.textContent,
-      href: link.getAttribute('href'),
-      target: link.target,
-    }))
-  expect(links()).toEqual([
+  expect(seen).toEqual([
     {
-      text: 'example-org/example-service#42 Show delivery status in the session header',
-      href: 'https://github.com/example-org/example-service/pull/42',
-      target: '_blank',
+      expanded: 'true',
+      counts: ['1 failed', '2 ready to merge'],
+      first: undefined,
+      rows: 3,
     },
+    { expanded: null, counts: [], first: undefined, rows: 1 },
     {
-      text: 'example-org/example-service#43 Show delivery status in the session header',
-      href: 'https://github.com/example-org/example-service/pull/43',
-      target: '_blank',
+      expanded: 'false',
+      counts: ['2 ready to merge'],
+      first: detail(43),
+      rows: 0,
     },
   ])
 })
 
 it('sends the selected pull request to the matching action', () => {
-  const onMerge = vi.fn()
-  const onRetry = vi.fn()
-  act(() => {
-    root?.render(
-      <MergeBand
-        rows={[
-          { pullRequest, status: 'ready' },
-          {
-            pullRequest: { ...pullRequest, number: 43 },
-            status: 'mergeFailed',
-          },
-        ]}
-        repo="example-org/example-service"
-        isMobile={false}
-        onMerge={onMerge}
-        onRetry={onRetry}
-      />,
-    )
-  })
+  const { onMerge, onRetry } = render([
+    numbered(42),
+    numbered(43, 'mergeFailed'),
+  ])
+  click('.merge-band-line')
 
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('[aria-label^="Merge PR #42"]')
-      ?.click()
-    container
-      .querySelector<HTMLButtonElement>('[aria-label="Retry merging PR #43"]')
-      ?.click()
-  })
+  click('[aria-label^="Merge PR #42"]')
+  click('[aria-label="Retry merging PR #43"]')
 
   const callbackCalls = () => ({
     merge: onMerge.mock.calls,

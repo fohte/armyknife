@@ -1220,10 +1220,10 @@ function getCompactingStatusSnapshot() {
   }
 }
 
-it('keeps the phone composer reachable when several merge rows fill the viewport', () => {
+it('keeps the phone composer reachable when a long merge list is open', () => {
   container.style.cssText =
     'position: fixed; inset: 0 auto auto 0; width: 390px; height: 260px'
-  const pullRequests = [42, 43, 44].map((number) => ({
+  const pullRequests = [42, 43, 44, 45, 46, 47, 48, 49, 50].map((number) => ({
     number,
     state: 'Open' as const,
     owner: 'example-org',
@@ -1247,28 +1247,40 @@ it('keeps the phone composer reachable when several merge rows fill the viewport
     true,
   )
 
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>('.merge-band-line'),
+    ).click()
+  })
+
   const snapshot = () => {
-    const pane = container.querySelector('.conversation-pane')
-    const slot = container.querySelector('.conversation-merge-band-slot')
-    const sendButton = container.querySelector<HTMLButtonElement>(
-      '.conversation-composer [aria-label="Send message"]',
-    )
-    const paneBounds = pane?.getBoundingClientRect()
-    const sendButtonBounds = sendButton?.getBoundingClientRect()
+    const paneBounds = requireElement(
+      container.querySelector('.conversation-pane'),
+    ).getBoundingClientRect()
+    const isVisible = (selector: string) => {
+      const bounds = requireElement(
+        container.querySelector(selector),
+      ).getBoundingClientRect()
+      return (
+        bounds.height > 0 &&
+        bounds.top >= paneBounds.top &&
+        bounds.bottom <= paneBounds.bottom
+      )
+    }
+    const list = requireElement(container.querySelector('.merge-band-list'))
     return {
       mergeRows: container.querySelectorAll('.merge-band-row').length,
-      mergeBandOverflow:
-        slot === null ? null : getComputedStyle(slot).overflowY,
-      sendButtonVisible:
-        paneBounds !== undefined &&
-        sendButtonBounds !== undefined &&
-        sendButtonBounds.top >= paneBounds.top &&
-        sendButtonBounds.bottom <= paneBounds.bottom,
+      listScrolls: list.scrollHeight > list.clientHeight,
+      lineVisible: isVisible('.merge-band-line'),
+      sendButtonVisible: isVisible(
+        '.conversation-composer [aria-label="Send message"]',
+      ),
     }
   }
   expect(snapshot()).toEqual({
-    mergeRows: 3,
-    mergeBandOverflow: 'auto',
+    mergeRows: 9,
+    listScrolls: true,
+    lineVisible: true,
     sendButtonVisible: true,
   })
 })
