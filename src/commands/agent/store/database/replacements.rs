@@ -34,6 +34,15 @@ pub(crate) fn save_rewind_sessions(
          WHERE session_id = ?1 AND hold_state = 'held'",
         params![previous.session_id, forked.session_id],
     )?;
+    // The fork's transcript can still hold what is left of a cancelled message.
+    transaction.execute(
+        "INSERT INTO watch_web_queued_prompt
+             (session_id, message_id, content, attachments, sent_at, hold_state, resolved)
+         SELECT ?2, message_id, content, attachments, sent_at, hold_state, resolved
+         FROM watch_web_queued_prompt
+         WHERE session_id = ?1 AND hold_state = 'cancelled'",
+        params![previous.session_id, forked.session_id],
+    )?;
     let previous_revision = write_session(&transaction, previous)?;
     write_session(&transaction, forked)?;
     transaction.execute(

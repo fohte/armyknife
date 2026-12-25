@@ -128,7 +128,7 @@ async fn conversation(context: &ActionContext) -> Value {
         move |id| store::load_session_from(&dir, id),
         move |id| store::watch_web_user_marker_from(&marker_dir, id),
         messages::RouteLoaders::new(
-            move |id| store::watch_web_queued_prompts_from(&prompts_dir, id),
+            move |id| store::WatchWebReadStore::open(&prompts_dir).watch_web_queued_prompts(id),
             |_| Ok(Vec::new()),
             move |id, ids| {
                 store::mark_watch_web_queued_prompts_resolved_from(&resolved_dir, id, ids)
@@ -174,8 +174,11 @@ pub(super) fn sample_attachments() -> Value {
 }
 
 async fn post_action(context: &ActionContext, number: u8, action: &str) -> Value {
-    let response = context
-        .router()
+    post_action_to(context.router(), number, action).await
+}
+
+async fn post_action_to(router: axum::Router, number: u8, action: &str) -> Value {
+    let response = router
         .oneshot(post_empty(&format!(
             "/sessions/{SESSION_ID}/queued-prompts/{}/{action}",
             message_id(number)
@@ -748,6 +751,23 @@ async fn cancel_returns_the_message_again_when_repeated(action_context: ActionCo
 
 #[rstest]
 #[tokio::test]
+async fn cancelled_held_message_is_not_shown(action_context: ActionContext) {
+    // Cancelling leaves `resolved = 0` in the row.
+    let mut running = session(SESSION_ID);
+    running.status = SessionStatus::Running;
+    save_with_empty_transcript(&action_context, running);
+    insert_held(&action_context, 1, "first");
+
+    let response = post_action(&action_context, 1, "cancel").await;
+
+    assert_eq!(
+        (response, conversation(&action_context).await),
+        (cancelled_first(), json!([])),
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn cancel_keeps_the_message_when_an_attachment_is_unreadable(action_context: ActionContext) {
     save_running(&action_context);
     held_prompts::insert(
@@ -787,24 +807,292 @@ async fn rewind_moves_held_messages_to_the_new_session(action_context: ActionCon
     let previous = idle_session(Engine::Claude);
     action_context.save_session(&previous);
     insert_held(&action_context, 1, "first");
+    insert_held(&action_context, 2, "second");
+    post_action(&action_context, 2, "cancel").await;
     let mut ended = previous.clone();
     ended.status = SessionStatus::Ended;
     let mut forked = previous;
     forked.session_id = "fixture-fork".to_owned();
 
     store::save_rewind_sessions(&sessions_dir(&action_context), &ended, &forked).unwrap();
-    let moved =
-        store::watch_web_queued_prompts_from(&sessions_dir(&action_context), "fixture-fork")
-            .unwrap()
-            .into_iter()
-            .map(|prompt| (prompt.content, prompt.hold))
-            .collect::<Vec<_>>();
+    let moved = store::WatchWebReadStore::open(&sessions_dir(&action_context))
+        .watch_web_queued_prompts("fixture-fork")
+        .unwrap()
+        .into_iter()
+        .map(|prompt| (prompt.content, prompt.hold))
+        .collect::<Vec<_>>();
 
     assert_eq!(
         (holds(&action_context), moved),
         (
             Vec::new(),
-            vec![held("first", Some(WatchWebPromptHold::Held))],
+            vec![
+                held("first", Some(WatchWebPromptHold::Held)),
+                held("second", Some(WatchWebPromptHold::Cancelled)),
+            ],
         ),
     );
+}
+
+/// The loaders of the server, with the process that received the message still alive.
+fn live_loaders(context: &ActionContext) -> messages::RouteLoaders {
+    let dir = sessions_dir(context);
+    messages::RouteLoaders::new(
+        move |id| store::WatchWebReadStore::open(&dir).watch_web_queued_prompts(id),
+        |_| Ok(Vec::new()),
+        |_, _| Ok(()),
+        |_| Ok(Vec::new()),
+    )
+    .with_process_liveness_loaders(|_| Some(4242), |_| true)
+}
+
+async fn cancel_with(context: &ActionContext, loaders: messages::RouteLoaders) -> Value {
+    let (router, _) = context.router_with_loaders_and_proposal_answer_locks(loaders);
+    post_action_to(router, 1, "cancel").await
+}
+
+fn save_with_empty_transcript(context: &ActionContext, mut session: Session) -> PathBuf {
+    let transcript = context.temp_dir.path().join("transcript.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    session.transcript_path = Some(transcript.clone());
+    context.save_session(&session);
+    transcript
+}
+
+/// Sends a message to a busy Claude session. Returns the transcript and the sent text.
+async fn send_to_busy_session(context: &ActionContext, attachments: Value) -> (PathBuf, Value) {
+    let mut running = session(SESSION_ID);
+    running.status = SessionStatus::Running;
+    let transcript = save_with_empty_transcript(context, running);
+    context
+        .router()
+        .oneshot(post(
+            "/sessions/fixture-session/messages",
+            json!({ "content": "first", "messageId": message_id(1), "attachments": attachments }),
+        ))
+        .await
+        .unwrap();
+    let sent = context.runtime.calls.lock().unwrap()[0]["content"].clone();
+    (transcript, sent)
+}
+
+fn is_readable_by_agent(context: &ActionContext) -> bool {
+    held_prompts::mark_read(&sessions_dir(context), SESSION_ID, &message_id(1)).unwrap()
+}
+
+#[rstest]
+#[tokio::test]
+async fn cancel_takes_back_a_queued_message(action_context: ActionContext) {
+    let attachments = sample_attachments();
+    let (transcript, sent) = send_to_busy_session(&action_context, attachments.clone()).await;
+    std::fs::write(
+        &transcript,
+        json!({
+            "type": "queue-operation",
+            "operation": "enqueue",
+            "timestamp": "2026-01-02T03:04:06Z",
+            "content": sent,
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let first = cancel_with(&action_context, live_loaders(&action_context)).await;
+    let second = cancel_with(&action_context, live_loaders(&action_context)).await;
+    let shown = conversation(&action_context).await;
+    let readable = is_readable_by_agent(&action_context);
+    let calls_before = calls(&action_context);
+    let send_now = post_action(&action_context, 1, "send-now").await;
+
+    let cancelled = json!({
+        "status": StatusCode::OK.as_u16(),
+        "body": { "ok": true, "content": "first", "attachments": attachments },
+    });
+    let refused = json!({
+        "status": StatusCode::CONFLICT.as_u16(),
+        "body": { "error": "queued prompt is not held" },
+    });
+    assert_eq!(
+        (
+            first,
+            second,
+            shown,
+            readable,
+            send_now,
+            calls(&action_context)
+        ),
+        (
+            cancelled.clone(),
+            cancelled,
+            json!([]),
+            false,
+            refused,
+            calls_before
+        ),
+    );
+}
+
+#[derive(Debug, Clone, Copy)]
+enum NotQueued {
+    Codex,
+    ReadByHook,
+    DeliveredInTranscript,
+    ProcessGone,
+    ActionEvent,
+}
+
+#[rstest]
+#[case::codex(NotQueued::Codex)]
+#[case::read_by_hook(NotQueued::ReadByHook)]
+#[case::delivered_in_transcript(NotQueued::DeliveredInTranscript)]
+#[case::not_delivered(NotQueued::ProcessGone)]
+#[case::action_event(NotQueued::ActionEvent)]
+#[tokio::test]
+async fn cancel_refuses_a_message_that_is_not_queued(
+    #[case] state: NotQueued,
+    action_context: ActionContext,
+) {
+    let mut loaders = live_loaders(&action_context);
+    match state {
+        NotQueued::Codex | NotQueued::ActionEvent => {
+            let mut running = session(SESSION_ID);
+            running.status = SessionStatus::Running;
+            if matches!(state, NotQueued::Codex) {
+                running.engine = Engine::Codex;
+            }
+            save_with_empty_transcript(&action_context, running);
+            store::insert_watch_web_queued_prompt_from(
+                &sessions_dir(&action_context),
+                SESSION_ID,
+                &message_id(1),
+                "first",
+                &[],
+                matches!(state, NotQueued::ActionEvent)
+                    .then_some(store::WatchWebActionEventKind::TodoCompleted),
+                Utc::now(),
+            )
+            .unwrap();
+        }
+        NotQueued::ReadByHook => {
+            send_to_busy_session(&action_context, json!([])).await;
+            is_readable_by_agent(&action_context);
+        }
+        NotQueued::DeliveredInTranscript => {
+            let (transcript, sent) = send_to_busy_session(&action_context, json!([])).await;
+            std::fs::write(
+                &transcript,
+                json!({
+                    "type": "user",
+                    "origin": { "kind": "peer", "from": "unknown" },
+                    "timestamp": "2026-01-02T03:04:06Z",
+                    "message": { "content": sent },
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+        NotQueued::ProcessGone => {
+            send_to_busy_session(&action_context, json!([])).await;
+            loaders = loaders.with_process_liveness_loaders(|_| None, |_| false);
+        }
+    }
+
+    let response = cancel_with(&action_context, loaders).await;
+
+    assert_eq!(
+        (response, holds(&action_context)),
+        (
+            json!({
+                "status": StatusCode::CONFLICT.as_u16(),
+                "body": { "error": "queued prompt is not held" },
+            }),
+            vec![held("first", None)],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn cancel_leaves_a_queued_message_when_an_attachment_is_unreadable(
+    action_context: ActionContext,
+) {
+    send_to_busy_session(&action_context, sample_attachments()).await;
+    std::fs::remove_dir_all(action_context.temp_dir.path().join("attachments")).unwrap();
+
+    let status =
+        cancel_with(&action_context, live_loaders(&action_context)).await["status"].clone();
+
+    assert_eq!(
+        (
+            status,
+            holds(&action_context),
+            is_readable_by_agent(&action_context)
+        ),
+        (
+            json!(StatusCode::CONFLICT.as_u16()),
+            vec![held("first", None)],
+            true,
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn cancelling_a_delivered_message_sends_the_next_held_one(action_context: ActionContext) {
+    save_with_empty_transcript(&action_context, idle_session(Engine::Claude));
+    insert_held(&action_context, 1, "first");
+    insert_held(&action_context, 2, "second");
+    process(&action_context).await;
+    // The delivery touched the session, and the next one would wait for the grace period again.
+    save_with_empty_transcript(&action_context, idle_session(Engine::Claude));
+    let (sent, sent_receiver) = tokio::sync::oneshot::channel();
+    action_context.set_after_message(move || {
+        let _ = sent.send(());
+    });
+
+    let response = cancel_with(&action_context, live_loaders(&action_context)).await;
+    tokio::time::timeout(Duration::from_secs(10), sent_receiver)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        (response, calls(&action_context)),
+        (
+            cancelled_first(),
+            vec![
+                delivery_text(Engine::Claude, 1, "first"),
+                delivery_text(Engine::Claude, 2, "second"),
+            ],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn cancel_does_not_wait_for_the_session_action_lock(action_context: ActionContext) {
+    save_running(&action_context);
+    insert_held(&action_context, 1, "first");
+    let _guard = super::super::messages::lock_session_action(
+        &action_context.session_action_locks,
+        SESSION_ID,
+    )
+    .await;
+
+    let response = tokio::time::timeout(
+        Duration::from_secs(10),
+        post_action(&action_context, 1, "cancel"),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response, cancelled_first());
+}
+
+/// The response that takes back the message "first", sent without attachments.
+fn cancelled_first() -> Value {
+    json!({
+        "status": StatusCode::OK.as_u16(),
+        "body": { "ok": true, "content": "first", "attachments": [] },
+    })
 }

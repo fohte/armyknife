@@ -944,6 +944,57 @@ it('does not move while a link from outside is opening', async () => {
   expect(actual()).toEqual({ opened: [], moved: [] })
 })
 
+it('keeps one placeholder with the band while its up arrow loads and opens', async () => {
+  const shown = [ownMessage('second', 'Second request'), ...replies]
+  const complete = listSource(shown, [earlier])
+  const open = vi.fn()
+  let loaded = false
+  let finishLoad: (error: null) => void = () => undefined
+  const list = new Promise<null>((resolve) => {
+    finishLoad = resolve
+  })
+  const source = (opening: boolean) =>
+    listSource(shown, [], {
+      complete: false,
+      read: () =>
+        loaded
+          ? complete.read()
+          : { entries: complete.latest, complete: false, gap: null },
+      load: () => list,
+      open,
+      opening,
+    })
+  const onPage = () => ({
+    bands: container.querySelectorAll('.own-message-band').length,
+    placeholders: container.querySelectorAll(
+      '[role="status"][aria-label="Loading your message"]',
+    ).length,
+  })
+  await render({ messages: shown, ownMessageSource: source(false) })
+  const before = onPage()
+  await press(previousArrow)
+  const waitingForList = onPage()
+  await act(async () => {
+    loaded = true
+    finishLoad(null)
+    await list
+  })
+  await render({ messages: shown, ownMessageSource: source(true) })
+
+  const actual = () => ({
+    before,
+    waitingForList,
+    opening: onPage(),
+    opened: open.mock.calls,
+  })
+  expect(actual()).toEqual({
+    before: { bands: 1, placeholders: 0 },
+    waitingForList: { bands: 1, placeholders: 1 },
+    opening: { bands: 1, placeholders: 1 },
+    opened: [['earlier']],
+  })
+})
+
 it('hands the focus to the conversation when the band goes away', async () => {
   await render()
   find(go).focus()

@@ -1,7 +1,23 @@
+import type { ComponentProps } from 'react'
+
 import { SessionCloseConfirmation } from '#components/session-close-confirmation'
 import { SessionDiscardConfirmation } from '#components/session-discard-confirmation'
 import type { Session } from '#types'
 import type { SessionDiscardConfirmationState } from '#use-session-close'
+import { useSessionCloseRunningWork } from '#use-session-close-running-work'
+
+function SessionCloseConfirmationWithRunningWork(
+  props: ComponentProps<typeof SessionCloseConfirmation>,
+) {
+  const { runningWork, retry } = useSessionCloseRunningWork(props.session)
+  return (
+    <SessionCloseConfirmation
+      {...props}
+      onRetry={retry}
+      runningWork={runningWork}
+    />
+  )
+}
 
 export function AppWorkspaceSessionConfirmations({
   isMobile,
@@ -25,7 +41,8 @@ export function AppWorkspaceSessionConfirmations({
   return (
     <>
       {closeConfirmationSession === undefined ? null : (
-        <SessionCloseConfirmation
+        <SessionCloseConfirmationWithRunningWork
+          key={closeConfirmationSession.id}
           session={closeConfirmationSession}
           children={closeConfirmationChildren}
           mobile={isMobile}

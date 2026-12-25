@@ -79,6 +79,10 @@ export function isSession(value: unknown): value is Session {
       typeof value['waitingReason'] === 'string') &&
     (value['waitingForBackgroundTasks'] === undefined ||
       typeof value['waitingForBackgroundTasks'] === 'boolean') &&
+    (value['runningTaskCounts'] === undefined ||
+      (isRecord(value['runningTaskCounts']) &&
+        typeof value['runningTaskCounts']['backgroundTasks'] === 'number' &&
+        typeof value['runningTaskCounts']['subagents'] === 'number')) &&
     (value['hasSessionTree'] === undefined ||
       typeof value['hasSessionTree'] === 'boolean') &&
     (value['reviewDocumentIds'] === undefined ||

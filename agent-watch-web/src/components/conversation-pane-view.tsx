@@ -213,7 +213,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     if (linkedMessageMissing) resumeFollowingLatest()
   }, [linkedMessageMissing, resumeFollowingLatest])
   const handleBackToLatest = useCallback(() => {
-    ownMessageMove.announceMove()
+    ownMessageMove.giveUp()
     resumeFollowingLatest()
     onBackToLatest()
   }, [onBackToLatest, ownMessageMove, resumeFollowingLatest])

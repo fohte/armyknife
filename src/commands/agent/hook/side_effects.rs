@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use super::super::peer::notify::send_to_claude;
 use super::super::tmux_sync::{LiveTmuxStatusSyncer, ResolvedWorkTypes, TmuxStatusSyncer};
 #[cfg(test)]
 use super::super::types::HookEvent;
@@ -14,6 +15,8 @@ use crate::infra::tmux;
 
 pub(super) type PrContextCapture = Arc<dyn Fn(&Path) -> Option<SessionPrContext> + Send + Sync>;
 pub(super) type PanePidQuery = fn(Option<&str>, &str) -> tmux::Result<Option<u32>>;
+/// Sends text to a Claude Code session as a new prompt.
+pub(super) type PromptResender = dyn Fn(&str, &str) -> anyhow::Result<()> + Send + Sync;
 
 #[cfg(test)]
 type TitleGenerationCall = (String, String, Option<String>, bool);
@@ -97,6 +100,7 @@ pub(super) struct SideEffects {
     pub(super) pane_binding: Option<Arc<dyn PaneBindingOperations>>,
     /// Looks up a pane's process ID on the tmux server it was recorded on.
     pub(super) pane_pid: Option<PanePidQuery>,
+    pub(super) prompt_resender: Option<Arc<PromptResender>>,
     /// Test-only sink that records the group ids passed to
     /// `remove_notification_group`. Lets tests assert the call happened
     /// without invoking hammerspoon.
@@ -151,6 +155,9 @@ impl SideEffects {
             redeliver_bg_notifications: true,
             pane_binding: Some(Arc::new(LivePaneBindingOperations)),
             pane_pid: Some(tmux::get_pane_pid_for_socket),
+            prompt_resender: Some(Arc::new(|session_id, content| {
+                send_to_claude(session_id, content).map(|_| ())
+            })),
             #[cfg(test)]
             removed_notification_groups: None,
             #[cfg(test)]
@@ -183,6 +190,7 @@ impl SideEffects {
             redeliver_bg_notifications: false,
             pane_binding: None,
             pane_pid: None,
+            prompt_resender: None,
             #[cfg(test)]
             removed_notification_groups: None,
             #[cfg(test)]

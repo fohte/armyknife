@@ -1,13 +1,14 @@
 //! Messages kept until the session is idle: saving, delivering, and cancelling them. Also
 //! "Send now", which covers the messages already handed to the agent too.
 
+mod cancel;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path as RoutePath, State};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
 use tokio::sync::OwnedMutexGuard;
 
 use super::super::super::store::{self, WatchWebPromptHold, WatchWebQueuedPrompt, held_prompts};
@@ -21,6 +22,8 @@ use super::{
     delivery_record, load_session, queued_prompts, resolve_sessions_dir, restart_when_idle,
     run_blocking,
 };
+
+pub(super) use self::cancel::cancel;
 
 /// Saves a message for later and starts idle processing, since an already idle session may emit
 /// no further event.
@@ -54,6 +57,11 @@ pub(super) async fn hold(
         })
     })
     .await?;
+    process_if_idle(state, sessions_dir, session_id);
+    Ok(())
+}
+
+fn process_if_idle(state: &ActionState, sessions_dir: PathBuf, session_id: String) {
     tokio::spawn(restart_when_idle::process_pending(
         sessions_dir,
         state.runtime.clone(),
@@ -63,7 +71,6 @@ pub(super) async fn hold(
         state.restart_shutdown.clone(),
         session_id,
     ));
-    Ok(())
 }
 
 /// Delivers a held message. Returns false when it was no longer held.
@@ -364,20 +371,7 @@ async fn interrupt_for_queued(
     // A sender may finish between the reading of the conversation and the check for it, so a
     // missing sender is confirmed by reading again.
     for _ in 0..2 {
-        let loaders = state.message_loaders.clone();
-        let queued = run_blocking({
-            let sessions_dir = sessions_dir.clone();
-            let id = id.clone();
-            move || {
-                conversation::handed_over_queued_messages(
-                    &id,
-                    |id| store::load_session_from(&sessions_dir, id),
-                    |id| store::watch_web_user_marker_from(&sessions_dir, id),
-                    &loaders,
-                )
-            }
-        })
-        .await?;
+        let queued = handed_over(state, sessions_dir.clone(), id.clone()).await?;
         match queued
             .iter()
             .find(|(queued_id, _)| *queued_id == message_id)
@@ -419,47 +413,22 @@ async fn interrupt_for_queued(
     ))
 }
 
-/// Takes a held message back. Repeating the request returns the same message again.
-pub(super) async fn cancel(
-    State(state): State<ActionState>,
-    RoutePath((id, message_id)): RoutePath<(String, String)>,
-) -> Result<Json<CancelSuccess>, ApiError> {
-    let _guard = lock_session_action(&state.session_action_locks, &id).await;
-    let session = load_session(state.clone(), id).await?;
-    let sessions_dir =
-        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-    let session_id = session.session_id;
-    let prompt = find(sessions_dir.clone(), session_id.clone(), message_id).await?;
-    if !matches!(
-        prompt.hold,
-        Some(WatchWebPromptHold::Held | WatchWebPromptHold::Cancelled)
-    ) {
-        return Err(not_held());
-    }
-    // Read before cancelling, so that an unreadable file leaves the message held.
-    let stored = prompt.attachments.clone();
-    let attachments = tokio::task::spawn_blocking(move || attachments::restore(&stored))
-        .await
-        .map_err(ApiError::internal)?
-        .map_err(|error| {
-            ApiError::conflict(format!(
-                "cannot cancel because an attachment is unavailable: {error:#}"
-            ))
-        })?;
-    if prompt.hold == Some(WatchWebPromptHold::Held) {
-        let prompt_id = prompt.id;
-        let cancelled =
-            run_blocking(move || held_prompts::cancel(&sessions_dir, &session_id, prompt_id))
-                .await?;
-        if !cancelled {
-            return Err(not_held());
-        }
-    }
-    Ok(Json(CancelSuccess {
-        ok: true,
-        content: prompt.content,
-        attachments,
-    }))
+/// The messages handed to the agent that the conversation still lists, read from disk.
+async fn handed_over(
+    state: &ActionState,
+    sessions_dir: PathBuf,
+    session_id: String,
+) -> Result<Vec<(String, bool)>, ApiError> {
+    let loaders = state.message_loaders.clone();
+    run_blocking(move || {
+        conversation::handed_over_queued_messages(
+            &session_id,
+            |id| store::load_session_from(&sessions_dir, id),
+            |id| store::watch_web_user_marker_from(&sessions_dir, id),
+            &loaders,
+        )
+    })
+    .await
 }
 
 async fn find(
@@ -474,11 +443,4 @@ async fn find(
 
 fn not_held() -> ApiError {
     ApiError::conflict("queued prompt is not held")
-}
-
-#[derive(Serialize)]
-pub(super) struct CancelSuccess {
-    ok: bool,
-    content: String,
-    attachments: Vec<attachments::Request>,
 }

@@ -216,12 +216,13 @@ impl WatchWebReadStore {
             .with(super::until_done::watch_web_until_done_waits_from_connection)
     }
 
+    /// Includes cancelled messages: the conversation hides what the transcript keeps of them.
     pub(crate) fn watch_web_queued_prompts(
         &self,
         session_id: &str,
     ) -> Result<Vec<super::WatchWebQueuedPrompt>> {
         self.connection.with(|connection| {
-            super::queued_prompts::watch_web_queued_prompts_from_connection(connection, session_id)
+            super::queued_prompts::query_queued_prompts(connection, session_id, true)
         })
     }
 
