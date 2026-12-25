@@ -120,6 +120,11 @@ async function render(
           type: 'assistant' as const,
           text: `Sample message ${String(index)}`,
         }))}
+        // Left out, each would be a new value on every render of the pane, which
+        // reads the conversation again as if it had changed.
+        newerMessages={[]}
+        linkedWindowMessages={[]}
+        onPruneOldMessages={() => undefined}
         actions={{
           message: true,
           answerQuestion: true,
@@ -411,6 +416,30 @@ it('is one line without the keyboard and keeps the draft for the next opening', 
     sameField: true,
     cut: true,
   })
+})
+
+it('brings the latest message to the bottom as the reply grows over spacing', async () => {
+  await render(lines(5), { images: 0, error: null })
+  const scroll = find('.conversation-scroll')
+  const below = () => {
+    const latest = Array.from(
+      scroll.querySelectorAll('.chat-assistant-message'),
+    ).at(-1)
+    if (latest === undefined) throw new Error('Missing the latest message')
+    return Math.round(
+      scroll.getBoundingClientRect().bottom -
+        latest.getBoundingClientRect().bottom,
+    )
+  }
+  const resting = below()
+  // What is left behind as a card at the end of the conversation shrinks.
+  scroll.style.setProperty(
+    '--conversation-anchor-extra-padding-bottom',
+    '100px',
+  )
+  await openKeyboard()
+
+  expect(below()).toEqual(resting)
 })
 
 it('shows the start of a scrolled draft in the one line', async () => {
