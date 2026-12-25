@@ -1,4 +1,6 @@
 import '#index.css'
+import '#components/conversation-status-band.css'
+import '#components/nav-session-list.css'
 
 import { Button } from '@fohte/ui/button'
 import { act, createRef, type ReactNode } from 'react'
@@ -101,22 +103,12 @@ function renderButtons(children: ReactNode) {
 const ring = 'solid 2px rgb(161, 161, 170) offset 2px'
 
 it.each([
-  { name: 'plain', variant: 'plain', className: '', expected: ring },
-  { name: 'bordered', variant: 'default', className: '', expected: ring },
-  {
-    name: 'session row',
-    variant: 'plain',
-    className: 'session-row',
-    expected: 'solid 2px rgb(96, 165, 250) offset -2px',
-  },
+  { name: 'plain', variant: 'plain', expected: ring },
+  { name: 'bordered', variant: 'default', expected: ring },
 ] as const)(
   'outlines a $name button only while the keyboard focuses it',
-  async ({ variant, className, expected }) => {
-    const [button] = renderButtons(
-      <Button variant={variant} className={className}>
-        More
-      </Button>,
-    )
+  async ({ variant, expected }) => {
+    const [button] = renderButtons(<Button variant={variant}>More</Button>)
     if (button === undefined) throw new Error('Expected the button to render')
 
     const readOutlineAroundTab = async () => {
@@ -128,6 +120,130 @@ it.each([
     expect(await readOutlineAroundTab()).toEqual({
       before: 'none',
       focused: expected,
+    })
+  },
+)
+
+const transparent = 'rgba(0, 0, 0, 0)'
+const active = 'rgb(63, 63, 70)'
+
+const selectedSessionRow = (
+  <Button variant="plain" className="session-row is-selected">
+    Sample session
+  </Button>
+)
+
+const edgeButtons = [
+  {
+    name: 'selected session row',
+    layout: 'desktop',
+    content: selectedSessionRow,
+    litSelector: 'button',
+    resting: 'rgb(38, 38, 38)',
+  },
+  {
+    name: 'selected session row on a phone',
+    layout: 'mobile',
+    content: selectedSessionRow,
+    litSelector: 'button',
+    resting: transparent,
+  },
+  {
+    name: 'plain element navigation row',
+    layout: 'desktop',
+    content: (
+      <button type="button" className="nav-row-button">
+        Sample session
+      </button>
+    ),
+    litSelector: 'button',
+    resting: transparent,
+  },
+  {
+    name: 'status band toggle',
+    layout: 'desktop',
+    content: (
+      <div className="conversation-status-band-row">
+        <Button variant="plain" className="conversation-status-band-toggle" />
+        <span>Working</span>
+      </div>
+    ),
+    litSelector: '.conversation-status-band-row',
+    resting: transparent,
+  },
+]
+
+function renderEdgeButton({
+  layout,
+  content,
+  litSelector,
+}: (typeof edgeButtons)[number]) {
+  container.dataset['layout'] = layout
+  const [button] = renderButtons(content)
+  const lit = container.querySelector<HTMLElement>(litSelector)
+  if (button === undefined || lit === null) {
+    throw new Error('Expected the button to render')
+  }
+  // Somewhere to rest the pointer, so that no hover style applies.
+  const away = document.createElement('div')
+  away.style.cssText =
+    'position: fixed; right: 0; bottom: 0; width: 8px; height: 8px'
+  container.append(away)
+
+  return {
+    button,
+    moveAway: () => userEvent.hover(away),
+    readStyle: async () => {
+      const outline = await readOutline(button)
+      await Promise.all(
+        lit.getAnimations().map((animation) => animation.finished),
+      )
+      return { outline, background: getComputedStyle(lit).backgroundColor }
+    },
+  }
+}
+
+it.each(edgeButtons)(
+  'lights up a $name instead of outlining it while the keyboard focuses it',
+  async (edgeButton) => {
+    const { button, moveAway, readStyle } = renderEdgeButton(edgeButton)
+
+    const readAroundTab = async () => {
+      await moveAway()
+      const before = await readStyle()
+      await act(async () => userEvent.tab())
+      const focused = await readStyle()
+      await userEvent.hover(button)
+      return { before, focused, hovered: await readStyle() }
+    }
+
+    const lit = { outline: 'none', background: active }
+    expect(await readAroundTab()).toEqual({
+      before: { outline: 'none', background: edgeButton.resting },
+      focused: lit,
+      hovered: lit,
+    })
+  },
+)
+
+it.each(edgeButtons)(
+  'leaves a $name as it is after a mouse click',
+  async (edgeButton) => {
+    const { button, moveAway, readStyle } = renderEdgeButton(edgeButton)
+
+    const readAfterClick = async () => {
+      await act(async () => userEvent.click(button))
+      await moveAway()
+      return {
+        focused: document.activeElement === button,
+        ...(await readStyle()),
+      }
+    }
+
+    expect(await readAfterClick()).toEqual({
+      focused: true,
+      outline: 'none',
+      background: edgeButton.resting,
     })
   },
 )
