@@ -2,6 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 
+// Tells a jump made here apart from a link from outside.
+export function isOwnMessageJump({ requestId = 0 }: LinkedConversationMessage) {
+  return requestId < 0
+}
+
 // Opens an own message that is not loaded the way a link to it would, without
 // an entry in the browser history. A link from outside takes its place.
 export function useOwnMessageJump(

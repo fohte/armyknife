@@ -74,11 +74,8 @@ function findPinned(scroll: HTMLElement, { to, element, text }: Pin) {
     : messages.findLast(sameText)
 }
 
-// The last of yours that starts above the bottom edge of the band, while all of
-// it is above the screen. A later one under the band counts, so that the band
-// of an earlier one never covers the start of its reply. Right after a move, all
-// of it being above that edge is enough, as the band then covers what is left of
-// the one before the message moved to.
+// The last of yours starting above the band's bottom edge, if hidden. A later
+// one under the band counts, so the band never covers the start of its reply.
 function findHiddenOwnMessage(
   scroll: HTMLElement,
   source: OwnMessageSource | undefined,
@@ -130,7 +127,8 @@ function findHiddenOwnMessage(
     )
     return last === undefined ? null : fromEntry(last)
   }
-  // A pixel of slack for the rounding of the scroll position.
+  // Until a scroll after a move, the band covers what is left of the previous
+  // message. The extra pixel absorbs scroll rounding.
   const hiddenAbove = moved ? bandBottom + 1 : viewportTop
   return message === undefined ||
     message.getBoundingClientRect().bottom > hiddenAbove

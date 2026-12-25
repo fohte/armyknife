@@ -6,6 +6,7 @@ import { useConversationCommandOutputHighlight } from '#components/use-conversat
 import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
 import { useConversationMessageKeyboardNavigation } from '#components/use-conversation-message-keyboard-navigation'
 import { useConversationScroll } from '#components/use-conversation-scroll'
+import { isOwnMessageJump } from '#components/use-own-message-jump'
 import { useOwnMessageKeyboardNavigation } from '#components/use-own-message-keyboard-navigation'
 import { useOwnMessageMove } from '#components/use-own-message-move'
 
@@ -75,8 +76,8 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
   )
   const { announceMove } = ownMessageMove
   useEffect(() => {
-    // A link from outside moves the conversation. A jump has a negative id.
-    if (linkedMessage !== null && (linkedMessage.requestId ?? 0) >= 0) {
+    // A link from outside moves the conversation.
+    if (linkedMessage !== null && !isOwnMessageJump(linkedMessage)) {
       announceMove()
     }
   }, [announceMove, linkedMessage])

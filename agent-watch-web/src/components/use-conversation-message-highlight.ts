@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 
 import { parseCardMessageId } from '#card-references'
+import { isOwnMessageJump } from '#components/use-own-message-jump'
 import type { ChatItem } from '#types'
 
 export const conversationMessageHighlightDurationMs = 1_500
@@ -83,8 +84,7 @@ export function useConversationMessageHighlight({
         'data-conversation-message-highlighted',
       )
       if (shouldScroll) {
-        // A jump to an own message has a negative id.
-        if ((linkedMessage.requestId ?? 0) < 0) placeOwnMessage(target)
+        if (isOwnMessageJump(linkedMessage)) placeOwnMessage(target)
         else target.scrollIntoView({ block: 'center', behavior: 'instant' })
       }
       target.setAttribute('data-conversation-message-highlighted', 'true')
