@@ -392,10 +392,15 @@ mod tests {
 
     #[rstest]
     #[case::structured_value(
-        background_bash_transcript().replace(
-            r#""toolUseResult":{}"#,
-            r#""toolUseResult":{"backgroundOutputPath":"/fixture/structured-output.log"}"#,
-        ),
+        background_bash_transcript()
+            .replace(
+                r#""toolUseResult":{}"#,
+                r#""toolUseResult":{"backgroundOutputPath":"/fixture/structured-output.log"}"#,
+            )
+            .replace(
+                "/fixture/task-output.log",
+                "/fixture/task-output.log. You will be notified when it completes — do not poll that file or sleep while waiting.",
+            ),
         "/fixture/structured-output.log"
     )]
     #[case::run_in_background_text(
