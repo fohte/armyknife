@@ -8,6 +8,7 @@ mod floating_pane;
 mod format;
 pub mod layout;
 mod pane_info;
+mod pty;
 mod server;
 
 use std::fmt;
@@ -31,6 +32,7 @@ pub(crate) use floating_pane::{FloatingPaneSpec, open_floating_pane};
 pub(crate) use format::escape_format_value;
 pub(crate) use pane_info::get_pane_info_and_pid_by_pid;
 pub use pane_info::{get_pane_info_by_pane_id, get_pane_info_by_pid, get_window_pane_pids};
+pub(crate) use pty::error_message;
 pub(crate) use server::{PaneLiveness, capture_pane_for_socket_result};
 pub(crate) use server::{PaneProcessInfo, list_all_pane_process_info_for_socket};
 pub use server::{
@@ -47,6 +49,9 @@ pub(crate) use server::{run_tmux_for_socket, run_tmux_output_for_socket};
 pub enum TmuxError {
     #[error("{}", .0)]
     CommandFailed(CommandFailedError),
+
+    #[error("{}", pty::limit_message(.0))]
+    PtyLimitReached(Option<pty::PtyUsage>),
 
     #[error("Not running inside tmux")]
     NotInTmux,

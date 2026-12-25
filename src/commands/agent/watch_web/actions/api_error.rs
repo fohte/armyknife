@@ -58,7 +58,7 @@ impl ApiError {
     pub(super) fn operation(error: impl std::fmt::Display) -> Self {
         Self {
             status: StatusCode::BAD_GATEWAY,
-            message: error.to_string(),
+            message: crate::infra::tmux::error_message(&error),
             code: None,
             checks: None,
         }
@@ -201,6 +201,23 @@ impl IntoResponse for ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operation_errors_keep_a_pty_shortage_under_a_context() {
+        let error = ApiError::operation(
+            anyhow::Error::new(crate::infra::tmux::TmuxError::PtyLimitReached(None))
+                .context("Failed to create tmux layout"),
+        );
+
+        assert_eq!(
+            (error.status, error.message, error.code),
+            (
+                StatusCode::BAD_GATEWAY,
+                "Failed to create tmux layout: the system pty limit has been reached".to_string(),
+                None,
+            ),
+        );
+    }
 
     #[test]
     fn close_missing_children_choice_is_a_bad_request() {
