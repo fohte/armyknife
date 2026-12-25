@@ -277,12 +277,23 @@ it('puts a tick at the position of each message, loaded or not', async () => {
   await render()
   const rail = box('.own-message-ticks')
   const svg = box('.own-message-ticks svg')
+  // The position a line of the screen stands for, under the offset of 1px.
+  const positionOf = (y: number) =>
+    Math.round(((y - rail.top - 1) / rail.height) * 142)
 
   const actual = () => ({
     viewBox: find('.own-message-ticks svg').getAttribute('viewBox'),
     paths: Array.from(
       container.querySelectorAll('.own-message-ticks path'),
       (path) => path.getAttribute('d'),
+    ),
+    // The first and the last tick of each path, where they are drawn.
+    drawn: Array.from(
+      container.querySelectorAll('.own-message-ticks path'),
+      (path) => {
+        const { top, bottom } = path.getBoundingClientRect()
+        return [positionOf(top), positionOf(bottom)]
+      },
     ),
     offset: gapBetween(svg.top, rail.top),
     heightDifference: gapBetween(svg.height, rail.height),
@@ -298,6 +309,10 @@ it('puts a tick at the position of each message, loaded or not', async () => {
     paths: [
       'M0 10h10M0 20h10M0 30h10M0 40h10M0 50h10M0 60h10',
       'M0 100h10M0 121h10',
+    ],
+    drawn: [
+      [10, 60],
+      [100, 121],
     ],
     offset: 1,
     heightDifference: 0,
@@ -334,6 +349,19 @@ it('shades the right part around a gap of a linked window', async () => {
 
   const actual = () => ({ atTop, atGap, inGap, afterGap })
   expect(actual()).toEqual({ atTop: 30, atGap: 50, inGap: 75, afterGap: 100 })
+})
+
+it('keeps the shade inside with a window estimated to start too early', async () => {
+  await render({
+    ...linkedView,
+    ownMessageSource: listSource(latestAfterGap, {
+      prefix: [],
+      gap: { first: 50, end: 100, start: -20 },
+    }),
+  })
+  await scrollToEdge(0)
+
+  expect(viewFrom(121)).toBe(0)
 })
 
 it('keeps the shade tall enough to see in a long conversation', async () => {
@@ -604,7 +632,14 @@ it('moves to a queued message while a linked window is open', async () => {
 })
 
 it('counts Alt-Arrow moves from the message pressed', async () => {
-  const shown = [...messages, ownMessage('third', 'Third request'), ...replies]
+  // All of yours stay on the screen, so the move does not start from the first.
+  const shown = [
+    ...replies,
+    ownMessage('first', 'First request'),
+    ownMessage('second', 'Second request'),
+    ownMessage('third', 'Third request'),
+    ...replies,
+  ]
   await render({
     messages: shown,
     ownMessageSource: listSource(shown, { head: 0, prefix: [] }),
@@ -624,30 +659,51 @@ it('counts Alt-Arrow moves from the message pressed', async () => {
   })
 })
 
-it('keeps the paths while you scroll and point, and the older one on updates', async () => {
-  await render()
-  const paths = Array.from(
-    container.querySelectorAll('.own-message-ticks path'),
-  )
-  const observer = new MutationObserver(() => undefined)
-  observer.observe(find('.own-message-ticks svg'), {
-    attributeFilter: ['d'],
-    subtree: true,
-  })
-  const rebuilt = () =>
-    observer
-      .takeRecords()
-      .map(({ target }) => paths.findIndex((path) => path === target))
-  await scrollToEdge(0)
-  pointAt(40)
-  const onScrollAndPoint = rebuilt()
-  const shown = [...messages, ownMessage('third', 'Third request')]
-  await render({ messages: shown })
-  const onUpdate = rebuilt()
-  observer.disconnect()
+// Entries at `from` onwards that tell how many of them have been read.
+function countedEntries(from: number, length: number) {
+  const read = new Set<number>()
+  const entries = Array.from({ length }, (_, i): OwnMessageEntry => ({
+    id: `counted-${String(from + i)}`,
+    text: `Request ${String(from + i)}`,
+    get index() {
+      read.add(i)
+      return from + i
+    },
+  }))
+  // Whether all of them were read since the last call.
+  const readAll = () => {
+    const all = read.size === length
+    read.clear()
+    return all
+  }
+  return { entries, readAll }
+}
 
-  const actual = () => ({ onScrollAndPoint, onUpdate })
-  expect(actual()).toEqual({ onScrollAndPoint: [], onUpdate: [1] })
+// Building a path reads every entry, so this tells when one is built again.
+it('reads all of a part only when its path has to change', async () => {
+  const older = countedEntries(0, 1000)
+  const latest = countedEntries(1000, 1000)
+  const source = (entries: readonly OwnMessageEntry[]) =>
+    listSource(messages, {
+      head: 1000,
+      prefix: older.entries,
+      latest: entries,
+    })
+  const readAll = () => ({ older: older.readAll(), latest: latest.readAll() })
+  await render({ ownMessageSource: source(latest.entries) })
+  const onDraw = readAll()
+  await scrollToEdge(0)
+  pointAt(500, 1042)
+  const onScrollAndPoint = readAll()
+  await render({ ownMessageSource: source([...latest.entries]) })
+  const onUpdate = readAll()
+
+  const actual = () => ({ onDraw, onScrollAndPoint, onUpdate })
+  expect(actual()).toEqual({
+    onDraw: { older: true, latest: true },
+    onScrollAndPoint: { older: false, latest: false },
+    onUpdate: { older: false, latest: true },
+  })
 })
 
 it.each([

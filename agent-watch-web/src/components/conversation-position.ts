@@ -28,7 +28,8 @@ export function createConversationViewReader() {
       '[data-own-message="true"], .conversation-message-gap',
     )
     const found = marks
-    const first = source.gap?.start ?? source.head
+    // The start of a linked window may be an estimate below zero.
+    const first = Math.max(0, source.gap?.start ?? source.head)
     // Nothing to tell when the screen shows the whole conversation.
     if (
       first === 0 &&

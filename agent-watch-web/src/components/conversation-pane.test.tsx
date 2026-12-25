@@ -19670,7 +19670,7 @@ it('hides successful terminal feedback after three seconds', async () => {
 })
 
 it('clears terminal feedback timers when the session changes or unmounts', async () => {
-  vi.useFakeTimers()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const fetcher = vi.fn<typeof fetch>().mockImplementation((input) => {
     const url =
       typeof input === 'string'

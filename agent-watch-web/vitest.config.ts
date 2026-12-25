@@ -60,6 +60,7 @@ const appTestFiles = [
   'src/components/conversation-pane-view-back-to-latest-key.browser.test.tsx',
   'src/components/conversation-pane-view.browser.test.tsx',
   'src/components/conversation-own-message-band.browser.test.tsx',
+  'src/components/conversation-own-message-ticks.browser.test.tsx',
   'src/components/conversation-back-to-latest.browser.test.tsx',
   'src/components/conversation-pane-view-keyboard.browser.test.tsx',
   'src/components/conversation-pane-view-reply-height.browser.test.tsx',
