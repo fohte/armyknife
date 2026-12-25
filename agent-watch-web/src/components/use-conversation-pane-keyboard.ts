@@ -8,7 +8,9 @@ type UseConversationPaneKeyboardOptions = {
   interruptPending: boolean
   interrupt: () => void
   updateDraft: (draft: string) => void
-  sendMessage: () => Promise<unknown>
+  sendMessage: (options?: { whenIdle: boolean }) => Promise<unknown>
+  // Whether ⌘↵ holds the message until the session is idle.
+  canSendWhenIdle: boolean
 }
 
 export function useConversationPaneKeyboard({
@@ -18,6 +20,7 @@ export function useConversationPaneKeyboard({
   interrupt,
   updateDraft,
   sendMessage,
+  canSendWhenIdle,
 }: UseConversationPaneKeyboardOptions) {
   return useCallback(
     (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -31,12 +34,18 @@ export function useConversationPaneKeyboard({
         handleComposeEnter(event, {
           isMobile,
           updateDraft,
-          submit: () => void sendMessage(),
+          submit: () =>
+            void sendMessage(
+              canSendWhenIdle && event.metaKey && !event.ctrlKey
+                ? { whenIdle: true }
+                : undefined,
+            ),
         })
       }
     },
     [
       canInterrupt,
+      canSendWhenIdle,
       interrupt,
       interruptPending,
       isMobile,

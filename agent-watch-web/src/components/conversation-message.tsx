@@ -24,6 +24,7 @@ import { QuestionCard } from '#components/question-card'
 import { SubagentReport } from '#components/subagent-report'
 import { TodoCard } from '#components/todo-card'
 import { summarizeToolGroupItems, ToolSummary } from '#components/tool-summary'
+import type { HeldPromptProps } from '#components/use-held-prompt-actions'
 import {
   type UndeliveredMessageProps,
   UserWithContent,
@@ -74,6 +75,7 @@ export type ConversationMessageRowProps = {
   messageActionsIndex?: number
   onMobileMessageTap?: (index: number | null) => void
   undelivered?: UndeliveredMessageProps
+  held?: HeldPromptProps
 }
 
 // Commands can be run only from what the agent says and the cards it asks the
@@ -119,6 +121,7 @@ function renderMessageContent({
   messageActionsIndex,
   onMobileMessageTap,
   undelivered,
+  held,
 }: ConversationMessageRowProps): ReactNode {
   if (message.type === 'file_attachment') {
     return (
@@ -145,6 +148,7 @@ function renderMessageContent({
         {...(messageActionsIndex === undefined ? {} : { messageActionsIndex })}
         {...(onMobileMessageTap === undefined ? {} : { onMobileMessageTap })}
         {...(undelivered === undefined ? {} : { undelivered })}
+        {...(held === undefined ? {} : { held })}
         {...(conversationIndex === undefined ? {} : { conversationIndex })}
         {...(now === undefined ? {} : { now })}
       />

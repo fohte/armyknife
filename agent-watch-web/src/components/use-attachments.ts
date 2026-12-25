@@ -139,6 +139,40 @@ async function encodeAttachment(file: File): Promise<EncodedAttachment> {
   }
 }
 
+function toSelectedAttachment(file: File): SelectedAttachment {
+  return {
+    id: crypto.randomUUID(),
+    name: file.name || 'Pasted file',
+    size: file.size,
+    file,
+    previewUrl: PREVIEW_MIME_TYPES.has(file.type)
+      ? URL.createObjectURL(file)
+      : null,
+  }
+}
+
+// Puts attachments the server held back before the selected ones. They are
+// taken as they are, even past the limit, so none is lost.
+export function prependSessionAttachments(
+  sessionId: string,
+  held: readonly { name: string; mimeType?: string; data: string }[],
+) {
+  const restored = held.map(({ name, mimeType = '', data }) =>
+    toSelectedAttachment(
+      new File(
+        [Uint8Array.from(window.atob(data), (char) => char.charCodeAt(0))],
+        name,
+        { type: mimeType },
+      ),
+    ),
+  )
+  if (restored.length === 0) return
+  updateState(sessionId, (current) => ({
+    ...current,
+    attachments: [...restored, ...current.attachments],
+  }))
+}
+
 export function clearSessionAttachments(sessionId: string) {
   for (const scopeId of attachmentStates.keys()) {
     if (scopeId !== sessionId && !scopeId.startsWith(`${sessionId}:`)) continue
@@ -189,15 +223,7 @@ export function useAttachments(scopeId: string) {
             file.size <= MAX_ATTACHMENT_BYTES
               ? await optimizeImageAttachment(file)
               : file
-          added.push({
-            id: crypto.randomUUID(),
-            name: optimizedFile.name || 'Pasted file',
-            size: optimizedFile.size,
-            file: optimizedFile,
-            previewUrl: PREVIEW_MIME_TYPES.has(optimizedFile.type)
-              ? URL.createObjectURL(optimizedFile)
-              : null,
-          })
+          added.push(toSelectedAttachment(optimizedFile))
         }
         const current = getState(scopeId)
         if (current.generation !== generation) {

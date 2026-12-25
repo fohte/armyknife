@@ -328,6 +328,7 @@ export function createSessionOperation(
             ...(typeof payload['_messageCountBefore'] === 'number'
               ? { messageCountBefore: payload['_messageCountBefore'] }
               : {}),
+            ...(payload['whenIdle'] === true ? { whenIdle: true } : {}),
           })
         : errOperation('Invalid message operation')
     case 'answer': {

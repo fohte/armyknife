@@ -16,6 +16,9 @@ export function createAsyncAction(
     sessionTitle: options.sessionTitle,
     status: runningStatusFor(options.kind),
     ...(options.command === undefined ? {} : { command: options.command }),
+    ...(options.queuedPromptId === undefined
+      ? {}
+      : { queuedPromptId: options.queuedPromptId }),
     ...(options.commandMessageText === undefined
       ? {}
       : { commandMessageText: options.commandMessageText }),

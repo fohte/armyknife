@@ -10,6 +10,7 @@ import type {
   PendingPermissionActions,
   PendingPermissionActionState,
 } from '#components/permission-card'
+import type { HeldPromptProps } from '#components/use-held-prompt-actions'
 import type { UndeliveredMessageProps } from '#components/user-with-content'
 import type {
   ChatItem,
@@ -63,6 +64,7 @@ export type UseConversationMessageElementsOptions = {
     ) => 'resend' | 'discard' | null
     getError: (messageIds: readonly string[]) => string | undefined
   }
+  heldPrompt?: (message: ChatItem) => HeldPromptProps | undefined
   hiddenPendingCardKeys?: readonly string[]
 }
 
@@ -202,6 +204,7 @@ export function useConversationMessageElements({
   messageActionsOpenAt = null,
   onMobileMessageTap,
   undeliveredPromptActions,
+  heldPrompt,
   hiddenPendingCardKeys = [],
 }: UseConversationMessageElementsOptions) {
   return useMemo(() => {
@@ -289,6 +292,7 @@ export function useConversationMessageElements({
       const occurrence = keyOccurrences.get(identity) ?? 0
       keyOccurrences.set(identity, occurrence + 1)
       const undelivered = undeliveredStateByIndex.get(index)
+      const held = heldPrompt?.(message)
       const messageActionsIndex = start + index
       const supportsMessageActions =
         message.type === 'user' ||
@@ -322,6 +326,7 @@ export function useConversationMessageElements({
                     }
                   : {}),
                 ...(undelivered === undefined ? {} : { undelivered }),
+                ...(held === undefined ? {} : { held }),
                 ...((message.type === 'assistant' ||
                   message.type === 'todo' ||
                   message.type === 'proposal') &&
@@ -378,6 +383,7 @@ export function useConversationMessageElements({
     onSelectSession,
     onRewind,
     undeliveredPromptActions,
+    heldPrompt,
     openInTerminalStatus,
     onMobileMessageTap,
     pendingActions,

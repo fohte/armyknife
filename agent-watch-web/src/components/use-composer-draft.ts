@@ -5,13 +5,18 @@ import { useBeforeUnloadWarning } from '#components/use-beforeunload-warning'
 
 const fallbackDrafts = new Map<string, string>()
 const inMemoryDrafts = new Map<string, DraftSnapshot>()
-const draftListeners = new Map<string, Set<(snapshot: DraftSnapshot) => void>>()
+const draftListeners = new Map<
+  string,
+  Set<(snapshot: DraftSnapshot, restored?: boolean) => void>
+>()
 const pendingDraftSends = new Map<string, number>()
 
 type DraftSnapshot = {
   draft: string
   storageAvailable: boolean
   revision: number
+  // Revision of the empty draft of a pending send that restored text replaced.
+  restoredOver?: number
 }
 
 function readStoredDraft(key: string) {
@@ -63,15 +68,21 @@ function writeDraft(key: string, draft: string) {
   return storageAvailable
 }
 
-function publishDraft(key: string, draft: string, storageAvailable: boolean) {
+function publishDraft(
+  key: string,
+  draft: string,
+  storageAvailable: boolean,
+  restore?: { restoredOver?: number },
+) {
   const snapshot = {
     draft,
     storageAvailable,
     revision: (inMemoryDrafts.get(key)?.revision ?? 0) + 1,
+    ...restore,
   }
   inMemoryDrafts.set(key, snapshot)
   draftListeners.get(key)?.forEach((listener) => {
-    listener(snapshot)
+    listener(snapshot, restore !== undefined)
   })
   return snapshot
 }
@@ -86,10 +97,41 @@ function releasePendingDraftSend(key: string) {
   }
 }
 
+function composerDraftKey(sessionId: string) {
+  return `agent-watch-web:composer-draft:${sessionId}`
+}
+
 export function writeComposerDraftForSession(sessionId: string, draft: string) {
-  const key = `agent-watch-web:composer-draft:${sessionId}`
+  const key = composerDraftKey(sessionId)
   const storageAvailable = writeDraft(key, draft)
   return storageAvailable || fallbackDrafts.get(key) === draft
+}
+
+// Puts the text back before what the draft holds, in open reply fields too.
+export function prependComposerDraftForSession(
+  sessionId: string,
+  content: string,
+) {
+  const key = composerDraftKey(sessionId)
+  const previous = readDraft(key, '')
+  // Only attachments came back: keep the text, but move the cursor to it.
+  if (content === '') {
+    draftListeners.get(key)?.forEach((listener) => {
+      listener(previous, true)
+    })
+    return
+  }
+  const draft =
+    previous.draft === '' ? content : `${content}\n\n${previous.draft}`
+  const storageAvailable = writeDraft(key, draft)
+  if (!draftListeners.has(key) && !pendingDraftSends.has(key)) return
+  const restoredOver =
+    previous.draft === '' && pendingDraftSends.has(key)
+      ? previous.revision
+      : previous.restoredOver
+  publishDraft(key, draft, storageAvailable, {
+    ...(restoredOver === undefined ? {} : { restoredOver }),
+  })
 }
 
 export function cardDraftStorageKey(
@@ -114,12 +156,14 @@ export function useDraft(storageKey: string, initialValue = '') {
   )
   useBeforeUnloadWarning(draft !== '' && !storageAvailable)
   const draftRef = useRef(draft)
+  const [restoreSignal, setRestoreSignal] = useState(0)
 
   useEffect(() => {
-    const listener = (snapshot: DraftSnapshot) => {
+    const listener = (snapshot: DraftSnapshot, restored?: boolean) => {
       draftRef.current = snapshot.draft
       setDraft(snapshot.draft)
       setStorageAvailable(snapshot.storageAvailable)
+      if (restored === true) setRestoreSignal((count) => count + 1)
     }
     const listeners = draftListeners.get(storageKey) ?? new Set()
     listeners.add(listener)
@@ -128,6 +172,7 @@ export function useDraft(storageKey: string, initialValue = '') {
     if (inMemoryDraft !== undefined) listener(inMemoryDraft)
 
     return () => {
+      setRestoreSignal(0)
       listeners.delete(listener)
       if (listeners.size === 0) draftListeners.delete(storageKey)
       if (
@@ -178,6 +223,9 @@ export function useDraft(storageKey: string, initialValue = '') {
       ) {
         if (succeeded) updateDraft('')
         else updateDraft(sentDraft)
+      } else if (!succeeded && currentDraft?.restoredOver === revision) {
+        // Text restored while this send was pending must not drop its draft.
+        updateDraft(`${currentDraft.draft}\n\n${sentDraft}`)
       }
       releasePendingDraftSend(storageKey)
     },
@@ -191,9 +239,10 @@ export function useDraft(storageKey: string, initialValue = '') {
     settleDraftSend,
     clearDraftIfUnchanged,
     storageAvailable,
+    restoreSignal,
   }
 }
 
 export function useComposerDraft(sessionId: string) {
-  return useDraft(`agent-watch-web:composer-draft:${sessionId}`)
+  return useDraft(composerDraftKey(sessionId))
 }

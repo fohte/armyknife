@@ -81,6 +81,7 @@ const appTestFiles = [
   'src/components/conversation-message-row.browser.test.tsx',
   'src/components/message-actions.browser.test.tsx',
   'src/components/conversation-pane.test.tsx',
+  'src/components/conversation-pane-held-prompts.test.tsx',
   'src/components/conversation-timeline.test.tsx',
   'src/components/conversation-action-timeline.browser.test.tsx',
   'src/components/conversation-status-band.browser.test.tsx',
