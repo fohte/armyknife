@@ -1961,6 +1961,16 @@ it.each([
     running: false,
     expected,
   })),
+  ...(['Plan', 'Review'] as const).map((kind) => ({
+    category: 'needs_action' as const,
+    kind,
+    isCompacting: false,
+    running: true,
+    expected: {
+      ...stoppedBand(kind, 'yellow square', 'yellow'),
+      counts: 'Background tasks (2)',
+    },
+  })),
   {
     category: 'later' as const,
     kind: null,
