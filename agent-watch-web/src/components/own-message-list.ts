@@ -1,7 +1,7 @@
 // The user's own messages of a whole conversation. In a complete list, `index`
 // and `head` count from the start of the conversation.
 import { sharedHeadPosition } from '#components/linked-message-window-position'
-import { isOwnMessage } from '#components/own-message'
+import { isOwnMessage, isUnread } from '#components/own-message'
 import { ownMessageFirstLine } from '#components/own-message-first-line'
 import type { ConversationResponse } from '#types'
 
@@ -10,6 +10,8 @@ export type OwnMessageEntry = {
   index: number
   // `data-conversation-index` of a loaded message.
   displayIndex?: number
+  queuedPromptId?: string | undefined
+  // Missing while the message is unread.
   timestamp?: string | undefined
   // The first line.
   text: string
@@ -19,6 +21,8 @@ export type OwnMessageEntry = {
 export type OwnMessageKey = {
   id?: string | undefined
   displayIndex?: number | undefined
+  // Stays when a queued message is read, unlike what is above.
+  queuedPromptId?: string | undefined
 }
 
 // The list in the two parts that components hold. `latest` follows `prefix`.
@@ -55,6 +59,9 @@ export type LinkedWindowPages = {
 const NO_ENTRIES: readonly OwnMessageEntry[] = []
 
 export function isSameOwnMessage(a: OwnMessageKey, b: OwnMessageKey) {
+  if (a.queuedPromptId !== undefined && b.queuedPromptId !== undefined) {
+    return a.queuedPromptId === b.queuedPromptId
+  }
   return b.id === undefined
     ? a.id === undefined && a.displayIndex === b.displayIndex
     : a.id === b.id
@@ -91,7 +98,11 @@ export function ownEntries(
             id: 'id' in message ? message.id : undefined,
             index: head + offset,
             displayIndex: displayStart + offset,
-            timestamp: 'timestamp' in message ? message.timestamp : undefined,
+            queuedPromptId: message.queuedPromptId,
+            timestamp:
+              'timestamp' in message && !isUnread(message)
+                ? message.timestamp
+                : undefined,
             text: ownMessageFirstLine(message),
           },
         ]

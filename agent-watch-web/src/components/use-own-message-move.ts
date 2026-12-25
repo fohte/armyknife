@@ -35,14 +35,19 @@ export function ownMessagesIn(scrollContainer: HTMLElement) {
   )
 }
 
+export function ownMessageKeyOf(element: HTMLElement) {
+  return {
+    id: element.dataset['messageId'],
+    displayIndex: Number(element.dataset['conversationIndex']),
+    queuedPromptId: element.dataset['queuedPromptId'],
+  }
+}
+
 export function isOwnMessageElement(
   message: OwnMessageKey,
   element: HTMLElement,
 ) {
-  return isSameOwnMessage(message, {
-    id: element.dataset['messageId'],
-    displayIndex: Number(element.dataset['conversationIndex']),
-  })
+  return isSameOwnMessage(message, ownMessageKeyOf(element))
 }
 
 // Moves to own messages, on the page or not. Only the last move asked for

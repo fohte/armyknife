@@ -14,6 +14,11 @@ export function isSentByUser(message: UserMessage): boolean {
   )
 }
 
+// Sent, but not read by the agent yet.
+export function isUnread(message: ChatItem) {
+  return message.type === 'queued_user' && message.undelivered !== true
+}
+
 // The server sends the result of a command as a message of the user.
 export function userCommandResult(message: UserMessage) {
   if (!isSentByUser(message)) return null

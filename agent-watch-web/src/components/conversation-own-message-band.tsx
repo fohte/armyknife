@@ -4,13 +4,13 @@ import { subscribeUserScroll } from '#components/conversation-user-scroll'
 import { formatMessageTime } from '#components/message-time'
 import { OwnMessageBand } from '#components/own-message-band'
 import {
-  isSameOwnMessage,
   type OwnMessageEntry,
   type OwnMessageKey,
   ownNeighbor,
 } from '#components/own-message-list'
 import {
   isOwnMessageElement,
+  ownMessageKeyOf,
   ownMessagesIn,
   type OwnMessageSource,
   type useOwnMessageMove,
@@ -22,26 +22,49 @@ type BandMessage = OwnMessageKey & {
 }
 
 // What stays in the band after a move from it: `from` until the message moved
-// to is on the page, then `to`.
-type Pin = { from: BandMessage; to: BandMessage; arrived: boolean }
+// to is on the page, then `to`, read from `element`.
+type Pin = {
+  from: BandMessage
+  to: BandMessage
+  element?: HTMLElement
+}
 
 function fromEntry({
   id,
   displayIndex,
+  queuedPromptId,
   timestamp,
   text,
 }: OwnMessageEntry): BandMessage {
-  return { id, displayIndex, time: formatMessageTime(timestamp), text }
+  const time = formatMessageTime(timestamp)
+  return { id, displayIndex, queuedPromptId, time, text }
 }
 
 function fromElement(element: HTMLElement): BandMessage {
   return {
-    id: element.dataset['messageId'],
-    displayIndex: Number(element.dataset['conversationIndex']),
+    ...ownMessageKeyOf(element),
     time:
       element.querySelector(':scope > .chat-from > time')?.textContent ?? null,
     text: element.dataset['ownMessageFirstLine'] ?? '',
   }
+}
+
+function findPinned(scroll: HTMLElement, { to, element }: Pin) {
+  const messages = ownMessagesIn(scroll)
+  if (
+    element === undefined ||
+    to.id !== undefined ||
+    to.queuedPromptId !== undefined
+  ) {
+    return messages.find((message) => isOwnMessageElement(to, message))
+  }
+  // A message queued from the terminal has nothing that lasts: its position
+  // shifts, and it becomes another element with an id once it is read.
+  const sameText = (message: HTMLElement) =>
+    message.dataset['ownMessageFirstLine'] === to.text
+  return messages.includes(element) && sameText(element)
+    ? element
+    : messages.findLast(sameText)
 }
 
 // The last of yours that starts above the bottom edge of the band, while all of
@@ -126,20 +149,24 @@ function useBandMessage(
     const update = () => {
       const pin = pinRef.current
       if (pin !== null) {
-        pin.arrived ||= ownMessagesIn(scroll).some((element) =>
-          isOwnMessageElement(pin.to, element),
-        )
+        const element = findPinned(scroll, pin)
+        if (element !== undefined) {
+          pin.element = element
+          pin.to = fromElement(element)
+        }
       }
       const next =
         pin === null
           ? findHiddenOwnMessage(scroll, sourceRef.current)
-          : pin.arrived
+          : pin.element !== undefined
             ? pin.to
             : pin.from
       setFound((previous) =>
         previous !== null &&
         next !== null &&
-        isSameOwnMessage(previous, next) &&
+        previous.id === next.id &&
+        previous.displayIndex === next.displayIndex &&
+        previous.queuedPromptId === next.queuedPromptId &&
         previous.time === next.time &&
         previous.text === next.text
           ? previous
@@ -155,7 +182,7 @@ function useBandMessage(
     const onUserScroll = () => {
       // The band does not change until the message moved to has opened.
       if (
-        pinRef.current?.arrived === false &&
+        pinRef.current?.element === undefined &&
         sourceRef.current?.opening === true
       ) {
         return
@@ -203,7 +230,7 @@ function useBandMessage(
   }, [source?.prefix, source?.latest, source?.complete, source?.gap])
 
   const pin = useCallback((from: BandMessage, to: BandMessage) => {
-    pinRef.current = { from, to, arrived: false }
+    pinRef.current = { from, to }
     updateRef.current()
   }, [])
   const read = useCallback(() => sourceRef.current?.read(), [])

@@ -520,6 +520,167 @@ it.each([
   },
 )
 
+it('keeps the message moved to when an older page is loaded', async () => {
+  await render({ start: 20 })
+  await scrollTo(second, 'bottom', -1)
+  await press(go)
+  await render({ messages: [...replies, ...messages], start: 0 })
+
+  expect(band()).toEqual(secondBand)
+})
+
+it('forgets the message moved to on another session', async () => {
+  await render({ ownMessageSource: listSource(messages, []) })
+  await scrollTo(second, 'bottom', -1)
+  await press(go)
+  const other = sessionWaitingForCritReview(`${session.id}-other`, {
+    isWaitingForCritReview: false,
+  })
+  const shown = [ownMessage('third', 'Third request'), ...replies]
+  await render({
+    session: other,
+    sessions: [other],
+    messages: shown,
+    ownMessageSource: listSource(shown, [], { sessionId: other.id }),
+  })
+  await scrollTo('[data-message-id="third"]', 'bottom', -1)
+
+  expect(band()).toEqual(['You · Jan 2, 2020 11:30', 'Third request'])
+})
+
+it.each([
+  {
+    name: 'output arrives before a queued message',
+    queuedPromptId: 'sample-prompt',
+    read: false,
+  },
+  {
+    name: 'a queued message is read',
+    queuedPromptId: 'sample-prompt',
+    read: true,
+  },
+  {
+    name: 'output arrives before a message queued in the terminal',
+    queuedPromptId: undefined,
+    read: false,
+  },
+  {
+    name: 'a message queued in the terminal is read',
+    queuedPromptId: undefined,
+    read: true,
+  },
+])(
+  'keeps the message moved to and steps from it when $name',
+  async ({ queuedPromptId, read }) => {
+    const key = queuedPromptId === undefined ? {} : { queuedPromptId }
+    const earlierMessages = [
+      ownMessage('first', 'First request'),
+      ...replies,
+    ] satisfies ChatItem[]
+    const queued: ChatItem = {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Queued request' }],
+      timestamp,
+      ...key,
+    }
+    const delivered: ChatItem = {
+      type: 'user',
+      id: 'read',
+      text: 'Queued request',
+      timestamp,
+      ...key,
+    }
+    const before = [...earlierMessages, queued]
+    const after: ChatItem[] = read
+      ? [...earlierMessages, delivered, ...replies]
+      : [...earlierMessages, { type: 'assistant', text: 'Late' }, queued]
+    await render({
+      messages: before,
+      ownMessageSource: listSource(before, []),
+    })
+    await press(nextArrow)
+    const moved = band()
+    await render({ messages: after, ownMessageSource: listSource(after, []) })
+    const grown = { band: band(), disabled: disabledArrows() }
+    await press(previousArrow)
+
+    const actual = () => ({ moved, grown, back: highlighted() })
+    expect(actual()).toEqual({
+      moved: ['You', 'Queued request'],
+      grown: {
+        band: read
+          ? ['You · Jan 2, 2020 11:30', 'Queued request']
+          : ['You', 'Queued request'],
+        disabled: [false, true],
+      },
+      back: ['first'],
+    })
+  },
+)
+
+it('keeps the band as it was when a message fails to open', async () => {
+  const shown = [ownMessage('second', 'Second request'), ...replies]
+  const source = (opening: boolean) => listSource(shown, [earlier], { opening })
+  await render({ messages: shown, ownMessageSource: source(false) })
+  await press(previousArrow)
+  await render({ messages: shown, ownMessageSource: source(true) })
+  await render({ messages: shown, ownMessageSource: source(false) })
+
+  expect(band()).toEqual(secondBand)
+})
+
+it('drops a move waiting for the list for the one pressed after it', async () => {
+  const shown = [ownMessage('second', 'Second request'), ...replies]
+  const open = vi.fn()
+  const complete = listSource(shown, [earlier])
+  let loaded = false
+  let finishLoading: () => void = () => undefined
+  const load = vi.fn(
+    () =>
+      new Promise<null>((resolve) => {
+        finishLoading = () => {
+          loaded = true
+          resolve(null)
+        }
+      }),
+  )
+  await render({
+    messages: shown,
+    ownMessageSource: listSource(shown, [], {
+      complete: false,
+      read: () =>
+        loaded
+          ? complete.read()
+          : { entries: complete.latest, complete: false, gap: null },
+      load,
+      open,
+    }),
+  })
+  await press(go)
+  act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true }),
+    )
+  })
+  await press(go)
+  await act(async () => {
+    finishLoading()
+    await Promise.resolve()
+  })
+  await nextFrames()
+
+  const actual = () => ({
+    loads: load.mock.calls.length,
+    opened: open.mock.calls,
+    highlighted: highlighted(),
+  })
+  expect(actual()).toEqual({
+    loads: 1,
+    opened: [],
+    highlighted: ['second'],
+  })
+})
+
 it('stops showing the message moved to on Back to latest', async () => {
   await render({
     messages: [],

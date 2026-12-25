@@ -10,6 +10,7 @@ import { MessageActions } from '#components/message-actions'
 import { formatMessageTime } from '#components/message-time'
 import {
   isSentByUser,
+  isUnread,
   userCommandResult,
   type UserMessage,
 } from '#components/own-message'
@@ -131,8 +132,7 @@ export function UserWithContent({
   const queued = message.type === 'queued_user'
   const isOwnMessage = isSentByUser(message)
   const commandResult = userCommandResult(message)
-  // Sent, but not read by the agent yet.
-  const unread = queued && message.undelivered !== true
+  const unread = isUnread(message)
   const time = formatMessageTime(message.timestamp, now)
   const label = queued
     ? unread
@@ -157,6 +157,7 @@ export function UserWithContent({
       }
       data-conversation-index={conversationIndex}
       data-message-id={messageId}
+      data-queued-prompt-id={message.queuedPromptId}
       data-command-result={commandResult === null ? undefined : 'true'}
       data-command-output-highlighted={
         commandOutputHighlighted ? 'true' : undefined

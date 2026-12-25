@@ -59,6 +59,33 @@ const claudeFrom = (head: number) => ({
 })
 const codex = { head: 0 }
 
+describe('ownEntries', () => {
+  it('gives no time to a message the agent has not read', () => {
+    const queued: ChatItem = {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'A message.' }],
+      queuedPromptId: 'fixture-prompt',
+      timestamp: '2020-01-02T11:30:00.000Z',
+    }
+    const shared = {
+      queuedPromptId: 'fixture-prompt',
+      text: 'A message.',
+    }
+
+    expect(
+      ownEntries([queued, { ...queued, undelivered: true }], 0, 0),
+    ).toEqual([
+      { ...shared, index: 0, displayIndex: 0 },
+      {
+        ...shared,
+        index: 1,
+        displayIndex: 1,
+        timestamp: '2020-01-02T11:30:00.000Z',
+      },
+    ])
+  })
+})
+
 describe('advanceOwnMessageList', () => {
   it.each([
     {
