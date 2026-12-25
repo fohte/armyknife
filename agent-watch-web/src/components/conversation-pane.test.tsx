@@ -8509,6 +8509,66 @@ it('shows a row without a timestamp once after a page of the gap ends on it', as
   })
 })
 
+it('keeps every message when the linked page is cut while the gap is being read', async () => {
+  keepGapUnread()
+  // Two different rows that look the same end the linked page and head the
+  // latest side.
+  const server = conversationServer({
+    engine: 'claude',
+    own: [304],
+    latestLength: 305,
+    aroundLength: 305,
+    pagesLength: 305,
+    rows: { 105: untimedRow, 205: untimedRow },
+  })
+  let releaseLatest: () => void = () => undefined
+  const latestHeld = new Promise<void>((resolve) => {
+    releaseLatest = resolve
+  })
+  let releaseFirstRead: () => void = () => undefined
+  const firstReadHeld = new Promise<void>((resolve) => {
+    releaseFirstRead = resolve
+  })
+  let reads = 0
+  await renderLatestOwnMessage(
+    (url) => {
+      const response = server(url)
+      if (response === undefined) return response
+      if (url.includes('/messages?limit=')) {
+        return latestHeld.then(() => response)
+      }
+      if (!isGapRead(url)) return response
+      reads += 1
+      return reads === 1 ? firstReadHeld.then(() => response) : response
+    },
+    'fixture-message-85',
+    'fixture-message-85',
+  )
+
+  scrollMessageGapIntoView()
+  await waitForState(() => reads === 1)
+  const readsBeforeLatest = reads
+  releaseLatest()
+  await waitForState(() => renderedMessageIds().includes('fixture-message-304'))
+  await act(async () => {
+    releaseFirstRead()
+    await new Promise((resolve) => window.setTimeout(resolve, 10))
+  })
+  await readGapToEnd()
+
+  const actual = () => ({
+    readsBeforeLatest,
+    ...loadedMessages(),
+    rows: container.querySelectorAll('.chat-event').length,
+  })
+  expect(actual()).toEqual({
+    readsBeforeLatest: 1,
+    ids: fixtureMessageIds([65, 104], [106, 204], [206, 304]),
+    gap: null,
+    rows: 2,
+  })
+})
+
 it('reads on past a page of the gap that holds only rows equal to the latest ones', async () => {
   keepGapUnread()
   const server = conversationServer({

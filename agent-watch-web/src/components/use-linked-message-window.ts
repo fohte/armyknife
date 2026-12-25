@@ -109,17 +109,22 @@ export function useLinkedMessageWindow({
     [],
   )
 
-  const resetPages = useCallback(() => {
+  // Drops the pages of the gap, both read and being read.
+  const resetGap = useCallback(() => {
     newerRequestGeneration.current += 1
-    olderRequestGeneration.current += 1
     loadingNewerRef.current = false
-    loadingWindowOlderRef.current = false
     setLoadingNewer(false)
     setLoadingNewerCount(0)
-    setLoadingWindowOlder(false)
-    setWindow(null)
     setGapMessages([])
     newerMessageImageSourcesRef.current = undefined
+  }, [setGapMessages])
+
+  const resetPages = useCallback(() => {
+    resetGap()
+    olderRequestGeneration.current += 1
+    loadingWindowOlderRef.current = false
+    setLoadingWindowOlder(false)
+    setWindow(null)
     newerStartRef.current = 0
     setNewerStart(0)
     newerCursorStartRef.current = 0
@@ -128,7 +133,7 @@ export function useLinkedMessageWindow({
     setLatestStart(0)
     latestSideRef.current = null
     linkedWindowDisplayOffsetRef.current = 0
-  }, [setGapMessages, setWindow])
+  }, [resetGap, setWindow])
 
   const exitLinkedWindow = useCallback(() => {
     linkedWindowRef.current = false
@@ -176,14 +181,18 @@ export function useLinkedMessageWindow({
           ? placeLatestSide(current, latestConversation)
           : { windowEnd: keptHead, head: keptHead }
       const window = cutWindow(current, windowEnd)
-      if (window !== current) setWindow(window)
+      if (window !== current) {
+        setWindow(window)
+        // The pages of the gap continue from where the window ended.
+        resetGap()
+      }
       const cursorStart = window.start + window.messages.length
       newerCursorStartRef.current = cursorStart
       newerStartRef.current = cursorStart + linkedWindowDisplayOffsetRef.current
       setNewerStart(newerStartRef.current)
       moveLatestStart(Math.max(cursorStart, head))
     },
-    [moveLatestStart, setWindow],
+    [moveLatestStart, resetGap, setWindow],
   )
 
   const shiftLatestStart = useCallback(
