@@ -7874,6 +7874,293 @@ function alertText() {
   return container.querySelector('[role="alert"]')?.textContent ?? null
 }
 
+type Engine = 'claude' | 'codex'
+
+// Answers as the server does for one conversation. A Claude session counts
+// positions from the head of the epoch of each page, a Codex session counts
+// those of the latest side from the start of the conversation.
+function conversationServer({
+  engine,
+  own,
+  latestLength = 300,
+  aroundLength = 300,
+  pagesLength,
+}: {
+  engine: Engine
+  own: number[]
+  latestLength?: number
+  aroundLength?: number
+  pagesLength?: number
+}) {
+  const id = (position: number) => `fixture-message-${String(position)}`
+  // The messages in `[first, end)` of a conversation of `length` messages, as
+  // counted from `head`.
+  const page = ({
+    head,
+    first,
+    end,
+    length,
+    epoch,
+  }: {
+    head: number
+    first: number
+    end: number
+    length: number
+    epoch?: string
+  }) =>
+    messagesResponse(
+      Array.from({ length: end - first }, (_, offset): ChatItem => {
+        const position = first + offset
+        return {
+          type: own.includes(position) ? 'user' : 'assistant',
+          id: id(position),
+          text: `Message ${String(position)}.`,
+        }
+      }),
+      [],
+      {
+        start: first - head,
+        total: length - head,
+        ...(epoch === undefined ? {} : { epoch, olderCursor: epoch }),
+      },
+    )
+  const respond = (url: string) => {
+    const { pathname, searchParams } = new URL(url, window.location.origin)
+    const epoch = searchParams.get('epoch') ?? undefined
+    const head = Number(epoch?.split('-')[1] ?? 0)
+    if (pathname.endsWith('/own-message')) {
+      const before = searchParams.get('before')
+      const found =
+        before === null
+          ? own.find(
+              (position) =>
+                position >= head + Number(searchParams.get('after')),
+            )
+          : own.findLast((position) => position < head + Number(before))
+      return { messageId: found === undefined ? null : id(found) }
+    }
+    if (!pathname.endsWith('/messages')) return undefined
+    const around = searchParams.get('around')
+    if (around !== null) {
+      const position = Number(around.split('-')[2])
+      const first = Math.max(0, position - 20)
+      const end = Math.min(aroundLength, position + 21)
+      return {
+        ...page({
+          head: first,
+          first,
+          end,
+          length: aroundLength,
+          epoch: `around-${String(first)}`,
+        }),
+        newerCount: aroundLength - end,
+      }
+    }
+    // Older pages never arrive.
+    if (searchParams.has('before') || searchParams.has('olderCursor')) {
+      return undefined
+    }
+    const from = searchParams.get('from')
+    const limit = searchParams.get('limit')
+    if (from !== null && limit !== null) {
+      // Pages of the gap arrive only when the test gives them a length.
+      if (pagesLength === undefined) return undefined
+      const first = head + Number(from)
+      const end = Math.min(pagesLength, first + Number(limit))
+      return page({
+        head,
+        first,
+        end,
+        length: pagesLength,
+        ...(epoch === undefined ? {} : { epoch }),
+      })
+    }
+    if (from !== null) {
+      return page({
+        head,
+        first: head + Number(from),
+        end: latestLength,
+        length: latestLength,
+        ...(epoch === undefined ? {} : { epoch }),
+      })
+    }
+    if (limit === null) return undefined
+    const first = latestLength - Number(limit)
+    return page({
+      first,
+      end: latestLength,
+      length: latestLength,
+      ...(engine === 'claude'
+        ? { head: first, epoch: `latest-${String(first)}` }
+        : { head: 0 }),
+    })
+  }
+  return (url: string) => {
+    const body = respond(url)
+    return body === undefined ? undefined : Promise.resolve(jsonResponse(body))
+  }
+}
+
+function fixtureMessageIds(...ranges: [first: number, last: number][]) {
+  return ranges.flatMap(([first, last]) =>
+    Array.from(
+      { length: last - first + 1 },
+      (_, offset) => `fixture-message-${String(first + offset)}`,
+    ),
+  )
+}
+
+function loadedMessages() {
+  return {
+    ids: renderedMessageIds(),
+    gap:
+      container.querySelector('.conversation-message-gap-count')?.textContent ??
+      null,
+  }
+}
+
+// Keeps the gap away from the viewport, so that the pane does not read it.
+function keepGapUnread() {
+  vi.spyOn(
+    HTMLDivElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLDivElement) {
+    return this.classList.contains('conversation-message-gap')
+      ? new DOMRect(0, 100_000)
+      : Element.prototype.getBoundingClientRect.call(this)
+  })
+}
+
+async function jumpToOwnMessage(
+  key: 'ArrowUp' | 'ArrowDown',
+  position: number,
+) {
+  const id = `fixture-message-${String(position)}`
+  dispatchKeyInAct(window, key, { altKey: true })
+  await waitForState(() => highlightedMessageIds().includes(id))
+  return { highlighted: highlightedMessageIds(), ...loadedMessages() }
+}
+
+it.each([
+  { engine: 'claude' as const, firstQuery: 'before=0&epoch=latest-200' },
+  { engine: 'codex' as const, firstQuery: 'before=200' },
+])(
+  'jumps between unloaded own messages of a $engine session',
+  async ({ engine, firstQuery }) => {
+    keepGapUnread()
+    const { ownMessageRequests } = await renderLatestOwnMessage(
+      conversationServer({ engine, own: [60, 90, 299] }),
+      undefined,
+      'fixture-message-299',
+    )
+
+    const steps = [
+      await jumpToOwnMessage('ArrowUp', 90),
+      await jumpToOwnMessage('ArrowUp', 60),
+      await jumpToOwnMessage('ArrowDown', 90),
+    ]
+
+    const actual = () => ({ steps, requests: ownMessageRequests() })
+    const around90 = {
+      highlighted: ['fixture-message-90'],
+      ids: fixtureMessageIds([70, 110], [200, 299]),
+      gap: '89 messages not loaded',
+    }
+    expect(actual()).toEqual({
+      steps: [
+        around90,
+        {
+          highlighted: ['fixture-message-60'],
+          ids: fixtureMessageIds([40, 80], [200, 299]),
+          gap: '119 messages not loaded',
+        },
+        around90,
+      ],
+      requests: [
+        `/api/sessions/sample-session/own-message?${firstQuery}`,
+        '/api/sessions/sample-session/own-message?before=0&epoch=around-70',
+        '/api/sessions/sample-session/own-message?after=41&epoch=around-40',
+      ],
+    })
+  },
+)
+
+it('opens a Claude session at a linked message far from the latest ones', async () => {
+  keepGapUnread()
+  await renderLatestOwnMessage(
+    conversationServer({ engine: 'claude', own: [299] }),
+    'fixture-message-60',
+    'fixture-message-299',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-60'),
+  )
+
+  expect(loadedMessages()).toEqual({
+    ids: fixtureMessageIds([40, 80], [200, 299]),
+    gap: '119 messages not loaded',
+  })
+})
+
+it('joins the messages of a Claude session that overlap the latest ones', async () => {
+  await renderLatestOwnMessage(
+    conversationServer({ engine: 'claude', own: [190, 299] }),
+    undefined,
+    'fixture-message-299',
+  )
+
+  await jumpToOwnMessage('ArrowUp', 190)
+
+  expect(loadedMessages()).toEqual({
+    ids: fixtureMessageIds([170, 299]),
+    gap: null,
+  })
+})
+
+it.each([
+  {
+    longer: 'the latest page',
+    latestLength: 310,
+    aroundLength: 300,
+    last: 309,
+  },
+  {
+    longer: 'the linked page',
+    latestLength: 300,
+    aroundLength: 310,
+    last: 299,
+  },
+])(
+  'reads the gap without losing or repeating messages when $longer is longer',
+  async ({ latestLength, aroundLength, last }) => {
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [last],
+        latestLength,
+        aroundLength,
+        pagesLength: 310,
+      }),
+      'fixture-message-60',
+      `fixture-message-${String(last)}`,
+    )
+    await waitForState(() =>
+      highlightedMessageIds().includes('fixture-message-60'),
+    )
+
+    for (let page = 0; page < 3 && loadedMessages().gap !== null; page += 1) {
+      const before = renderedMessageIds().length
+      scrollMessageGapIntoView()
+      await waitForState(() => renderedMessageIds().length !== before)
+    }
+
+    expect(loadedMessages()).toEqual({
+      ids: fixtureMessageIds([40, last]),
+      gap: null,
+    })
+  },
+)
+
 it.each([
   {
     opener: 'a link',

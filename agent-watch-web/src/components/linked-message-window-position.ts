@@ -1,0 +1,66 @@
+// The window around a linked message and the latest side come from separate
+// pages, which may count their positions from different messages.
+import type { ConversationResponse } from '#types'
+
+type Messages = ConversationResponse['messages']
+
+function transcriptMessageCount(messages: Messages): number {
+  return messages.filter((message) => message.type !== 'queued_user').length
+}
+
+export function transcriptEnd(response: ConversationResponse): number {
+  const transcriptCount = transcriptMessageCount(response.messages)
+  return (
+    response.start +
+    transcriptCount +
+    (response.newerCount ?? response.total - response.start - transcriptCount)
+  )
+}
+
+// The position, as `page` counts it, of the first message of the latest side,
+// as far as a message that both hold tells.
+export function sharedHeadPosition(
+  page: ConversationResponse,
+  latest: ConversationResponse,
+): number | undefined {
+  for (const [index, message] of page.messages.entries()) {
+    if (!('id' in message)) continue
+    const latestIndex = latest.messages.findIndex(
+      (other) => 'id' in other && other.id === message.id,
+    )
+    if (latestIndex !== -1) return page.start + index - latestIndex
+  }
+  return undefined
+}
+
+// Like `sharedHeadPosition`, but also without a shared message.
+// `sameEpochPosition` is the one to keep when both count alike.
+export function latestHeadPosition(
+  page: ConversationResponse,
+  latest: ConversationResponse,
+  sameEpochPosition: number = latest.start,
+): number {
+  const sharedPosition = sharedHeadPosition(page, latest)
+  if (sharedPosition !== undefined) return sharedPosition
+  if (page.epoch === latest.epoch) return sameEpochPosition
+  // Both reach the end of the conversation, so their ends are matched instead.
+  // This is off by what the conversation has grown by between the two, until a
+  // page read on shares a message with the latest side.
+  return transcriptEnd(page) - (transcriptEnd(latest) - latest.start)
+}
+
+// Drops the messages from `end` on, which leaves the conversation it counts to
+// as long as before.
+export function cutWindow(
+  window: ConversationResponse,
+  end: number,
+): ConversationResponse {
+  const messages = window.messages.slice(0, Math.max(0, end - window.start))
+  if (messages.length === window.messages.length) return window
+  return {
+    ...window,
+    messages,
+    newerCount:
+      transcriptEnd(window) - window.start - transcriptMessageCount(messages),
+  }
+}
