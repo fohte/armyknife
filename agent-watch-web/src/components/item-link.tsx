@@ -113,14 +113,18 @@ function CardOptions({ card }: { card: ReferencedCard }) {
   )
 }
 
-function describeCard(type: CardType, card: ReferencedCard): ItemView {
+function describeCard(
+  sessionId: string,
+  type: CardType,
+  card: ReferencedCard,
+): ItemView {
   const state = cardState(type, card.state)
   return {
     state,
     card: {
       icon: cardKinds[type].icon,
       side: cardKinds[type].label,
-      title: <ReferenceTitle>{card.title}</ReferenceTitle>,
+      title: <ReferenceTitle writerId={sessionId}>{card.title}</ReferenceTitle>,
       // The card names an answer in the color of the text around it.
       state:
         card.state === 'answered'
@@ -190,7 +194,7 @@ export function ItemLink(props: ItemLinkProps) {
         }
         hint="Click to go to the card"
         actionLabel="Go to the card"
-        describe={(card) => describeCard(type, card)}
+        describe={(card) => describeCard(sessionId, type, card)}
         placeholder={{
           state: unknownCardState(type),
           card: {

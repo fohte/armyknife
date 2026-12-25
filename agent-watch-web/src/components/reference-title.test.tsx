@@ -1,9 +1,26 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { ReferenceTitle } from '#components/reference-title'
 
 const sessionId = '33333333-3333-4333-8333-333333333333'
+
+it('shows a URL to a card of the titled session without the session ID', () => {
+  vi.stubGlobal('window', {
+    location: { href: 'https://watch.example.test/' },
+  })
+
+  const html = renderToStaticMarkup(
+    <ReferenceTitle writerId={sessionId}>
+      {`See [#4](?session=${sessionId}&message=proposal-4)`}
+    </ReferenceTitle>,
+  )
+  vi.unstubAllGlobals()
+
+  expect(html).toBe(
+    '<span class="markdown-message markdown-title">See proposal-4</span>',
+  )
+})
 
 it.each([
   {
@@ -49,6 +66,12 @@ it.each([
     title:
       '[the retry change](https://github.com/sample-org/example-service/pull/2061)',
     body: 'the retry change sample-org/example-service#2061',
+  },
+  {
+    name: 'a task URL and a link to a task',
+    title:
+      'https://tq.fohte.net/tasks/2048 and [#2049](https://tq.fohte.net/tasks/2049)',
+    body: 'tq-2048 and tq-2049',
   },
   {
     name: 'a command',

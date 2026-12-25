@@ -3,6 +3,27 @@ import { expect, it } from 'vitest'
 
 import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
+import { TitleReferences } from '#components/title-reference-fixtures.test'
+
+function renderWithReferences(markdown: string) {
+  return renderToStaticMarkup(
+    <TitleReferences>
+      <MarkdownMessage>{markdown}</MarkdownMessage>
+    </TitleReferences>,
+  )
+}
+
+it.each([
+  { name: 'a bare URL', markdown: 'see https://tq.fohte.net/tasks/2048' },
+  {
+    name: 'a link labeled with its number',
+    markdown: 'see [#2048](https://tq.fohte.net/tasks/2048)',
+  },
+])('shows $name of a task as the bare reference', ({ markdown }) => {
+  expect(renderWithReferences(markdown)).toBe(
+    renderWithReferences('see tq-2048'),
+  )
+})
 
 function renderMessage(
   markdown: string,

@@ -12,6 +12,7 @@ import {
   findCardKeys,
   findGithubReferences,
   findSessionIds,
+  findTaskNumbers,
   referenceFromUrl,
   remarkLinkReferences,
 } from '#components/markdown-references'
@@ -33,9 +34,18 @@ const components: Components = {
 // The title of a proposal or to-do, as a link to it and its card show it. The
 // references in it are read from the characters alone and never looked up, so
 // that titles naming each other do not expand without end.
-export function ReferenceTitle({ children }: { children: string }) {
+export function ReferenceTitle({
+  children,
+  writerId,
+}: {
+  children: string
+  // The session whose proposal or to-do this titles.
+  writerId?: string | undefined
+}) {
   const scope = {
+    writerId,
     sessionIds: new Set(findSessionIds(children)),
+    taskNumbers: new Set(findTaskNumbers(children)),
     githubReferences: new Set(
       findGithubReferences(children).map((text) => text.toLowerCase()),
     ),
