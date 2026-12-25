@@ -5962,19 +5962,23 @@ mod tests {
     }
 
     #[rstest]
-    #[case::tool_ran(HookEvent::PostToolUse, &["approved"])]
-    #[case::tool_about_to_run(HookEvent::PreToolUse, &[])]
+    #[case::tool_ran(None, HookEvent::PostToolUse, &["approved"])]
+    #[case::subagent_tool_ran(Some("agent-a"), HookEvent::PostToolUse, &["approved"])]
+    #[case::tool_about_to_run(None, HookEvent::PreToolUse, &[])]
     fn only_a_finished_tool_records_a_terminal_approval(
+        #[case] agent_id: Option<&str>,
         #[case] event: HookEvent,
         #[case] expected: &[&str],
     ) {
         let temp_dir = tempfile::TempDir::new().expect("temp dir");
         let sessions_dir = temp_dir.path();
         let input = || -> HookInput {
-            serde_json::from_str(
+            let mut input: HookInput = serde_json::from_str(
                 r#"{"session_id":"terminal-sess","cwd":"/tmp/test","tool_name":"Bash","tool_input":{"command":"echo fictional"}}"#,
             )
-            .expect("valid JSON")
+            .expect("valid JSON");
+            input.agent_id = agent_id.map(str::to_owned);
+            input
         };
         save_test_session(sessions_dir, "terminal-sess", |_| {});
 
