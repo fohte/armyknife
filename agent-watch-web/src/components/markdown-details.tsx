@@ -32,7 +32,15 @@ export function MarkdownDetails({
         </svg>
         {summary}
       </button>
-      {expanded ? <div className="markdown-details-body">{body}</div> : null}
+      {expanded ? (
+        <div
+          className="markdown-details-body"
+          // A long message is not folded for what the user opened.
+          data-user-opened={open ? undefined : 'true'}
+        >
+          {body}
+        </div>
+      ) : null}
     </div>
   )
 }
