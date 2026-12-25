@@ -6,6 +6,7 @@
 }
 
 .mobile-nav-action {
+  position: relative;
   display: grid;
   width: 36px;
   height: 36px;
@@ -21,4 +22,13 @@
 .mobile-nav-action:active {
   background: var(--aw-bg-pressed);
   color: var(--aw-text-primary);
+}
+
+.mobile-nav-failure {
+  position: absolute;
+  top: 6px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  background: var(--aw-color-error);
 }

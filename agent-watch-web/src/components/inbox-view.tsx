@@ -2,6 +2,7 @@ import '#components/later-today.css'
 
 import { type ReactNode, useCallback, useState } from 'react'
 
+import { useHasFailedAsyncAction } from '#async-action-feedback'
 import { InboxEmptyPane } from '#components/inbox-empty-pane'
 import { InboxFilterBar } from '#components/inbox-filter-bar'
 import { InboxSortControl } from '#components/inbox-sort-control'
@@ -112,6 +113,7 @@ export function InboxView({
   onNewSession = () => undefined,
   mobileUpdateNotice,
 }: InboxViewProps) {
+  const activityFailed = useHasFailedAsyncAction()
   const [sortMenuOpen, setSortMenuOpen] = useState(false)
   const [localFilterQuery, setLocalFilterQuery] = useState('')
   const [localDialogOpen, setLocalDialogOpen] = useState(false)
@@ -206,6 +208,7 @@ export function InboxView({
         </span>
         {isMobile ? (
           <MobileNavigationActions
+            activityFailed={activityFailed}
             onOpenNavigation={onOpenNavigation}
             onOpenPalette={onOpenPalette}
             onNewSession={onNewSession}

@@ -11359,7 +11359,7 @@ it('marks phone navigation after an Activity action fails', async () => {
         container
           .querySelector<HTMLButtonElement>('.mobile-conversation-nav-toggle')
           ?.getAttribute('aria-label') ===
-        'Open navigation, Activity has failed actions',
+        'Open navigation, Activity has a failure',
     ),
   ).toBe(true)
 
@@ -11375,7 +11375,7 @@ it('marks phone navigation after an Activity action fails', async () => {
       null,
   })
   expect(snapshot()).toEqual({
-    label: 'Open navigation, Activity has failed actions',
+    label: 'Open navigation, Activity has a failure',
     failureMark: true,
   })
 })

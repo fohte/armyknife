@@ -3,12 +3,14 @@ import '#components/mobile-navigation-actions.css'
 import { Menu, Plus, Search } from 'lucide-react'
 
 type MobileNavigationActionsProps = {
+  activityFailed?: boolean
   onOpenNavigation: () => void
   onOpenPalette: () => void
   onNewSession?: () => void
 }
 
 export function MobileNavigationActions({
+  activityFailed = false,
   onOpenNavigation,
   onOpenPalette,
   onNewSession = () => undefined,
@@ -16,12 +18,19 @@ export function MobileNavigationActions({
   return (
     <div className="mobile-nav-actions">
       <button
-        aria-label="Open navigation"
+        aria-label={
+          activityFailed
+            ? 'Open navigation, Activity has a failure'
+            : 'Open navigation'
+        }
         className="mobile-nav-action"
         onClick={onOpenNavigation}
         type="button"
       >
         <Menu aria-hidden="true" size={19} />
+        {activityFailed ? (
+          <span className="mobile-nav-failure" aria-hidden="true" />
+        ) : null}
       </button>
       <button
         aria-label="New session"

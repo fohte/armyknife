@@ -4,6 +4,11 @@ import { act, type ComponentProps, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import {
+  AsyncActionFeedbackProvider,
+  type AsyncActionOutcome,
+  useAsyncActionStarter,
+} from '#async-action-feedback'
 import { InboxView } from '#components/inbox-view'
 import { listInboxItems } from '#inbox-items'
 import { type InboxSort, readInboxSort, writeInboxSort } from '#inbox-sort'
@@ -2169,3 +2174,84 @@ it('toggles dialog options while retaining other filter fields', () => {
     isOpen: true,
   })
 })
+
+it.each<{
+  state: string
+  run: () => Promise<AsyncActionOutcome>
+  label: string
+  failureMark: boolean
+}>([
+  {
+    state: 'running',
+    run: () => new Promise<AsyncActionOutcome>(() => undefined),
+    label: 'Open navigation',
+    failureMark: false,
+  },
+  {
+    state: 'succeeded',
+    run: () => Promise.resolve({ status: 'ranCommand' }),
+    label: 'Open navigation',
+    failureMark: false,
+  },
+  {
+    state: 'failed',
+    run: () =>
+      Promise.resolve({
+        status: 'commandFailed',
+        exitCode: 1,
+        error: 'The fixture action failed.',
+      }),
+    label: 'Open navigation, Activity has a failure',
+    failureMark: true,
+  },
+])(
+  'reflects a $state Activity action on phone navigation',
+  async ({ run, label, failureMark }) => {
+    function ActionHarness() {
+      const startAsyncAction = useAsyncActionStarter(() => undefined)
+      return (
+        <>
+          <button
+            className="start-activity-action"
+            type="button"
+            onClick={() => {
+              startAsyncAction({
+                kind: 'command',
+                sessionId: 'sample-progress',
+                sessionTitle: 'Add request metrics',
+                command: 'run fixture action',
+                run,
+              })
+            }}
+          >
+            Start Activity action
+          </button>
+          <InboxHarness props={{ isMobile: true }} />
+        </>
+      )
+    }
+
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <AsyncActionFeedbackProvider>
+          <ActionHarness />
+        </AsyncActionFeedbackProvider>,
+      )
+    })
+    await act(() => {
+      container
+        .querySelector<HTMLButtonElement>('.start-activity-action')
+        ?.click()
+      // Lets the action settle before act flushes.
+      return Promise.resolve()
+    })
+
+    const button = container.querySelector('.mobile-nav-action')
+    const snapshot = () => ({
+      label: button?.getAttribute('aria-label'),
+      failureMark: button?.querySelector('.mobile-nav-failure') !== null,
+    })
+    expect(snapshot()).toEqual({ label, failureMark })
+  },
+)
