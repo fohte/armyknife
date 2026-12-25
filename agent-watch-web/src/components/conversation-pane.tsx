@@ -283,6 +283,7 @@ export function ConversationPane({
         },
         opening: ownMessageJump.opening,
         linkOpening: linkedMessage !== null && !linkedMessageLookupFailed,
+        interruptions: ownMessageJump.interruptions,
         setError: setPaneError,
       }}
       linkedMessageMissing={linkedMessageMissing}
@@ -313,7 +314,9 @@ export function ConversationPane({
       onLoadNewer={loadNewer}
       linkedWindow={linkedWindow}
       onBackToLatest={() => {
+        // Gives up whatever is still on its way, a link or a key press.
         ownMessageJump.cancel()
+        linkedMessage?.onConsumed()
         exitLinkedWindow()
       }}
       {...(displayedConversation.messageImageSources === undefined

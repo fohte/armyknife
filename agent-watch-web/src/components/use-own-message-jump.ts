@@ -69,12 +69,16 @@ export function useOwnMessageJump(
   } | null>(null)
   // Negative, so that it matches no request of a link from outside.
   const lastRequestId = useRef(0)
+  // Counts what gives up a key press that has not been answered yet.
+  const interruptions = useRef(0)
 
   useEffect(() => {
     setJump(null)
   }, [sessionId])
   useEffect(() => {
-    if (linkedMessage !== null) setJump(null)
+    if (linkedMessage === null) return
+    interruptions.current += 1
+    setJump(null)
   }, [linkedMessage])
 
   const open = useCallback(
@@ -85,6 +89,7 @@ export function useOwnMessageJump(
     [sessionId],
   )
   const cancel = useCallback(() => {
+    interruptions.current += 1
     setJump(null)
   }, [])
   const jumpMessage = useMemo(
@@ -104,6 +109,7 @@ export function useOwnMessageJump(
     linkedMessage: linkedMessage ?? jumpMessage,
     open,
     cancel,
+    interruptions,
     opening: linkedMessage === null && jumpMessage !== null,
   }
 }

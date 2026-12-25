@@ -14,6 +14,8 @@ export type UnloadedOwnMessages = {
   opening: boolean
   // A link from outside is opening, and takes the place of a key press.
   linkOpening: boolean
+  // Changes when what was asked for before is no longer wanted.
+  interruptions: { current: number }
   setError: (message: string) => void
 }
 
@@ -94,8 +96,11 @@ export function useOwnMessageKeyboardNavigation({
       loadedCandidate: HTMLElement | undefined,
     ) => {
       fetching = true
+      const askedAt = source.interruptions.current
       const superseded = () =>
-        disposed || unloadedRef.current?.linkOpening === true
+        disposed ||
+        source.interruptions.current !== askedAt ||
+        unloadedRef.current?.linkOpening === true
       void requestJson(
         `/api/sessions/${encodeURIComponent(source.sessionId)}/own-message?${query}`,
         isOwnMessageResponse,
