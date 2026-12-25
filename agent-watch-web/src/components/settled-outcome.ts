@@ -1,9 +1,10 @@
 import { inboxKindLabel } from '#inbox-items'
 import type { ReferencedCard } from '#referenced-items'
-import type { ChatItem } from '#types'
+import type { ChatItem, SettledPermission } from '#types'
 
 export type SettledWord =
   | 'answered'
+  | 'approved'
   | 'no answer'
   | 'done'
   | 'rejected'
@@ -61,6 +62,7 @@ export function settledOutcome({
   card,
   question,
   closedAt,
+  permission,
   knownAt,
 }: {
   kind: string
@@ -70,6 +72,8 @@ export function settledOutcome({
   question?: QuestionMessage | undefined
   // When the pull request was closed.
   closedAt?: string | undefined
+  // How the permission request ended, once that is recorded.
+  permission?: SettledPermission | undefined
   // When this screen learned that the item was settled.
   knownAt: string
 }): SettledOutcome {
@@ -115,6 +119,11 @@ export function settledOutcome({
       return outcome('resumed')
     case 'Merge':
       return outcome('merged')
+    case 'Approve':
+    case 'Plan':
+      return permission === undefined
+        ? outcome('answered')
+        : { ...outcome(permission.outcome), at: permission.settledAt }
     default:
       return outcome('answered')
   }

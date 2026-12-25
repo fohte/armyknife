@@ -11,7 +11,7 @@ import type { InboxItem } from '#inbox-items'
 import { findItemPullRequest } from '#pull-request-merge-action'
 import { useReference } from '#reference-store'
 import { ReferencedItemsContext } from '#referenced-items'
-import type { ChatItem, Session } from '#types'
+import type { ChatItem, Session, SettledPermission } from '#types'
 
 // How the item was settled, or null while it has not been.
 export function useSettledOutcome({
@@ -20,6 +20,7 @@ export function useSettledOutcome({
   sessions,
   card,
   messages,
+  settledPermissions,
 }: {
   item: InboxItem
   settled: boolean
@@ -27,6 +28,7 @@ export function useSettledOutcome({
   // The card shown for the item.
   card: ChatItem | undefined
   messages: readonly ChatItem[]
+  settledPermissions: readonly SettledPermission[] | undefined
 }): SettledOutcome | null {
   const cards = useContext(ReferencedItemsContext)?.cards
   const { session, waiting } = item
@@ -46,6 +48,7 @@ export function useSettledOutcome({
     key: string
     at: string
     question: ReturnType<typeof findEndedQuestion>
+    permission: SettledPermission | undefined
   } | null>(null)
   if (!settled) {
     knownRef.current = null
@@ -56,10 +59,15 @@ export function useSettledOutcome({
       key: item.key,
       at: new Date().toISOString(),
       question: undefined,
+      permission: undefined,
     }
   }
-  // The first result stays: the same question may be asked, and answered, again.
+  // The first result stays: the same question may be asked, and answered, again,
+  // and the server drops an old permission result.
   knownRef.current.question ??= findEndedQuestion(messages, card)
+  knownRef.current.permission ??= settledPermissions?.find(
+    ({ requestId }) => requestId === waiting.requestId,
+  )
 
   return settledOutcome({
     kind: waiting.kind,
@@ -69,6 +77,7 @@ export function useSettledOutcome({
       waiting.kind === 'Merge'
         ? findItemPullRequest(sessions, item)?.pullRequest.closedAt
         : undefined,
+    permission: knownRef.current.permission,
     knownAt: knownRef.current.at,
   })
 }

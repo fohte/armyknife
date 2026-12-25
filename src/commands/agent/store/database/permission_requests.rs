@@ -9,6 +9,12 @@ use serde_json::Value;
 use super::{open_connection, read_session_strict, write_session};
 use crate::commands::agent::types::{MAIN_THREAD_AGENT_KEY, SessionStatus};
 
+mod settled;
+
+pub(crate) use settled::{RanTool, SettledPermissionRequest};
+pub(super) use settled::{close_permission_request, settled_permission_requests_from_connection};
+use settled::{retention_cutoff, settle_permission_request};
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "behavior", rename_all = "snake_case")]
 pub(crate) enum PermissionRequestDecision {
@@ -91,8 +97,10 @@ pub(super) fn insert_permission_request(
     tool_input: &Value,
 ) -> Result<()> {
     connection.execute(
-        "DELETE FROM permission_request_decision WHERE session_id = ?1 AND agent_key = ?2",
-        params![session_id, agent_key],
+        "DELETE FROM permission_request_decision
+         WHERE session_id = ?1
+             AND ((agent_key = ?2 AND settled_at IS NULL) OR settled_at < ?3)",
+        params![session_id, agent_key, retention_cutoff()],
     )?;
     connection.execute(
         "INSERT INTO permission_request_decision
@@ -139,7 +147,7 @@ pub(crate) fn permission_request_data_for_agents(
     let mut statement = connection.prepare(
         "SELECT tool_name, tool_input, decision IS NULL
          FROM permission_request_decision
-         WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3",
+         WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3 AND settled_at IS NULL",
     )?;
     let mut data = Vec::with_capacity(requests.len());
     for (agent_key, request_id) in requests {
@@ -193,7 +201,8 @@ pub(crate) fn resolve_permission_requests_with_answers(
         resolved_any |= transaction.execute(
             "UPDATE permission_request_decision
              SET decision = ?1, answers = ?2
-             WHERE session_id = ?3 AND agent_key = ?4 AND request_id = ?5 AND decision IS NULL",
+             WHERE session_id = ?3 AND agent_key = ?4 AND request_id = ?5
+                 AND decision IS NULL AND settled_at IS NULL",
             params![decision, answers, session_id, agent_key, request_id],
         )? == 1;
     }
@@ -215,7 +224,7 @@ pub(super) fn permission_request_data_from_connection(
         .query_row(
             "SELECT tool_name, tool_input, decision IS NULL
              FROM permission_request_decision
-             WHERE session_id = ?1 AND request_id = ?2",
+             WHERE session_id = ?1 AND request_id = ?2 AND settled_at IS NULL",
             params![session_id, request_id],
             |row| {
                 let tool_name = row.get(0)?;
@@ -275,7 +284,7 @@ pub(crate) fn resolve_permission_request_with_answers(
     let current_decision = transaction
         .query_row(
             "SELECT decision FROM permission_request_decision
-             WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3",
+             WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3 AND settled_at IS NULL",
             params![session_id, agent_key, request_id],
             |row| row.get::<_, Option<String>>(0),
         )
@@ -292,7 +301,8 @@ pub(crate) fn resolve_permission_request_with_answers(
     let changed = transaction.execute(
         "UPDATE permission_request_decision
          SET decision = ?1, answers = ?2
-         WHERE session_id = ?3 AND agent_key = ?4 AND request_id = ?5 AND decision IS NULL",
+         WHERE session_id = ?3 AND agent_key = ?4 AND request_id = ?5
+             AND decision IS NULL AND settled_at IS NULL",
         params![
             serde_json::to_string(decision)?,
             answers.map(serde_json::to_string).transpose()?,
@@ -322,7 +332,7 @@ fn poll_permission_request_from(
     let decision = connection
         .query_row(
             "SELECT decision FROM permission_request_decision
-             WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3",
+             WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3 AND settled_at IS NULL",
             params![session_id, agent_key, request_id],
             |row| row.get::<_, Option<String>>(0),
         )
@@ -354,7 +364,7 @@ fn finalize_permission_request_from(
     let request = transaction
         .query_row(
             "SELECT decision, tool_input, answers, tool_name FROM permission_request_decision
-             WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3",
+             WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3 AND settled_at IS NULL",
             params![session_id, agent_key, request_id],
             |row| {
                 Ok((
@@ -370,29 +380,26 @@ fn finalize_permission_request_from(
         transaction.commit()?;
         return Ok(PermissionRequestWait::Finished);
     };
-    let delete_request = || {
-        transaction.execute(
-            "DELETE FROM permission_request_decision
-             WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3",
-            params![session_id, agent_key, request_id],
-        )
-    };
     let Some(mut session) =
         session.filter(|session| permission_request_is_current(session, agent_key, request_id))
     else {
-        delete_request()?;
+        close_permission_request(&transaction, session_id, request_id, None)?;
         transaction.commit()?;
         return Ok(PermissionRequestWait::Finished);
     };
-    let decision = decision
+    let saved_decision: Option<PermissionRequestDecision> = decision
         .map(|decision| serde_json::from_str(&decision))
-        .transpose()?
-        .or(expiration_decision);
-    let Some(decision) = decision else {
+        .transpose()?;
+    let outcome = match &saved_decision {
+        Some(PermissionRequestDecision::Allow) => "approved",
+        Some(PermissionRequestDecision::Deny { .. }) => "rejected",
+        None => "no answer",
+    };
+    let Some(decision) = saved_decision.or(expiration_decision) else {
         transaction.commit()?;
         return Ok(PermissionRequestWait::Pending);
     };
-    delete_request()?;
+    settle_permission_request(&transaction, session_id, request_id, outcome)?;
 
     session.pending_permission_agent_ids.remove(agent_key);
     session.pending_permission_request_ids.remove(agent_key);
@@ -444,6 +451,7 @@ mod tests {
     use rstest::fixture;
     use tempfile::TempDir;
 
+    use super::settled::tests::{cobalt, settled};
     use super::*;
     use crate::commands::agent::types::Session;
 
@@ -870,6 +878,79 @@ mod tests {
                 expected_status,
                 expected_tool,
                 expected_tool,
+            ),
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::allowed(Some(PermissionRequestDecision::Allow), "approved")]
+    #[case::denied(Some(deny()), "rejected")]
+    #[case::expired(None, "no answer")]
+    fn a_wait_that_the_hook_ends_keeps_its_outcome(
+        pending_bash_request: TempDir,
+        #[case] saved_decision: Option<PermissionRequestDecision>,
+        #[case] expected: &str,
+    ) {
+        if let Some(decision) = saved_decision {
+            resolve_permission_request(
+                pending_bash_request.path(),
+                "session-cobalt",
+                MAIN_THREAD_AGENT_KEY,
+                "request-cobalt",
+                &decision,
+            )
+            .expect("decision should be saved");
+        }
+        PermissionRequestWaiter::open(pending_bash_request.path())
+            .expect("waiter should open")
+            .expire_with_deny(
+                "session-cobalt",
+                MAIN_THREAD_AGENT_KEY,
+                "request-cobalt",
+                "timeout fixture",
+            )
+            .expect("wait should finish");
+
+        assert_eq!(settled(pending_bash_request.path()), [cobalt(expected)]);
+    }
+
+    // The session still names the request, so only the row itself says it ended.
+    #[rstest::rstest]
+    fn a_settled_request_reads_as_removed(pending_bash_request: TempDir) {
+        let path = pending_bash_request.path();
+        let connection = open_connection(path).expect("database should open");
+        settle_permission_request(&connection, "session-cobalt", "request-cobalt", "approved")
+            .expect("request should settle");
+        let requests = [(
+            MAIN_THREAD_AGENT_KEY.to_string(),
+            "request-cobalt".to_string(),
+        )];
+        resolve_permission_requests_with_answers(path, "session-cobalt", &requests, &deny(), None)
+            .expect("batch resolution should succeed");
+
+        assert_eq!(
+            (
+                permission_request_data(path, "session-cobalt", "request-cobalt")
+                    .expect("request should load"),
+                permission_request_data_for_agents(path, "session-cobalt", &requests)
+                    .expect("requests should load"),
+                resolve_permission_request(
+                    path,
+                    "session-cobalt",
+                    MAIN_THREAD_AGENT_KEY,
+                    "request-cobalt",
+                    &deny(),
+                )
+                .expect("resolution should succeed"),
+                poll_request(path, "session-cobalt", "request-cobalt"),
+                settled(path),
+            ),
+            (
+                None,
+                vec![None],
+                PermissionRequestResolution::Missing,
+                PermissionRequestWait::Finished,
+                vec![cobalt("approved")],
             ),
         );
     }

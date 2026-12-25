@@ -170,6 +170,7 @@ export function InboxItemPane({
     sessions,
     card: content.card?.message,
     messages: displayedConversation.messages,
+    settledPermissions: conversation.settledPermissions,
   })
   const settledWord = outcome?.word
   useLayoutEffect(() => {

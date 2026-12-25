@@ -452,6 +452,7 @@ fn app(
     let pending_cards_store = read_store.clone();
     let permission_request_store = read_store.clone();
     let permission_denied_store = read_store.clone();
+    let settled_permission_store = read_store.clone();
     let agent_file_store = read_store.clone();
     let session_list_store = read_store.clone();
     app_with_assets_and_queued_prompt_loaders_and_restart_signal(
@@ -500,6 +501,9 @@ fn app(
         })
         .with_permission_request_data_loader(move |session_id, request_id| {
             permission_request_store.permission_request_data(session_id, request_id)
+        })
+        .with_settled_permission_request_loader(move |session_id| {
+            settled_permission_store.settled_permission_requests(session_id)
         })
         .with_permission_denied_loader(move |session_id| {
             permission_denied_store.permission_denied_operations(session_id)
