@@ -64,7 +64,16 @@
   text-align: right;
 }
 
-/* Send now and Cancel in the name row of a message waiting for idle. */
+/* A row without buttons is as tall as one with them. */
+.chat-from[data-unread='true'] {
+  min-height: 24px;
+}
+
+.chat-user-group[data-mobile='true'] .chat-from[data-unread='true'] {
+  min-height: 44px;
+}
+
+/* Send now and Cancel in the name row of a message the agent has not read. */
 .chat-from:has(> .chat-held-actions) {
   gap: 6px;
 }

@@ -438,3 +438,77 @@ it('offers no retry for a message that is no longer held', async () => {
     buttons: ['Dismiss'],
   })
 })
+
+const queuedMessage = (id: string): ChatItem => ({
+  type: 'queued_user',
+  content: [{ type: 'text', text: id }],
+  queuedPromptId: id,
+})
+
+const rowButtons = () =>
+  Array.from(document.querySelectorAll('.chat-user-group'), (row) =>
+    Array.from(
+      row.querySelectorAll<HTMLButtonElement>('.chat-held-actions button'),
+      (button) =>
+        `${button.textContent}${button.disabled ? ' (disabled)' : ''}`,
+    ),
+  )
+
+it.each([
+  {
+    name: 'one queued message on Claude Code',
+    engine: 'claude' as const,
+    ids: ['first'],
+    buttons: [['Send now', 'Cancel']],
+  },
+  {
+    name: 'two queued messages on Claude Code',
+    engine: 'claude' as const,
+    ids: ['first', 'second'],
+    buttons: [['Cancel'], ['Send all 2 now', 'Cancel']],
+  },
+  {
+    name: 'two queued messages on Codex',
+    engine: 'codex' as const,
+    ids: ['first', 'second'],
+    buttons: [[], ['Send all 2 now']],
+  },
+])('offers the buttons of $name', async ({ engine, ids, buttons }) => {
+  await renderPane(
+    // Input typed in the terminal has no ID and is not counted.
+    () => [
+      { type: 'queued_user', content: [{ type: 'text', text: 'typed' }] },
+      ...ids.map(queuedMessage),
+    ],
+    cancelledResponse,
+    { ...session, engine },
+  )
+  await waitFor(() => document.querySelector('.chat-held-actions') !== null)
+
+  expect(rowButtons()).toEqual([[], ...buttons])
+})
+
+it('sends all queued messages and disables their buttons meanwhile', async () => {
+  const urls: string[] = []
+  await renderPane(
+    () => ['first', 'second'].map(queuedMessage),
+    (url) => {
+      urls.push(url)
+      return new Promise<Response>(() => undefined)
+    },
+  )
+  await waitFor(() => document.querySelector('.chat-held-actions') !== null)
+
+  await act(async () =>
+    userEvent.click(find('.chat-held-actions button:not(.chat-held-cancel)')),
+  )
+
+  const snapshot = () => ({ urls, buttons: rowButtons() })
+  expect(snapshot()).toEqual({
+    urls: ['/api/sessions/held-session/queued-prompts/second/send-now'],
+    buttons: [
+      ['Cancel (disabled)'],
+      ['Send all 2 now (disabled)', 'Cancel (disabled)'],
+    ],
+  })
+})

@@ -6,18 +6,22 @@ import {
   useAsyncActionStarter,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
+import { userCommandResult } from '#components/own-message'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import { prependSessionAttachments } from '#components/use-attachments'
 import { prependComposerDraftForSession } from '#components/use-composer-draft'
 import { isOkResponse, postQueuedPromptAction } from '#queued-prompt-http'
-import type { ChatItem } from '#types'
+import type { ChatItem, Session } from '#types'
 
 export type HeldPromptProps = {
   // Send now and Cancel cannot be used: one of them is running, the message is
   // already cancelled, or the server does not have it yet.
   busy: boolean
-  onSendNow: () => void
-  onCancel: () => void
+  sendLabel?: string
+  // Left out on all but the last of several queued messages, which sends them all.
+  onSendNow?: () => void
+  // Left out where the engine cannot take the message back.
+  onCancel?: () => void
 }
 
 type CancelResponse = {
@@ -60,15 +64,30 @@ function failure(
     : { status, error: message }
 }
 
-// Send now and Cancel of the messages the server holds until the session is
-// idle.
+// Handed to the agent from watch-web and not read yet.
+function isQueued(message: ChatItem) {
+  return (
+    message.type === 'queued_user' &&
+    message.whenIdle !== true &&
+    message.undelivered !== true &&
+    message.queuedPromptId !== undefined &&
+    userCommandResult(message) === null
+  )
+}
+
+// Send now and Cancel of the messages the agent has not read.
 export function useHeldPromptActions({
   sessionId,
   sessionTitle,
+  sessionEngine,
+  messages,
   onRefresh,
 }: {
   sessionId: string
   sessionTitle: string
+  sessionEngine: Session['engine']
+  // Every loaded range, the latest last. The ranges can overlap.
+  messages: readonly ChatItem[]
   onRefresh: () => Promise<void>
 }) {
   const startAsyncAction = useAsyncActionStarter(() => undefined)
@@ -141,26 +160,56 @@ export function useHeldPromptActions({
     })
   }
 
+  const queuedIds = messages.flatMap((message) =>
+    isQueued(message) && message.type === 'queued_user'
+      ? [message.queuedPromptId]
+      : [],
+  )
+  const queuedCount = new Set(queuedIds).size
+  const lastQueuedId = queuedIds.at(-1)
+  const runningActions = actions.filter((action) =>
+    isAsyncActionRunningStatus(action.status),
+  )
+  // Send now on a queued message hands over all of them.
+  const sendingQueued = runningActions.some(
+    (action) =>
+      action.kind === 'send_held_message' &&
+      queuedIds.includes(action.queuedPromptId),
+  )
+
   return (message: ChatItem): HeldPromptProps | undefined => {
-    if (message.type !== 'queued_user' || message.whenIdle !== true) return
+    if (message.type !== 'queued_user') return
+    const queued = isQueued(message)
+    if (!queued && message.whenIdle !== true) return
     const id = message.queuedPromptId
+    const sends = !queued || queuedCount === 1 || id === lastQueuedId
+    const cancels = !queued || sessionEngine !== 'codex'
+    if (!sends && !cancels) return
     return {
       busy:
         // The server does not have the message yet.
         message.sending === true ||
         id === undefined ||
         cache?.isPromptCancelled(id) === true ||
-        actions.some(
-          (action) =>
-            action.queuedPromptId === id &&
-            isAsyncActionRunningStatus(action.status),
-        ),
-      onSendNow: () => {
-        if (id !== undefined) sendNow(id)
-      },
-      onCancel: () => {
-        if (id !== undefined) cancel(id)
-      },
+        (queued && sendingQueued) ||
+        runningActions.some((action) => action.queuedPromptId === id),
+      ...(queued && queuedCount > 1
+        ? { sendLabel: `Send all ${String(queuedCount)} now` }
+        : {}),
+      ...(sends
+        ? {
+            onSendNow: () => {
+              if (id !== undefined) sendNow(id)
+            },
+          }
+        : {}),
+      ...(cancels
+        ? {
+            onCancel: () => {
+              if (id !== undefined) cancel(id)
+            },
+          }
+        : {}),
     }
   }
 }

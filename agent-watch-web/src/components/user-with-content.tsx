@@ -196,25 +196,29 @@ export function UserWithContent({
       }
     >
       {commandResult === null ? (
-        <div className="chat-from">
+        <div className="chat-from" data-unread={unread ? 'true' : undefined}>
           {label}
-          {waits && held !== undefined ? (
+          {unread && held !== undefined ? (
             <span className="chat-held-actions">
-              <button
-                type="button"
-                disabled={held.busy}
-                onClick={held.onSendNow}
-              >
-                Send now
-              </button>
-              <button
-                className="chat-held-cancel"
-                type="button"
-                disabled={held.busy}
-                onClick={held.onCancel}
-              >
-                Cancel
-              </button>
+              {held.onSendNow === undefined ? null : (
+                <button
+                  type="button"
+                  disabled={held.busy}
+                  onClick={held.onSendNow}
+                >
+                  {held.sendLabel ?? 'Send now'}
+                </button>
+              )}
+              {held.onCancel === undefined ? null : (
+                <button
+                  className="chat-held-cancel"
+                  type="button"
+                  disabled={held.busy}
+                  onClick={held.onCancel}
+                >
+                  Cancel
+                </button>
+              )}
             </span>
           ) : null}
           {time !== null && !unread && (

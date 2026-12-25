@@ -187,19 +187,16 @@ export function applyConversationOperation(
             content.push({ type: 'file' as const, name })
           }
         }
+        const standIn = {
+          type: 'queued_user' as const,
+          content,
+          sending: true,
+          ...(operation.queuedPromptId === undefined
+            ? {}
+            : { queuedPromptId: operation.queuedPromptId }),
+        }
         if (operation.whenIdle === true) {
-          messages = [
-            ...messages,
-            {
-              type: 'queued_user',
-              content,
-              whenIdle: true,
-              sending: true,
-              ...(operation.queuedPromptId === undefined
-                ? {}
-                : { queuedPromptId: operation.queuedPromptId }),
-            },
-          ]
+          messages = [...messages, { ...standIn, whenIdle: true }]
         } else {
           // The server lists the messages waiting for idle after all others.
           const held = messages.findIndex(
@@ -209,7 +206,7 @@ export function applyConversationOperation(
           const end = held < 0 ? messages.length : held
           messages = [
             ...messages.slice(0, end),
-            { type: 'queued_user', content },
+            standIn,
             ...messages.slice(end),
           ]
         }
