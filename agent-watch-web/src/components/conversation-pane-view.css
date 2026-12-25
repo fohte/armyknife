@@ -364,6 +364,8 @@
   margin: 0;
   color: var(--aw-text-secondary);
   font-size: 12px;
+  /* A fractional height would move the messages below it off whole pixels. */
+  line-height: 19px;
   text-align: center;
 }
 

@@ -372,6 +372,10 @@ it('keeps the reading position when an older page reaches the start', async () =
       null,
   })
   const before = read()
+  act(() => {
+    find('.conversation-load-older').click()
+  })
+  await render(latest, { start: older.length, loadingOlder: true })
   await render([...older, ...latest], { start: 0 })
 
   const actual = () => ({ before, after: read() })

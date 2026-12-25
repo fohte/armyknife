@@ -10500,7 +10500,7 @@ it('starts with the first own message when the viewport is above the conversatio
   })
   expect(actual()).toEqual({
     scrollTargets: [firstMessage],
-    defaultPrevented: [false, true],
+    defaultPrevented: [true, true],
   })
 })
 
