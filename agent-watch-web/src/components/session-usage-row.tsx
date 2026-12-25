@@ -29,8 +29,12 @@ export function SessionUsageRow({
   const visibleRoleStatus = isVisiblePersistentWorkTypeStatus(workTypeStatus)
     ? workTypeStatus
     : null
-  if (usage === null && visibleRoleStatus === null) return null
   const context = usage?.context ?? null
+  // The phone line leaves out the engine and version.
+  const hasUsage = isMobile
+    ? (usage?.model ?? usage?.effort ?? context) !== null
+    : usage !== null
+  if (!hasUsage && visibleRoleStatus === null) return null
   return (
     <div
       aria-label="Session usage"
@@ -46,12 +50,31 @@ export function SessionUsageRow({
           status={visibleRoleStatus}
         />
       )}
-      {visibleRoleStatus !== null && usage !== null ? (
+      {!isMobile && visibleRoleStatus !== null && usage !== null ? (
         <span aria-hidden="true" className="session-usage-separator">
           |
         </span>
       ) : null}
-      {usage === null ? null : (
+      {usage === null || !hasUsage ? null : isMobile ? (
+        <span className="session-usage-values">
+          {usage.model !== null ? (
+            <span className="session-usage-model">{usage.model}</span>
+          ) : null}
+          {usage.effort !== null ? <span>{usage.effort}</span> : null}
+          {context !== null ? (
+            <span
+              aria-label="Context used"
+              aria-valuemax={100}
+              aria-valuemin={0}
+              aria-valuenow={context.usedPercentage}
+              className="session-usage-percentage"
+              role="meter"
+            >
+              {String(context.usedPercentage)}%
+            </span>
+          ) : null}
+        </span>
+      ) : (
         <>
           <span
             className="session-usage-engine"

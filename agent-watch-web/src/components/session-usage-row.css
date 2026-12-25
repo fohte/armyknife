@@ -15,11 +15,28 @@
 
 .session-usage-row[data-mobile='true'] {
   width: 100%;
-  gap: 2px 8px;
   margin: 0;
-  padding: 0 14px max(24px, env(safe-area-inset-bottom));
+  padding: 0 16px max(24px, env(safe-area-inset-bottom));
   background: var(--aw-bg-surface);
-  font-size: 11px;
+}
+
+/* Moves to its own line as a whole when the role leaves too little room. */
+.session-usage-values {
+  display: flex;
+  max-width: 100%;
+  flex: 1 0 auto;
+  gap: 8px;
+}
+
+/* The only value that gives way when the values are wider than the screen. */
+.session-usage-values > .session-usage-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-usage-percentage {
+  margin-left: auto;
+  color: #a1a1aa;
 }
 
 .session-usage-engine,

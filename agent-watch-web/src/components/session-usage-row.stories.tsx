@@ -95,16 +95,39 @@ export const MissingUsageIsHidden: Story = {
   args: { usage: null },
 }
 
-export const MobileWrapsTheUsageRow: Story = {
-  name: 'The row wraps its values on a narrow screen',
-  args: { usage: claudeUsage, isMobile: true },
-  decorators: [
-    (Story) => (
-      <div style={{ width: '360px', background: '#0a0a0a' }}>
-        <Story />
-      </div>
-    ),
-  ],
+const phoneWidth: NonNullable<Story['decorators']> = [
+  (Story) => (
+    <div style={{ width: '390px', background: '#0a0a0a' }}>
+      <Story />
+    </div>
+  ),
+]
+
+export const PhoneShowsModelEffortAndContext: Story = {
+  name: 'The phone row shows the model, effort, and context used on one line',
+  args: { isMobile: true },
+  decorators: phoneWidth,
+}
+
+export const PhoneShowsTheRoleBeforeTheValues: Story = {
+  name: 'The phone row puts the role before the model on the same line',
+  args: { isMobile: true, workTypeStatus: appliedRoleStatus },
+  decorators: phoneWidth,
+}
+
+export const PhoneWrapsTheValuesAfterTheRoleState: Story = {
+  name: 'The phone row moves its values to a second line after a pending role',
+  args: {
+    isMobile: true,
+    workTypeStatus: { ...appliedRoleStatus, status: 'pending' },
+  },
+  decorators: phoneWidth,
+}
+
+export const PhoneShowsOnlyTheRole: Story = {
+  name: 'The phone row shows only the role when there is no usage',
+  args: { usage: null, isMobile: true, workTypeStatus: appliedRoleStatus },
+  decorators: phoneWidth,
 }
 
 export const RolePopoverIsOpen: Story = {
