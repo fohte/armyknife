@@ -13,7 +13,6 @@ import {
   type ConversationStatusBandState,
   groupRunningWork,
   namedRunningWork,
-  type RunningWorkGroup,
 } from '#components/conversation-status-band-state'
 import { formatElapsedTime } from '#components/format-elapsed-time'
 import { MarkdownMessage } from '#components/markdown-message'
@@ -206,7 +205,6 @@ export function ConversationStatusBand({
           </div>
           {backgroundTasks.length > 0 ? (
             <BackgroundTaskDisclosure
-              groups={workByKind}
               tasks={backgroundTasks}
               defaultOpen={defaultBackgroundTasksExpanded}
             />
@@ -315,7 +313,6 @@ export function ConversationStatusBand({
           <div className="conversation-status-band-compact-main">
             {statusRow}
             <BackgroundTaskDisclosure
-              groups={workByKind}
               tasks={backgroundTasks}
               defaultOpen={defaultBackgroundTasksExpanded}
             />
@@ -367,18 +364,16 @@ function BackgroundTaskDetail({
 }
 
 function BackgroundTaskDisclosure({
-  groups,
   tasks,
   defaultOpen = false,
 }: {
-  groups: readonly RunningWorkGroup[]
   tasks: readonly BackgroundTask[]
   defaultOpen?: boolean
 }) {
   return (
     <details className="conversation-status-band-tasks" open={defaultOpen}>
       <summary>
-        <RunningWorkCounts groups={groups} />
+        <RunningWorkCounts groups={groupRunningWork(tasks)} />
         <span
           className="conversation-status-band-tasks-chevron"
           aria-hidden="true"
