@@ -93,8 +93,10 @@ export const WithoutDate: Story = {
   },
 }
 
+// The ticks and the tooltip are placed against the timeline area, so the width of
+// a phone is given to one.
 const phone: NonNullable<Story['decorators']> = (Story) => (
-  <div style={{ width: '390px' }}>
+  <div className="conversation-timeline-area" style={{ width: '390px' }}>
     <Story />
   </div>
 )
