@@ -6,7 +6,7 @@ import {
   type SessionUsage,
 } from '#agent-usage'
 import { ConversationRepoLine } from '#components/conversation-repo-line'
-import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
+import { parentSessionLink } from '#components/parent-session-link'
 import type { Session } from '#types'
 
 export function SessionInfoSheetSummary({
@@ -21,10 +21,8 @@ export function SessionInfoSheetSummary({
   worktreePathTooltipOpen?: boolean | undefined
 }) {
   const { parent } = session
-  const parentTitle =
-    parent?.title == null || parent.title === ''
-      ? UNTITLED_SESSION_TITLE
-      : parent.title
+  const parentLink =
+    parent === null ? null : parentSessionLink(parent, onSelectSession)
   const context = usage?.context ?? null
   const measures = [
     context === null
@@ -34,18 +32,10 @@ export function SessionInfoSheetSummary({
   ].filter((measure) => measure !== null)
   return (
     <div className="session-info-sheet-summary">
-      {parent === null ? null : (
-        <a
-          className="session-info-sheet-parent"
-          href={`#${encodeURIComponent(parent.id)}`}
-          aria-label={`Parent session: ${parentTitle}`}
-          onClick={(event) => {
-            event.preventDefault()
-            onSelectSession(parent.id)
-          }}
-        >
+      {parentLink === null ? null : (
+        <a className="session-info-sheet-parent" {...parentLink.linkProps}>
           <span>Parent</span>
-          <span>{parentTitle}</span>
+          <span>{parentLink.title}</span>
           <span aria-hidden="true">▸</span>
         </a>
       )}

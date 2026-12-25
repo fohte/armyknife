@@ -1202,8 +1202,7 @@ it('opens phone message actions on tap and closes them on an outside tap', () =>
   expect(actual).toEqual('true\n')
 })
 
-// The phone shows the branch in its info sheet, not in the header.
-function renderHeaderWithWorktreePath(
+function renderWorktreePathBranch(
   worktreePath: string | null,
   isMobile = true,
 ) {
@@ -14305,7 +14304,7 @@ it.each([
 
 it('opens the worktree path after a touch long press and release', () => {
   vi.useFakeTimers()
-  const trigger = renderHeaderWithWorktreePath(
+  const trigger = renderWorktreePathBranch(
     '/workspace/sample/project/.worktrees/queue-recovery',
   )
 
@@ -14346,7 +14345,7 @@ it('opens the worktree path after a touch long press and release', () => {
 
 it('cancels the worktree path popup when touch ends before a long press', () => {
   vi.useFakeTimers()
-  const trigger = renderHeaderWithWorktreePath(
+  const trigger = renderWorktreePathBranch(
     '/workspace/sample/project/.worktrees/queue-recovery',
   )
 
@@ -14380,7 +14379,7 @@ it.each([
 ])(
   'does not open the worktree path popup on a short $input',
   ({ pointerType, isMobile }) => {
-    const trigger = renderHeaderWithWorktreePath(
+    const trigger = renderWorktreePathBranch(
       '/workspace/sample/project/.worktrees/queue-recovery',
       isMobile,
     )
@@ -14412,7 +14411,7 @@ it.each([
 
 it('cancels the worktree path popup when touch moves before a long press', () => {
   vi.useFakeTimers()
-  const trigger = renderHeaderWithWorktreePath(
+  const trigger = renderWorktreePathBranch(
     '/workspace/sample/project/.worktrees/queue-recovery',
   )
 
@@ -14452,7 +14451,7 @@ it('cancels the worktree path popup when touch moves before a long press', () =>
 })
 
 it('prevents the context menu only for touch input', () => {
-  const trigger = renderHeaderWithWorktreePath(
+  const trigger = renderWorktreePathBranch(
     '/workspace/sample/project/.worktrees/queue-recovery',
   )
   const touchMenu = new MouseEvent('contextmenu', {
@@ -14503,7 +14502,7 @@ it('prevents the context menu only for touch input', () => {
 })
 
 it('does not render a worktree path popup when its path is null', () => {
-  const trigger = renderHeaderWithWorktreePath(null)
+  const trigger = renderWorktreePathBranch(null)
 
   const snapshot = () => ({
     triggerTabIndex: trigger.tabIndex,
@@ -14518,7 +14517,7 @@ it('does not render a worktree path popup when its path is null', () => {
 })
 
 it('opens the worktree path popup when its branch receives keyboard focus', async () => {
-  const trigger = renderHeaderWithWorktreePath(
+  const trigger = renderWorktreePathBranch(
     '/workspace/sample/project/.worktrees/queue-recovery',
   )
   const sentinel = document.createElement('button')

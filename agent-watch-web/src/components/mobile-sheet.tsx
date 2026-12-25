@@ -46,12 +46,12 @@ export function MobileSheet({
     if (!canDismiss) return
 
     // A sheet opened from this one, a dialog such as the full view of a file,
-    // and the toasts are outside this one's DOM.
+    // the toasts, and the worktree path popup are outside this one's DOM.
     const isInAnotherLayer = (target: EventTarget | null) => {
       const layer =
         target instanceof Element
           ? target.closest(
-              'dialog, .mobile-sheet-overlay, .async-action-toast-stack, .async-action-activity-backdrop',
+              'dialog, .mobile-sheet-overlay, .async-action-toast-stack, .async-action-activity-backdrop, .conversation-worktree-path-positioner',
             )
           : null
       return layer !== null && !layer.contains(overlayRef.current)
