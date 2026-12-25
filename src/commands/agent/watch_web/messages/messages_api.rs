@@ -16,7 +16,7 @@ use super::conversation::{
 };
 use super::pending_cards::{PendingCard, descendant_pending_cards};
 use super::range::MessageRange;
-use super::routes::MessagesRouteState;
+use super::routes::{MessagesRouteState, RouteLoaders};
 use crate::commands::agent::store::{SettledPermissionRequest, WatchWebTargetCondition};
 
 type LoadedConversationData = (
@@ -156,9 +156,7 @@ pub(super) async fn get_messages(
         let mut pending_cards = std::mem::take(&mut conversation.pending_cards);
         pending_cards.extend(descendant_pending_cards(&session_id, &loaders));
         super::answer_images::attach_pending_cards(&mut pending_cards);
-        for result in (loaders.until_done_results)(&session_id)? {
-            insert_until_done_result_event(&mut conversation.messages, &result);
-        }
+        insert_until_done_result_events(&mut conversation.messages, &session_id, &loaders)?;
         conversation.update_metadata();
         if pending_prompt_ids.is_empty() {
             conversation.confirmed_queued_prompt_ids.clear();
@@ -227,6 +225,17 @@ pub(super) async fn get_messages(
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
+}
+
+pub(super) fn insert_until_done_result_events(
+    messages: &mut Vec<super::ChatItem>,
+    session_id: &str,
+    loaders: &RouteLoaders,
+) -> Result<()> {
+    for result in (loaders.until_done_results)(session_id)? {
+        insert_until_done_result_event(messages, &result);
+    }
+    Ok(())
 }
 
 fn until_done_result_text(

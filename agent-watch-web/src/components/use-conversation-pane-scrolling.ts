@@ -23,6 +23,7 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     linkedMessageLookupPending = false,
     linkedMessageLookupFailed = false,
     linkedMessage = null,
+    unloadedOwnMessages,
     activeSessionTabId = 'conversation',
     loadingOlder = false,
     onLoadOlder = () => undefined,
@@ -91,6 +92,7 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     isConversationTabActive: activeSessionTabId === 'conversation',
     isMobile,
     scrollRef: conversationScroll.scrollRef,
+    unloaded: unloadedOwnMessages,
   })
 
   return conversationScroll

@@ -7632,6 +7632,205 @@ it('jumps between own messages with Alt-arrow shortcuts', () => {
   })
 })
 
+const unloadedOwnEpoch = 'fixture-own-epoch'
+
+function ownMessagePage(
+  start: number,
+  text: string,
+  replies: number,
+  newerCount: number,
+) {
+  return {
+    ...messagesResponse(
+      [
+        { type: 'user', id: `fixture-own-${String(start)}`, text },
+        ...Array.from({ length: replies }, (_, offset) => ({
+          type: 'assistant' as const,
+          id: `fixture-reply-${String(start + offset + 1)}`,
+          text: 'A reply.',
+        })),
+      ],
+      [],
+      { start, total: 101, epoch: unloadedOwnEpoch },
+    ),
+    newerCount,
+  }
+}
+
+async function renderLatestOwnMessage(
+  respond: (url: string) => Promise<Response> | undefined,
+) {
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    const response = respond(url)
+    if (response !== undefined) return response
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(100, 'The latest message.', 0, 0)),
+      )
+    }
+    return Promise.resolve(
+      jsonResponse(url.endsWith('/actions') ? actions : {}),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+        />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForMessagePage(() => true, 'fixture-own-100')
+  return {
+    ownMessageRequests: () =>
+      fetcher.mock.calls
+        .map(([input]) => requestUrl(input))
+        .filter((url) => url.includes('/own-message')),
+  }
+}
+
+function renderedMessageIds(selector = '[data-message-id]') {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(selector),
+    (element) => element.dataset['messageId'],
+  )
+}
+
+it('walks through own messages that are not loaded with Alt-arrow shortcuts', async () => {
+  let resolveSecondWindow: (response: Response) => void = () => undefined
+  const secondWindow = new Promise<Response>((resolve) => {
+    resolveSecondWindow = resolve
+  })
+  const { ownMessageRequests } = await renderLatestOwnMessage((url) => {
+    if (url.includes('/own-message?before=100&')) {
+      return Promise.resolve(jsonResponse({ messageId: 'fixture-own-10' }))
+    }
+    if (url.includes('/own-message?after=12&')) {
+      return Promise.resolve(jsonResponse({ messageId: 'fixture-own-60' }))
+    }
+    if (url.includes('around=fixture-own-10')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
+      )
+    }
+    if (url.includes('around=fixture-own-60')) return secondWindow
+    return undefined
+  })
+  const highlighted = () =>
+    renderedMessageIds('[data-conversation-message-highlighted="true"]')
+
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => highlighted().includes('fixture-own-10'))
+  const earlier = {
+    messages: renderedMessageIds(),
+    highlighted: highlighted(),
+  }
+  dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
+  await waitForState(() => ownMessageRequests().length === 2)
+  const whileFetching = renderedMessageIds()
+  await act(async () => {
+    resolveSecondWindow(
+      jsonResponse(ownMessagePage(60, 'A middle message.', 1, 39)),
+    )
+    await secondWindow
+  })
+  await waitForState(() => highlighted().includes('fixture-own-60'))
+
+  const actual = () => ({
+    earlier,
+    whileFetching,
+    later: { messages: renderedMessageIds(), highlighted: highlighted() },
+    ownMessageRequests: ownMessageRequests(),
+  })
+  expect(actual()).toEqual({
+    earlier: {
+      messages: ['fixture-own-10', 'fixture-reply-11', 'fixture-own-100'],
+      highlighted: ['fixture-own-10'],
+    },
+    whileFetching: ['fixture-own-10', 'fixture-reply-11', 'fixture-own-100'],
+    later: {
+      messages: ['fixture-own-60', 'fixture-reply-61', 'fixture-own-100'],
+      highlighted: ['fixture-own-60'],
+    },
+    ownMessageRequests: [
+      `/api/sessions/sample-session/own-message?before=100&epoch=${unloadedOwnEpoch}`,
+      `/api/sessions/sample-session/own-message?after=12&epoch=${unloadedOwnEpoch}`,
+    ],
+  })
+})
+
+it('stays put on Alt-ArrowUp when no earlier own message exists', async () => {
+  const { ownMessageRequests } = await renderLatestOwnMessage((url) =>
+    url.includes('/own-message?')
+      ? Promise.resolve(jsonResponse({ messageId: null }))
+      : undefined,
+  )
+  const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+
+  await act(async () => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true }),
+    )
+    await new Promise((resolve) => window.setTimeout(resolve, 10))
+  })
+
+  const actual = () => ({
+    messages: renderedMessageIds(),
+    ownMessageRequests: ownMessageRequests(),
+    scrollTargets: scrollIntoView.mock.contexts,
+  })
+  expect(actual()).toEqual({
+    messages: ['fixture-own-100'],
+    ownMessageRequests: [
+      `/api/sessions/sample-session/own-message?before=100&epoch=${unloadedOwnEpoch}`,
+    ],
+    scrollTargets: [],
+  })
+})
+
+it('moves on from an own message that shares the screen with the previous one', () => {
+  renderView(
+    vi.fn(() => Promise.resolve(true)),
+    session,
+    undefined,
+    [
+      { type: 'user', text: 'First message.' },
+      { type: 'user', text: 'Second message.' },
+      { type: 'user', text: 'Third message.' },
+    ],
+  )
+  const ownMessages = Array.from(
+    container.querySelectorAll<HTMLElement>('[data-own-message="true"]'),
+  )
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  mockConversationMessageBounds(
+    requireElement(
+      container.querySelector<HTMLElement>('.conversation-scroll'),
+    ),
+    ownMessages,
+    [
+      { top: 120, height: 30 },
+      { top: 200, height: 30 },
+      { top: 500, height: 30 },
+    ],
+  )
+
+  dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
+  dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
+
+  expect(scrollIntoView.mock.contexts).toEqual([ownMessages[1], ownMessages[2]])
+})
+
 it('opens one message toolbar from the keyboard-focused conversation with arrow keys', async () => {
   const onAction = vi.fn(() => Promise.resolve(true))
   renderView(onAction, session, undefined, [

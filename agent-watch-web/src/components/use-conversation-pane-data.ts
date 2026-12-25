@@ -139,6 +139,7 @@ export function useConversationPaneData({
     loadingNewerCount,
     newerMessages,
     newerMessageImageSources,
+    newerPosition,
     newerStart,
     refreshLinkedMessageWindow,
   } = linkedMessageWindow
@@ -463,6 +464,7 @@ export function useConversationPaneData({
     loadWindowOlder,
     newerMessages,
     newerMessageImageSources,
+    newerPosition,
     newerStart,
     latestStart,
     linkedWindow,

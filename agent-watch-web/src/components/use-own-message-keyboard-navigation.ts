@@ -1,23 +1,54 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
+import { requestJson } from '#components/conversation-requests'
 import { conversationMessageHighlightDurationMs } from '#components/use-conversation-message-highlight'
+
+// How the navigation reaches the own messages that are not loaded.
+export type UnloadedOwnMessages = {
+  sessionId: string
+  // The `/own-message` query for the messages not loaded in that direction, or
+  // null when all of them are loaded. `acrossGap` says that the gap of a linked
+  // window lies that way.
+  query: (direction: 'before' | 'after', acrossGap: boolean) => string | null
+  open: (messageId: string) => void
+  opening: boolean
+  setError: (message: string) => void
+}
 
 type UseOwnMessageKeyboardNavigationOptions = {
   isConversationTabActive: boolean
   isMobile: boolean
   scrollRef: { current: HTMLDivElement | null }
+  unloaded?: UnloadedOwnMessages | undefined
+}
+
+function isOwnMessageResponse(
+  value: unknown,
+): value is { messageId: string | null } {
+  if (typeof value !== 'object' || value === null) return false
+  const messageId: unknown = Reflect.get(value, 'messageId')
+  return messageId === null || typeof messageId === 'string'
 }
 
 export function useOwnMessageKeyboardNavigation({
   isConversationTabActive,
   isMobile,
   scrollRef,
+  unloaded,
 }: UseOwnMessageKeyboardNavigationOptions) {
+  const unloadedRef = useRef(unloaded)
+  unloadedRef.current = unloaded
+  const sessionId = unloaded?.sessionId
+
   useEffect(() => {
     if (isMobile || !isConversationTabActive) return
 
     let highlightedMessage: HTMLElement | null = null
     let highlightTimeout: number | undefined
+    // The id, or the element of a message without one.
+    let lastTarget: string | HTMLElement | null = null
+    let fetching = false
+    let disposed = false
 
     const clearHighlight = () => {
       if (highlightTimeout !== undefined) {
@@ -26,6 +57,60 @@ export function useOwnMessageKeyboardNavigation({
       }
       highlightedMessage?.removeAttribute('data-own-message-highlighted')
       highlightedMessage = null
+    }
+
+    const moveTo = (message: HTMLElement) => {
+      lastTarget = message.dataset['messageId'] ?? message
+      message.scrollIntoView({ block: 'center', behavior: 'instant' })
+      clearHighlight()
+      // The frame of a message opened from outside the loaded range.
+      scrollRef.current
+        ?.querySelectorAll('[data-conversation-message-highlighted]')
+        .forEach((element) => {
+          element.removeAttribute('data-conversation-message-highlighted')
+        })
+      message.setAttribute('data-own-message-highlighted', 'true')
+      highlightedMessage = message
+      highlightTimeout = window.setTimeout(() => {
+        if (highlightedMessage !== message) return
+        message.removeAttribute('data-own-message-highlighted')
+        highlightedMessage = null
+        highlightTimeout = undefined
+      }, conversationMessageHighlightDurationMs)
+    }
+
+    const ownMessagesIn = (scrollContainer: HTMLElement) =>
+      Array.from(
+        scrollContainer.querySelectorAll<HTMLElement>(
+          '[data-own-message="true"]',
+        ),
+      )
+
+    const openUnloaded = (source: UnloadedOwnMessages, query: string) => {
+      fetching = true
+      void requestJson(
+        `/api/sessions/${encodeURIComponent(source.sessionId)}/own-message?${query}`,
+        isOwnMessageResponse,
+      ).match(
+        ({ messageId }) => {
+          fetching = false
+          const scrollContainer = scrollRef.current
+          if (disposed || messageId === null || scrollContainer === null) return
+          const loaded = ownMessagesIn(scrollContainer).find(
+            (message) => message.dataset['messageId'] === messageId,
+          )
+          if (loaded !== undefined) {
+            moveTo(loaded)
+            return
+          }
+          lastTarget = messageId
+          source.open(messageId)
+        },
+        (requestError) => {
+          fetching = false
+          if (!disposed) source.setError(requestError.message)
+        },
+      )
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -57,13 +142,12 @@ export function useOwnMessageKeyboardNavigation({
       }
 
       const scrollContainer = scrollRef.current
-      if (scrollContainer === null) return
-      const ownMessages = Array.from(
-        scrollContainer.querySelectorAll<HTMLElement>(
-          '[data-own-message="true"]',
-        ),
-      )
-      if (ownMessages.length === 0) return
+      const source = unloadedRef.current
+      if (scrollContainer === null || fetching || source?.opening === true) {
+        return
+      }
+      const ownMessages = ownMessagesIn(scrollContainer)
+      const up = event.key === 'ArrowUp'
 
       const viewportTop =
         scrollContainer.getBoundingClientRect().top + scrollContainer.clientTop
@@ -71,39 +155,67 @@ export function useOwnMessageKeyboardNavigation({
       const messageBounds = ownMessages.map((message) =>
         message.getBoundingClientRect(),
       )
-      const firstVisibleIndex = messageBounds.findIndex(
-        (bounds) => bounds.bottom > viewportTop && bounds.top < viewportBottom,
+      const isVisible = (bounds: DOMRect | undefined) =>
+        bounds !== undefined &&
+        bounds.bottom > viewportTop &&
+        bounds.top < viewportBottom
+      const lastTargetIndex = ownMessages.findIndex(
+        (message, index) =>
+          (message === lastTarget ||
+            (typeof lastTarget === 'string' &&
+              message.dataset['messageId'] === lastTarget)) &&
+          isVisible(messageBounds[index]),
       )
+      const referenceIndex =
+        lastTargetIndex !== -1
+          ? lastTargetIndex
+          : messageBounds.findIndex(isVisible)
       const targetIndex =
-        firstVisibleIndex !== -1
-          ? event.key === 'ArrowUp'
-            ? firstVisibleIndex - 1
-            : firstVisibleIndex + 1
-          : event.key === 'ArrowUp'
+        referenceIndex !== -1
+          ? up
+            ? referenceIndex - 1
+            : referenceIndex + 1
+          : up
             ? messageBounds.findLastIndex(
                 (bounds) => bounds.bottom <= viewportTop,
               )
             : messageBounds.findIndex((bounds) => bounds.top >= viewportBottom)
       const message = ownMessages[targetIndex]
-      if (message === undefined) return
+      const reference = ownMessages[referenceIndex]
 
+      const gap = scrollContainer.querySelector('.conversation-message-gap')
+      const isAhead = (element: Element, from: Element) =>
+        (from.compareDocumentPosition(element) &
+          (up
+            ? Node.DOCUMENT_POSITION_PRECEDING
+            : Node.DOCUMENT_POSITION_FOLLOWING)) !==
+        0
+      // Without an own message on screen, the screen is where the move starts.
+      const gapAhead =
+        gap !== null &&
+        (reference !== undefined
+          ? isAhead(gap, reference)
+          : up
+            ? gap.getBoundingClientRect().top < viewportTop
+            : gap.getBoundingClientRect().bottom > viewportBottom)
+
+      if (message !== undefined && !(gapAhead && isAhead(message, gap))) {
+        event.preventDefault()
+        moveTo(message)
+        return
+      }
+
+      const query = source?.query(up ? 'before' : 'after', gapAhead) ?? null
+      if (source === undefined || query === null) return
       event.preventDefault()
-      message.scrollIntoView({ block: 'center', behavior: 'instant' })
-      clearHighlight()
-      message.setAttribute('data-own-message-highlighted', 'true')
-      highlightedMessage = message
-      highlightTimeout = window.setTimeout(() => {
-        if (highlightedMessage !== message) return
-        message.removeAttribute('data-own-message-highlighted')
-        highlightedMessage = null
-        highlightTimeout = undefined
-      }, conversationMessageHighlightDurationMs)
+      openUnloaded(source, query)
     }
 
     window.addEventListener('keydown', onKeyDown)
     return () => {
+      disposed = true
       window.removeEventListener('keydown', onKeyDown)
       clearHighlight()
     }
-  }, [isConversationTabActive, isMobile, scrollRef])
+  }, [isConversationTabActive, isMobile, scrollRef, sessionId])
 }

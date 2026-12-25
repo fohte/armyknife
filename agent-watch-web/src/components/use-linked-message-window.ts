@@ -247,9 +247,9 @@ export function useLinkedMessageWindow({
       ) {
         return { kind: 'unchanged' }
       }
-      if (linkedWindowRef.current) exitLinkedWindow()
       if (requestedLinkedMessageId === null) return { kind: 'unchanged' }
       if (failedLinkedMessageIdRef.current === requestedLinkedMessageId) {
+        if (linkedWindowRef.current) exitLinkedWindow()
         return { kind: 'unchanged' }
       }
 
@@ -258,7 +258,10 @@ export function useLinkedMessageWindow({
         !loadedConversation.messages.some((message) =>
           isLinkTarget(message, requestedLinkedMessageId),
         )
-      if (!shouldLookupLinkedMessage) return { kind: 'unchanged' }
+      if (!shouldLookupLinkedMessage) {
+        if (linkedWindowRef.current) exitLinkedWindow()
+        return { kind: 'unchanged' }
+      }
 
       const aroundMessageId = requestedLinkedMessageId
       setLoading(true)
@@ -335,6 +338,8 @@ export function useLinkedMessageWindow({
                 Math.max(0, latestSideStart - response.start),
               )
             : response.messages
+        // An open window stays on screen until here, and takes its pages along.
+        if (linkedWindowRef.current) exitLinkedWindow()
         linkedWindowRef.current = true
         linkedWindowMessageIdRef.current = aroundMessageId
         linkedWindowEpochRef.current = response.epoch
@@ -362,6 +367,15 @@ export function useLinkedMessageWindow({
       return linkedMessageWindowRefresh
     },
     [exitLinkedWindow, pageLimit, sessionId, setLoading, setWindow],
+  )
+
+  // Where `loadNewer` reads from.
+  const newerPosition = useCallback(
+    () => ({
+      from: newerCursorStartRef.current + newerMessagesRef.current.length,
+      epoch: linkedWindowEpochRef.current,
+    }),
+    [],
   )
 
   const { loadNewer, loadWindowOlder } = useLinkedMessageWindowPagination({
@@ -420,6 +434,7 @@ export function useLinkedMessageWindow({
     loadingNewerCount,
     loadingWindowOlder,
     newerMessages,
+    newerPosition,
     newerMessageImageSources: shiftMessageImageSources(
       newerMessageImageSourcesRef.current,
       linkedWindowDisplayOffsetRef.current,
