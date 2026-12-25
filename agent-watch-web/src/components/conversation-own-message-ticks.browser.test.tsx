@@ -1045,3 +1045,19 @@ it('does not build the paths again as the iPhone ticks come and go', async () =>
 
   expect(readAll()).toEqual({ older: false, latest: false })
 })
+
+it('gives up a finger on ticks that go away', async () => {
+  await renderPhone()
+  await userScroll(300)
+  finger('pointerdown', 10)
+  const held = scrollOverflow()
+  await render({
+    isMobile: true,
+    ownMessageSource: listSource(messages, { complete: false }),
+  })
+  const released = scrollOverflow()
+  await render({ isMobile: true })
+
+  const actual = () => ({ held, released, rows: rows() })
+  expect(actual()).toEqual({ held: 'hidden', released: 'auto', rows: [] })
+})

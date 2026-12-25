@@ -38,7 +38,9 @@ export function ConversationOwnMessageTicks({
 
   // Ticks that go away under a finger never hear it lift.
   useEffect(() => {
-    if (!drawn) hold(false)
+    if (drawn) return
+    hold(false)
+    setPointed(null)
   }, [drawn, hold])
 
   useEffect(() => {
