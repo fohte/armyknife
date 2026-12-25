@@ -515,10 +515,12 @@ it.each([
 ])(
   'stops or keeps showing the message moved to on $name',
   async ({ requestId, expected }) => {
-    await render({ ownMessageSource: listSource(messages, []) })
+    const ownMessageSource = listSource(messages, [])
+    await render({ ownMessageSource })
     await scrollTo(second, 'bottom', -1)
     await press(go)
     await render({
+      ownMessageSource,
       linkedMessage: {
         id: 'absent',
         requestId,
@@ -535,11 +537,14 @@ it('keeps the message moved to when an older page is loaded', async () => {
   await render({ start: 20, ownMessageSource })
   await scrollTo(second, 'bottom', -1)
   await press(go)
+  const movedTo = topOf(second)
   await render({
     messages: [...replies, ...messages],
     start: 0,
     ownMessageSource,
   })
+  // Stands for keeping the position, which is no scroll of yours.
+  await scrollTo(second, 'top', movedTo)
 
   expect(disabledArrows()).toEqual(fromSecond)
 })
@@ -551,16 +556,25 @@ it('forgets the message moved to on another session', async () => {
   const other = sessionWaitingForCritReview(`${session.id}-other`, {
     isWaitingForCritReview: false,
   })
-  const shown = [ownMessage('third', 'Third request'), ...replies]
+  const shown = [
+    ownMessage('third', 'Third request'),
+    ...replies,
+    ownMessage('fourth', 'Fourth request'),
+    ...replies,
+  ]
   await render({
     session: other,
     sessions: [other],
     messages: shown,
     ownMessageSource: listSource(shown, [], { sessionId: other.id }),
   })
-  await scrollTo('[data-message-id="third"]', 'bottom', -1)
+  await scrollTo('[data-message-id="fourth"]', 'bottom', -1)
 
-  expect(band()).toEqual(['You · Jan 2, 2020 11:30', 'Third request'])
+  const actual = () => ({ band: band(), disabled: disabledArrows() })
+  expect(actual()).toEqual({
+    band: ['You · Jan 2, 2020 11:30', 'Fourth request'],
+    disabled: fromSecond,
+  })
 })
 
 it.each([
@@ -633,9 +647,8 @@ it.each([
 )
 
 it('forgets a queued message moved to that is taken back', async () => {
-  const kept = [ownMessage('first', 'First request'), ...replies]
   const before: ChatItem[] = [
-    ...kept,
+    ...messages,
     {
       type: 'queued_user',
       content: [{ type: 'text', text: 'Queued request' }],
@@ -649,13 +662,13 @@ it('forgets a queued message moved to that is taken back', async () => {
   await press(nextArrow)
   const state = () => ({ band: band(), disabled: disabledArrows() })
   const moved = state()
-  await render({ messages: kept, ownMessageSource: listSource(kept, []) })
+  await render({ messages, ownMessageSource: listSource(messages, []) })
 
   const actual = () => ({ moved, after: state() })
   expect(actual()).toEqual({
-    moved: { band: firstBand, disabled: fromSecond },
-    // Only the first is left, with nothing on either side.
-    after: { band: firstBand, disabled: [true, true] },
+    moved: { band: secondBand, disabled: fromSecond },
+    // Counts from the message in the band again.
+    after: { band: secondBand, disabled: fromSecond },
   })
 })
 
@@ -697,12 +710,7 @@ it('drops a move waiting for the list for the one pressed after it', async () =>
       open,
     }),
   })
-  await press(go)
-  act(() => {
-    window.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true }),
-    )
-  })
+  await press(previousArrow)
   await press(go)
   await act(async () => {
     finishLoading()
