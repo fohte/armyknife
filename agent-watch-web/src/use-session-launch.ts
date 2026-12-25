@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAsyncActionStarter } from '#async-action-feedback'
 import { launchSession, type LaunchSessionRequest } from '#new-session-api'
 import { findLaunchedSession } from '#new-session-navigation'
-import type { HistoryMode, SessionHistoryState } from '#session-history'
 import type { Session } from '#types'
 import type { useNewSession } from '#use-new-session'
 
@@ -20,15 +19,10 @@ export type PendingLaunchView = Pick<PendingLaunch, 'request' | 'startedAt'>
 type UseSessionLaunchOptions = {
   sessions: readonly Session[]
   newSessionMode: 'form' | 'palette' | null
-  view: 'inbox' | 'board'
   newSession: ReturnType<typeof useNewSession>
   setCommandPaletteOpen: (isOpen: boolean) => void
   openSessionInInbox: (id: string, mode?: 'push' | 'replace') => void
   openSessionFromNavigation: (id: string) => void
-  navigate: (
-    update: (current: SessionHistoryState) => SessionHistoryState,
-    mode?: HistoryMode,
-  ) => void
 }
 
 function toError(error: unknown) {
@@ -40,12 +34,10 @@ function toError(error: unknown) {
 export function useSessionLaunch({
   sessions,
   newSessionMode,
-  view,
   newSession,
   setCommandPaletteOpen,
   openSessionInInbox,
   openSessionFromNavigation,
-  navigate,
 }: UseSessionLaunchOptions) {
   const [pendingLaunch, setPendingLaunch] = useState<PendingLaunch | null>(null)
   const pendingLaunchRef = useRef<PendingLaunch | null>(null)
@@ -172,17 +164,11 @@ export function useSessionLaunch({
     updatePendingLaunch,
   ])
 
+  // A launch whose new session screen is gone goes on in Activity.
   useEffect(() => {
-    if (pendingLaunch === null) return
-    const shouldKeepLaunchOnScreen =
-      newSessionMode === 'palette' ||
-      (newSessionMode === 'form' && view === 'inbox')
-    if (shouldKeepLaunchOnScreen) return
+    if (pendingLaunch === null || newSessionMode !== null) return
     handOff()
-    if (newSessionMode === 'form') {
-      navigate((current) => ({ ...current, newSessionMode: null }), 'replace')
-    }
-  }, [handOff, navigate, newSessionMode, pendingLaunch, view])
+  }, [handOff, newSessionMode, pendingLaunch])
 
   return { pendingLaunch, start, handOff }
 }

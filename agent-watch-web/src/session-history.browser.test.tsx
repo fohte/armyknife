@@ -48,6 +48,101 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+function renderHarness() {
+  root = createRoot(container)
+  act(() => {
+    root?.render(<SessionHistoryHarness />)
+  })
+}
+
+it.each([
+  {
+    screen: 'a linked message',
+    search: 'session=fixture-session&message=fixture-message',
+    state: {
+      selectedId: 'fixture-session',
+      messageId: 'fixture-message',
+      conversationOpen: true,
+      itemOpen: false,
+      newSessionMode: null,
+    },
+  },
+  {
+    screen: 'an item',
+    search: 'session=fixture-session&screen=item',
+    state: {
+      selectedId: 'fixture-session',
+      messageId: null,
+      conversationOpen: false,
+      itemOpen: true,
+      newSessionMode: null,
+    },
+  },
+  {
+    screen: 'the new session form',
+    search: 'newSession=form',
+    state: {
+      selectedId: null,
+      messageId: null,
+      conversationOpen: false,
+      itemOpen: false,
+      newSessionMode: 'form',
+    },
+  },
+])('reads $screen from a URL with view=board', ({ search, state }) => {
+  window.history.replaceState({}, '', `?view=board&${search}`)
+  renderHarness()
+
+  const snapshot = () => ({
+    selectedId: historyState?.selectedId,
+    messageId: historyState?.messageId,
+    conversationOpen: historyState?.conversationOpen,
+    itemOpen: historyState?.itemOpen,
+    newSessionMode: historyState?.newSessionMode,
+  })
+  expect(snapshot()).toEqual(state)
+})
+
+it.each([
+  {
+    screen: 'conversation',
+    back: 'backToInbox' as const,
+  },
+  {
+    screen: 'item',
+    back: 'backFromItem' as const,
+  },
+])(
+  'goes back in history from the $screen over an entry saved with a view',
+  ({ screen, back }) => {
+    window.history.replaceState(
+      {
+        agentWatchSessionHistory: {
+          previousNavigation: {
+            selectedId: 'fixture-current-session',
+            messageId: null,
+            view: 'inbox',
+            conversationOpen: false,
+          },
+        },
+      },
+      '',
+      `?session=fixture-current-session&screen=${screen}`,
+    )
+    const historyBack = vi
+      .spyOn(window.history, 'back')
+      .mockImplementation(() => undefined)
+    renderHarness()
+
+    act(() => {
+      historyState?.[back]()
+    })
+
+    expect(historyBack.mock.calls).toEqual([[]])
+    historyBack.mockRestore()
+  },
+)
+
 it('retries the linked-message request when the same link is opened again', async () => {
   root = createRoot(container)
   act(() => {

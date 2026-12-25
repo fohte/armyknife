@@ -52,24 +52,16 @@ const otherSession: Session = {
 
 const retryDepartures = [
   {
-    description: 'the Board',
-    button: 'Open board',
-    route: {
-      view: 'board' as const,
-      selectedId: otherSession.id,
-      conversationOpen: false,
-    },
+    description: 'the conversation of another session',
+    button: 'Open other conversation',
+    route: { selectedId: otherSession.id, conversationOpen: true },
   },
   {
     description: 'the Inbox list with the same session selected',
     button: 'Back to Inbox list',
-    route: {
-      view: 'inbox' as const,
-      selectedId: session.id,
-      conversationOpen: false,
-    },
+    route: { selectedId: session.id, conversationOpen: false },
   },
-]
+] as const
 
 const actions: SessionActions = {
   message: true,
@@ -100,20 +92,18 @@ function RetryNavigationHarness({
     null,
   )
   const [route, setRoute] = useState({
-    view: 'inbox' as 'inbox' | 'board',
     selectedId: session.id,
     conversationOpen: true,
   })
   const [latestHead, setLatestHead] = useState(false)
   usePendingMergeRetryNavigation({
     isMobile: true,
-    view: route.view,
     selectedId: route.selectedId,
     conversationOpen: route.conversationOpen,
     newSessionMode: null,
     sessions: [session, otherSession],
     openSessionInInbox: (id) => {
-      setRoute({ view: 'inbox', selectedId: id, conversationOpen: true })
+      setRoute({ selectedId: id, conversationOpen: true })
     },
   })
 
@@ -137,7 +127,7 @@ function RetryNavigationHarness({
   return (
     <>
       <output data-testid="route">
-        {`${route.view}:${route.selectedId}:${String(route.conversationOpen)}`}
+        {`${route.selectedId}:${String(route.conversationOpen)}`}
       </output>
       <button
         type="button"
@@ -293,7 +283,7 @@ it.each(retryDepartures)(
       activityOpen: container.querySelector('[aria-label="Activity"]') !== null,
     })
     expect(snapshot()).toEqual({
-      route: 'inbox:original-fixture-session:true',
+      route: 'original-fixture-session:true',
       confirmationOpen: true,
       headSha: 'current-fixture-head',
       requestBodies: [
@@ -308,34 +298,18 @@ it.each(retryDepartures)(
   },
 )
 
-it('opens the command session when output is requested from another view', async () => {
+it('opens the command session when output is requested from another session', async () => {
   act(() => {
     root?.render(
       <AsyncActionFeedbackProvider>
         <SessionOperationProvider>
           <RetryNavigationHarness
-            departure={{
-              description: 'the Board',
-              button: 'Open board',
-              route: {
-                view: 'board' as const,
-                selectedId: otherSession.id,
-                conversationOpen: false,
-              },
-            }}
+            departure={retryDepartures[0]}
             onAction={() => Promise.resolve(true)}
           />
         </SessionOperationProvider>
       </AsyncActionFeedbackProvider>,
     )
-  })
-
-  act(() => {
-    requireElement(
-      [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-        (button) => button.textContent === 'Open board',
-      ) ?? null,
-    ).click()
   })
   await act(async () => {
     requireElement(
@@ -349,7 +323,7 @@ it('opens the command session when output is requested from another view', async
     for (let attempt = 0; attempt < 20; attempt += 1) {
       if (
         container.querySelector('[data-testid="route"]')?.textContent ===
-        `inbox:${otherSession.id}:true`
+        `${otherSession.id}:true`
       ) {
         return
       }
@@ -358,7 +332,7 @@ it('opens the command session when output is requested from another view', async
   })
 
   expect(container.querySelector('[data-testid="route"]')?.textContent).toEqual(
-    `inbox:${otherSession.id}:true`,
+    `${otherSession.id}:true`,
   )
 })
 
@@ -367,7 +341,6 @@ function ReplacedConversationHarness() {
   const [openedId, setOpenedId] = useState<string | null>(null)
   usePendingMergeRetryNavigation({
     isMobile: false,
-    view: 'inbox',
     selectedId: session.id,
     conversationOpen: openedId !== null,
     newSessionMode: null,

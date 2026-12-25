@@ -77,7 +77,6 @@ const appTestFiles = [
   'src/components/waiting-targets-band.browser.test.tsx',
   'src/components/conversation-message-row.browser.test.tsx',
   'src/components/message-actions.browser.test.tsx',
-  'src/components/board-view.test.tsx',
   'src/components/conversation-pane.test.tsx',
   'src/components/conversation-timeline.test.tsx',
   'src/components/conversation-action-timeline.browser.test.tsx',
@@ -164,7 +163,6 @@ const unitTestExcludedFiles = [
   ...appTestFiles,
   // These shared fixtures and helpers match Vitest's test-file pattern but have no test suites.
   'src/new-session-story-fixtures.test.ts',
-  'src/open-board-fixtures.test.ts',
   'src/components/pending-cards-fixtures.test.ts',
   'src/components/file-story-fixtures.test.ts',
   'src/components/peer-message-fixtures.test.ts',
