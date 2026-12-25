@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1261](https://github.com/fohte/armyknife/compare/v0.1.1260...v0.1.1261) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** close the phone keyboard with a swipe or a tap ([#3182](https://github.com/fohte/armyknife/issues/3182)) ([1158535](https://github.com/fohte/armyknife/commit/11585357125ad354faa35aeca0746a2178f70d49))
+
+
+### Bug Fixes
+
+* **watch-web:** show the user's Model and Effort ([#3184](https://github.com/fohte/armyknife/issues/3184)) ([587a797](https://github.com/fohte/armyknife/commit/587a79753ac6f7fb58ac7cb8f20028c6406b22cd))
+
 ## [0.1.1260](https://github.com/fohte/armyknife/compare/v0.1.1259...v0.1.1260) (2026-12-25)
 
 
