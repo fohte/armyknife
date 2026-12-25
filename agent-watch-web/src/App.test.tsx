@@ -5557,7 +5557,7 @@ it('opens the + screen from the phone palette when the draft has a directory', a
   expect(snapshot()).toEqual({
     pickerOpen: false,
     directory: 'work/service',
-    url: '?view=board&newSession=form',
+    url: '?newSession=form',
   })
 })
 

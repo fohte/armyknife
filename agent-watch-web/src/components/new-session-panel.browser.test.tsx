@@ -1200,13 +1200,12 @@ it('The PC option list shows options for both engines', async () => {
   ).toEqual(['START WITH', 'CLAUDE CODE OPTIONS', 'CODEX OPTIONS'])
 })
 
-it('Pane focuses the input when it opens on PC', async () => {
+it('Pane focuses the directory search when it opens on PC', async () => {
   await renderPanel({ place: 'pane' })
-  const input = container.querySelector('textarea')
-  const snapshot = () => ({ isFocused: document.activeElement === input })
-  expect(snapshot()).toEqual({
-    isFocused: true,
+  const snapshot = () => ({
+    focused: document.activeElement?.getAttribute('aria-label') ?? null,
   })
+  expect(snapshot()).toEqual({ focused: 'Directory' })
 })
 
 const clickCases: PanelCase[] = [
@@ -1550,7 +1549,8 @@ const clickCases: PanelCase[] = [
   {
     name: 'Clicking outside closes skill suggestions',
     initial: { selectedDirectory, initialMessage: '/de' },
-    action: () => userEvent.click(document.body),
+    action: () =>
+      userEvent.click(requireElement('.new-session-panel-key-hints')),
     expected: {
       startCalls: [],
       openFormCalls: [],
@@ -1783,5 +1783,11 @@ const clickCases: PanelCase[] = [
 it.each(clickCases)('$name', async (testCase) => {
   await renderPanel(testCase)
   await act(async () => testCase.action())
+  // A directory search typed by the action may still be in flight.
+  await vi.waitFor(() => {
+    if (currentState?.isLoadingDirectories !== false) {
+      throw new Error('Directories are still loading')
+    }
+  })
   expect(snapshotWithFields(testCase.snapshotFields)).toEqual(testCase.expected)
 })
