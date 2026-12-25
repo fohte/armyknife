@@ -8,7 +8,7 @@ use super::super::worktree_usage::path_is_within_worktree;
 use super::child;
 use super::children::plan_worktree_children_to_close;
 use super::{CloseArgs, CloseRuntime, Engine, EnvVars, LiveCloseRuntime, Session, SessionStatus};
-use super::{prepare_close_session, worktree_delete};
+use super::{validate_close_session_with_runtime, worktree_delete};
 use crate::infra::git::GitRepo;
 
 mod child_close;
@@ -468,17 +468,12 @@ fn validate_worktree_session<R: CloseRuntime>(
     current_pane_id: Option<&str>,
     runtime: &R,
 ) -> Result<()> {
-    if needs_validation_without_tmux_info(session, force) {
-        let mut session = session.clone();
-        super::super::session_status::include_pending_status(&mut session);
-        return prepare_close_session(&session, force, false, runtime).map(|_| ());
-    }
-    if !should_gracefully_close_worktree_session(session, current_pane_id) {
+    if !needs_validation_without_tmux_info(session, force)
+        && !should_gracefully_close_worktree_session(session, current_pane_id)
+    {
         return Ok(());
     }
-    let mut session = session.clone();
-    super::super::session_status::include_pending_status(&mut session);
-    prepare_close_session(&session, force, false, runtime).map(|_| ())
+    validate_close_session_with_runtime(session, force, false, runtime)
 }
 
 fn should_validate_worktree_session(
