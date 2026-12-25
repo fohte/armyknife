@@ -8207,12 +8207,14 @@ it('joins the messages of a Claude session that overlap the latest ones', async 
 
 // Reads the gap a page at a time, as scrolling to it does.
 async function readGapToEnd() {
-  for (let page = 0; page < 3 && loadedMessages().gap !== null; page += 1) {
+  // The count of the gap is hidden while a page of it is loading.
+  const gapClosed = () =>
+    container.querySelector('.conversation-message-gap') === null
+  for (let page = 0; page < 3 && !gapClosed(); page += 1) {
     const before = renderedMessageIds().length
     scrollMessageGapIntoView()
     await waitForState(
-      () =>
-        loadedMessages().gap === null || renderedMessageIds().length !== before,
+      () => gapClosed() || renderedMessageIds().length !== before,
     )
   }
 }
