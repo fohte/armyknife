@@ -544,7 +544,7 @@ it('counts the running work in the status band of a pending restart', () => {
   ).toBe('Subagents (1)')
 })
 
-function openPhoneMergeList(
+function renderPhoneWithPullRequests(
   height: number,
   pendingDescendantCards: PendingCard[] = [],
 ) {
@@ -595,7 +595,7 @@ function isInPane(selector: string) {
 }
 
 it('keeps the send button on a very short phone screen with the merge list open', () => {
-  openPhoneMergeList(260)
+  renderPhoneWithPullRequests(260)
   press('.merge-band-line')
   const snapshot = () => ({
     mergeRows: container.querySelectorAll('.merge-band-row').length,
@@ -617,7 +617,7 @@ it.each([
   ({ lines: opened }) => {
     // Long enough that the open card does not fit the screen.
     const detail = 'Sample step.\n\n'.repeat(60)
-    openPhoneMergeList(450, [sampleTodo(parent, 1, { detail })])
+    renderPhoneWithPullRequests(450, [sampleTodo(parent, 1, { detail })])
     opened.forEach(press)
     // From the top of the screen down.
     const stacked = [
