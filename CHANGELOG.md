@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1253](https://github.com/fohte/armyknife/compare/v0.1.1252...v0.1.1253) (2026-12-25)
+
+
+### Features
+
+* **agent-watch-web:** fold several pull requests in the merge band into one line ([#3138](https://github.com/fohte/armyknife/issues/3138)) ([9fa951c](https://github.com/fohte/armyknife/commit/9fa951c73b7867559b1d780a5373289dc22088c2))
+
 ## [0.1.1252](https://github.com/fohte/armyknife/compare/v0.1.1251...v0.1.1252) (2026-12-25)
 
 
