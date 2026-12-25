@@ -119,9 +119,16 @@ it.each([
     )
     if (button === undefined) throw new Error('Expected the button to render')
 
-    expect(await readOutline(button)).toBe('none')
-    await act(async () => userEvent.tab())
-    expect(await readOutline(button)).toBe(expected)
+    const readOutlineAroundTab = async () => {
+      const before = await readOutline(button)
+      await act(async () => userEvent.tab())
+      return { before, focused: await readOutline(button) }
+    }
+
+    expect(await readOutlineAroundTab()).toEqual({
+      before: 'none',
+      focused: expected,
+    })
   },
 )
 
@@ -142,10 +149,22 @@ it('shows no outline after a mouse click, even when the click moves focus', asyn
     throw new Error('Expected all buttons to render')
   }
 
-  await act(async () => userEvent.click(clickedButton))
-  expect(document.activeElement).toBe(clickedButton)
-  expect(await readOutline(clickedButton)).toBe('none')
-  await act(async () => userEvent.click(movingButton))
-  expect(document.activeElement).toBe(targetButton)
-  expect(await readOutline(targetButton)).toBe('none')
+  const clickBothButtons = async () => {
+    await act(async () => userEvent.click(clickedButton))
+    const clicked = {
+      focused: document.activeElement === clickedButton,
+      outline: await readOutline(clickedButton),
+    }
+    await act(async () => userEvent.click(movingButton))
+    const moved = {
+      focused: document.activeElement === targetButton,
+      outline: await readOutline(targetButton),
+    }
+    return { clicked, moved }
+  }
+
+  expect(await clickBothButtons()).toEqual({
+    clicked: { focused: true, outline: 'none' },
+    moved: { focused: true, outline: 'none' },
+  })
 })
