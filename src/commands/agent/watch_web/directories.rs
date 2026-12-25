@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::agent::store;
 use crate::commands::agent::types::Session;
-use crate::commands::agent::watch_web::paths::normalize_directory;
+use crate::commands::agent::watch_web::paths::{display_path, normalize_directory};
 
 pub(super) fn router() -> Router {
     router_with_source(Arc::new(LiveDirectorySource))
@@ -72,6 +72,7 @@ enum DirectorySourceKind {
 #[serde(rename_all = "camelCase")]
 struct DirectoryView {
     path: String,
+    display_path: String,
     source: DirectorySourceKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_used_at: Option<DateTime<Utc>>,
@@ -107,6 +108,9 @@ fn build_directory_list(
     let query = query.filter(|query| !query.trim().is_empty());
     let needle = query.as_deref().map(str::to_lowercase);
     let repos_root = source.ghq_root().and_then(|root| root.canonicalize().ok());
+    // Candidates are canonical, so the home directory must be too to match them.
+    let home = source.home_dir();
+    let canonical_home = home.as_deref().and_then(|home| home.canonicalize().ok());
     let repositories = repos_root
         .as_deref()
         .map(discover_repositories)
@@ -136,6 +140,7 @@ fn build_directory_list(
                 repo.clone(),
                 DirectorySourceKind::Recent,
                 Some(session.updated_at),
+                canonical_home.as_deref(),
             );
         }
     }
@@ -152,13 +157,14 @@ fn build_directory_list(
                     repo.clone(),
                     DirectorySourceKind::Repo,
                     None,
+                    canonical_home.as_deref(),
                 );
             }
         }
     }
 
     if let Some(query) = query.as_deref()
-        && let Some(path) = search_path(query, source.home_dir())
+        && let Some(path) = search_path(query, home)
     {
         push_directory(
             &mut directories,
@@ -166,6 +172,7 @@ fn build_directory_list(
             path,
             DirectorySourceKind::Path,
             None,
+            canonical_home.as_deref(),
         );
     }
 
@@ -195,6 +202,7 @@ fn push_directory(
     path: PathBuf,
     source: DirectorySourceKind,
     last_used_at: Option<DateTime<Utc>>,
+    home: Option<&Path>,
 ) {
     let Ok(normalized) = path.canonicalize() else {
         return;
@@ -205,6 +213,7 @@ fn push_directory(
     if seen.insert(normalized.clone()) {
         output.push(DirectoryView {
             path: normalized.to_string_lossy().into_owned(),
+            display_path: display_path(&normalized, home),
             source,
             last_used_at,
         });
@@ -410,8 +419,8 @@ mod tests {
                 StatusCode::OK,
                 serde_json::json!({
                     "directories": [
-                        {"path": older_repo.canonicalize().unwrap().to_string_lossy(), "source": "recent", "lastUsedAt": "1970-01-01T00:00:40Z"},
-                        {"path": newer_repo.canonicalize().unwrap().to_string_lossy(), "source": "recent", "lastUsedAt": "1970-01-01T00:00:30Z"},
+                        {"path": older_repo.canonicalize().unwrap().to_string_lossy(), "displayPath": older_repo.canonicalize().unwrap().to_string_lossy(), "source": "recent", "lastUsedAt": "1970-01-01T00:00:40Z"},
+                        {"path": newer_repo.canonicalize().unwrap().to_string_lossy(), "displayPath": newer_repo.canonicalize().unwrap().to_string_lossy(), "source": "recent", "lastUsedAt": "1970-01-01T00:00:30Z"},
                     ],
                 }),
             ),
@@ -439,7 +448,7 @@ mod tests {
                 StatusCode::OK,
                 serde_json::json!({
                     "directories": [
-                        {"path": repo.canonicalize().unwrap().to_string_lossy(), "source": "recent", "lastUsedAt": "1970-01-01T00:00:20Z"},
+                        {"path": repo.canonicalize().unwrap().to_string_lossy(), "displayPath": repo.canonicalize().unwrap().to_string_lossy(), "source": "recent", "lastUsedAt": "1970-01-01T00:00:20Z"},
                     ],
                 }),
             ),
@@ -465,7 +474,46 @@ mod tests {
                 StatusCode::OK,
                 serde_json::json!({
                     "directories": [
-                        {"path": repo.canonicalize().unwrap().to_string_lossy(), "source": "repo"},
+                        {"path": repo.canonicalize().unwrap().to_string_lossy(), "displayPath": repo.canonicalize().unwrap().to_string_lossy(), "source": "repo"},
+                    ],
+                }),
+            ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shortens_recent_and_repository_paths_under_a_symlinked_home() {
+        let real_home = tempfile::tempdir().unwrap();
+        let links = tempfile::tempdir().unwrap();
+        let home = links.path().join("home");
+        std::os::unix::fs::symlink(real_home.path(), &home).unwrap();
+        let recent = create_repository(&home.join("ghq"), "sample-recent");
+        let other = create_repository(&home.join("ghq"), "sample-other");
+        let source = FakeDirectorySource {
+            sessions: vec![session(recent.clone(), 10)],
+            ghq_root: Some(home.join("ghq")),
+            home_dir: Some(home),
+        };
+        let router = router_with_source(Arc::new(source));
+
+        assert_eq!(
+            get(&router, "/directories?q=sample").await,
+            (
+                StatusCode::OK,
+                serde_json::json!({
+                    "directories": [
+                        {
+                            "path": recent.canonicalize().unwrap().to_string_lossy(),
+                            "displayPath": "~/ghq/github.com/example.invalid/sample-recent",
+                            "source": "recent",
+                            "lastUsedAt": "1970-01-01T00:00:10Z",
+                        },
+                        {
+                            "path": other.canonicalize().unwrap().to_string_lossy(),
+                            "displayPath": "~/ghq/github.com/example.invalid/sample-other",
+                            "source": "repo",
+                        },
                     ],
                 }),
             ),
@@ -525,6 +573,7 @@ mod tests {
                 serde_json::json!({
                     "directories": [{
                         "path": repo.canonicalize().unwrap().to_string_lossy(),
+                        "displayPath": repo.canonicalize().unwrap().to_string_lossy(),
                         "source": "recent",
                         "lastUsedAt": "1970-01-01T00:00:10Z",
                     }],
@@ -560,6 +609,7 @@ mod tests {
                 serde_json::json!({
                     "directories": [{
                         "path": path_candidate.canonicalize().unwrap().to_string_lossy(),
+                        "displayPath": "~/sample-directory",
                         "source": "path",
                     }],
                 }),

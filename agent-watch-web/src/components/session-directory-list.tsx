@@ -117,7 +117,7 @@ export function SessionDirectoryList({
                       </span>{' '}
                       {isMobile ? null : (
                         <span className="session-directory-option-path">
-                          {directory.path}
+                          {directory.displayPath ?? directory.path}
                         </span>
                       )}
                     </span>

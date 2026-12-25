@@ -61,15 +61,21 @@ export const UnevenNamesAndPaths: Story = {
     directories: [
       {
         path: '/Users/example/work/api',
+        displayPath: '~/work/api',
         source: 'recent',
         lastUsedAt: '2026-05-06T10:00:00Z',
       },
       {
         path: '/Users/example/repositories/example-org/notification-delivery-service',
+        displayPath: '~/repositories/example-org/notification-delivery-service',
         source: 'recent',
         lastUsedAt: '2026-04-01T10:00:00Z',
       },
-      { path: '/Users/example/work/handbook', source: 'repo' },
+      {
+        path: '/Users/example/work/handbook',
+        displayPath: '~/work/handbook',
+        source: 'repo',
+      },
     ],
   },
 }
@@ -80,6 +86,7 @@ export const PathDoesNotFit: Story = {
     directories: [
       {
         path: `/Users/example/${'deeply-nested-folder/'.repeat(6)}example-org/notification-delivery-service`,
+        displayPath: `~/${'deeply-nested-folder/'.repeat(6)}example-org/notification-delivery-service`,
         source: 'recent',
         lastUsedAt: '2026-05-06T10:00:00Z',
       },

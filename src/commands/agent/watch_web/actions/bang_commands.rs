@@ -14,6 +14,7 @@ use super::{
 };
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
+use crate::commands::agent::watch_web::paths::display_path;
 
 mod candidates;
 mod control;
@@ -75,16 +76,8 @@ pub(super) async fn preview(
     validate_request(&request)?;
     validate_message_source(state.clone(), &session, &request).await?;
     Ok(Json(PreviewResponse {
-        cwd: display_cwd(&session.cwd, crate::shared::dirs::home_dir().as_deref()),
+        cwd: display_path(&session.cwd, crate::shared::dirs::home_dir().as_deref()),
     }))
-}
-
-fn display_cwd(cwd: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|home| cwd.strip_prefix(home).ok()) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => cwd.display().to_string(),
-    }
 }
 
 pub(super) async fn execute(
@@ -187,7 +180,7 @@ async fn run_and_deliver(
     let todo =
         todo_completion::settle(&state.command_runs, &sessions_dir, &run_id, succeeded).await;
     let home = crate::shared::dirs::home_dir();
-    let cwd = display_cwd(&session.cwd, home.as_deref());
+    let cwd = display_path(&session.cwd, home.as_deref());
     let result_message = command_result_message(&commands, &cwd, &result, cancelled, todo.as_ref());
     deliver(
         state,
@@ -226,7 +219,7 @@ async fn wait_for_adopted(
         wait_for_command(move || process::wait_for_adopted_shell(shell, &command_control)).await?;
     let cancelled = control.end();
     let home = crate::shared::dirs::home_dir();
-    let cwd = display_cwd(&handed.cwd, home.as_deref());
+    let cwd = display_path(&handed.cwd, home.as_deref());
 
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
@@ -469,25 +462,9 @@ async fn validate_message_source(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use indoc::indoc;
-    use rstest::rstest;
 
-    use super::{command_script, display_cwd};
-
-    #[rstest]
-    #[case::home("/home/example", Some("/home/example"), "~")]
-    #[case::inside_home("/home/example/src/app", Some("/home/example"), "~/src/app")]
-    #[case::sibling_of_home("/home/example-2/src", Some("/home/example"), "/home/example-2/src")]
-    #[case::unknown_home("/home/example/src", None, "/home/example/src")]
-    fn display_cwd_shortens_the_home_directory(
-        #[case] cwd: &str,
-        #[case] home: Option<&str>,
-        #[case] expected: &str,
-    ) {
-        assert_eq!(display_cwd(Path::new(cwd), home.map(Path::new)), expected);
-    }
+    use super::command_script;
 
     #[test]
     fn command_script_runs_every_command_and_preserves_the_first_failure() {
