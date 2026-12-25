@@ -32,6 +32,8 @@ pub(super) struct OwnMessagesQuery {
 
 #[derive(Serialize)]
 struct OwnMessagesResponse {
+    /// Conversation items before the position, the user's or not. Unlike the
+    /// queried `before`, this and each `index` count from the conversation start.
     count: usize,
     messages: Vec<OwnMessageEntry>,
 }
@@ -195,7 +197,8 @@ fn content_summary(content: &[UserContentPart]) -> String {
 }
 
 /// The first line that says something of the user's own, or the first quoted
-/// line when the message only quotes.
+/// line when the message only quotes. The web's `ownMessageFirstLine` applies the
+/// same rule to the messages it has loaded.
 fn summary_line(text: &str) -> Option<&str> {
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     lines
