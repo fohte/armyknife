@@ -2,9 +2,11 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
+use chrono::Utc;
 use tokio::sync::mpsc;
 
 use super::super::schedule::Schedule;
+use super::super::unused_panes;
 use super::followups::{Dirs, Followups};
 use super::{Daemon, Event};
 use crate::commands::agent::test_support::deferred_stop_delegate;
@@ -37,6 +39,8 @@ pub(super) fn daemon(sessions_dir: &Path) -> (Daemon, mpsc::UnboundedReceiver<Ev
         followups: Followups::new(dirs, false, events.clone()),
         watched: HashSet::new(),
         events,
+        // A due check would list the panes of the real tmux server.
+        next_pane_check: Utc::now() + unused_panes::CHECK_INTERVAL,
     };
     (daemon, received)
 }

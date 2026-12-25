@@ -21,7 +21,7 @@ use super::super::store;
 use super::super::tmux_sync::LiveTmuxStatusSyncer;
 use super::pause::{RETRY_AFTER, after};
 use super::schedule::Schedule;
-use super::{SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pass};
+use super::{SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pass, unused_panes};
 use crate::infra::github::GitHubClient;
 use crate::infra::process::{exec_replace, process_start_time, wait_for_process_exit_event};
 use crate::shared::config::{self, Config};
@@ -69,6 +69,7 @@ struct Daemon {
     /// Processes that have a thread waiting for their exit.
     watched: HashSet<u32>,
     events: mpsc::UnboundedSender<Event>,
+    next_pane_check: DateTime<Utc>,
 }
 
 pub(super) async fn run(args: &SweepArgs) -> Result<()> {
@@ -134,6 +135,8 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         followups: Followups::new(dirs, args.dry_run, events.clone()),
         watched: HashSet::new(),
         events,
+        // The startup pass just did one.
+        next_pane_check: Utc::now() + unused_panes::CHECK_INTERVAL,
     };
     for session in records {
         let listed = listed_ids.contains(&session.session_id);
@@ -306,12 +309,22 @@ impl Daemon {
             self.followups.run_due(now, &exited, &self.config).await;
             self.watch_exits(now, &exited, &start_times);
             let deferred_due = self.notify_deferred_stops(now);
+            unused_panes::run_if_due(&mut self.next_pane_check, now, || {
+                let counts = unused_panes::run(&self.sessions_dir, self.dry_run);
+                tracing::info!(
+                    event = "agent.sweep.summary",
+                    unused_panes_closed = counts.closed,
+                    unused_panes_would_close = counts.would_close,
+                    dry_run = self.dry_run,
+                );
+            });
             self.schedule
                 .next_deadline()
                 .into_iter()
                 .chain(self.followups.next_deadline())
                 .chain(deferred_due)
                 .chain(read_again_at)
+                .chain([self.next_pane_check])
                 .min()
         }
         .instrument(span)

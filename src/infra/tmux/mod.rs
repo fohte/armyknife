@@ -35,6 +35,7 @@ pub use pane_info::{get_pane_info_by_pane_id, get_pane_info_by_pid, get_window_p
 pub(crate) use pty::error_message;
 pub(crate) use server::{PaneLiveness, capture_pane_for_socket_result};
 pub(crate) use server::{PaneProcessInfo, list_all_pane_process_info_for_socket};
+pub(crate) use server::{PaneState, kill_unviewed_pane, list_pane_states};
 pub use server::{
     capture_pane_for_socket, capture_pane_with_escapes_for_socket, current_socket_path,
     focus_pane_for_socket, get_pane_current_command_for_socket, get_pane_option_for_socket,
