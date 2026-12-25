@@ -1,6 +1,6 @@
 import '#components/user-with-content.css'
 
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 
 import { CommandResult } from '#components/command-result'
 import { parseCommandResult } from '#components/command-result-message'
@@ -60,6 +60,16 @@ function UserImage({
       }}
     />
   )
+}
+
+function UserParts({
+  framed,
+  children,
+}: {
+  framed: boolean
+  children: ReactNode
+}) {
+  return framed ? <div className="chat-user-frame">{children}</div> : children
 }
 
 export function UserWithContent({
@@ -125,11 +135,13 @@ export function UserWithContent({
     isOwnMessage && content.every((part) => part.type === 'text')
       ? parseCommandResult(draftText)
       : null
+  // Sent, but not read by the agent yet.
+  const unread = queued && message.undelivered !== true
   const time = formatMessageTime(message.timestamp, now)
   const label = queued
-    ? message.undelivered === true
-      ? 'You'
-      : 'You · Queued'
+    ? unread
+      ? 'You · Queued'
+      : 'You'
     : message.from != null && message.from !== ''
       ? `From ${message.from}`
       : 'You'
@@ -177,7 +189,7 @@ export function UserWithContent({
       {commandResult === null ? (
         <div className="chat-from">
           {label}
-          {time !== null && (
+          {time !== null && !unread && (
             <>
               {' · '}
               <time dateTime={message.timestamp}>{time}</time>
@@ -263,46 +275,48 @@ export function UserWithContent({
         {...(onMobileMessageTap === undefined ? {} : { onMobileMessageTap })}
       >
         {commandResult === null ? (
-          content.map((part, partIndex) =>
-            part.type === 'text' ? (
-              isOwnMessage ? (
-                <FoldedUserText
-                  key={`text-${String(partIndex)}`}
-                  storageKey={
-                    textId === undefined
-                      ? undefined
-                      : JSON.stringify([sessionId, textId, partIndex])
-                  }
-                >
-                  <MarkdownMessage className="chat-user-message">
+          <UserParts framed={unread}>
+            {content.map((part, partIndex) =>
+              part.type === 'text' ? (
+                isOwnMessage ? (
+                  <FoldedUserText
+                    key={`text-${String(partIndex)}`}
+                    storageKey={
+                      textId === undefined
+                        ? undefined
+                        : JSON.stringify([sessionId, textId, partIndex])
+                    }
+                  >
+                    <MarkdownMessage className="chat-user-message">
+                      {part.text}
+                    </MarkdownMessage>
+                  </FoldedUserText>
+                ) : (
+                  <MarkdownMessage
+                    className="chat-user-message"
+                    key={`text-${String(partIndex)}`}
+                  >
                     {part.text}
                   </MarkdownMessage>
-                </FoldedUserText>
+                )
+              ) : part.type === 'image' ? (
+                <UserImage
+                  key={`image-${String(partIndex)}`}
+                  source={part.source}
+                  available={part.available}
+                />
               ) : (
-                <MarkdownMessage
-                  className="chat-user-message"
-                  key={`text-${String(partIndex)}`}
-                >
-                  {part.text}
-                </MarkdownMessage>
-              )
-            ) : part.type === 'image' ? (
-              <UserImage
-                key={`image-${String(partIndex)}`}
-                source={part.source}
-                available={part.available}
-              />
-            ) : (
-              <p className="chat-user-file" key={`file-${String(partIndex)}`}>
-                {part.name}
-              </p>
-            ),
-          )
+                <p className="chat-user-file" key={`file-${String(partIndex)}`}>
+                  {part.name}
+                </p>
+              ),
+            )}
+          </UserParts>
         ) : (
           <CommandResult
             result={commandResult}
             isMobile={isMobile}
-            {...(queued && message.undelivered !== true
+            {...(unread
               ? { time: 'Queued' }
               : time === null
                 ? {}
