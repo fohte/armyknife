@@ -19,7 +19,7 @@ export function isUnread(message: ChatItem) {
   return message.type === 'queued_user' && message.undelivered !== true
 }
 
-// Held by the server until the session is idle.
+// Held by the server until the turn ends.
 export function isWaitingForIdle(message: UserMessage): boolean {
   return (
     message.type === 'queued_user' &&

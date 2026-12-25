@@ -208,7 +208,7 @@ export type ChatItem =
       type: 'queued_user'
       content: UserContentPart[]
       queuedPromptId?: string
-      // The server keeps the message until the session is idle.
+      // The server keeps the message until the turn ends.
       whenIdle?: boolean
       // Set only on the stand-in shown until the server has the message.
       sending?: boolean
