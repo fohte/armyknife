@@ -28,6 +28,8 @@ export function useOwnMessageKeyboardNavigation({
   useEffect(() => {
     if (isMobile || !isConversationTabActive || sessionId === undefined) return
 
+    // A held key dips once when it runs out of messages, not on every repeat.
+    let dipped = false
     // Returns whether the key press is taken.
     const move = (up: boolean) =>
       moves.request(
@@ -46,6 +48,12 @@ export function useOwnMessageKeyboardNavigation({
         (target) => {
           moves.moveTo(target)
         },
+        up
+          ? () => {
+              if (!dipped) moves.bounce()
+              dipped = true
+            }
+          : undefined,
       )
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -75,6 +83,8 @@ export function useOwnMessageKeyboardNavigation({
       ) {
         return
       }
+
+      if (!event.repeat) dipped = false
 
       if (moves.isPending()) {
         // Ignored, but the browser must not scroll in its place.
