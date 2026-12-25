@@ -210,7 +210,6 @@ export function AppWorkspace({
           }}
           onSelectSession={actions.openSessionInInbox}
           projects={state.projects}
-          focusedProjectName={state.focusedProjectName}
           isMobile={state.isMobile}
           mobileUpdateNotice={mobileUpdateNotice}
           onOpenNavigation={() => {
@@ -308,14 +307,6 @@ export function AppWorkspace({
             }}
             onOpenInTerminal={(id) => {
               void actions.focusSession(id)
-            }}
-            onOpenProject={(project) => {
-              actions.setCommandPaletteOpen(false)
-              actions.setFocusedProjectName(project)
-              actions.navigate((current) => ({
-                ...switchView(current, 'board'),
-                selectedId: null,
-              }))
             }}
             onOpenSession={(id) => {
               actions.setCommandPaletteOpen(false)

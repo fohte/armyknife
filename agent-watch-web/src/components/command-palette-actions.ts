@@ -25,5 +25,5 @@ export function getCommandPaletteActions(
   if (item?.type === 'command') {
     return [{ id: 'command', label: 'Run command' }]
   }
-  return item === null ? [] : [{ id: 'destination', label: 'Show in Board' }]
+  return item === null ? [] : [{ id: 'destination', label: 'Show sessions' }]
 }

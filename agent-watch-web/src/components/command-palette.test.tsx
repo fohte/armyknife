@@ -55,7 +55,8 @@ const session: Session = {
 function renderPalette(
   props: Partial<ComponentProps<typeof CommandPalette>> = {},
 ) {
-  root = createRoot(container)
+  // A second call renders the same palette again with new props.
+  root ??= createRoot(container)
   act(() => {
     root?.render(
       <CommandPalette
@@ -68,7 +69,6 @@ function renderPalette(
         onOpenSessionBeside={() => undefined}
         onLater={() => undefined}
         onOpenInTerminal={() => undefined}
-        onOpenProject={() => undefined}
         onRunCommand={() => undefined}
         {...props}
       />,
@@ -131,22 +131,6 @@ afterEach(() => {
   container.remove()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-})
-
-it('opens the project for the active result with a prefix and Enter', async () => {
-  const onOpenProject = vi.fn<(name: string) => void>()
-  renderPalette({ onOpenProject })
-  const input = container.querySelector<HTMLInputElement>(
-    '[aria-label="Jump to a session, tq task or project, or type > for commands"]',
-  )
-  if (input === null) throw new Error('Palette input was not rendered')
-
-  await act(async () => {
-    await userEvent.type(input, '#notification')
-    await userEvent.keyboard('{Enter}')
-  })
-
-  expect(onOpenProject.mock.calls).toEqual([['notification refresh']])
 })
 
 it.each([
@@ -460,7 +444,7 @@ it('shows an em dash when a task has no priority', () => {
   ).toBe('P— · 1 session')
 })
 
-it('shows the five designed commands without subtitles or trailing details', () => {
+it('shows the five designed commands without subtitles', () => {
   renderPalette()
 
   const getActual = () => ({
@@ -472,7 +456,6 @@ it('shows the five designed commands without subtitles or trailing details', () 
         ?.textContent,
       subtitle: item.querySelector('.command-palette-item-subtitle')
         ?.textContent,
-      detail: item.querySelector('.command-palette-item-detail')?.textContent,
     })),
     scopes: Array.from(container.querySelectorAll('[role="tab"]')).map(
       (tab) => tab.textContent,
@@ -484,31 +467,26 @@ it('shows the five designed commands without subtitles or trailing details', () 
         icon: '+',
         title: 'New session',
         subtitle: undefined,
-        detail: undefined,
       },
       {
         icon: '›',
         title: 'Close all done',
         subtitle: undefined,
-        detail: undefined,
       },
       {
         icon: '›',
         title: 'Restart all sessions now',
         subtitle: undefined,
-        detail: undefined,
       },
       {
         icon: '›',
         title: 'Restart all sessions when idle',
         subtitle: undefined,
-        detail: undefined,
       },
       {
         icon: '›',
         title: 'Cancel all scheduled restarts',
         subtitle: undefined,
-        detail: undefined,
       },
     ],
     scopes: ['All', 'Sessions', 'tq tasks', 'Projects', 'Commands'],
@@ -536,39 +514,16 @@ it('keeps Tab keyboard scope switching without showing scope markers', async () 
   ])
 })
 
-it('does not show Show in Board on task result rows', () => {
-  renderPalette({ initialQuery: '#notification' })
-
-  const getActual = () => ({
-    subtitle: container.querySelector('.command-palette-item-subtitle')
-      ?.textContent,
-    detail: container.querySelector('.command-palette-item-detail')
-      ?.textContent,
-  })
-  expect(getActual()).toEqual({ subtitle: 'P1 · 1 session', detail: undefined })
-})
-
-it('keeps Show in Board on project result rows', () => {
+it('shows nothing at the right end of a project row', () => {
   renderPalette({ initialQuery: '@notification' })
 
-  const getActual = () =>
-    Array.from(container.querySelectorAll('.command-palette-item')).map(
-      (item) => ({
-        icon: item.querySelector('.command-palette-status')?.textContent,
-        title: item.querySelector('.command-palette-item-heading strong')
-          ?.textContent,
-        subtitle: item.querySelector('.command-palette-item-subtitle')
-          ?.textContent,
-        detail: item.querySelector('.command-palette-item-detail')?.textContent,
-      }),
-    )
-  expect(getActual()).toEqual([
-    {
-      icon: '▤',
-      title: 'notification refresh',
-      subtitle: '1 sessions · 1 need action · example/web-app',
-      detail: 'Show in Board',
-    },
+  expect(
+    Array.from(
+      container.querySelectorAll('.command-palette-item'),
+      (item) => item.textContent,
+    ),
+  ).toEqual([
+    '▤notification refresh1 sessions · 1 need action · example/web-app',
   ])
 })
 
@@ -606,22 +561,6 @@ it.each([
     })
   },
 )
-
-it('opens a matching project from the project scope with Enter', async () => {
-  const onOpenProject = vi.fn<(name: string) => void>()
-  renderPalette({ onOpenProject })
-  const input = container.querySelector<HTMLInputElement>(
-    '[aria-label="Jump to a session, tq task or project, or type > for commands"]',
-  )
-  if (input === null) throw new Error('Palette input was not rendered')
-
-  await act(async () => {
-    await userEvent.type(input, '@notification')
-    await userEvent.keyboard('{Enter}')
-  })
-
-  expect(onOpenProject.mock.calls).toEqual([['notification refresh']])
-})
 
 it('runs the selected command with Ctrl-n and Enter', async () => {
   const onRunCommand =
@@ -1138,3 +1077,373 @@ it('hides terminal action when the session has no terminal capability', () => {
     'Close this session',
   ])
 })
+
+const sibling: Session = {
+  ...session,
+  id: 'session-retries',
+  title: 'Retry failed notifications',
+}
+
+const unrelated: Session = {
+  ...session,
+  id: 'session-guide',
+  title: 'Update the setup guide',
+  task: {
+    id: 'task-guide',
+    number: 57,
+    title: 'Write the notification guide',
+    priority: 2,
+  },
+  project: 'developer guides',
+}
+
+const pickSessions = [session, sibling, unrelated]
+
+function paletteInput() {
+  const input = container.querySelector<HTMLInputElement>(
+    '.command-palette-search input',
+  )
+  if (input === null) throw new Error('Palette input was not rendered')
+  return input
+}
+
+function paletteSnapshot() {
+  const input = paletteInput()
+  return {
+    chip:
+      container.querySelector('.command-palette-chip-label')?.textContent ??
+      null,
+    removeLabel:
+      container
+        .querySelector('.command-palette-chip button')
+        ?.getAttribute('aria-label') ?? null,
+    label: input.getAttribute('aria-label'),
+    placeholder: input.placeholder,
+    value: input.value,
+    focused: document.activeElement === input,
+    scope: container.querySelector('[role="tab"][aria-selected="true"]')
+      ?.textContent,
+    headings: Array.from(
+      container.querySelectorAll('.command-palette-group h2'),
+      (heading) => heading.textContent,
+    ),
+    rows: Array.from(
+      container.querySelectorAll('[role="option"]'),
+      (row) =>
+        `${row.getAttribute('aria-selected') === 'true' ? '> ' : ''}${
+          row.querySelector('.session-title, strong')?.textContent ?? ''
+        }`,
+    ),
+    hints: Array.from(
+      container.querySelectorAll('.command-palette-hints > span'),
+      (hint) => hint.textContent,
+    ),
+  }
+}
+
+const sessionHints = [
+  '↵ Open',
+  `${openBesideModifier}↵ Open beside`,
+  '→ Actions',
+]
+
+const jumpLabel =
+  'Jump to a session, tq task or project, or type > for commands'
+
+const pickedTask = {
+  chip: 'tq-42 Improve notifications',
+  removeLabel: 'Remove tq-42',
+  label: 'Search its sessions',
+  placeholder: 'Search its sessions',
+  value: '',
+  focused: true,
+  scope: 'Sessions',
+  headings: ['SESSIONS'],
+  rows: ['> Review notification settings', 'Retry failed notifications'],
+  hints: [...sessionHints, '⌫ Back'],
+}
+
+const taskList = {
+  chip: null,
+  removeLabel: null,
+  label: jumpLabel,
+  placeholder: jumpLabel,
+  value: '#notification',
+  focused: true,
+  scope: 'tq tasks',
+  headings: ['TQ TASKS'],
+  rows: ['> tq-42 Improve notifications', 'tq-57 Write the notification guide'],
+  hints: [
+    '↵ Show sessions',
+    '→ Actions',
+    'Tab Scope',
+    '# task · @ project · > command',
+  ],
+}
+
+async function typeQuery(query: string) {
+  await act(async () => {
+    await userEvent.type(paletteInput(), query)
+  })
+}
+
+async function click(selector: string, text?: string) {
+  const target = Array.from(container.querySelectorAll(selector)).find(
+    (element) => text === undefined || element.textContent === text,
+  )
+  if (target === undefined) throw new Error(`Missing element: ${selector}`)
+  await act(async () => {
+    await userEvent.click(target)
+  })
+}
+
+it.each([
+  ['Enter', () => pressKeys('{Enter}')],
+  ['a click on the row', () => click('[role="option"]')],
+  [
+    'Show sessions in the actions menu',
+    async () => {
+      await openActionsMenu()
+      await pressKeys('{Enter}')
+    },
+  ],
+])('lists the sessions of a task after %s', async (_name, pick) => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+
+  await pick()
+
+  expect(paletteSnapshot()).toEqual(pickedTask)
+})
+
+it.each(['#notification', '@notification'])(
+  'offers only Show sessions in the actions of a %s result',
+  async (query) => {
+    renderPalette({ initialQuery: query })
+
+    await openActionsMenu()
+
+    expect(
+      Array.from(
+        container.querySelectorAll('[role="menuitem"]'),
+        (item) => item.textContent,
+      ),
+    ).toEqual(['Show sessions'])
+  },
+)
+
+it('lists the sessions of a project with its name in the chip', async () => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('@notification')
+
+  await pressKeys('{Enter}')
+
+  expect(paletteSnapshot()).toEqual({
+    ...pickedTask,
+    chip: 'notification refresh',
+    removeLabel: 'Remove notification refresh',
+  })
+})
+
+it.each([
+  ['retry', ['> Retry failed notifications'], [...sessionHints, '⌫ Back']],
+  ['#', [], ['⌫ Back']],
+  ['@', [], ['⌫ Back']],
+  ['>', [], ['⌫ Back']],
+])(
+  'searches the listed sessions for %s without changing the scope',
+  async (query, rows, hints) => {
+    renderPalette({ sessions: pickSessions })
+    await typeQuery('#notification')
+    await pressKeys('{Enter}')
+
+    await typeQuery(query)
+
+    expect(paletteSnapshot()).toEqual({
+      ...pickedTask,
+      value: query,
+      headings: rows.length === 0 ? [] : ['SESSIONS'],
+      rows,
+      hints,
+    })
+  },
+)
+
+it.each([
+  [
+    'Backspace on an emptied input',
+    () => pressKeys('a', '{Backspace}', '{Backspace}'),
+  ],
+  ['the × of the chip', () => click('.command-palette-chip button')],
+])('restores the list it was picked from with %s', async (_name, goBack) => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+  await pressKeys('{ArrowDown}', '{Enter}')
+
+  await goBack()
+
+  expect(paletteSnapshot()).toEqual({
+    ...taskList,
+    rows: [
+      'tq-42 Improve notifications',
+      '> tq-57 Write the notification guide',
+    ],
+  })
+})
+
+it('ignores Tab and Shift+Tab while sessions are listed', async () => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+  await pressKeys('{Enter}')
+
+  await pressKeys('{Tab}', '{Shift>}{Tab}{/Shift}')
+
+  expect(paletteSnapshot()).toEqual(pickedTask)
+})
+
+it('keeps the chip when the Sessions tab is pressed', async () => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+  await pressKeys('{Enter}')
+
+  await click('[role="tab"]', 'Sessions')
+
+  expect(paletteSnapshot()).toEqual({ ...pickedTask, focused: false })
+})
+
+it('drops the chip and moves to the scope of another tab', async () => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+  await pressKeys('{Enter}')
+
+  await click('[role="tab"]', 'tq tasks')
+
+  expect(paletteSnapshot()).toEqual({
+    ...taskList,
+    value: '',
+    focused: false,
+  })
+})
+
+it('closes on Escape while sessions are listed', async () => {
+  const onClose = vi.fn()
+  renderPalette({ sessions: pickSessions, onClose })
+  await typeQuery('#notification')
+  await pressKeys('{Enter}')
+
+  await pressKeys('{Escape}')
+
+  expect(onClose.mock.calls).toEqual([[]])
+})
+
+it('opens a listed session with Enter', async () => {
+  const onOpenSession = vi.fn<(id: string) => void>()
+  renderPalette({ sessions: pickSessions, onOpenSession })
+  await typeQuery('#notification')
+
+  await pressKeys('{Enter}', '{ArrowDown}', '{Enter}')
+
+  expect(onOpenSession.mock.calls).toEqual([['session-retries']])
+})
+
+it.each([
+  ['>Close all done', ['↵ Run', '→ Actions', 'Tab Scope']],
+  ['nothing matches this', ['Tab Scope']],
+])('shows the keys for the rows of %s', (query, keys) => {
+  renderPalette({ initialQuery: query })
+
+  expect(paletteSnapshot().hints).toEqual([
+    ...keys,
+    '# task · @ project · > command',
+  ])
+})
+
+it('selects the picked row again after the list has changed', async () => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+  await pressKeys('{ArrowDown}', '{Enter}')
+  const earlier: Session = {
+    ...session,
+    id: 'session-rollout',
+    task: {
+      id: 'task-rollout',
+      number: 12,
+      title: 'Plan the notification rollout',
+      priority: 3,
+    },
+  }
+
+  renderPalette({ sessions: [earlier, ...pickSessions] })
+  await pressKeys('{Backspace}')
+
+  expect(paletteSnapshot()).toEqual({
+    ...taskList,
+    rows: [
+      'tq-12 Plan the notification rollout',
+      'tq-42 Improve notifications',
+      '> tq-57 Write the notification guide',
+    ],
+  })
+})
+
+it('keeps the chip on Backspace while the actions of a listed session are open', async () => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+  await pressKeys('{Enter}')
+  await openActionsMenu()
+
+  await pressKeys('{Backspace}')
+
+  const snapshot = () => ({
+    chip: container.querySelector('.command-palette-chip-label')?.textContent,
+    menuOpen: container.querySelector('[role="menu"]') !== null,
+  })
+  expect(snapshot()).toEqual({
+    chip: 'tq-42 Improve notifications',
+    menuOpen: true,
+  })
+})
+
+it('keeps the chip on a Backspace that edits an IME composition', async () => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+  await pressKeys('{Enter}')
+
+  act(() => {
+    paletteInput().dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Backspace',
+        isComposing: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+
+  expect(paletteSnapshot()).toEqual(pickedTask)
+})
+
+it.each([
+  ['the × of the chip', () => click('.command-palette-chip button'), taskList],
+  [
+    'another scope tab',
+    () => click('[role="tab"]', 'tq tasks'),
+    { ...taskList, value: '' },
+  ],
+])(
+  'closes the actions menu when the chip is dropped with %s',
+  async (_name, drop, expected) => {
+    renderPalette({ sessions: pickSessions })
+    await typeQuery('#notification')
+    await pressKeys('{Enter}')
+    await openActionsMenu()
+
+    await drop()
+
+    const snapshot = () => ({
+      ...paletteSnapshot(),
+      menuOpen: container.querySelector('[role="menu"]') !== null,
+    })
+    expect(snapshot()).toEqual({ ...expected, menuOpen: false })
+  },
+)

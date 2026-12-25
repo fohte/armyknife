@@ -6538,7 +6538,7 @@ it.each([
   },
 )
 
-it('opens a selected project on Board at the mobile breakpoint', async () => {
+it('lists the sessions of a selected project in the palette on a phone', async () => {
   setPlatform('MacIntel')
   renderApp()
   publishSessions({
@@ -6568,14 +6568,16 @@ it('opens a selected project on Board at the mobile breakpoint', async () => {
   const snapshot = () => ({
     boardVisible:
       container.querySelector('[aria-labelledby="board-title"]') !== null,
-    focusedProjects: Array.from(
-      container.querySelectorAll<HTMLElement>('.board-project'),
-      (project) => project.getAttribute('aria-label'),
+    chip: container.querySelector('.command-palette-chip-label')?.textContent,
+    sessions: Array.from(
+      container.querySelectorAll('.command-palette-item .session-title'),
+      (title) => title.textContent,
     ),
   })
   expect(snapshot()).toEqual({
-    boardVisible: true,
-    focusedProjects: ['sample project'],
+    boardVisible: false,
+    chip: 'sample project',
+    sessions: ['Review mobile project'],
   })
 })
 

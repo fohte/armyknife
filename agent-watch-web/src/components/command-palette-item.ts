@@ -57,17 +57,6 @@ function aggregateSubtitle(sessions: readonly Session[]) {
   return `${String(sessions.length)} sessions · ${String(needsActionCount)} need action · ${repos.join(', ')}`
 }
 
-export function itemDetail(item: Exclude<PaletteItem, { type: 'session' }>) {
-  switch (item.type) {
-    case 'task':
-      return ''
-    case 'project':
-      return 'Show in Board'
-    case 'command':
-      return ''
-  }
-}
-
 export function itemColor(item: PaletteItem) {
   if (item.type === 'session') return sessionKindTone(item.session)
   if (item.type === 'command') return 'command'
