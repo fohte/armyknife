@@ -374,11 +374,16 @@
   overscroll-behavior: contain;
 }
 
+.conversation-merge-band-slot:has(> .merge-band.is-fold) {
+  /* The line plus the band's top border. */
+  min-height: 37px;
+  flex: 0 1 auto;
+}
+
 /* The large shrink factor makes the open merge list give up its height before
    the pending cards below it lose any. */
-.conversation-merge-band-slot:has(> .merge-band.is-fold) {
-  min-height: 37px;
-  flex: 0 9999 auto;
+.conversation-merge-band-slot:has(> .merge-band > .merge-band-list) {
+  flex-shrink: 9999;
 }
 
 /* On a very short phone screen the line gives way to the send button. */
