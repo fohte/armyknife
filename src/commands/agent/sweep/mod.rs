@@ -40,6 +40,7 @@ use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 
 use super::auto_pause;
+use super::crit::daemon_registry::crit_sessions_dir;
 use super::signal::LibcSignalSender;
 use super::store;
 use super::tmux_sync::LiveTmuxStatusSyncer;
@@ -55,6 +56,7 @@ mod crit_cleanup;
 mod daemon;
 mod dead_sessions;
 mod deferred_stop;
+mod leftover_processes;
 mod lock;
 mod merged_close;
 mod pause;
@@ -259,6 +261,17 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
             |warning| eprintln!("{warning}"),
         )
         .await;
+    // A starting daemon does this in its first cycle, to wait on what it finds.
+    if !daemon_startup {
+        recover_sweep_pass(
+            crit_sessions_dir().and_then(|crit_sessions| {
+                leftover_processes::record(&sessions_dir, &crit_sessions, None, args.dry_run)
+            }),
+            "agent.sweep.leftover_processes_failed",
+            "leftover process check failed",
+            &mut |warning| eprintln!("{warning}"),
+        );
+    }
     let agent_tmpdir_cleanup = recover_sweep_pass(
         tmpdir_cleanup::remove_stale_agent_tmpdirs(Path::new("/tmp"), &sessions_dir, args.dry_run),
         "agent.sweep.agent_tmpdir_cleanup_failed",

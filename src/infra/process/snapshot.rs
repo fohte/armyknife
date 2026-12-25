@@ -10,15 +10,18 @@ pub(crate) fn current_caller_pane_pid() -> Option<u32> {
 
 mod caller;
 mod command_line;
+mod environ;
 #[cfg(target_os = "macos")]
 mod libproc;
 #[cfg(any(not(target_os = "macos"), test))]
 mod ps;
+mod session_processes;
 mod worktree;
 
 use command_line::resume_process_key;
 
 pub use caller::find_caller_pids_in_path;
+pub(crate) use session_processes::{SessionProcess, running_session_processes};
 pub use worktree::{ProcessInPath, SHELL_COMMANDS, find_non_shell_processes_in_path};
 pub(crate) use worktree::{WorktreeProcessInspection, inspect_worktree_processes};
 
@@ -204,17 +207,20 @@ impl ProcessSnapshot {
         self.ancestors(pid)
             .into_iter()
             .filter(move |&ancestor| ancestor != pid)
-            .filter(|ancestor| {
-                let Some(command_line) = self.command_lines.get(ancestor) else {
-                    return false;
-                };
-                let mut args = command_line.split_whitespace();
-                args.next()
-                    .and_then(|executable| Path::new(executable).file_name())
-                    .is_some_and(|name| name == "codex")
-                    && args.next() == Some("app-server")
-                    && args.any(|argument| argument == "--managed-daemon")
-            })
+            .filter(|&ancestor| self.is_codex_app_server(ancestor))
+    }
+
+    /// Whether `pid` is the app server that Codex sessions share.
+    fn is_codex_app_server(&self, pid: u32) -> bool {
+        let Some(command_line) = self.command_lines.get(&pid) else {
+            return false;
+        };
+        let mut args = command_line.split_whitespace();
+        args.next()
+            .and_then(|executable| Path::new(executable).file_name())
+            .is_some_and(|name| name == "codex")
+            && args.next() == Some("app-server")
+            && args.any(|argument| argument == "--managed-daemon")
     }
 
     fn pgid(&self, pid: u32) -> Option<libc::pid_t> {

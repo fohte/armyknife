@@ -17,6 +17,7 @@ pub mod log;
 pub mod merge_notify;
 pub(crate) mod notification_policy;
 pub(crate) mod output_tail;
+pub(crate) mod redaction;
 pub(crate) mod repo_language;
 pub mod repos_root;
 pub mod run_journal;

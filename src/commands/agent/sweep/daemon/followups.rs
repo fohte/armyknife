@@ -12,8 +12,8 @@ use tokio::sync::mpsc;
 use super::super::dead_sessions::{self, Liveness};
 use super::super::pause::{RETRY_AFTER, after};
 use super::super::{
-    crit_cleanup, review_marker_cleanup, settled_waits, tmpdir_cleanup, undelivered_redelivery,
-    with_live_probe,
+    crit_cleanup, leftover_processes, review_marker_cleanup, settled_waits, tmpdir_cleanup,
+    undelivered_redelivery, with_live_probe,
 };
 use super::jobs::{Jobs, Pass};
 use super::subscriptions::Subscriptions;
@@ -88,6 +88,10 @@ impl Followups {
             (Pass::DeadSession, seen.pane.is_some()),
             (Pass::MergedClose, seen.idle),
             (Pass::WaitCheck, seen.wait.is_some()),
+            (
+                Pass::LeftoverProcesses,
+                seen.status == SessionStatus::Paused,
+            ),
             (Pass::Redelivery, seen.redeliverable),
         ] {
             if concerned {
@@ -95,6 +99,13 @@ impl Followups {
             }
         }
         self.seen.insert(session.session_id.clone(), seen);
+    }
+
+    /// Has the saved processes of a session checked, as one that resumed or
+    /// whose processes exited while no daemon ran still has them.
+    pub(super) fn check_leftover_processes(&mut self, session_id: &str, now: DateTime<Utc>) {
+        self.jobs
+            .run_at(Pass::LeftoverProcesses, session_id, Some(now));
     }
 
     /// Takes in a changed session. `listed` is false for one that is archived or
@@ -138,6 +149,16 @@ impl Followups {
             self.subscriptions.unwatch_except(Pass::WaitCheck, id, &[]);
         } else if !before.is_some_and(|before| before.wait == seen.wait) {
             self.jobs.run_at(Pass::WaitCheck, id, Some(now));
+        }
+        let paused = seen.status == SessionStatus::Paused;
+        let was_paused = before.is_some_and(|before| before.status == SessionStatus::Paused);
+        if paused && !was_paused {
+            // Processes that are still exiting are not left over.
+            self.jobs
+                .reschedule(Pass::LeftoverProcesses, id, after(now, EXIT_GRACE));
+        } else if !paused && was_paused {
+            self.jobs.forget(Pass::LeftoverProcesses, id);
+            self.jobs.run_at(Pass::LeftoverProcesses, id, Some(now));
         }
         let can_now_receive = seen.redeliverable
             && !before.is_some_and(|before| before.redeliverable && before.status == seen.status);
@@ -187,7 +208,8 @@ impl Followups {
         // Redelivery is the pass that awaits background task processes.
         let task_sessions = self.jobs.awaiting(Pass::Redelivery, pid);
         self.jobs.stop_awaiting(pid, |pass| match pass {
-            Pass::DeadSession => after(now, EXIT_GRACE),
+            // For leftover processes, the delay also batches exits close together into one look.
+            Pass::DeadSession | Pass::LeftoverProcesses => after(now, EXIT_GRACE),
             _ => Some(now),
         });
         // A task can end, leaving its session idle, with no record changing.
@@ -246,6 +268,7 @@ impl Followups {
         self.remove_tmpdirs(now);
         self.close_merged_sessions(now, config).await;
         self.check_waits(now).await;
+        self.record_leftover_processes(now);
         // Runs last so it sees the sessions the other passes changed.
         self.redeliver(now);
     }
@@ -295,6 +318,24 @@ impl Followups {
         let left = retry_if_failed(&mut self.jobs, left, Pass::Tmpdir, &due, now);
         for (id, again_at) in left.into_iter().flatten() {
             self.jobs.run_at(Pass::Tmpdir, &id, Some(again_at.into()));
+        }
+    }
+
+    fn record_leftover_processes(&mut self, now: DateTime<Utc>) {
+        let due = self.jobs.take_due(Pass::LeftoverProcesses, now);
+        if due.is_empty() {
+            return;
+        }
+        let found = leftover_processes::record(
+            &self.dirs.sessions,
+            &self.dirs.crit_sessions,
+            Some(&due),
+            self.dry_run,
+        );
+        let found = retry_if_failed(&mut self.jobs, found, Pass::LeftoverProcesses, &due, now);
+        for (id, processes) in found.into_iter().flatten() {
+            let pids = processes.iter().map(|process| process.pid);
+            self.jobs.watch(Pass::LeftoverProcesses, &id, pids);
         }
     }
 
@@ -550,6 +591,7 @@ mod tests {
             Pass::Tmpdir,
             Pass::MergedClose,
             Pass::WaitCheck,
+            Pass::LeftoverProcesses,
             Pass::Redelivery,
         ]
         .into_iter()
@@ -574,7 +616,12 @@ mod tests {
     #[case::paused(
         Some(stopped()),
         with_status(SessionStatus::Paused),
-        vec![Pass::MergedClose, Pass::Redelivery]
+        vec![Pass::MergedClose, Pass::LeftoverProcesses, Pass::Redelivery]
+    )]
+    #[case::resumed(
+        Some(with_status(SessionStatus::Paused)),
+        with_status(SessionStatus::Running),
+        vec![Pass::DeadSession, Pass::LeftoverProcesses, Pass::Redelivery]
     )]
     #[case::wait_target_observed(Some(waiting()), with_observed_target(waiting()), vec![])]
     #[case::ended(Some(stopped()), with_status(SessionStatus::Ended), vec![Pass::Tmpdir])]
@@ -633,6 +680,10 @@ mod tests {
     #[case::running(
         with_status(SessionStatus::Running),
         vec![Pass::DeadSession, Pass::Redelivery]
+    )]
+    #[case::paused(
+        with_status(SessionStatus::Paused),
+        vec![Pass::MergedClose, Pass::LeftoverProcesses, Pass::Redelivery]
     )]
     fn restored_session_has_only_what_the_startup_pass_left_to_do(
         #[case] session: Session,
@@ -765,6 +816,25 @@ mod tests {
     }
 
     #[rstest]
+    fn leftover_processes_are_looked_for_after_the_exit_grace() {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        let now = Utc::now();
+        followups.observe(&stopped(), true, now);
+
+        followups.observe(&with_status(SessionStatus::Paused), true, now);
+
+        let grace_end = after(now, EXIT_GRACE).expect("grace end");
+        assert_eq!(
+            (
+                followups.jobs.take_due(Pass::LeftoverProcesses, now),
+                followups.jobs.take_due(Pass::LeftoverProcesses, grace_end),
+            ),
+            (vec![], vec![SESSION_ID.to_string()]),
+        );
+    }
+
+    #[rstest]
     #[tokio::test]
     async fn holder_that_a_review_gains_later_is_waited_on() {
         let root = TempDir::new().expect("temp dir");
@@ -845,7 +915,7 @@ mod tests {
         let root = TempDir::new().expect("temp dir");
         let mut followups = followups(root.path());
         let now = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
-        for pass in [Pass::DeadSession, Pass::Redelivery] {
+        for pass in [Pass::DeadSession, Pass::LeftoverProcesses, Pass::Redelivery] {
             followups.jobs.watch(pass, "fixture-waiting", [4242]);
         }
         followups
@@ -854,17 +924,25 @@ mod tests {
 
         followups.exited(4242, now);
 
+        let grace_end = after(now, EXIT_GRACE).expect("grace end");
+        let waiting = vec!["fixture-waiting".to_string()];
         assert_eq!(
             (
                 followups.jobs.take_due(Pass::Redelivery, now),
                 followups.jobs.take_due(Pass::DeadSession, now),
+                followups.jobs.take_due(Pass::LeftoverProcesses, now),
                 followups.next_deadline(),
+                followups.jobs.take_due(Pass::DeadSession, grace_end),
+                followups.jobs.take_due(Pass::LeftoverProcesses, grace_end),
                 followups.awaited_exits().collect::<Vec<_>>(),
             ),
             (
-                vec!["fixture-waiting".to_string()],
+                waiting.clone(),
                 vec![],
-                after(now, EXIT_GRACE),
+                vec![],
+                Some(grace_end),
+                waiting.clone(),
+                waiting,
                 vec![4343],
             ),
         );

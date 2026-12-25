@@ -139,6 +139,19 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         let listed = listed_ids.contains(&session.session_id);
         daemon.followups.restore(&session, listed, Utc::now());
     }
+    startup.in_scope(|| {
+        let saved = recover_sweep_pass(
+            store::watch_web_leftover_processes_from(&daemon.sessions_dir),
+            "agent.sweep.leftover_processes_failed",
+            "leftover process check failed",
+            &mut |warning| eprintln!("{warning}"),
+        );
+        for session_id in saved.keys() {
+            daemon
+                .followups
+                .check_leftover_processes(session_id, Utc::now());
+        }
+    });
     for session in store::list_all_sessions_from(&daemon.sessions_dir)? {
         daemon
             .schedule
@@ -569,9 +582,9 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let (mut daemon, _received) = daemon(directory.path());
         let pid = std::process::id();
-        // Signaled, so that restoring it schedules no redelivery of its own.
-        let paused = Session {
-            status: SessionStatus::Paused,
+        // Running and signaled, so that restoring it schedules no pass that is due.
+        let signaled = Session {
+            status: SessionStatus::Running,
             sweep_signaled: true,
             ..stopped("fixture-waiting")
         };
@@ -586,7 +599,7 @@ mod tests {
             json!({ "worker_pid": pid }).to_string(),
         )
         .expect("write marker");
-        daemon.followups.restore(&paused, true, now);
+        daemon.followups.restore(&signaled, true, now);
 
         // As just reported gone, the pid is put off instead of waited on.
         daemon.watch_exits(now, &[pid], &HashMap::new());

@@ -9,6 +9,11 @@ const SESSION_ID: &str = "ARMYKNIFE_SESSION_ID";
 const CLAUDE_CODE_SESSION_ID: &str = "CLAUDE_CODE_SESSION_ID";
 const CODEX_SESSION_ID: &str = "CODEX_SESSION_ID";
 const CODEX_THREAD_ID: &str = "CODEX_THREAD_ID";
+
+/// The variables naming the session that started a process, most specific
+/// first: an agent run inside a session inherits the outer `ARMYKNIFE_SESSION_ID`.
+pub(crate) const PROCESS_OWNER_SESSION_ID_VARS: [&str; 3] =
+    [CODEX_SESSION_ID, CLAUDE_CODE_SESSION_ID, SESSION_ID];
 const SESSION_LABEL: &str = "ARMYKNIFE_SESSION_LABEL";
 const SESSION_WORK_TYPE: &str = "ARMYKNIFE_SESSION_WORK_TYPE";
 const SESSION_CHILD_LAUNCH: &str = "ARMYKNIFE_SESSION_CHILD_LAUNCH";
