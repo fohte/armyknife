@@ -387,6 +387,8 @@ export function useConversationScroll({
 
   const resumeFollowingLatest = useCallback(() => {
     followLatestRef.current = true
+    // An older page still on its way would restore the position left here.
+    pendingScrollAnchorRef.current = null
     const scrollContainer = scrollRef.current
     if (scrollContainer === null) return
     const scrollTop =

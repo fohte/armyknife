@@ -234,32 +234,63 @@ it.each([
   expect(actual()).toEqual({ before: true, after: false })
 })
 
-it.each([
+it('stays at the latest when an older page arrives after the press', async () => {
+  const onLoadOlder = vi.fn()
+  await render({ start: 1, onLoadOlder })
+  act(() => {
+    scroller().scrollTop = 0
+  })
+  await nextFrames()
+  await render({ start: 1, onLoadOlder, loadingOlder: true })
+  await act(async () => userEvent.click(find('.conversation-back-to-latest')))
+  await nextFrames()
+
+  await render({ start: 0, onLoadOlder, messages: [longReply, ...replies] })
+
+  const actual = () => ({
+    requests: onLoadOlder.mock.calls.length,
+    shown: shown(),
+    fromBottom: fromBottom(),
+  })
+  expect(actual()).toEqual({ requests: 1, shown: false, fromBottom: 0 })
+})
+
+const devices = [
   { device: 'PC', isMobile: false, size: 32 },
   { device: 'iPhone', isMobile: true, size: 44 },
-])(
-  'is a $size px square that hands the focus to the conversation on the $device',
+]
+
+it.each(devices)(
+  'is a $size px square on the $device',
   async ({ isMobile, size }) => {
     await render({ isMobile })
     await scrollUp(300)
     const target = find('.conversation-back-to-latest')
-    const box = { width: target.offsetWidth, height: target.offsetHeight }
+
+    const actual = () => ({
+      width: target.offsetWidth,
+      height: target.offsetHeight,
+    })
+    expect(actual()).toEqual({ width: size, height: size })
+  },
+)
+
+it.each(devices)(
+  'hands the focus to the conversation when pressed on the $device',
+  async ({ isMobile }) => {
+    await render({ isMobile })
+    await scrollUp(300)
     act(() => {
-      target.focus()
+      find('.conversation-back-to-latest').focus()
     })
 
     await act(async () => userEvent.keyboard('{Enter}'))
     await nextFrames()
 
     const actual = () => ({
-      box,
       shown: shown(),
       conversationFocused: document.activeElement === scroller(),
     })
-    expect(actual()).toEqual({
-      box: { width: size, height: size },
-      shown: false,
-      conversationFocused: true,
-    })
+    expect(actual()).toEqual({ shown: false, conversationFocused: true })
   },
 )
