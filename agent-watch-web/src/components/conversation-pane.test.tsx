@@ -7929,6 +7929,48 @@ it('moves on from a message of the open window to an earlier one', async () => {
   })
 })
 
+it('moves on from a message opened while the read after the earlier move was running', async () => {
+  const held = deferredResponse()
+  let reads = 0
+  await renderLatestOwnMessage((url) => {
+    if (url.includes('/own-messages?')) {
+      return Promise.resolve(jsonResponse(ownMessageList([3, 10])))
+    }
+    if (url.includes('around=fixture-own-10')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
+      )
+    }
+    if (url.includes('around=fixture-own-3')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(3, 'The first message.', 1, 96)),
+      )
+    }
+    // The first read belongs to the move, the second one follows it.
+    if (url.includes('/messages?from=') && ++reads === 2) return held.response
+    return undefined
+  })
+
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(
+    () => highlightedMessageIds().includes('fixture-own-10') && reads === 2,
+  )
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  // The second move's read ends in the same React update as this one, so
+  // `loading` never renders as true.
+  await held.resolve(ownMessagePage(100, 'The latest message.', 0, 0))
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-3'))
+  const earlier = highlightedMessageIds()
+  dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
+
+  const actual = () => ({ earlier, later: highlightedMessageIds() })
+  expect(actual()).toEqual({
+    earlier: ['fixture-own-3'],
+    later: ['fixture-own-10'],
+  })
+})
+
 function alertText() {
   return container.querySelector('[role="alert"]')?.textContent ?? null
 }
