@@ -382,6 +382,12 @@ function topOf(selector: string) {
 // first, and to the latest from the second. It moves, so it comes last.
 async function countedFrom() {
   const previousDisabled = isDisabled(previousArrow)
+  // The frame of an earlier move would pass for one of this move.
+  container
+    .querySelectorAll('[data-own-message-highlighted]')
+    .forEach((element) => {
+      element.removeAttribute('data-own-message-highlighted')
+    })
   await press(nextArrow)
   return {
     previousDisabled,
@@ -699,12 +705,21 @@ it('forgets a queued message moved to that is taken back', async () => {
     band: band(),
     previousDisabled: isDisabled(previousArrow),
   })
-  const moved = state()
+  const moved = {
+    ...state(),
+    framed: container.querySelector<HTMLElement>(
+      '[data-own-message-highlighted]',
+    )?.dataset['queuedPromptId'],
+  }
   await render({ messages, ownMessageSource: listSource(messages, []) })
 
   const actual = () => ({ moved, after: state() })
   expect(actual()).toEqual({
-    moved: { band: secondBand, previousDisabled: false },
+    moved: {
+      band: secondBand,
+      previousDisabled: false,
+      framed: 'sample-prompt',
+    },
     // Counts from the message in the band again.
     after: { band: secondBand, previousDisabled: false },
   })
@@ -1150,6 +1165,73 @@ it.each([
   },
 )
 
+it.each([
+  { name: 'the band', how: 'band' as const, taken: false },
+  { name: 'Alt-ArrowDown', how: 'key' as const, taken: true },
+])(
+  'moves to your last message, then to the latest, with $name',
+  async ({ how, taken }) => {
+    const onBackToLatest = vi.fn()
+    await render({
+      ownMessageSource: listSource(messages, []),
+      onBackToLatest,
+    })
+    await scrollTo(first, 'bottom', -1)
+    const state = async () => ({
+      taken: await askForNext(how),
+      atLatest: fromBottom() === 0,
+      calls: onBackToLatest.mock.calls.length,
+    })
+    const once = { ...(await state()), framed: highlighted() }
+    const twice = await state()
+
+    const actual = () => ({ once, twice })
+    expect(actual()).toEqual({
+      once: { taken, atLatest: false, calls: 0, framed: ['second'] },
+      twice: { taken, atLatest: true, calls: 1 },
+    })
+  },
+)
+
+it.each([
+  { name: 'the band', how: 'band' as const },
+  { name: 'Alt-ArrowDown', how: 'key' as const },
+])(
+  'does not move to the latest with $name while a link from outside is opening',
+  async ({ how }) => {
+    const onBackToLatest = vi.fn()
+    await render({
+      ownMessageSource: listSource(messages, [], { linkOpening: true }),
+      onBackToLatest,
+    })
+    await scrollTo(second, 'bottom', -1)
+    const before = fromBottom()
+    const taken = await askForNext(how)
+
+    const actual = () => ({
+      taken,
+      moved: before - fromBottom(),
+      calls: onBackToLatest.mock.calls.length,
+    })
+    expect(actual()).toEqual({ taken: false, moved: 0, calls: 0 })
+  },
+)
+
+it('disables ↓ at the bottom with a later message of yours', async () => {
+  const shown = [
+    ownMessage('first', 'First request'),
+    ...replies,
+    ownMessage('second', 'Second request'),
+  ]
+  await render({
+    messages: shown,
+    ownMessageSource: listSource(shown, []),
+  })
+
+  const actual = () => ({ band: band(), disabled: isDisabled(nextArrow) })
+  expect(actual()).toEqual({ band: firstBand, disabled: true })
+})
+
 it('moves to the latest with Alt-ArrowDown with no message of yours', async () => {
   await render({
     messages: replies,
@@ -1248,7 +1330,20 @@ it.each([
   },
 )
 
-it('never enables ↓ while replies arrive at the latest', async () => {
+it.each([
+  {
+    name: 'replies arrive',
+    change: (ownMessageSource: OwnMessageSource) =>
+      render({ messages: [...messages, ...replies], ownMessageSource }),
+  },
+  {
+    name: 'the last reply grows',
+    change: async () => {
+      find('.conversation-scroll > :last-child').style.paddingBottom = '200px'
+      await nextFrames()
+    },
+  },
+])('never enables ↓ at the latest while $name', async ({ change }) => {
   const ownMessageSource = listSource(messages, [])
   await render({ ownMessageSource })
   let enabled = false
@@ -1261,7 +1356,7 @@ it('never enables ↓ while replies arrive at the latest', async () => {
     subtree: true,
   })
 
-  await render({ messages: [...messages, ...replies], ownMessageSource })
+  await change(ownMessageSource)
   observer.disconnect()
 
   const actual = () => ({ enabled, fromBottom: fromBottom() })

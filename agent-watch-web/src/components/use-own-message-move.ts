@@ -198,7 +198,10 @@ export function useOwnMessageMove(
       mayLoad = true,
     ): boolean {
       const target = find()
-      if (target === null) return nowhere?.() ?? false
+      if (target === null) {
+        // Moving elsewhere would drop the link that is opening.
+        return sourceRef.current?.linkOpening !== true && (nowhere?.() ?? false)
+      }
       if (target !== undefined) {
         go(target)
         return true
