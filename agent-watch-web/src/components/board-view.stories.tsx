@@ -218,31 +218,6 @@ export const BoardShowsWaitingSessions: Story = {
   },
 }
 
-export const BoardShowsPausedSessions: Story = {
-  name: 'The Done group identifies paused sessions',
-  args: {
-    projects: buildBoardProjects([
-      ...sessions,
-      {
-        id: 'session-paused',
-        category: 'done',
-        isPaused: true,
-        kind: null,
-        title: 'Prepare the next deployment window',
-        preview: null,
-        elapsedSeconds: 240,
-        unread: false,
-        task: null,
-        repo: 'example/service',
-        project: 'service refresh',
-        ancestorSessionIds: [],
-        parent: null,
-        pullRequest: null,
-      },
-    ]),
-  },
-}
-
 export const BoardShowsQuietProjects: Story = {
   name: 'The board includes quiet projects when the filter is off',
   args: { hideQuietProjects: false },

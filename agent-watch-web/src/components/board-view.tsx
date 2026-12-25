@@ -6,7 +6,6 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import type { BoardProject } from '#board-model'
 import { MobileNavigationActions } from '#components/mobile-navigation-actions'
 import { RepositoryLabel } from '#components/repository-label'
-import { SessionPausedBadge } from '#components/session-paused-badge'
 import { SessionRow } from '#components/session-row'
 
 type BoardViewProps = {
@@ -106,9 +105,6 @@ function ProjectColumn({
         }
 
         if (category === 'done') {
-          const doneSessionToSummarize =
-            sessions.find((session) => session.isPaused) ?? sessions[0]
-
           return (
             <section
               key={category}
@@ -118,17 +114,10 @@ function ProjectColumn({
               <p className="board-done-summary">
                 <span className="board-done-label">✓ Done</span>
                 <span aria-hidden="true"> · </span>
-                {doneSessionToSummarize !== undefined ? (
-                  <>
-                    <SessionPausedBadge
-                      isPaused={doneSessionToSummarize.isPaused}
-                    />
-                    {doneSessionToSummarize.title}
-                    {sessions.length > 1
-                      ? ` and ${String(sessions.length - 1)} more`
-                      : ''}
-                  </>
-                ) : null}
+                {sessions[0]?.title}
+                {sessions.length > 1
+                  ? ` and ${String(sessions.length - 1)} more`
+                  : ''}
               </p>
             </section>
           )

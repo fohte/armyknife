@@ -73,8 +73,6 @@ function snapshot() {
       .querySelector('.board-group.done')
       ?.getAttribute('aria-label'),
     heading: container.querySelector('.board-group.done h3')?.textContent,
-    badge: container.querySelector('.board-done-summary [data-slot="chip"]')
-      ?.textContent,
     summary: container.querySelector('.board-done-summary')?.textContent,
   }
 }
@@ -128,17 +126,6 @@ afterEach(() => {
   root = null
   container.remove()
   vi.unstubAllGlobals()
-})
-
-it('identifies paused sessions in the Done group', () => {
-  renderBoard([pausedSession])
-
-  expect(snapshot()).toEqual({
-    group: 'Done (1)',
-    heading: undefined,
-    badge: 'Paused',
-    summary: '✓ Done · PausedPrepare the next deployment window',
-  })
 })
 
 it('places Waiting between Needs action and In progress', () => {
@@ -204,24 +191,22 @@ it('renders all project repositories as labels with their full names', () => {
   ])
 })
 
-it('shows paused sessions beside the count of other Done sessions', () => {
+it('summarizes the first Done session when a later one is paused', () => {
   renderBoard([completedSession, pausedSession])
 
   expect(snapshot()).toEqual({
     group: 'Done (2)',
     heading: undefined,
-    badge: 'Paused',
-    summary: '✓ Done · PausedPrepare the next deployment window and 1 more',
+    summary: '✓ Done · Document the deployment procedure and 1 more',
   })
 })
 
-it('shows the first completed session when no Done session is paused', () => {
+it('shows only the title for a single Done session', () => {
   renderBoard([completedSession])
 
   expect(snapshot()).toEqual({
     group: 'Done (1)',
     heading: undefined,
-    badge: undefined,
     summary: '✓ Done · Document the deployment procedure',
   })
 })
