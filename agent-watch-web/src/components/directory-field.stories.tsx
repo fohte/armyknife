@@ -28,7 +28,9 @@ const meta = {
         className="new-session-panel is-pane"
         style={{ position: 'relative', width: 480, height: 520 }}
       >
-        <Story />
+        <div className="new-session-panel-body">
+          <Story />
+        </div>
       </div>
     ),
   ],
