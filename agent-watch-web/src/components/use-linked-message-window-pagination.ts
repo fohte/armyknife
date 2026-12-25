@@ -27,7 +27,7 @@ type UseLinkedMessageWindowPaginationOptions = {
   newerStartRef: MutableRef<number>
   newerCursorStartRef: MutableRef<number>
   latestCursorStartRef: MutableRef<number>
-  latestSideRef: MutableRef<ConversationResponse | null>
+  conversationRef: { readonly current: ConversationResponse }
   moveLatestStart: (position: number) => void
   linkedWindowDisplayOffsetRef: MutableRef<number>
   linkedWindowRef: MutableRef<boolean>
@@ -72,7 +72,7 @@ export function useLinkedMessageWindowPagination({
   newerStartRef,
   newerCursorStartRef,
   latestCursorStartRef,
-  latestSideRef,
+  conversationRef,
   moveLatestStart,
   linkedWindowDisplayOffsetRef,
   linkedWindowRef,
@@ -136,13 +136,14 @@ export function useLinkedMessageWindowPagination({
           exitLinkedWindow()
           return
         }
-        const latestSide = latestSideRef.current
+        const latestSide = conversationRef.current
         const assumedHead = latestCursorStartRef.current
         // A shared message tells where the latest side starts, which may also
         // drop messages already read into the gap. Without one, the position
         // only moves further, so that no message is skipped.
         const latestHead =
-          latestSide === null
+          // Without a latest page there is nothing to place.
+          latestSide.messages.length === 0
             ? assumedHead
             : Math.max(
                 newerCursorStartRef.current,
@@ -244,7 +245,7 @@ export function useLinkedMessageWindowPagination({
     conversationSessionId,
     exitLinkedWindow,
     latestCursorStartRef,
-    latestSideRef,
+    conversationRef,
     linkedWindowDisplayOffsetRef,
     linkedWindowOlderCursorRef,
     linkedWindowRef,

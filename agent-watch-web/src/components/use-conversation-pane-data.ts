@@ -119,12 +119,11 @@ export function useConversationPaneData({
   const linkedMessageWindow = useLinkedMessageWindow({
     sessionId,
     conversationSessionId,
+    conversationRef,
     setLoading,
     setError,
     clearErrors,
-    ...(onLinkedMessageMissing === undefined
-      ? {}
-      : { onMessageMissing: onLinkedMessageMissing }),
+    onMessageMissing: onLinkedMessageMissing,
     pageLimit: INITIAL_MESSAGE_LIMIT,
   })
   const {

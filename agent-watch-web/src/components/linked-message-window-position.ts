@@ -23,12 +23,15 @@ export function sharedHeadPosition(
   page: ConversationResponse,
   latest: ConversationResponse,
 ): number | undefined {
+  const latestIndexes = new Map(
+    latest.messages.flatMap((message, index) =>
+      'id' in message ? [[message.id, index] as const] : [],
+    ),
+  )
   for (const [index, message] of page.messages.entries()) {
     if (!('id' in message)) continue
-    const latestIndex = latest.messages.findIndex(
-      (other) => 'id' in other && other.id === message.id,
-    )
-    if (latestIndex !== -1) return page.start + index - latestIndex
+    const latestIndex = latestIndexes.get(message.id)
+    if (latestIndex !== undefined) return page.start + index - latestIndex
   }
   return undefined
 }

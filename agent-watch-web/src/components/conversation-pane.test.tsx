@@ -7658,7 +7658,13 @@ function ownMessagePage(
   }
 }
 
-function PaneWithLink({ linkedMessageId }: { linkedMessageId?: string }) {
+function PaneWithLink({
+  linkedMessageId,
+  refreshKey,
+}: {
+  linkedMessageId?: string
+  refreshKey: number
+}) {
   const [id, setId] = useState(linkedMessageId)
   // A link that arrives while the pane is mounted.
   useEffect(() => {
@@ -7679,7 +7685,7 @@ function PaneWithLink({ linkedMessageId }: { linkedMessageId?: string }) {
   return (
     <ConversationPane
       session={session}
-      refreshKey={0}
+      refreshKey={refreshKey}
       sessionTreeRefreshKey={0}
       linkedMessage={linkedMessage}
       onSelectSession={() => undefined}
@@ -7705,11 +7711,15 @@ function deferredResponse() {
   }
 }
 
-function renderPaneWithLink(linkedMessageId: string | undefined) {
+function renderPaneWithLink(
+  linkedMessageId: string | undefined,
+  refreshKey = 0,
+) {
   act(() => {
     root?.render(
       <SessionOperationProvider>
         <PaneWithLink
+          refreshKey={refreshKey}
           {...(linkedMessageId === undefined ? {} : { linkedMessageId })}
         />
       </SessionOperationProvider>,
@@ -7879,19 +7889,15 @@ type Engine = 'claude' | 'codex'
 // Answers as the server does for one conversation. A Claude session counts
 // positions from the head of the epoch of each page, a Codex session counts
 // those of the latest side from the start of the conversation.
-function conversationServer({
-  engine,
-  own,
-  latestLength = 300,
-  aroundLength = 300,
-  pagesLength,
-}: {
+// The lengths are read on each request, so that a test can let it grow.
+function conversationServer(conversation: {
   engine: Engine
   own: number[]
   latestLength?: number
   aroundLength?: number
   pagesLength?: number
 }) {
+  const { engine, own } = conversation
   const id = (position: number) => `fixture-message-${String(position)}`
   // The messages in `[first, end)` of a conversation of `length` messages, as
   // counted from `head`.
@@ -7925,6 +7931,7 @@ function conversationServer({
       },
     )
   const respond = (url: string) => {
+    const { latestLength = 300, aroundLength = 300, pagesLength } = conversation
     const { pathname, searchParams } = new URL(url, window.location.origin)
     const epoch = searchParams.get('epoch') ?? undefined
     const head = Number(epoch?.split('-')[1] ?? 0)
@@ -8084,6 +8091,63 @@ it.each([
     })
   },
 )
+
+it('keeps the gap when messages arrive while a linked page is fetched', async () => {
+  keepGapUnread()
+  const conversation = {
+    engine: 'claude' as const,
+    own: [90, 299],
+    latestLength: 300,
+  }
+  await renderLatestOwnMessage(
+    conversationServer(conversation),
+    undefined,
+    'fixture-message-299',
+  )
+  conversation.latestLength = 310
+
+  await jumpToOwnMessage('ArrowUp', 90)
+
+  expect(loadedMessages()).toEqual({
+    ids: fixtureMessageIds([70, 110], [200, 309]),
+    gap: '89 messages not loaded',
+  })
+})
+
+it('counts the gap against the latest messages that have arrived since', async () => {
+  keepGapUnread()
+  const conversation = {
+    engine: 'claude' as const,
+    own: [60, 299],
+    latestLength: 300,
+    pagesLength: 310,
+  }
+  await renderLatestOwnMessage(
+    conversationServer(conversation),
+    undefined,
+    'fixture-message-299',
+  )
+  await jumpToOwnMessage('ArrowUp', 60)
+  conversation.latestLength = 310
+  renderPaneWithLink(undefined, 1)
+  await waitForMessagePage(() => true, 'fixture-message-309')
+
+  const gap = requireElement(
+    container.querySelector<HTMLElement>('.conversation-message-gap'),
+  )
+  scrollMessageGapIntoView()
+  // Reads one page only.
+  Object.defineProperty(gap, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => new DOMRect(0, 100_000),
+  })
+  await waitForMessagePage(() => true, 'fixture-message-180')
+
+  expect(loadedMessages()).toEqual({
+    ids: fixtureMessageIds([40, 180], [200, 309]),
+    gap: '19 messages not loaded',
+  })
+})
 
 it('opens a Claude session at a linked message far from the latest ones', async () => {
   keepGapUnread()

@@ -17,10 +17,12 @@ import type { ConversationResponse } from '#types'
 type UseLinkedMessageWindowOptions = {
   sessionId: string
   conversationSessionId: RefObject<string | null>
+  // The latest side as it is now.
+  conversationRef: RefObject<ConversationResponse>
   setLoading: (loading: boolean) => void
   setError: (message: string | null) => void
   clearErrors: () => void
-  onMessageMissing?: (messageId: string, requestId: number) => void
+  onMessageMissing: ((messageId: string, requestId: number) => void) | undefined
   pageLimit: number
 }
 
@@ -45,6 +47,7 @@ export type LinkedMessageWindowRefresh =
 export function useLinkedMessageWindow({
   sessionId,
   conversationSessionId,
+  conversationRef,
   setLoading,
   setError,
   clearErrors,
@@ -183,14 +186,6 @@ export function useLinkedMessageWindow({
   const shiftLatestStart = useCallback(
     (count: number) => {
       if (!linkedWindowRef.current || count <= 0) return
-      const latestSide = latestSideRef.current
-      if (latestSide !== null) {
-        latestSideRef.current = {
-          ...latestSide,
-          start: latestSide.start + count,
-          messages: latestSide.messages.slice(count),
-        }
-      }
       moveLatestStart(latestCursorStartRef.current + count)
     },
     [moveLatestStart],
@@ -352,7 +347,7 @@ export function useLinkedMessageWindow({
       newerStartRef,
       newerCursorStartRef,
       latestCursorStartRef,
-      latestSideRef,
+      conversationRef,
       moveLatestStart,
       linkedWindowDisplayOffsetRef,
       linkedWindowRef,
