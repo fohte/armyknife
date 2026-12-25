@@ -1,3 +1,4 @@
+import { tqTaskHref } from '#tq-task-href'
 import type { Session, UntilDoneResult, UntilDoneTarget } from '#types'
 
 const RESUMED_RESULT_PREVIEW_DURATION_MS = 5 * 60 * 1_000
@@ -30,7 +31,7 @@ export function untilDoneTargetRepository(target: UntilDoneTarget) {
 export function untilDoneTargetHref(target: UntilDoneTarget) {
   if (target.url !== null) return target.url
   if (target.kind !== 'tq_task') return target.reference
-  return `https://tq.fohte.net/tasks/${encodeURIComponent(target.id)}`
+  return tqTaskHref(target.id)
 }
 
 // What a pending wait needs from the target.
