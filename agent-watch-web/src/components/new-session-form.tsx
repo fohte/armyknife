@@ -3,10 +3,9 @@ import '#components/new-session.css'
 import { ChevronLeft } from 'lucide-react'
 import { type ReactNode, useLayoutEffect, useRef } from 'react'
 
-import { FileDropIndicator } from '#components/file-drop-indicator'
 import { NewSessionPanel } from '#components/new-session-panel'
 import { NewSessionStarting } from '#components/new-session-starting'
-import { useFileDrop } from '#components/use-file-drop'
+import { useNewSessionFileDrop } from '#components/use-new-session-file-drop'
 import type { LaunchSessionRequest } from '#new-session-api'
 import type { NewSessionState } from '#use-new-session'
 import type { PendingLaunchView } from '#use-session-launch'
@@ -35,21 +34,22 @@ export function NewSessionForm({
   const hadPendingLaunch = useRef(false)
   const viewRef = useRef<HTMLElement>(null)
   const launchPending = pendingLaunch !== null
-  const { isFileDragActive, ...fileDropHandlers } = useFileDrop(
-    state.addAttachments,
-    !isMobile && pendingLaunch === null && !state.isPreparingLaunch,
-  )
+  const { dropIndicator, fileDropHandlers } = useNewSessionFileDrop(state, {
+    isMobile,
+    launchPending,
+    fileDropActive,
+  })
 
   useLayoutEffect(() => {
     if (launchPending) {
       hadPendingLaunch.current = true
       return
     }
-    if (hadPendingLaunch.current && state.error !== null) {
+    if (hadPendingLaunch.current && state.launchError !== null) {
       viewRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
     }
     hadPendingLaunch.current = false
-  }, [launchPending, state.error])
+  }, [launchPending, state.launchError])
 
   return (
     <section
@@ -65,13 +65,7 @@ export function NewSessionForm({
       }}
       ref={viewRef}
     >
-      {fileDropActive || isFileDragActive ? (
-        <FileDropIndicator
-          className="new-session-drop-target"
-          label="Drop images to attach to the first message"
-          variant="conversation"
-        />
-      ) : null}
+      {dropIndicator}
       <header className="new-session-header">
         {isMobile ? (
           <button

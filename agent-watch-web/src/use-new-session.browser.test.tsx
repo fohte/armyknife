@@ -62,11 +62,12 @@ afterEach(() => {
   directoryFetchCount = 0
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   container.remove()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
-async function renderReadyNewSession() {
+async function renderNewSession() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div')
   document.body.append(container)
@@ -90,6 +91,10 @@ async function renderReadyNewSession() {
   root = createRoot(container)
   act(() => root?.render(<NewSessionHarness />))
   await flushRequests()
+}
+
+async function renderReadyNewSession() {
+  await renderNewSession()
   act(() =>
     currentState?.chooseDirectory({
       path: '/fixture/project',
@@ -345,7 +350,7 @@ const firstMessageAttachmentCases: {
       })
       return {
         attachments: attachmentSnapshot(),
-        launchError: currentState?.error,
+        launchError: currentState?.launchError,
       }
     },
     expected: {
@@ -443,6 +448,51 @@ it('restores a saved draft and clears it back to defaults', async () => {
     modelOptions: exampleModelOptions,
     storedDraft: null,
   })
+})
+
+it.each([
+  {
+    name: 'searching over a chosen directory leaves the saved draft as it was',
+    directory: { path: '/example/project', source: 'recent' },
+    expected: { directoryQuery: '', savedAt: '2026-05-06T12:03:00.000Z' },
+  },
+  {
+    name: 'the first directory search is saved with the draft',
+    directory: null,
+    expected: {
+      directoryQuery: 'service',
+      savedAt: '2026-05-07T09:00:00.000Z',
+    },
+  },
+])('$name', async ({ directory, expected }) => {
+  const saved = {
+    version: 1,
+    savedAt: '2026-05-06T12:03:00.000Z',
+    directory,
+    directoryQuery: '',
+    engine: 'claude',
+    selections: {
+      claude: { model: null, effort: null },
+      codex: { model: null, effort: null },
+    },
+    worktree: false,
+    initialMessage: 'Continue the setup.',
+  }
+  window.localStorage.setItem(
+    NEW_SESSION_DRAFT_STORAGE_KEY,
+    JSON.stringify(saved),
+  )
+  await renderNewSession()
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime('2026-05-07T09:00:00.000Z')
+
+  act(() => currentState?.setDirectoryQuery('service'))
+
+  expect(
+    decodeNewSessionDraft(
+      window.localStorage.getItem(NEW_SESSION_DRAFT_STORAGE_KEY) ?? '',
+    ),
+  ).toEqual({ ...saved, ...expected })
 })
 
 it('keeps the saved time when unavailable model choices are reconciled', async () => {

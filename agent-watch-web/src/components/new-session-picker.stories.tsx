@@ -32,3 +32,16 @@ type Story = StoryObj<typeof meta>
 export const PaletteDialog: Story = {
   name: 'The palette frames the new session panel in a dialog',
 }
+
+export const FileDrop: Story = {
+  name: 'The palette dialog shows where dragged images will go over the form',
+  args: { fileDropActive: true },
+}
+
+export const FileDropWhileSearching: Story = {
+  name: 'The palette dialog shows where dragged images will go over the directory search',
+  args: {
+    fileDropActive: true,
+    state: createNewSessionStoryState({ selectedDirectory: null }),
+  },
+}

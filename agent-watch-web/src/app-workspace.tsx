@@ -327,7 +327,15 @@ export function AppWorkspace({
             }}
             onRunCommand={(command) => {
               if (command.id === 'new-session') {
-                actions.openNewSession('palette')
+                // The phone writes only on the + screen. A pending launch
+                // takes the draft with it, so that case starts with a search.
+                actions.openNewSession(
+                  state.isMobile &&
+                    state.pendingLaunch === null &&
+                    newSession.selectedDirectory !== null
+                    ? 'form'
+                    : 'palette',
+                )
                 return
               }
               void actions.runPaletteCommand(command)

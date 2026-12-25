@@ -71,7 +71,8 @@ export function useNewSession(active: boolean) {
     [],
   )
   const [isLoadingDirectories, setIsLoadingDirectories] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [directoryError, setDirectoryError] = useState<string | null>(null)
+  const [launchError, setLaunchError] = useState<string | null>(null)
   const [restoredAt, setRestoredAt] = useState<string | null>(null)
   const activeRef = useRef(false)
   const lastFieldsRef = useRef(
@@ -92,9 +93,11 @@ export function useNewSession(active: boolean) {
   const skillSuggestionsSequence = useRef(0)
   const selectionsRef = useRef(selections)
   selectionsRef.current = selections
+  // A search over an already chosen directory is not part of the draft.
+  const draftQuery = selectedDirectory === null ? directoryQuery : ''
   const currentFields: NewSessionDraftFields = {
     directory: selectedDirectory,
-    directoryQuery,
+    directoryQuery: draftQuery,
     engine,
     selections,
     worktree,
@@ -113,7 +116,7 @@ export function useNewSession(active: boolean) {
   useEffect(() => {
     const fields: NewSessionDraftFields = {
       directory: selectedDirectory,
-      directoryQuery,
+      directoryQuery: draftQuery,
       engine,
       selections,
       worktree,
@@ -129,7 +132,7 @@ export function useNewSession(active: boolean) {
     const savedAt = new Date().toISOString()
     updateDraft(encodeNewSessionDraft(fields, savedAt))
   }, [
-    directoryQuery,
+    draftQuery,
     engine,
     initialMessage,
     selectedDirectory,
@@ -169,8 +172,12 @@ export function useNewSession(active: boolean) {
   } = useNewSessionModelOptions(active, selections, updateSelection)
 
   useEffect(() => {
+    if (active) setLaunchError(null)
+  }, [active])
+
+  useEffect(() => {
     if (!active) return
-    setError(null)
+    setDirectoryError(null)
     const sequence = requestSequence.current + 1
     requestSequence.current = sequence
     setIsLoadingDirectories(true)
@@ -184,7 +191,7 @@ export function useNewSession(active: boolean) {
         (requestError) => {
           if (requestSequence.current !== sequence) return
           setDirectories([])
-          setError(requestError.message)
+          setDirectoryError(requestError.message)
           setIsLoadingDirectories(false)
         },
       )
@@ -241,7 +248,7 @@ export function useNewSession(active: boolean) {
     setSelections(emptySelections)
     setWorktree(false)
     setInitialMessage('')
-    setError(null)
+    setLaunchError(null)
     setRestoredAt(null)
   }, [clearAttachmentError, updateDraft])
 
@@ -250,6 +257,7 @@ export function useNewSession(active: boolean) {
     skillSuggestionsSequence.current += 1
     clearDraft()
     setDirectories([])
+    setDirectoryError(null)
     resetModelOptions()
     setSkillSuggestions([])
     setIsLoadingDirectories(false)
@@ -264,10 +272,10 @@ export function useNewSession(active: boolean) {
     [engine, retryFailedModelOptionsFor],
   )
 
-  const chooseDirectory = useCallback((directory: SessionDirectory | null) => {
+  const chooseDirectory = useCallback((directory: SessionDirectory) => {
     setSelectedDirectory(directory)
-    if (directory !== null) setDirectoryQuery('')
-    setError(null)
+    setDirectoryQuery('')
+    setLaunchError(null)
   }, [])
 
   const start = useCallback(
@@ -293,7 +301,7 @@ export function useNewSession(active: boolean) {
       const launchEffort =
         launchSelection.effort ??
         (launchModel === null ? null : (chosenModel?.defaultEffort ?? null))
-      setError(null)
+      setLaunchError(null)
       const request: LaunchSessionRequest = {
         directory: selectedDirectory.path,
         engine: launchEngine,
@@ -346,8 +354,9 @@ export function useNewSession(active: boolean) {
     restoredAt,
     skillSuggestions,
     isLoadingDirectories,
-    error,
-    setLaunchError: setError,
+    directoryError,
+    launchError,
+    setLaunchError,
     setDirectoryQuery,
     chooseDirectory,
     setEngine: changeEngine,

@@ -57,14 +57,16 @@ type PanelCase = {
     attachments?: string[]
     thumbnails?: string[]
     fileChooserOpened?: boolean
-    startDisabled?: boolean
+    footer?: { images: string[]; role: string | null; text: string | null }
+    focused?: string | null
     status?: { role: string | null; text: string | null }
   }
   snapshotFields?: (
     | 'attachments'
     | 'thumbnails'
     | 'fileChooserOpened'
-    | 'startDisabled'
+    | 'footer'
+    | 'focused'
     | 'status'
   )[]
 }
@@ -198,8 +200,15 @@ async function renderPanel(
   })
 }
 
+// The directory search, while open, comes before the message.
+function findInput() {
+  return container.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    'input[role="combobox"], textarea',
+  )
+}
+
 function requireInput() {
-  const input = container.querySelector<HTMLTextAreaElement>('textarea')
+  const input = findInput()
   if (input === null) throw new Error('The panel input is missing')
   return input
 }
@@ -226,10 +235,8 @@ function snapshot() {
     startCalls: start.mock.calls,
     openFormCalls: openForm.mock.calls,
     closeCalls: close.mock.calls,
-    inputLabel:
-      container.querySelector('textarea')?.getAttribute('aria-label') ?? null,
-    inputValue:
-      container.querySelector<HTMLTextAreaElement>('textarea')?.value ?? null,
+    inputLabel: findInput()?.getAttribute('aria-label') ?? null,
+    inputValue: findInput()?.value ?? null,
     selectedOption,
     checkedValues: Array.from(
       container.querySelectorAll<HTMLElement>(
@@ -269,14 +276,25 @@ function snapshotWithFields(fields: PanelCase['snapshotFields'] = []) {
         }
       : {}),
     ...(fields.includes('fileChooserOpened') ? { fileChooserOpened } : {}),
-    ...(fields.includes('startDisabled')
+    ...(fields.includes('footer') ? { footer: footerSnapshot() } : {}),
+    ...(fields.includes('focused')
       ? {
-          startDisabled:
-            container.querySelector<HTMLButtonElement>('.composer-send-button')
-              ?.disabled ?? false,
+          focused: document.activeElement?.getAttribute('aria-label') ?? null,
         }
       : {}),
     ...(fields.includes('status') ? { status: statusSnapshot() } : {}),
+  }
+}
+
+function footerSnapshot() {
+  const footer = container.querySelector(
+    '.new-session-panel-search-attachments',
+  )
+  const message = footer?.querySelector('[role]')
+  return {
+    images: Array.from(footer?.querySelectorAll('img') ?? [], ({ alt }) => alt),
+    role: message?.getAttribute('role') ?? null,
+    text: message?.textContent ?? null,
   }
 }
 
@@ -429,6 +447,38 @@ it('announces a launch error through the status line', async () => {
   })
 })
 
+it('shows a directory search failure in the candidate list only', async () => {
+  await renderPanel({ initial: { selectedDirectory } })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        Response.json(
+          { error: 'Directories could not be loaded.' },
+          { status: 500 },
+        ),
+      ),
+    ),
+  )
+  await act(async () => {
+    await userEvent.click(requireElement('[aria-label^="Change directory"]'))
+    await userEvent.type(requireInput(), 'x')
+  })
+
+  await vi.waitFor(() => {
+    const alerts = Array.from(
+      container.querySelectorAll('[role="alert"]'),
+      (alert) => ({ className: alert.className, text: alert.textContent }),
+    )
+    expect(alerts).toEqual([
+      {
+        className: 'session-directory-feedback',
+        text: 'Directories could not be loaded.',
+      },
+    ])
+  })
+})
+
 const startRequest = (
   engine: SessionEngine = 'claude',
   initialMessage = '',
@@ -486,11 +536,27 @@ const keyCases: PanelCase[] = [
     },
   },
   {
-    name: 'Enter in the palette opens the form with the chosen directory',
+    name: 'Enter in the iPhone palette opens the + screen',
+    isMobile: true,
     action: () => key('{Enter}'),
     expected: {
       startCalls: [],
       openFormCalls: [[]],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Enter in the palette goes on to the form in the same panel',
+    action: () => key('{Enter}'),
+    snapshotFields: ['focused'],
+    expected: {
+      focused: 'First message',
+      startCalls: [],
+      openFormCalls: [],
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
@@ -513,16 +579,16 @@ const keyCases: PanelCase[] = [
     },
   },
   {
-    name: 'Tab in the palette chooses a directory and keeps writing',
+    name: 'Tab does not choose a directory',
     action: () => key('{Tab}'),
     expected: {
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
-      inputLabel: 'First message',
+      inputLabel: 'Directory',
       inputValue: '',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      selectedOption: 'Select directory /Users/example/work/service',
+      checkedValues: [],
     },
   },
   {
@@ -938,17 +1004,17 @@ const keyCases: PanelCase[] = [
     },
   },
   {
-    name: 'Backspace on an empty message returns to directories',
+    name: 'Backspace on an empty message keeps the chosen directory',
     initial: { selectedDirectory },
     action: () => key('{Backspace}'),
     expected: {
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
-      inputLabel: 'Directory',
+      inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -1037,7 +1103,7 @@ const keyCases: PanelCase[] = [
 it.each(keyCases)('$name', async (testCase) => {
   await renderPanel(testCase)
   await act(async () => testCase.action())
-  expect(snapshot()).toEqual(testCase.expected)
+  expect(snapshotWithFields(testCase.snapshotFields)).toEqual(testCase.expected)
 })
 
 it.each([
@@ -1134,13 +1200,12 @@ it('The PC option list shows options for both engines', async () => {
   ).toEqual(['START WITH', 'CLAUDE CODE OPTIONS', 'CODEX OPTIONS'])
 })
 
-it('Pane focuses the input when it opens on PC', async () => {
+it('Pane focuses the directory search when it opens on PC', async () => {
   await renderPanel({ place: 'pane' })
-  const input = container.querySelector('textarea')
-  const snapshot = () => ({ isFocused: document.activeElement === input })
-  expect(snapshot()).toEqual({
-    isFocused: true,
+  const snapshot = () => ({
+    focused: document.activeElement?.getAttribute('aria-label') ?? null,
   })
+  expect(snapshot()).toEqual({ focused: 'Directory' })
 })
 
 const clickCases: PanelCase[] = [
@@ -1249,7 +1314,28 @@ const clickCases: PanelCase[] = [
     },
   },
   {
-    name: 'Clicking a directory in the palette opens the form',
+    name: 'Clicking a directory in the palette goes on to the form in the same panel',
+    action: () =>
+      userEvent.click(
+        requireElement(
+          '[aria-label="Select directory /Users/example/work/service"]',
+        ),
+      ),
+    snapshotFields: ['focused'],
+    expected: {
+      focused: 'First message',
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Clicking a directory in the iPhone palette opens the + screen',
+    isMobile: true,
     action: () =>
       userEvent.click(
         requireElement(
@@ -1267,10 +1353,35 @@ const clickCases: PanelCase[] = [
     },
   },
   {
-    name: 'Clicking the directory chip returns to choosing',
-    initial: { selectedDirectory },
+    name: 'Tapping a directory on the iPhone + screen focuses the message',
+    place: 'pane',
+    isMobile: true,
     action: () =>
-      userEvent.click(requireElement('[aria-label^="Change directory"]')),
+      userEvent.click(
+        requireElement(
+          '[aria-label="Select directory /Users/example/work/service"]',
+        ),
+      ),
+    snapshotFields: ['focused'],
+    expected: {
+      focused: 'First message',
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Composition Escape keeps the directory change open',
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.click(requireElement('[aria-label^="Change directory"]'))
+      dispatchKey({ key: 'Escape', isComposing: true })
+      dispatchKey({ key: 'Escape' }, 229)
+    },
     expected: {
       startCalls: [],
       openFormCalls: [],
@@ -1278,7 +1389,140 @@ const clickCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
-      checkedValues: [],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Clicking the Directory field searches over the form',
+    initial: { selectedDirectory, initialMessage: 'task' },
+    action: () =>
+      userEvent.click(requireElement('[aria-label^="Change directory"]')),
+    snapshotFields: ['focused'],
+    expected: {
+      focused: 'Directory',
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'Directory',
+      inputValue: '',
+      selectedOption: 'Select directory /Users/example/work/service',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Escape leaves the directory change without closing the panel',
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.click(requireElement('[aria-label^="Change directory"]'))
+      await userEvent.keyboard('{Escape}')
+    },
+    snapshotFields: ['focused'],
+    expected: {
+      focused: 'Change directory, currently /Users/example/work/service',
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Tab leaves the directory change',
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.click(requireElement('[aria-label^="Change directory"]'))
+      await userEvent.keyboard('{Tab}')
+    },
+    snapshotFields: ['focused'],
+    expected: {
+      focused: 'First message',
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Hiding the phone keyboard keeps the directory change open',
+    isMobile: true,
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.click(requireElement('[aria-label^="Change directory"]'))
+      act(() => {
+        requireInput().blur()
+      })
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'Directory',
+      inputValue: '',
+      selectedOption: 'Select directory /Users/example/work/service',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Clicking outside the field leaves the directory change',
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.click(requireElement('[aria-label^="Change directory"]'))
+      await userEvent.click(requireElement('.new-session-panel-key-hints'))
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Choosing another directory returns to the message',
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.click(requireElement('[aria-label^="Change directory"]'))
+      await userEvent.keyboard('{ArrowDown}{Enter}')
+    },
+    snapshotFields: ['focused'],
+    expected: {
+      focused: 'First message',
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'A launch error survives typing in the directory search',
+    initial: { selectedDirectory },
+    action: async () => {
+      act(() =>
+        currentState?.setLaunchError('The session could not be started.'),
+      )
+      await userEvent.click(requireElement('[aria-label^="Change directory"]'))
+      await userEvent.type(requireInput(), 'service')
+    },
+    snapshotFields: ['status'],
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'Directory',
+      inputValue: 'service',
+      selectedOption: 'Select directory /Users/example/work/service',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      status: { role: 'alert', text: 'The session could not be started.' },
     },
   },
   {
@@ -1290,7 +1534,9 @@ const clickCases: PanelCase[] = [
     },
     action: () =>
       userEvent.click(requireElement('.new-session-restored-notice button')),
+    snapshotFields: ['focused'],
     expected: {
+      focused: 'Directory',
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
@@ -1303,7 +1549,8 @@ const clickCases: PanelCase[] = [
   {
     name: 'Clicking outside closes skill suggestions',
     initial: { selectedDirectory, initialMessage: '/de' },
-    action: () => userEvent.click(document.body),
+    action: () =>
+      userEvent.click(requireElement('.new-session-panel-key-hints')),
     expected: {
       startCalls: [],
       openFormCalls: [],
@@ -1338,7 +1585,7 @@ const clickCases: PanelCase[] = [
     },
   },
   {
-    name: 'pasting an image while choosing a directory keeps it and leaves Start off',
+    name: 'pasting an image while searching lists it for the first message',
     place: 'pane',
     action: () =>
       pasteFiles([
@@ -1346,7 +1593,7 @@ const clickCases: PanelCase[] = [
           type: 'image/png',
         }),
       ]),
-    snapshotFields: ['attachments', 'startDisabled'],
+    snapshotFields: ['attachments', 'footer'],
     expected: {
       startCalls: [],
       openFormCalls: [],
@@ -1356,7 +1603,63 @@ const clickCases: PanelCase[] = [
       selectedOption: 'Select directory /Users/example/work/service',
       checkedValues: [],
       attachments: ['diagram.png'],
-      startDisabled: true,
+      footer: {
+        images: ['diagram.png'],
+        role: 'status',
+        text: 'Added to the first message',
+      },
+    },
+  },
+  {
+    name: 'an image pasted while searching goes into the first message',
+    place: 'pane',
+    action: async () => {
+      await pasteFiles([
+        new File(['fixture image bytes'], 'diagram.png', {
+          type: 'image/png',
+        }),
+      ])
+      await key('{Enter}')
+    },
+    snapshotFields: ['thumbnails'],
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+      thumbnails: ['diagram.png'],
+    },
+  },
+  {
+    name: 'the limit error is readable while searching',
+    place: 'pane',
+    action: () =>
+      pasteFiles(
+        Array.from(
+          { length: 17 },
+          (_, index) =>
+            new File(['fixture bytes'], `brief-${String(index + 1)}.txt`, {
+              type: 'text/plain',
+            }),
+        ),
+      ),
+    snapshotFields: ['footer'],
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'Directory',
+      inputValue: '',
+      selectedOption: 'Select directory /Users/example/work/service',
+      checkedValues: [],
+      footer: {
+        images: [],
+        role: 'alert',
+        text: 'brief-17.txt exceeds the limit of 16 attachments per message',
+      },
     },
   },
   {
@@ -1480,5 +1783,11 @@ const clickCases: PanelCase[] = [
 it.each(clickCases)('$name', async (testCase) => {
   await renderPanel(testCase)
   await act(async () => testCase.action())
+  // A directory search typed by the action may still be in flight.
+  await vi.waitFor(() => {
+    if (currentState?.isLoadingDirectories !== false) {
+      throw new Error('Directories are still loading')
+    }
+  })
   expect(snapshotWithFields(testCase.snapshotFields)).toEqual(testCase.expected)
 })
