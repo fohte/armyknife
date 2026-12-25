@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.1273](https://github.com/fohte/armyknife/compare/v0.1.1272...v0.1.1273) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** list what closing a session stops ([#3230](https://github.com/fohte/armyknife/issues/3230)) ([b721fce](https://github.com/fohte/armyknife/commit/b721fceee7b5e5ea0a3e026b3a1dd724e0698cc8))
+* **watch-web:** show a placeholder while moving to an unloaded own message ([#3232](https://github.com/fohte/armyknife/issues/3232)) ([3c8d83b](https://github.com/fohte/armyknife/commit/3c8d83b4168e4e82a1e3d16a04e47325bb3a1337))
+* **watch-web:** support cancelling unread queued messages ([#3221](https://github.com/fohte/armyknife/issues/3221)) ([11aa6b3](https://github.com/fohte/armyknife/commit/11aa6b3648dbfe8b281af964dd863f97174bf1fe))
+
+
+### Bug Fixes
+
+* **watch-web:** place your moved-to message below the band ([#3234](https://github.com/fohte/armyknife/issues/3234)) ([d3a10f3](https://github.com/fohte/armyknife/commit/d3a10f34756fd4f1a85aa325d4d59849c1fef71e))
+* **watch-web:** read on past an old message ([#3233](https://github.com/fohte/armyknife/issues/3233)) ([5aecfdb](https://github.com/fohte/armyknife/commit/5aecfdbf4459fbd7b29195cdb7bb2329cd31100e))
+
 ## [0.1.1272](https://github.com/fohte/armyknife/compare/v0.1.1271...v0.1.1272) (2026-12-25)
 
 

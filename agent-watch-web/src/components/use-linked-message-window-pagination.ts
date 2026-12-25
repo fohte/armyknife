@@ -52,7 +52,7 @@ type UseLinkedMessageWindowPaginationOptions = {
   shiftDisplayOffset: (count: number) => void
 }
 
-const MAX_LINKED_MESSAGE_PAGE_SIZE = 300
+export const MAX_LINKED_MESSAGE_PAGE_SIZE = 300
 
 function keepMessageImageSourcesFrom(
   sources: MessageImageSources | undefined,
