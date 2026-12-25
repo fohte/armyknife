@@ -10,7 +10,7 @@ const project = {
   id: 'project:garden',
   name: 'garden',
   sessions: [],
-} as const
+} satisfies Parameters<typeof getCommandPaletteActions>[0]
 
 const session = {
   type: 'session',
