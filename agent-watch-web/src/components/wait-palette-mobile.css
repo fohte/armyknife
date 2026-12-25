@@ -86,10 +86,6 @@
     font-weight: 450;
   }
 
-  .wait-palette-overlay[data-mobile='true'] .wait-palette-cancel:focus-visible {
-    outline: none;
-  }
-
   .wait-palette-overlay[data-mobile='true']
     .wait-palette-toolbar
     > .wait-palette-cancel {
