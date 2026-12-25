@@ -564,11 +564,33 @@ it.each([
   expect(transform(node)).toEqual([node])
 })
 
-it('names a card of the writer without the session ID', () => {
-  expect(
-    transform(linkNode(cardUrl, textNode(cardUrl)), { writerId: firstId }),
-  ).toEqual([referenceNode('proposal-4')])
-})
+it.each([
+  {
+    name: 'a proposal of the writer',
+    url: cardUrl,
+    writerId: firstId,
+    reference: 'proposal-4',
+  },
+  {
+    name: 'a to-do of the writer',
+    url: todoUrl,
+    writerId: firstId,
+    reference: 'todo-2',
+  },
+  {
+    name: 'a card of another session',
+    url: cardUrl,
+    writerId: secondId,
+    reference: `${firstId}/proposal-4`,
+  },
+])(
+  'replaces a URL to $name with $reference',
+  ({ url, writerId, reference }) => {
+    expect(transform(linkNode(url, textNode(url)), { writerId })).toEqual([
+      referenceNode(reference),
+    ])
+  },
+)
 
 it('changes only the URL of a link in a document', () => {
   expect(
