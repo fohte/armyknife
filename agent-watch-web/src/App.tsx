@@ -209,7 +209,6 @@ function AppContent() {
     navigate,
     navigateToMessage,
     setError,
-    setFocusedProjectName,
     setLaterExpanded,
     selectedId,
     selectedSessionExists:

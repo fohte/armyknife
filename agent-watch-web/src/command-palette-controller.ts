@@ -12,11 +12,7 @@ import { getCommandPaletteShortcut } from '#command-palette-shortcut'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import { clearSessionAttachments } from '#components/use-composer-message'
 import { isLivingDirectChildOf } from '#session-child-state'
-import {
-  type HistoryMode,
-  type SessionHistoryState,
-  switchView,
-} from '#session-history'
+import { type HistoryMode, type SessionHistoryState } from '#session-history'
 import { createSessionNavigationActions } from '#session-navigation-actions'
 import {
   type SessionOperation,
@@ -42,7 +38,6 @@ type CommandPaletteControllerOptions = {
   navigate: Navigate
   navigateToMessage: (sessionId: string, messageId: string) => void
   setError: (error: string | null) => void
-  setFocusedProjectName: (project: string | null) => void
   setLaterExpanded: (expanded: boolean) => void
   selectedId: string | null
   selectedSessionExists: boolean
@@ -62,7 +57,6 @@ export function useCommandPaletteController({
   navigate,
   navigateToMessage,
   setError,
-  setFocusedProjectName,
   setLaterExpanded,
   selectedId,
   selectedSessionExists,
@@ -326,29 +320,13 @@ export function useCommandPaletteController({
         cancelAllPendingRestarts()
         return
       }
-      switch (command.id) {
-        case 'switch-board':
-          setFocusedProjectName(null)
-          navigate((current) => switchView(current, 'board'))
-          return
-        case 'close-done': {
-          await closeDoneSessions(
-            sessions.filter((session) => session.isEnded !== true),
-          )
-          return
-        }
-        default:
-          return
+      if (command.id === 'close-done') {
+        await closeDoneSessions(
+          sessions.filter((session) => session.isEnded !== true),
+        )
       }
     },
-    [
-      closeDoneSessions,
-      navigate,
-      cancelAllPendingRestarts,
-      sessions,
-      setFocusedProjectName,
-      startRestartAll,
-    ],
+    [closeDoneSessions, cancelAllPendingRestarts, sessions, startRestartAll],
   )
 
   useEffect(() => {

@@ -104,7 +104,7 @@ function withDesktopLayout(
         }}
       >
         <AgentWatchNav
-          activeView="inbox"
+          inboxActive
           paletteShortcut={{
             modifier: 'metaKey',
             label: '⌘K',
@@ -113,7 +113,7 @@ function withDesktopLayout(
           inboxItemCount={5}
           sessions={[desktopNavStarredSession]}
           folds={noNavFolds}
-          onViewChange={() => undefined}
+          onOpenInbox={() => undefined}
           onSelectSession={() => undefined}
           onOpenPalette={() => undefined}
           activityCount={count}
@@ -317,7 +317,7 @@ function withPhoneNavigation(activityCount: number, activityFailed: boolean) {
         }}
       >
         <AgentWatchNav
-          activeView="inbox"
+          inboxActive
           paletteShortcut={{
             modifier: 'metaKey',
             label: '⌘K',
@@ -326,7 +326,7 @@ function withPhoneNavigation(activityCount: number, activityFailed: boolean) {
           inboxItemCount={3}
           sessions={[phoneSheetStarredSession, phoneSheetPmSession]}
           folds={noNavFolds}
-          onViewChange={() => undefined}
+          onOpenInbox={() => undefined}
           onSelectSession={() => undefined}
           onOpenPalette={() => undefined}
           isMobile

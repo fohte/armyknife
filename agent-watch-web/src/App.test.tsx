@@ -11,6 +11,7 @@ import {
   encodeNewSessionDraft,
   NEW_SESSION_DRAFT_STORAGE_KEY,
 } from '#new-session-draft'
+import { openBoard } from '#open-board-fixtures.test'
 import { readSavedInboxViews } from '#saved-inbox-views'
 import { useSessionHistory } from '#session-history'
 import type {
@@ -374,9 +375,7 @@ it('keeps the Board updated from the session feed while it is active', () => {
     ],
   })
 
-  act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
-  })
+  openBoard()
   const projectsBeforeUpdate = Array.from(
     container.querySelectorAll<HTMLElement>('.board-project'),
     (element) => element.getAttribute('aria-label'),
@@ -476,9 +475,7 @@ it('keeps ended sessions out of Board projects and the navigation', () => {
     ],
   })
 
-  act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
-  })
+  openBoard()
 
   const snapshot = () => ({
     boardProjects: Array.from(
@@ -503,9 +500,7 @@ it('hides quiet projects by default and lets the filter reveal them', () => {
       session('session-quiet', 'Finished session', 'done', 30, 'quiet'),
     ],
   })
-  act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
-  })
+  openBoard()
 
   const visibleBeforeToggle = Array.from(
     container.querySelectorAll<HTMLElement>('.board-project'),
@@ -536,24 +531,29 @@ it('hides quiet projects by default and lets the filter reveal them', () => {
   })
 })
 
-it('toggles between the Board and Inbox with shifted B', () => {
+it('ignores shifted B', () => {
   renderApp()
   publishSessions({
     revision: 1,
     sessions: [session('session-a', 'Sample session')],
   })
+  const urlBefore = window.location.href
 
-  const views: string[] = []
+  let event: KeyboardEvent | undefined
   act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
+    event = dispatchKey(window, 'B', { shiftKey: true })
   })
-  views.push(readActiveView())
-  act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
-  })
-  views.push(readActiveView())
 
-  expect(views).toEqual(['Board', 'Inbox'])
+  const snapshot = () => ({
+    view: readActiveView(),
+    url: window.location.href,
+    defaultPrevented: event?.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({
+    view: 'Inbox',
+    url: urlBefore,
+    defaultPrevented: false,
+  })
 })
 
 it('shows the cached conversation after switching to the Board and back', async () => {
@@ -612,13 +612,9 @@ it('shows the cached conversation after switching to the Board and back', async 
     for (let index = 0; index < 12; index += 1) await Promise.resolve()
   })
 
-  act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
-  })
+  openBoard()
   const viewAfterSwitchToBoard = readActiveView()
-  act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
-  })
+  clickButton('.view-switch-button')
   await act(async () => {
     for (let index = 0; index < 12; index += 1) await Promise.resolve()
   })
@@ -650,9 +646,7 @@ it.each(openSessionCases)(
       revision: 1,
       sessions: projectSessions(),
     })
-    act(() => {
-      dispatchKey(window, 'B', { shiftKey: true })
-    })
+    openBoard()
 
     const target = container.querySelector<HTMLButtonElement>(selector)
     if (activation === 'click') {
@@ -1653,9 +1647,7 @@ it('lists an ended starred session in the navigation only while it is open', () 
     )
 
   const inInbox = titles()
-  act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
-  })
+  openBoard()
 
   const snapshot = () => ({ inInbox, onBoard: titles() })
   expect(snapshot()).toEqual({
@@ -1696,15 +1688,11 @@ function readSavedViewNames() {
 }
 
 function readActiveView() {
-  const active = container.querySelector<HTMLButtonElement>(
+  if (container.querySelector('#board-title') !== null) return 'Board'
+  const inbox = container.querySelector(
     '.view-switch-button[aria-pressed="true"]',
   )
-  if (active === null) {
-    return ''
-  }
-
-  const label = active.textContent.trim()
-  return label.startsWith('Inbox') ? 'Inbox' : label
+  return inbox === null ? '' : 'Inbox'
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1790,10 +1778,7 @@ function renderMobileApp(view: 'Inbox' | 'Board' = 'Inbox') {
   act(() => {
     setMobileViewport(true)
   })
-  if (view === 'Board') {
-    clickButton('[aria-label="Open navigation"]')
-    clickButton('.mobile-nav-drawer .view-switch-button[aria-pressed="false"]')
-  }
+  if (view === 'Board') openBoard()
 }
 
 function swipeMobileInboxRow() {
@@ -2361,10 +2346,11 @@ it('restores the Board from its URL and browser history', async () => {
     sessions: [session('session-a', 'First session')],
   })
   const initialView = readActiveView()
+  const inboxPressedOnBoard = container
+    .querySelector('.view-switch-button')
+    ?.getAttribute('aria-pressed')
 
-  act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
-  })
+  clickButton('.view-switch-button')
   const inboxUrl = window.location.search
 
   await act(async () => {
@@ -2373,12 +2359,14 @@ it('restores the Board from its URL and browser history', async () => {
 
   const snapshot = () => ({
     initialView,
+    inboxPressedOnBoard,
     inboxUrl,
     restoredView: readActiveView(),
     restoredUrl: window.location.search,
   })
   expect(snapshot()).toEqual({
     initialView: 'Board',
+    inboxPressedOnBoard: 'false',
     inboxUrl: '?session=session-a',
     restoredView: 'Board',
     restoredUrl: '?view=board',
@@ -4268,12 +4256,8 @@ it('closes the session info when the view switches to the Board', () => {
   })
   const openBefore = container.querySelector('.session-info') !== null
 
-  act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
-  })
-  act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
-  })
+  openBoard()
+  clickButton('.view-switch-button')
 
   const snapshot = () => ({
     openBefore,
@@ -4378,7 +4362,6 @@ it('ignores desktop keyboard shortcuts at the mobile breakpoint', () => {
   act(() => {
     dispatchKey(window, 'j')
     dispatchKey(window, 'l')
-    dispatchKey(window, 'B', { shiftKey: true })
   })
 
   const snapshot = () => ({
@@ -5253,20 +5236,6 @@ it('omits the command palette action from the mobile navigation', () => {
   expect(snapshot()).toEqual({ paletteActionVisible: false, drawerOpen: true })
 })
 
-it('closes the mobile navigation after switching to Board', () => {
-  renderMobileApp()
-  clickButton('[aria-label="Open navigation"]')
-  clickButton('.mobile-nav-drawer .view-switch-button[aria-pressed="false"]')
-
-  const snapshot = () => ({
-    drawerOpen:
-      container.querySelector<HTMLDialogElement>('.mobile-nav-drawer')?.open ??
-      false,
-    boardHeading: container.querySelector('#board-title')?.textContent,
-  })
-  expect(snapshot()).toEqual({ drawerOpen: false, boardHeading: 'Board' })
-})
-
 it('closes the mobile navigation with Escape', async () => {
   renderMobileApp()
   clickButton('[aria-label="Open navigation"]')
@@ -5368,8 +5337,8 @@ it('opens a session full width when selected from the palette on Board', async (
     revision: 1,
     sessions: [session('session-palette', 'Distinctive review session')],
   })
+  openBoard()
   act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
     dispatchKey(window, 'k', { metaKey: true })
   })
   const input = container.querySelector<HTMLInputElement>(
@@ -5476,7 +5445,7 @@ it('returns to the previous screen after closing a new-session form from Inbox',
   })
   const boardUrl = window.location.search
   clickButton('[aria-label="Open navigation"]')
-  clickButton('.mobile-nav-drawer .view-switch-button[aria-pressed="false"]')
+  clickButton('.mobile-nav-drawer .view-switch-button')
   const inboxUrl = window.location.search
   clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
@@ -6167,8 +6136,7 @@ it('keeps the Board active and closes a completed form launch', async () => {
     sessions: [session('session-before', 'Previous session')],
   })
   await startNewSessionFromForm()
-  clickButton('[aria-label="Open navigation"]')
-  clickButton('.mobile-nav-drawer .view-switch-button[aria-pressed="false"]')
+  openBoard()
 
   publishSessions({
     revision: 2,
@@ -6190,7 +6158,7 @@ it('keeps the Board active and closes a completed form launch', async () => {
     selectedId: new URLSearchParams(window.location.search).get('session'),
   }
   clickButton('[aria-label="Open navigation"]')
-  clickButton('.mobile-nav-drawer .view-switch-button[aria-pressed="false"]')
+  clickButton('.mobile-nav-drawer .view-switch-button')
   const inboxAfterReturn = {
     view: readActiveView(),
     newSessionFormOpen: container.querySelector('.new-session-view') !== null,
@@ -10982,9 +10950,7 @@ it('focuses the reply field after opening a Board session', async () => {
     revision: 1,
     sessions: [session('fixture-board-session', 'Board session')],
   })
-  act(() => {
-    dispatchKey(window, 'B', { shiftKey: true })
-  })
+  openBoard()
   act(() => {
     container
       .querySelector<HTMLButtonElement>(
@@ -11302,12 +11268,7 @@ it('does not move the hidden Inbox selection while Board is active', () => {
   })
   scrollIntoView.mockClear()
 
-  const boardButton = container.querySelector<HTMLButtonElement>(
-    '.view-switch-button[aria-pressed="false"]',
-  )
-  act(() => {
-    boardButton?.click()
-  })
+  openBoard()
   const viewWhileBoardIsActive = readActiveView()
 
   let event: KeyboardEvent | null = null
@@ -11315,12 +11276,7 @@ it('does not move the hidden Inbox selection while Board is active', () => {
     event = dispatchKey(window, 'j')
   })
 
-  const inboxButton = container.querySelector<HTMLButtonElement>(
-    '.view-switch-button[aria-pressed="false"]',
-  )
-  act(() => {
-    inboxButton?.click()
-  })
+  clickButton('.view-switch-button')
 
   const snapshot = () => ({
     viewWhileBoardIsActive,

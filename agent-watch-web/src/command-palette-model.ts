@@ -165,12 +165,6 @@ function baseCommands(): PaletteCommandItem[] {
     },
     {
       type: 'command',
-      id: 'switch-board',
-      label: 'Switch to Board',
-      description: 'Show projects and sessions',
-    },
-    {
-      type: 'command',
       id: 'close-done',
       label: 'Close all done',
       description: 'Close every done session',

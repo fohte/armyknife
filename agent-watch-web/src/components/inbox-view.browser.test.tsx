@@ -51,7 +51,7 @@ afterEach(() => {
 })
 
 it('wraps the keyboard shortcuts in a narrow Inbox footer', () => {
-  container.style.width = '160px'
+  container.style.width = '100px'
   const footer = container.querySelector<HTMLElement>('.inbox-footer')
   if (footer === null) throw new Error('Inbox shortcut footer was not rendered')
 

@@ -52,14 +52,14 @@ function Nav({
 
   return (
     <AgentWatchNav
-      activeView="inbox"
+      inboxActive
       paletteShortcut={{
         modifier: 'ctrlKey',
         label: 'Ctrl K',
         ariaLabel: 'Control K',
       }}
       inboxItemCount={0}
-      onViewChange={() => undefined}
+      onOpenInbox={() => undefined}
       onSelectSession={() => undefined}
       onOpenPalette={() => undefined}
       {...overrides}
@@ -411,13 +411,12 @@ it('opens the command palette when its search icon is clicked', () => {
 })
 
 it.each([
-  { activeView: 'inbox', pressed: ['true', 'false'] },
-  { activeView: 'board', pressed: ['false', 'true'] },
-  { activeView: 'none', pressed: ['false', 'false'] },
+  { inboxActive: true, pressed: ['true'] },
+  { inboxActive: false, pressed: ['false'] },
 ] as const)(
-  'presses the Inbox and Board buttons to match the $activeView view',
-  ({ activeView, pressed }) => {
-    renderNav({ activeView })
+  'presses the Inbox button to match inboxActive=$inboxActive',
+  ({ inboxActive, pressed }) => {
+    renderNav({ inboxActive })
 
     const snapshot = () =>
       Array.from(container.querySelectorAll('button[aria-pressed]'), (button) =>
@@ -741,7 +740,7 @@ it('lists starred sessions and every live session by repository as one-line rows
   })
 
   expect(snapshot()).toEqual({
-    views: ['Inbox0', 'Board'],
+    views: ['Inbox0'],
     starred: ['Parent0s'],
     repositories: ['▾repository2', '▾Parent0s', 'Child0s'],
   })
@@ -944,7 +943,7 @@ it.each([
   { device: 'desktop', isMobile: false },
   { device: 'phone', isMobile: true },
 ])(
-  'lines up Starred status marks with the Inbox and Board icons on $device',
+  'lines up Starred status marks with the Inbox icon on $device',
   ({ isMobile }) => {
     const ended: Session = {
       ...baseTodaySession,
@@ -971,7 +970,7 @@ it.each([
       starred: lefts('.starred-nav .session-row-status'),
     })
     expect(snapshot()).toEqual({
-      icons: [iconLeft, iconLeft],
+      icons: [iconLeft],
       starred: [iconLeft, iconLeft],
     })
   },
