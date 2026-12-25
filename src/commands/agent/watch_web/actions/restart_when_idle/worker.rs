@@ -5,15 +5,16 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
-use tokio::sync::{OwnedMutexGuard, broadcast, watch};
+use tokio::sync::{broadcast, watch};
 
 use super::super::{
     ActionRuntime, PendingSessionResumes, SessionActionLocks, held_prompts as held_prompts_actions,
     live_until_done_runtime,
 };
-use crate::commands::agent::store::{self, WatchWebPromptHold, WatchWebQueuedPrompt, held_prompts};
+use crate::commands::agent::store::{self, WatchWebPromptHold, held_prompts};
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
+mod held;
 mod retry_scheduler;
 
 use retry_scheduler::RetryContext;
@@ -21,7 +22,6 @@ pub(in crate::commands::agent::watch_web) use retry_scheduler::RetryScheduler;
 
 const CODEX_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 const MAX_CODEX_RETRIES: u8 = 5;
-const RESUME_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 
 enum IdleDecision {
     Wait,
@@ -266,15 +266,7 @@ async fn process_pending_inner(
     let next_held = if restart {
         None
     } else {
-        let sessions_dir = worker_context.sessions_dir.clone();
-        let awaiting_id = session_id.clone();
-        let awaiting_turn = !unsent.is_empty()
-            && tokio::task::spawn_blocking(move || {
-                held_prompts::awaiting_turn(&sessions_dir, &awaiting_id)
-            })
-            .await
-            .context("held message worker failed")??;
-        unsent.into_iter().next().filter(|_| !awaiting_turn)
+        held::next(&worker_context.sessions_dir, &session_id, unsent).await?
     };
     if (!restart && next_held.is_none()) || !super::is_idle_except_codex(&session) {
         return Ok(false);
@@ -299,7 +291,8 @@ async fn process_pending_inner(
                 event = "agent.watch_web.restart_when_idle.codex_retry_limit_reached",
                 session_id,
                 retry_count,
-                "deferred restart is waiting for another session-store event"
+                restart,
+                "idle session processing is waiting for another session-store event"
             );
             Ok(false)
         }
@@ -386,49 +379,6 @@ async fn schedule_retry(
         .retries
         .schedule(delay, worker_context.clone(), session_id, context)
         .await
-}
-
-async fn deliver_held(
-    worker_context: RestartWorkerContext,
-    session_id: String,
-    session: Session,
-    prompt: WatchWebQueuedPrompt,
-    guard: OwnedMutexGuard<()>,
-) -> Result<()> {
-    let generation = tokio::task::spawn_blocking({
-        let sessions_dir = worker_context.sessions_dir.clone();
-        let session_id = session_id.clone();
-        move || store::watch_web_session_start_generation_from(&sessions_dir, &session_id)
-    })
-    .await
-    .context("session generation lookup worker failed")??;
-    if worker_context
-        .resume_pending
-        .is_pending(&session_id, session.status, generation)
-        .await
-    {
-        schedule_retry(
-            &worker_context,
-            RESUME_RETRY_INTERVAL,
-            session_id,
-            RetryContext::default(),
-        )
-        .await;
-        return Ok(());
-    }
-    if let Err(error) = held_prompts_actions::deliver(
-        worker_context.sessions_dir,
-        worker_context.runtime,
-        worker_context.resume_pending,
-        session,
-        prompt,
-        guard,
-    )
-    .await
-    {
-        tracing::warn!(session_id, error = %error.message, "failed to deliver a held message");
-    }
-    Ok(())
 }
 
 async fn execute_deferred_restart(
@@ -632,6 +582,54 @@ mod tests {
                     "engine": Engine::Claude,
                 })],
             ),
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn worker_delivers_a_held_message_without_a_restart_request(
+        action_context: ActionContext,
+    ) {
+        let mut session = session("fixture-session");
+        session.status = SessionStatus::Stopped;
+        session.updated_at = Utc::now() - chrono::Duration::seconds(11);
+        let sessions_dir = action_context.temp_dir.path().join("sessions");
+        store::save_session_to(&sessions_dir, &session).unwrap();
+        held_prompts::insert(
+            &sessions_dir,
+            &session.session_id,
+            "00000000-0000-4000-8000-000000000001",
+            "first",
+            &[],
+            Utc::now(),
+        )
+        .unwrap();
+        let (sent, sent_receiver) = tokio::sync::oneshot::channel();
+        action_context.set_after_message(move || {
+            let _ = sent.send(());
+        });
+
+        let (_events_sender, events_receiver) = broadcast::channel(8);
+        let (shutdown_sender, shutdown_receiver) = watch::channel(false);
+        let worker = tokio::spawn(run(
+            sessions_dir.clone(),
+            events_receiver,
+            shutdown_receiver,
+            action_context.runtime.clone(),
+            PendingSessionResumes::new(action_context.resume_updates.clone()),
+            action_context.session_action_locks.clone(),
+            RetryScheduler::default(),
+        ));
+        tokio::time::timeout(Duration::from_secs(10), sent_receiver)
+            .await
+            .unwrap()
+            .unwrap();
+        shutdown_sender.send(true).unwrap();
+        worker.await.unwrap();
+
+        assert_eq!(
+            held_prompts::pending_session_ids(&sessions_dir).unwrap(),
+            Vec::<String>::new(),
         );
     }
 }

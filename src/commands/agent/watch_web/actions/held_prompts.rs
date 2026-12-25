@@ -15,11 +15,12 @@ use super::super::attachments;
 use super::super::messages::{queued_prompt, queued_prompt_delivery};
 use super::messages::{self, lock_session_action};
 use super::{
-    ActionRuntime, ActionState, ApiError, PendingSessionResumes, Success, load_session,
-    queued_prompts, resolve_sessions_dir, restart_when_idle, run_blocking,
+    ActionRuntime, ActionState, ApiError, PendingSessionResumes, Success, delivery_record,
+    load_session, queued_prompts, resolve_sessions_dir, restart_when_idle, run_blocking,
 };
 
-/// Saves a message for later, and delivers it right away if the session is already idle.
+/// Saves a message for later and starts idle processing, since an already idle session may emit
+/// no further event.
 pub(super) async fn hold(
     state: &ActionState,
     sessions_dir: PathBuf,
@@ -107,6 +108,12 @@ pub(super) async fn deliver(
                 Ok(true)
             }
             Err(error) => {
+                // `settle` can fail too, and its error would then replace this one.
+                tracing::warn!(
+                    session_id,
+                    error = %error.message,
+                    "failed to send a held watch-web message"
+                );
                 settle(sessions_dir, session, prompt, sent_at).await?;
                 Err(error)
             }
@@ -207,7 +214,7 @@ async fn record_delivery(
     receiver_pid: Option<u32>,
     sent_at: DateTime<Utc>,
 ) {
-    messages::record_delivery(
+    delivery_record::record_delivery(
         sessions_dir.clone(),
         session_id,
         prompt_id,
@@ -215,7 +222,7 @@ async fn record_delivery(
         sent_at,
     )
     .await;
-    messages::clear_until_done_wait(sessions_dir, session_id).await;
+    delivery_record::clear_until_done_wait(sessions_dir, session_id).await;
 }
 
 /// Settles the deliveries that a stopped process left unfinished.

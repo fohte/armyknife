@@ -28,6 +28,7 @@ mod api_error;
 mod bang_commands;
 mod close;
 mod close_checks;
+mod delivery_record;
 mod held_prompts;
 mod interrupt_locks;
 mod keyed_mutex_registry;
