@@ -5,13 +5,14 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
-use process_helpers::resolve_agent_pid_for_pane;
+use runtime::{CloseRuntime, LiveCloseRuntime};
 
 mod child;
 mod children;
 mod confirmed_discard;
 mod orphan;
 mod process_helpers;
+mod runtime;
 mod safety;
 mod session_close;
 mod session_worktree;
@@ -27,12 +28,8 @@ mod test_support;
 
 use safety::{check_draft_state, ensure_session_is_idle, write_draft_unavailable_warning};
 
-use super::graceful_quit::GracefulQuitRequester;
 use super::resume;
-use super::signal::{LibcSignalSender, SignalSender};
 use super::types::{Engine, Session, SessionStatus, TmuxInfo};
-use crate::infra::process;
-use crate::infra::tmux;
 use crate::shared::env_var::EnvVars;
 use crate::shared::file_lock::LockedFile;
 use crate::shared::worktree_delete;
@@ -128,7 +125,18 @@ pub(super) fn validate_close_session(
     force: bool,
     stop_and_close: bool,
 ) -> Result<()> {
-    prepare_close_session(session, force, stop_and_close, &LiveCloseRuntime).map(|_| ())
+    validate_close_session_with_runtime(session, force, stop_and_close, &LiveCloseRuntime)
+}
+
+fn validate_close_session_with_runtime<R: CloseRuntime>(
+    session: &Session,
+    force: bool,
+    stop_and_close: bool,
+    runtime: &R,
+) -> Result<()> {
+    let mut session = session.clone();
+    runtime.include_pending_status(&mut session);
+    prepare_close_session(&session, force, stop_and_close, runtime).map(|_| ())
 }
 
 fn close_tracked_session_with_runtime_and_stop<R: CloseRuntime>(
@@ -170,7 +178,7 @@ fn close_tracked_session_with_runtime_and_stop_locked<R: CloseRuntime>(
     _delivery_lock: Option<LockedFile>,
 ) -> Result<()> {
     let mut session = session.clone();
-    super::session_status::include_pending_status(&mut session);
+    runtime.include_pending_status(&mut session);
     if stop_and_close {
         close_session_with_stop_and_close(&session, force, true, runtime)?;
     } else {
@@ -223,135 +231,6 @@ pub(crate) struct SessionLifecyclePersistenceError(#[source] anyhow::Error);
 impl SessionLifecyclePersistenceError {
     pub(crate) fn new(source: anyhow::Error) -> Self {
         Self(source)
-    }
-}
-
-trait CloseRuntime {
-    fn lock_watch_web_until_done_delivery(&self, _session_id: &str) -> Result<Option<LockedFile>> {
-        Ok(None)
-    }
-    fn pane_exists(&self, tmux_info: &TmuxInfo) -> Result<bool>;
-    fn pane_session_id(&self, tmux_info: &TmuxInfo) -> Option<String>;
-    fn has_draft(&self, tmux_info: &TmuxInfo, engine: Engine) -> Option<bool>;
-    fn latest_codex_turn_status(&self, thread_id: &str) -> Result<Option<String>>;
-    fn has_pending_bg_run(&self, session_id: &str) -> Result<bool>;
-    fn is_orphaned_codex_session(&self, thread_id: &str) -> Result<bool>;
-    fn resolve_agent_pid(&self, tmux_info: &TmuxInfo, engine: Engine) -> Result<Option<u32>>;
-    fn stop_background_tasks(&self, session_id: &str) -> Result<()>;
-    fn request_graceful_quit(&self, tmux_info: &TmuxInfo, pid: u32) -> io::Result<bool>;
-    fn send_sigterm(&self, pid: u32) -> io::Result<()>;
-    fn wait_for_exit(&self, pid: u32) -> bool;
-    fn end_codex_session(&self, session_id: &str) -> Result<()>;
-    fn mark_session_ended(&self, session_id: &str) -> Result<()>;
-    fn mark_session_ended_if_unchanged(
-        &self,
-        expected_session: &Session,
-        recheck_pending_work: bool,
-    ) -> Result<bool>;
-    fn kill_pane(&self, tmux_info: &TmuxInfo) -> Result<()>;
-
-    fn unknown_draft_timeout(&self) -> Duration {
-        DEFAULT_AUTO_PAUSE_TIMEOUT
-    }
-}
-
-struct LiveCloseRuntime;
-
-impl CloseRuntime for LiveCloseRuntime {
-    fn lock_watch_web_until_done_delivery(&self, session_id: &str) -> Result<Option<LockedFile>> {
-        let sessions_dir = super::store::sessions_dir()?;
-        Ok(Some(super::store::lock_watch_web_until_done_delivery_from(
-            &sessions_dir,
-            session_id,
-        )?))
-    }
-
-    fn pane_exists(&self, tmux_info: &TmuxInfo) -> Result<bool> {
-        Ok(
-            tmux::list_all_pane_ids_for_socket(tmux_info.socket_path.as_deref())?
-                .contains(&tmux_info.pane_id),
-        )
-    }
-
-    fn pane_session_id(&self, tmux_info: &TmuxInfo) -> Option<String> {
-        super::types::resolve_session_option(|option| {
-            tmux::get_pane_option_for_socket(
-                tmux_info.socket_path.as_deref(),
-                &tmux_info.pane_id,
-                option,
-            )
-        })
-    }
-
-    fn has_draft(&self, tmux_info: &TmuxInfo, engine: Engine) -> Option<bool> {
-        super::pane::input::pane_has_draft_for_socket(
-            tmux_info.socket_path.as_deref(),
-            &tmux_info.pane_id,
-            engine,
-        )
-    }
-
-    fn latest_codex_turn_status(&self, thread_id: &str) -> Result<Option<String>> {
-        let mut client = super::codex_steer::Client::connect()?;
-        client.latest_turn_status(thread_id)
-    }
-
-    fn has_pending_bg_run(&self, session_id: &str) -> Result<bool> {
-        orphan::has_pending_bg_run(session_id)
-    }
-
-    fn is_orphaned_codex_session(&self, thread_id: &str) -> Result<bool> {
-        orphan::probe_codex_thread(thread_id)
-    }
-
-    fn resolve_agent_pid(&self, tmux_info: &TmuxInfo, engine: Engine) -> Result<Option<u32>> {
-        resolve_agent_pid_for_pane(tmux_info, engine)
-    }
-
-    fn stop_background_tasks(&self, session_id: &str) -> Result<()> {
-        super::bg::stop_session_tasks(session_id)
-    }
-
-    fn request_graceful_quit(&self, tmux_info: &TmuxInfo, pid: u32) -> io::Result<bool> {
-        LibcSignalSender.request_and_wait(tmux_info.socket_path.as_deref(), &tmux_info.pane_id, pid)
-    }
-
-    fn send_sigterm(&self, pid: u32) -> io::Result<()> {
-        LibcSignalSender.send(pid, libc::SIGTERM)
-    }
-
-    fn wait_for_exit(&self, pid: u32) -> bool {
-        process::wait_for_process_exit(pid, SIGTERM_GRACE_PERIOD)
-    }
-
-    fn end_codex_session(&self, session_id: &str) -> Result<()> {
-        super::hook::end_codex_session(session_id)
-    }
-
-    fn mark_session_ended(&self, session_id: &str) -> Result<()> {
-        super::hook::mark_session_ended_after_close(session_id)
-    }
-
-    fn mark_session_ended_if_unchanged(
-        &self,
-        expected_session: &Session,
-        recheck_pending_work: bool,
-    ) -> Result<bool> {
-        super::hook::mark_session_ended_after_close_if_unchanged(
-            expected_session,
-            recheck_pending_work,
-        )
-    }
-
-    fn kill_pane(&self, tmux_info: &TmuxInfo) -> Result<()> {
-        Ok(tmux::kill_pane_for_socket(
-            tmux_info.socket_path.as_deref(),
-            &tmux_info.pane_id,
-        )?)
-    }
-
-    fn unknown_draft_timeout(&self) -> Duration {
-        safety::configured_unknown_draft_timeout()
     }
 }
 
@@ -989,6 +868,34 @@ mod tests {
                 expected_calls,
             ),
         );
+    }
+
+    #[rstest]
+    #[case::refused(
+        false,
+        false,
+        Err(indoc! {"
+            Agent session `session-1` has pending background or agent tasks:
+              Background task details are unavailable.
+            Finish the pending work, then retry this command."}
+        .to_string()),
+    )]
+    #[case::forced(true, false, Ok(()))]
+    #[case::stop_and_close(false, true, Ok(()))]
+    fn validation_sees_pending_background_runs(
+        session: Session,
+        #[case] force: bool,
+        #[case] stop_and_close: bool,
+        #[case] expected: std::result::Result<(), String>,
+    ) {
+        let runtime = FakeRuntime {
+            pending_bg_run: Ok(true),
+            ..FakeRuntime::default()
+        };
+
+        let result = validate_close_session_with_runtime(&session, force, stop_and_close, &runtime);
+
+        assert_eq!(result.map_err(|error| error.to_string()), expected);
     }
 
     #[rstest]
