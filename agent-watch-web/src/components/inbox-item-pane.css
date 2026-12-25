@@ -182,6 +182,12 @@
   border-top: 1px solid var(--aw-border);
 }
 
+/* The footer already draws the line above the reply box. */
+.inbox-item-pane-footer .conversation-composer[data-mobile='true'] {
+  border-top: 0;
+  background: var(--aw-bg-app);
+}
+
 .inbox-item-pane-footer .conversation-composer:not([data-mobile='true']) {
   width: min(680px, calc(100% - 48px));
   margin: 12px auto;
