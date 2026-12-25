@@ -156,7 +156,7 @@ pub(super) async fn get_messages(
         let mut pending_cards = std::mem::take(&mut conversation.pending_cards);
         pending_cards.extend(descendant_pending_cards(&session_id, &loaders));
         super::answer_images::attach_pending_cards(&mut pending_cards);
-        insert_until_done_result_events(&mut conversation.messages, &session_id, &loaders)?;
+        insert_until_done_result_events(&mut conversation, &session_id, &loaders)?;
         conversation.update_metadata();
         if pending_prompt_ids.is_empty() {
             conversation.confirmed_queued_prompt_ids.clear();
@@ -228,15 +228,25 @@ pub(super) async fn get_messages(
 }
 
 pub(super) fn insert_until_done_result_events(
-    messages: &mut Vec<super::ChatItem>,
+    conversation: &mut super::ConversationResponse,
     session_id: &str,
     loaders: &RouteLoaders,
 ) -> Result<()> {
+    // Image sources are keyed by position, so each one has to move with its message.
+    let start = conversation.start;
+    let mut sources = (0..conversation.messages.len())
+        .map(|index| conversation.message_image_sources.remove(&(start + index)))
+        .collect::<Vec<_>>();
     for result in (loaders.until_done_results)(session_id)? {
-        insert_until_done_result_event(messages, &result);
+        let position = insert_until_done_result_event(&mut conversation.messages, &result);
+        sources.insert(position, None);
     }
+    let mut messages = std::mem::take(&mut conversation.messages)
+        .into_iter()
+        .zip(sources)
+        .collect::<Vec<_>>();
     // Messages waiting for idle come after everything that has happened or is queued.
-    messages.sort_by_key(|message| {
+    messages.sort_by_key(|(message, _)| {
         matches!(
             message,
             super::ChatItem::QueuedUser {
@@ -245,6 +255,14 @@ pub(super) fn insert_until_done_result_events(
             }
         )
     });
+    for (index, (message, sources)) in messages.into_iter().enumerate() {
+        conversation.messages.push(message);
+        if let Some(sources) = sources {
+            conversation
+                .message_image_sources
+                .insert(start + index, sources);
+        }
+    }
     Ok(())
 }
 
@@ -309,7 +327,7 @@ fn until_done_result_event(
 fn insert_until_done_result_event(
     messages: &mut Vec<super::ChatItem>,
     result: &crate::commands::agent::store::WatchWebUntilDoneResult,
-) {
+) -> usize {
     let continuation_event_position = messages.iter().rposition(|item| {
         matches!(
             item,
@@ -339,6 +357,7 @@ fn insert_until_done_result_event(
         })
         .unwrap_or(messages.len());
     messages.insert(position, until_done_result_event(result));
+    position
 }
 
 fn chat_item_timestamp(item: &super::ChatItem) -> Option<chrono::DateTime<chrono::Utc>> {

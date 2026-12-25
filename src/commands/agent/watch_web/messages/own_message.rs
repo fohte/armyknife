@@ -65,7 +65,7 @@ pub(super) async fn get_own_message(
         else {
             return Ok(None);
         };
-        insert_until_done_result_events(&mut conversation.messages, &session_id, &loaders)?;
+        insert_until_done_result_events(&mut conversation, &session_id, &loaders)?;
         let epoch_start = match epoch.as_deref() {
             None => Some(0),
             Some(epoch) => MessageEpochCursor::decode(epoch)

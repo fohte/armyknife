@@ -2627,6 +2627,88 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::held_message_sorted_after_the_card(
+        Some(crate::commands::agent::store::WatchWebPromptHold::Held),
+        0,
+        &["todo", "queued_user"],
+        "0"
+    )]
+    #[case::until_done_result_inserted_before_the_card(
+        None,
+        1,
+        &["event", "queued_user", "todo"],
+        "2"
+    )]
+    #[tokio::test]
+    async fn image_sources_follow_their_message_when_the_conversation_is_rearranged(
+        #[case] hold: Option<crate::commands::agent::store::WatchWebPromptHold>,
+        #[case] until_done_results: usize,
+        #[case] types: &[&str],
+        #[case] image_position: &str,
+    ) {
+        let at = |seconds| chrono::DateTime::from_timestamp(seconds, 0).unwrap();
+        let prompt = WatchWebQueuedPrompt {
+            id: 1,
+            message_id: Some("fixture-message".to_owned()),
+            content: "Continue the sample task.".to_owned(),
+            action_event_kind: None,
+            action_event_data: None,
+            attachments: Vec::new(),
+            resolved: false,
+            receiver_pid: None,
+            sent_at: at(2),
+            hold,
+        };
+        let todo = AgentTodo {
+            session_id: "fixture-session".to_owned(),
+            seq: 1,
+            title: "Check the sample".to_owned(),
+            // An escaped destination is listed without reading or copying any file.
+            detail: Some(r"![](/fixture/sample\.png)".to_owned()),
+            folded: false,
+            added_folded: false,
+            created_at: at(0),
+            completed_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        };
+        let result = crate::commands::agent::store::WatchWebUntilDoneResult {
+            outcome: crate::commands::agent::store::WatchWebUntilDoneOutcome::Resumed,
+            task_id: "task-fixture".to_owned(),
+            targets: Vec::new(),
+            occurred_at: at(1),
+            reason: None,
+        };
+        let loaders = RouteLoaders::new(
+            move |_| Ok(vec![prompt.clone()]),
+            |_| Ok(Vec::new()),
+            |_, _| Ok(()),
+            |_| Ok(Vec::new()),
+        )
+        .with_todo_loader(move |_| Ok(vec![todo.clone()]))
+        .with_until_done_result_loader(move |_| Ok(vec![result.clone(); until_done_results]));
+        let router = routes_with_proposals_and_peer_out_messages(
+            |id| Ok((id == "fixture-session").then(stored_session)),
+            |_| Ok(None),
+            loaders,
+        );
+
+        let body = message_response(&router).await.2;
+        let message_types = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| message["type"].clone())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            json!([message_types, body["messageImageSources"]]),
+            json!([types, { image_position: { r"/fixture/sample\.png": null } }]),
+        );
+    }
+
     #[tokio::test]
     async fn messages_route_includes_recorded_todos_and_completion_state() {
         let epoch = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
