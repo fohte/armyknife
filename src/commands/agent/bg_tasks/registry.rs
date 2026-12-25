@@ -83,9 +83,17 @@ pub(crate) fn recorded_tasks_in(tasks_root: &Path, session_id: &str) -> Result<V
             };
             let content = fs::read_to_string(&path)
                 .with_context(|| format!("failed to read task marker: {}", path.display()))?;
-            // A marker that cannot be parsed names no process.
-            let Ok(record) = serde_json::from_str::<TaskRecord>(&content) else {
-                continue;
+            let record = match serde_json::from_str::<TaskRecord>(&content) {
+                Ok(record) => record,
+                // It names no process to stop.
+                Err(error) => {
+                    tracing::warn!(
+                        event = "agent.bg_tasks.task_marker_parse_failed",
+                        marker = %path.display(),
+                        error = %error,
+                    );
+                    continue;
+                }
             };
             let recorded_at = fs::metadata(&path)
                 .and_then(|metadata| metadata.modified())
