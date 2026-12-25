@@ -995,7 +995,7 @@ it('counts the presses made while a message is opening from that message', async
     await altArrow('ArrowUp'),
     await altArrow('ArrowDown', true),
   ]
-  await altArrow('ArrowDown')
+  await press(nextArrow)
   await altArrow('ArrowDown')
 
   const actual = () => ({
@@ -1024,8 +1024,8 @@ it.each([
   },
   {
     name: 'ignores a press with no message to lead to',
-    keys: ['ArrowUp', 'ArrowUp', 'ArrowDown'] as const,
-    expected: { opened: [['earlier']], highlighted: [] },
+    keys: ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown'] as const,
+    expected: { opened: [], highlighted: ['second'] },
   },
   {
     name: 'comes back down to a loaded message',

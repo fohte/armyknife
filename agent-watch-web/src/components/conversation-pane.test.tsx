@@ -7869,7 +7869,10 @@ it('walks through own messages that are not loaded with Alt-arrow shortcuts', as
   dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
   await waitForState(() => asked)
   const whileFetching = renderedMessageIds()
-  const repeated = dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  const repeated = dispatchKeyInAct(window, 'ArrowUp', {
+    altKey: true,
+    repeat: true,
+  })
   await secondWindow.resolve(ownMessagePage(10, 'An early message.', 1, 89))
   await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
   const earliest = view()
@@ -9656,19 +9659,9 @@ function loadingPlaceholders() {
   ).length
 }
 
-it('keeps one placeholder from Alt-ArrowUp until the message has opened', async () => {
-  const list = deferredResponse()
-  const lookup = deferredResponse()
-  let asked = false
-  await renderLatestOwnMessage((url) => {
-    if (url.includes('/own-messages?')) return list.response
-    if (url.includes('around=fixture-own-60')) {
-      asked = true
-      return lookup.response
-    }
-    return undefined
-  })
-  // Counts the placeholders put on the page, to catch one that blinks.
+// Counts the placeholders put on the page until stopped, to catch one that
+// blinks.
+function countAddedPlaceholders() {
   let added = 0
   const observer = new MutationObserver((records) => {
     for (const record of records) {
@@ -9683,6 +9676,65 @@ it('keeps one placeholder from Alt-ArrowUp until the message has opened', async 
     }
   })
   observer.observe(container, { childList: true, subtree: true })
+  return () => {
+    observer.disconnect()
+    return added
+  }
+}
+
+it('keeps one placeholder until the message of a second Alt-ArrowUp has opened', async () => {
+  const middle = deferredResponse()
+  const early = deferredResponse()
+  const { aroundRequests } = await renderLatestOwnMessage((url) => {
+    if (url.includes('/own-messages?')) {
+      return Promise.resolve(jsonResponse(ownMessageList([10, 60])))
+    }
+    if (url.includes('around=fixture-own-60')) return middle.response
+    if (url.includes('around=fixture-own-10')) return early.response
+    return undefined
+  })
+  const stopCounting = countAddedPlaceholders()
+
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => aroundRequests().length === 1)
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await waitForState(() => aroundRequests().length === 2)
+  await middle.resolve(ownMessagePage(60, 'A middle message.', 1, 39))
+  const afterMiddle = {
+    messages: renderedMessageIds(),
+    placeholders: loadingPlaceholders(),
+  }
+  await early.resolve(ownMessagePage(10, 'An early message.', 1, 89))
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
+  const added = stopCounting()
+
+  const actual = () => ({
+    afterMiddle,
+    highlighted: highlightedMessageIds(),
+    placeholders: loadingPlaceholders(),
+    added,
+  })
+  expect(actual()).toEqual({
+    afterMiddle: { messages: ['fixture-own-100'], placeholders: 1 },
+    highlighted: ['fixture-own-10'],
+    placeholders: 0,
+    added: 1,
+  })
+})
+
+it('keeps one placeholder from Alt-ArrowUp until the message has opened', async () => {
+  const list = deferredResponse()
+  const lookup = deferredResponse()
+  let asked = false
+  await renderLatestOwnMessage((url) => {
+    if (url.includes('/own-messages?')) return list.response
+    if (url.includes('around=fixture-own-60')) {
+      asked = true
+      return lookup.response
+    }
+    return undefined
+  })
+  const stopCounting = countAddedPlaceholders()
 
   const before = loadingPlaceholders()
   dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
@@ -9695,7 +9747,7 @@ it('keeps one placeholder from Alt-ArrowUp until the message has opened', async 
   const opened = loadingPlaceholders()
   dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
   const movedToLoaded = loadingPlaceholders()
-  observer.disconnect()
+  const added = stopCounting()
 
   const actual = () => ({
     before,
