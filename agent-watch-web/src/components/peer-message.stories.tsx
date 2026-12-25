@@ -114,22 +114,30 @@ export const PeerMessageDeliveryFailsOnIPhone: Story = {
   ...onIPhone,
 }
 
+const opened = {
+  defaultOpen: true,
+  message: {
+    ...message,
+    content: [
+      {
+        type: 'text',
+        text: '<sample-report>\n\n## Build **result**\n\n- 24 tests passed\n- The sample value appears\n</sample-report>',
+      },
+      { type: 'image', source: '/missing.png', available: false },
+      { type: 'file', name: 'fixture-peer-layout.html' },
+    ],
+  } satisfies PeerItem,
+}
+
 export const PeerMessageIsOpen: Story = {
   name: 'An opened message shows its full text, image and file under the row',
-  args: {
-    defaultOpen: true,
-    message: {
-      ...message,
-      content: [
-        {
-          type: 'text',
-          text: '<sample-report>\n\n## Build **result**\n\n- 24 tests passed\n- The sample value appears\n</sample-report>',
-        },
-        { type: 'image', source: '/missing.png', available: false },
-        { type: 'file', name: 'fixture-peer-layout.html' },
-      ],
-    },
-  },
+  args: opened,
+}
+
+export const PeerMessageIsOpenOnIPhone: Story = {
+  name: 'An opened message sits apart from its two rows on an iPhone',
+  args: opened,
+  ...onIPhone,
 }
 
 export const PeerMessageHasNoText: Story = {

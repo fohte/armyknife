@@ -145,6 +145,10 @@
     gap: 0;
   }
 
+  .chat-peer-content {
+    margin-top: 10px;
+  }
+
   .chat-peer-partner {
     max-width: 100%;
   }

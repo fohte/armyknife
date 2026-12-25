@@ -425,6 +425,25 @@ it('keeps a failed message to an ended session within 390px', () => {
 })
 
 it.each([
+  { name: 'a desktop', isMobile: false, expected: 2 },
+  { name: 'a phone', isMobile: true, expected: 10 },
+])(
+  'sets the opened message below its row on $name',
+  async ({ isMobile, expected }) => {
+    renderPeer(peer(), { isMobile })
+    await pressToggle()
+
+    const bounds = (selector: string) =>
+      requireElement(container.querySelector(selector)).getBoundingClientRect()
+    expect(
+      Math.round(
+        bounds('.chat-peer-content').top - bounds('.chat-peer-row').bottom,
+      ),
+    ).toBe(expected)
+  },
+)
+
+it.each([
   { name: 'a desktop', isMobile: false, expected: [0, 0, 14] },
   { name: 'a phone', isMobile: true, expected: [8, 8, 14] },
 ])('spaces consecutive peer messages on $name', ({ isMobile, expected }) => {
