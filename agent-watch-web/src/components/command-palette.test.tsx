@@ -1405,13 +1405,21 @@ it('keeps the chip on Backspace while the actions of a listed session are open',
   const snapshot = () => ({
     chip: container.querySelector('.command-palette-chip-label')?.textContent,
     menuOpen: container.querySelector('[role="menu"]') !== null,
-    hints: paletteSnapshot().hints,
   })
   expect(snapshot()).toEqual({
     chip: 'tq-42 Improve notifications',
     menuOpen: true,
-    hints: ['↵ Run', '← Back'],
   })
+})
+
+it('hides the prefixes in the actions menu of a listed session', async () => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+  await pressKeys('{Enter}')
+
+  await openActionsMenu()
+
+  expect(paletteSnapshot().hints).toEqual(['↵ Run', '← Back'])
 })
 
 it('keeps the chip on a Backspace that edits an IME composition', async () => {
