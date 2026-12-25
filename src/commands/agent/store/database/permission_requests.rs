@@ -29,6 +29,7 @@ pub(crate) enum PermissionRequestWait {
     Finished,
     Decision {
         decision: PermissionRequestDecision,
+        tool_name: Option<String>,
         tool_input: Value,
         answers: Option<Value>,
     },
@@ -352,7 +353,7 @@ fn finalize_permission_request_from(
     let session = read_session_strict(&transaction, session_id)?;
     let request = transaction
         .query_row(
-            "SELECT decision, tool_input, answers FROM permission_request_decision
+            "SELECT decision, tool_input, answers, tool_name FROM permission_request_decision
              WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3",
             params![session_id, agent_key, request_id],
             |row| {
@@ -360,11 +361,12 @@ fn finalize_permission_request_from(
                     row.get::<_, Option<String>>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
                 ))
             },
         )
         .optional()?;
-    let Some((decision, tool_input, answers)) = request else {
+    let Some((decision, tool_input, answers, tool_name)) = request else {
         transaction.commit()?;
         return Ok(PermissionRequestWait::Finished);
     };
@@ -410,6 +412,7 @@ fn finalize_permission_request_from(
     transaction.commit()?;
     Ok(PermissionRequestWait::Decision {
         decision,
+        tool_name,
         tool_input: serde_json::from_str(&tool_input)?,
         answers: answers
             .map(|answers| serde_json::from_str(&answers))
@@ -568,6 +571,7 @@ mod tests {
             poll_request(sessions_dir.path(), "session-cobalt", "request-cobalt"),
             PermissionRequestWait::Decision {
                 decision,
+                tool_name: Some("Bash".to_string()),
                 tool_input: serde_json::json!({"command": "echo fictional"}),
                 answers: None,
             },
@@ -614,6 +618,7 @@ mod tests {
             poll_request(sessions_dir.path(), "session-cobalt", "request-cobalt"),
             PermissionRequestWait::Decision {
                 decision: PermissionRequestDecision::Allow,
+                tool_name: Some("AskUserQuestion".to_string()),
                 tool_input,
                 answers: Some(answers),
             },
@@ -656,6 +661,7 @@ mod tests {
             (
                 PermissionRequestWait::Decision {
                     decision,
+                    tool_name: Some("Bash".to_string()),
                     tool_input: serde_json::json!({ "command": "echo fictional" }),
                     answers: None,
                 },
@@ -755,6 +761,7 @@ mod tests {
                         message: "timeout fixture".to_string(),
                         interrupt: false,
                     },
+                    tool_name: Some("Bash".to_string()),
                     tool_input: serde_json::json!({ "command": "echo fictional" }),
                     answers: None,
                 },

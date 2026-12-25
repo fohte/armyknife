@@ -89,10 +89,18 @@ fn wait_until_deadline(
             PermissionRequestWait::Finished => return Ok(()),
             PermissionRequestWait::Decision {
                 decision,
+                tool_name,
                 tool_input,
                 answers,
             } => {
-                return write_response(engine, decision, tool_input, answers, &mut output);
+                return write_response(
+                    engine,
+                    decision,
+                    tool_name.as_deref(),
+                    tool_input,
+                    answers,
+                    &mut output,
+                );
             }
         }
     }
@@ -101,6 +109,7 @@ fn wait_until_deadline(
 fn write_response(
     engine: Engine,
     decision: PermissionRequestDecision,
+    tool_name: Option<&str>,
     mut tool_input: serde_json::Value,
     answers: Option<serde_json::Value>,
     mut output: impl Write,
@@ -115,6 +124,11 @@ fn write_response(
                     anyhow::bail!("permission request input must be an object to apply answers");
                 };
                 updated_input.insert("answers".to_string(), answers);
+                json!({ "behavior": "allow", "updatedInput": tool_input })
+            }
+            // Claude Code ignores an allow without `updatedInput` for tools that require user
+            // interaction. `AskUserQuestion` must not get it, or it proceeds unanswered.
+            None if engine == Engine::Claude && tool_name == Some("ExitPlanMode") => {
                 json!({ "behavior": "allow", "updatedInput": tool_input })
             }
             None => json!({ "behavior": "allow" }),
@@ -146,6 +160,7 @@ mod tests {
         session_id: &str,
         agent_key: &str,
         request_id: &str,
+        tool_name: Option<&str>,
         tool_input: &serde_json::Value,
     ) {
         let mut session: crate::commands::agent::types::Session = serde_json::from_value(json!({
@@ -169,7 +184,7 @@ mod tests {
         let session_lock =
             store::lock_session_for_update(sessions_dir, session_id).expect("session should lock");
         session_lock
-            .register_permission_request(agent_key, request_id, Some("Bash"), tool_input)
+            .register_permission_request(agent_key, request_id, tool_name, tool_input)
             .expect("permission request should register");
         session_lock
             .save(&session)
@@ -272,6 +287,7 @@ mod tests {
                 message: "Permission request rejected from watch-web.".to_string(),
                 interrupt: false,
             },
+            Some("Bash"),
             json!({ "command": "echo fictional" }),
             None,
             &mut output,
@@ -299,6 +315,7 @@ mod tests {
         write_response(
             Engine::Claude,
             PermissionRequestDecision::Allow,
+            Some("Bash"),
             json!({ "command": "echo fictional" }),
             None,
             &mut output,
@@ -322,6 +339,7 @@ mod tests {
         write_response(
             Engine::Claude,
             PermissionRequestDecision::Allow,
+            Some("AskUserQuestion"),
             json!({
                 "questions": [{ "question": "Which format?" }],
             }),
@@ -348,40 +366,69 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::allow_main_thread(
+    #[case::claude_exit_plan_mode(
+        Engine::Claude,
+        Some("ExitPlanMode"),
         PermissionRequestDecision::Allow,
-        json!({ "behavior": "allow" }),
         None,
-        MAIN_THREAD_AGENT_KEY,
+        json!({
+            "behavior": "allow",
+            "updatedInput": { "plan": "# Fixture plan", "planFilePath": "/tmp/fixture/plan.md" },
+        }),
     )]
-    #[case::deny(
+    #[case::claude_unanswered_question(
+        Engine::Claude,
+        Some("AskUserQuestion"),
+        PermissionRequestDecision::Allow,
+        None,
+        json!({ "behavior": "allow" }),
+    )]
+    #[case::claude_unnamed_tool(
+        Engine::Claude,
+        None,
+        PermissionRequestDecision::Allow,
+        None,
+        json!({ "behavior": "allow" }),
+    )]
+    #[case::codex_exit_plan_mode(
+        Engine::Codex,
+        Some("ExitPlanMode"),
+        PermissionRequestDecision::Allow,
+        None,
+        json!({ "behavior": "allow" }),
+    )]
+    #[case::codex_deny_from_subagent(
+        Engine::Codex,
+        Some("Bash"),
         PermissionRequestDecision::Deny {
             message: "Rejected from watch-web.".to_string(),
             interrupt: false,
         },
+        Some("agent-fixture"),
         json!({
             "behavior": "deny",
             "message": "Rejected from watch-web.",
             "interrupt": false,
         }),
-        Some("agent-fixture"),
-        "agent-fixture",
     )]
-    fn codex_decisions_match_permission_request_hook_output(
+    fn resolved_requests_write_the_permission_request_hook_output(
+        #[case] engine: Engine,
+        #[case] tool_name: Option<&str>,
         #[case] decision: PermissionRequestDecision,
-        #[case] expected_decision: serde_json::Value,
         #[case] agent_id: Option<&str>,
-        #[case] agent_key: &str,
+        #[case] expected_decision: serde_json::Value,
     ) {
         let sessions_dir = tempfile::tempdir().expect("sessions directory should be created");
         let session_id = "fixture-session";
         let request_id = "fixture-request";
+        let agent_key = agent_id.unwrap_or(MAIN_THREAD_AGENT_KEY);
         save_pending_permission_request(
             sessions_dir.path(),
             session_id,
             agent_key,
             request_id,
-            &json!({ "command": "echo fictional" }),
+            tool_name,
+            &json!({ "plan": "# Fixture plan", "planFilePath": "/tmp/fixture/plan.md" }),
         );
         store::resolve_permission_request(
             sessions_dir.path(),
@@ -393,17 +440,16 @@ mod tests {
         .expect("permission request should resolve");
         let mut output = Vec::new();
         wait_for_request(
-            Engine::Codex,
+            engine,
             agent_id,
             sessions_dir.path(),
             session_id,
             &mut output,
         )
-        .expect("Codex permission hook should write its decision");
+        .expect("permission hook should write its decision");
 
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&output)
-                .expect("Codex response should be JSON"),
+            serde_json::from_slice::<serde_json::Value>(&output).expect("response should be JSON"),
             json!({
                 "hookSpecificOutput": {
                     "hookEventName": "PermissionRequest",
@@ -423,6 +469,7 @@ mod tests {
             session_id,
             MAIN_THREAD_AGENT_KEY,
             request_id,
+            Some("AskUserQuestion"),
             &json!({ "questions": [{ "question": "Which format?" }] }),
         );
         let answers = json!({ "Which format?": "Markdown" });

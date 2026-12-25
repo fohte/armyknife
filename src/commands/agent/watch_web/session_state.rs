@@ -2213,6 +2213,7 @@ mod tests {
                 }],
                 None,
                 vec![store::PermissionRequestWait::Decision {
+                    tool_name: Some("AskUserQuestion".to_string()),
                     decision: store::PermissionRequestDecision::Deny {
                         message: "The user asked the session to wait in Later.".to_owned(),
                         interrupt: false,

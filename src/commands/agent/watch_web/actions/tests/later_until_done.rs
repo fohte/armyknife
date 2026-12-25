@@ -173,6 +173,7 @@ async fn later_until_done_resolves_only_pending_questions_after_sending(
                 PermissionRequestWait::Pending
             )),
             PermissionRequestWait::Decision {
+                tool_name: Some("AskUserQuestion".to_string()),
                 decision: PermissionRequestDecision::Deny {
                     message: "The user asked the session to wait in Later.".to_owned(),
                     interrupt: false,
@@ -181,6 +182,7 @@ async fn later_until_done_resolves_only_pending_questions_after_sending(
                 answers: None,
             },
             PermissionRequestWait::Decision {
+                tool_name: Some("AskUserQuestion".to_string()),
                 decision: PermissionRequestDecision::Deny {
                     message: "The user asked the session to wait in Later.".to_owned(),
                     interrupt: false,
@@ -277,6 +279,7 @@ async fn later_until_done_resolves_the_question_when_delivery_metadata_cannot_be
         (
             Ok(()),
             PermissionRequestWait::Decision {
+                tool_name: Some("AskUserQuestion".to_string()),
                 decision: PermissionRequestDecision::Deny {
                     message: "The user asked the session to wait in Later.".to_owned(),
                     interrupt: false,
