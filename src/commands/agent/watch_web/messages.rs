@@ -4503,7 +4503,8 @@ mod tests {
     #[rstest]
     #[case::unbounded_history("")]
     #[case::numeric_older_page("?limit=100&before=100")]
-    #[case::around_message("?around=fixture-old-message-5")]
+    #[case::around_message("?around=fixture-old-message-60")]
+    #[case::older_page_of_linked_message("?olderCursor={old_epoch}&limit=20&epoch={old_epoch}")]
     #[case::bounded_epoch_page_outside_tail("?from=10&limit=100&epoch={old_epoch}")]
     #[case::older_page_before_position(
         "?before=50&limit=20&epoch={tail_epoch}&olderCursor={tail_epoch}"
@@ -4573,7 +4574,7 @@ mod tests {
         let initial = message_response_with_query(&tail_router, "?limit=100").await;
         let tail_epoch = initial.2["epoch"].as_str().unwrap();
         let around =
-            message_response_with_query(&full_router, "?around=fixture-old-message-5").await;
+            message_response_with_query(&full_router, "?around=fixture-old-message-60").await;
         let query = query
             .replace("{old_epoch}", around.2["epoch"].as_str().unwrap())
             .replace("{tail_epoch}", tail_epoch);
@@ -4698,10 +4699,13 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn older_epoch_pages_expand_geometrically_for_stale_cursors(
+    async fn older_epoch_pages_expand_geometrically_after_appends(
         #[with(1_000)] older_page_fixture: OlderPageFixture,
     ) {
         let OlderPageFixture {
+            transcript,
+            transcript_path,
+            compressed_path,
             full_router,
             tail_router,
             tail_cache,
@@ -4709,18 +4713,31 @@ mod tests {
         } = older_page_fixture;
         let full_initial = message_response_with_query(&full_router, "?limit=100").await;
         let tail_initial = message_response_with_query(&tail_router, "?limit=100").await;
-        let mut full_page = full_initial.clone();
-        for _ in 0..4 {
-            let epoch = full_page.2["epoch"].as_str().unwrap();
-            let cursor = full_page.2["olderCursor"].as_str().unwrap();
-            let query = format!("?limit=100&epoch={epoch}&olderCursor={cursor}");
-            full_page = message_response_with_query(&full_router, &query).await;
+
+        // Appends move the start of the cached window further from the end.
+        let mut updated_transcript = transcript;
+        for index in 1_000..1_600 {
+            let appended = json!({
+                "type": "user",
+                "uuid": format!("fixture-message-{index}"),
+                "parentUuid": format!("fixture-message-{}", index - 1),
+                "timestamp": "2026-01-01T00:00:02Z",
+                "message": {"content": format!("Fixture request {index}.")},
+            });
+            updated_transcript.push_str(&format!("{appended}\n"));
         }
-        let epoch = full_page.2["epoch"].as_str().unwrap();
-        let cursor = full_page.2["olderCursor"].as_str().unwrap();
-        let stale_query = format!("?limit=100&epoch={epoch}&olderCursor={cursor}");
-        let expected_page = message_response_with_query(&full_router, &stale_query).await;
-        let actual_page = message_response_with_query(&tail_router, &stale_query).await;
+        std::fs::write(&transcript_path, &updated_transcript).unwrap();
+        std::fs::write(
+            &compressed_path,
+            zstd::stream::encode_all(updated_transcript.as_bytes(), 0).unwrap(),
+        )
+        .unwrap();
+
+        let epoch = tail_initial.2["epoch"].as_str().unwrap();
+        let cursor = tail_initial.2["olderCursor"].as_str().unwrap();
+        let older_query = format!("?limit=100&epoch={epoch}&olderCursor={cursor}");
+        let expected_page = message_response_with_query(&full_router, &older_query).await;
+        let actual_page = message_response_with_query(&tail_router, &older_query).await;
         let cached_limit = tail_cache
             .transcript_parser_slot("fixture-session")
             .lock()
@@ -4733,6 +4750,32 @@ mod tests {
             (tail_initial, actual_page, cached_limit),
             (full_initial, expected_page, Some(800)),
         );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn older_epoch_page_without_a_refresh_parser_leaves_none(
+        older_page_fixture: OlderPageFixture,
+    ) {
+        let OlderPageFixture {
+            full_router,
+            tail_router,
+            tail_cache,
+            ..
+        } = older_page_fixture;
+        let full_initial = message_response_with_query(&full_router, "?limit=100").await;
+        let epoch = full_initial.2["epoch"].as_str().unwrap();
+        let cursor = full_initial.2["olderCursor"].as_str().unwrap();
+        let older_query = format!("?limit=100&epoch={epoch}&olderCursor={cursor}");
+        let expected_page = message_response_with_query(&full_router, &older_query).await;
+        let actual_page = message_response_with_query(&tail_router, &older_query).await;
+        let refresh_parser_cached = tail_cache
+            .transcript_parser_slot("fixture-session")
+            .lock()
+            .unwrap()
+            .is_some();
+
+        assert_eq!((actual_page, refresh_parser_cached), (expected_page, false),);
     }
 
     #[rstest]

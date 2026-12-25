@@ -9,8 +9,8 @@ use crate::commands::agent::user_turn::is_ask_user_question;
 use super::cache::{MessageCacheKey, MessageCacheRecords};
 use super::file_attachments::merge_stored_files;
 use super::incremental::{
-    TranscriptRangeContext, filter_after_tail_window, parse_initial_or_full,
-    parse_initial_or_full_for_range,
+    TranscriptRangeContext, cached_parser_covers_epoch, filter_after_tail_window,
+    parse_initial_or_full, parse_initial_or_full_for_range,
 };
 use super::pending_permissions::{collect_pending_permission_cards, permission_denied_cards};
 use super::proposals::proposal_chat_item;
@@ -220,8 +220,9 @@ fn load_conversation_with_tail_window_from(
             permission_denials: permission_denials.clone(),
         },
     )?;
+    let mut range = options.range;
     // Codex always reads the whole transcript, so a second cache would only hold a copy.
-    let message_cache = if options.range.require_full_history && session.engine == Engine::Claude {
+    let mut message_cache = if range.require_full_history && session.engine == Engine::Claude {
         &loaders.full_history_message_cache
     } else {
         &loaders.message_cache
@@ -306,7 +307,18 @@ fn load_conversation_with_tail_window_from(
         .union(&session.pending_agent_task_ids)
         .cloned()
         .collect::<Vec<_>>();
-    let parsed = if options.range.requested_epoch.is_none() && !options.range.require_full_history {
+    // An older page from before what refreshes read, such as one of a linked
+    // message, must not grow or replace the parser they reuse.
+    if session.engine == Engine::Claude
+        && range.older_page_limit.is_some()
+        && let Some(epoch) = range.requested_epoch
+        && !cached_parser_covers_epoch(session_id, &transcript_input, epoch, message_cache)?
+    {
+        message_cache = &loaders.full_history_message_cache;
+        range.require_full_history = true;
+        range.older_page_limit = None;
+    }
+    let parsed = if range.requested_epoch.is_none() && !range.require_full_history {
         parse_initial_or_full(
             session_id,
             transcript_input,
@@ -323,7 +335,7 @@ fn load_conversation_with_tail_window_from(
             &pending_task_ids,
             cache_key.transcript_fingerprint.clone(),
             message_cache,
-            options.range,
+            range,
         )
     }?;
     let (mut conversation, resolved_queued_prompt_ids, used_tail_window) = parsed;
