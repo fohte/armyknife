@@ -8452,6 +8452,11 @@ it.each([
   },
 )
 
+// Refreshes of the latest side carry `from` too, without a limit.
+function isGapRead(url: string) {
+  return url.includes('from=') && url.includes('&limit=')
+}
+
 it('shows a row without a timestamp once after a page of the gap ends on it', async () => {
   keepGapUnread()
   // The page read from position 106 ends at 205, which heads the latest side.
@@ -8471,7 +8476,7 @@ it('shows a row without a timestamp once after a page of the gap ends on it', as
   await renderLatestOwnMessage(
     (url) => {
       const response = server(url)
-      if (!url.includes('from=') || response === undefined) return response
+      if (!isGapRead(url) || response === undefined) return response
       reads += 1
       // Held back to see what the first page leaves on screen.
       return reads === 1 ? response : laterReads.then(() => response)
@@ -8486,7 +8491,7 @@ it('shows a row without a timestamp once after a page of the gap ends on it', as
 
   scrollMessageGapIntoView()
   await waitForState(() => renderedMessageIds().includes('fixture-message-204'))
-  const afterOnePage = rows()
+  const afterOnePage = { ids: renderedMessageIds(), rows: rows() }
   releaseLaterReads()
   await readGapToEnd()
 
@@ -8495,7 +8500,7 @@ it('shows a row without a timestamp once after a page of the gap ends on it', as
     after: { ...loadedMessages(), rows: rows() },
   })
   expect(actual()).toEqual({
-    afterOnePage: 1,
+    afterOnePage: { ids: fixtureMessageIds([65, 204], [206, 304]), rows: 1 },
     after: {
       ids: fixtureMessageIds([65, 204], [206, 304]),
       gap: null,
@@ -8520,9 +8525,8 @@ it('reads on past a page of the gap that holds only rows equal to the latest one
   const reads: (string | null)[] = []
   await renderLatestOwnMessage(
     (url) => {
-      const from = new URL(url, window.location.origin).searchParams.get('from')
-      if (from === null) return server(url)
-      reads.push(from)
+      if (!isGapRead(url)) return server(url)
+      reads.push(new URL(url, window.location.origin).searchParams.get('from'))
       return reads.length === 1
         ? server(url)
         : new Promise<Response>(() => undefined)
