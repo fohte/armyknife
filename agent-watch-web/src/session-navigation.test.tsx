@@ -65,27 +65,25 @@ it('clamps hidden selections to the edge in the direction of movement', () => {
   expect(getSelections()).toEqual(['sample-b', 'sample-a'])
 })
 
-it('maps Later and Board shortcuts separately from row movement', () => {
+it('maps Later shortcuts separately from row movement', () => {
   const getShortcutResults = () => [
-    getSessionShortcutAction('B', true, 'inbox'),
-    getSessionShortcutAction('B', true, 'board'),
-    getSessionShortcutAction('j', false, 'inbox'),
-    getSessionShortcutAction('k', false, 'inbox'),
-    getSessionShortcutAction('c', false, 'inbox'),
-    getSessionShortcutAction('C', true, 'inbox'),
-    getSessionShortcutAction('L', false, 'inbox'),
-    getSessionShortcutAction('L', true, 'inbox'),
-    getSessionShortcutAction('l', true, 'inbox'),
-    getSessionShortcutAction('l', false, 'inbox'),
-    getSessionShortcutAction('E', false, 'inbox'),
-    getSessionShortcutAction('E', true, 'inbox'),
-    getSessionShortcutAction('i', false, 'inbox'),
-    getSessionShortcutAction('i', true, 'inbox'),
+    getSessionShortcutAction('B', true),
+    getSessionShortcutAction('j', false),
+    getSessionShortcutAction('k', false),
+    getSessionShortcutAction('c', false),
+    getSessionShortcutAction('C', true),
+    getSessionShortcutAction('L', false),
+    getSessionShortcutAction('L', true),
+    getSessionShortcutAction('l', true),
+    getSessionShortcutAction('l', false),
+    getSessionShortcutAction('E', false),
+    getSessionShortcutAction('E', true),
+    getSessionShortcutAction('i', false),
+    getSessionShortcutAction('i', true),
   ]
 
   expect(getShortcutResults()).toEqual([
-    { type: 'view', view: 'board' },
-    { type: 'view', view: 'inbox' },
+    null,
     { type: 'move', key: 'j' },
     { type: 'move', key: 'k' },
     { type: 'new-session' },

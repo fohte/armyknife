@@ -368,7 +368,7 @@ it.each([
 it.each([
   ['task', '#notification', '#', 'tq-42 Improve notifications'],
   ['project', '@notification', '▤', 'notification refresh'],
-  ['command', '>Switch to Board', '›', 'Switch to Board'],
+  ['command', '>Close all done', '›', 'Close all done'],
 ] as const)(
   'renders a %s result with its marker and title',
   (_type, query, icon, title) => {
@@ -460,7 +460,7 @@ it('shows an em dash when a task has no priority', () => {
   ).toBe('P— · 1 session')
 })
 
-it('shows the six designed commands without subtitles or trailing details', () => {
+it('shows the five designed commands without subtitles or trailing details', () => {
   renderPalette()
 
   const getActual = () => ({
@@ -483,12 +483,6 @@ it('shows the six designed commands without subtitles or trailing details', () =
       {
         icon: '+',
         title: 'New session',
-        subtitle: undefined,
-        detail: undefined,
-      },
-      {
-        icon: '›',
-        title: 'Switch to Board',
         subtitle: undefined,
         detail: undefined,
       },
@@ -632,7 +626,7 @@ it('opens a matching project from the project scope with Enter', async () => {
 it('runs the selected command with Ctrl-n and Enter', async () => {
   const onRunCommand =
     vi.fn<NonNullable<ComponentProps<typeof CommandPalette>['onRunCommand']>>()
-  renderPalette({ initialQuery: '>Switch to', onRunCommand })
+  renderPalette({ initialQuery: '>Restart all', onRunCommand })
   const input = container.querySelector<HTMLInputElement>(
     '[aria-label="Jump to a session, tq task or project, or type > for commands"]',
   )
@@ -647,9 +641,9 @@ it('runs the selected command with Ctrl-n and Enter', async () => {
     [
       {
         type: 'command',
-        id: 'switch-board',
-        label: 'Switch to Board',
-        description: 'Show projects and sessions',
+        id: 'restart-all-when-idle',
+        label: 'Restart all sessions when idle',
+        description: 'Restart every live session after it becomes idle',
       },
     ],
   ])

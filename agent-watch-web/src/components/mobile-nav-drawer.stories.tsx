@@ -31,7 +31,7 @@ function createNavigation(sessionCount: number, waiting = false) {
 
   return (
     <AgentWatchNav
-      activeView="inbox"
+      inboxActive
       isMobile
       paletteShortcut={{
         modifier: 'metaKey',
@@ -41,7 +41,7 @@ function createNavigation(sessionCount: number, waiting = false) {
       inboxItemCount={2}
       sessions={sessions}
       folds={noNavFolds}
-      onViewChange={() => undefined}
+      onOpenInbox={() => undefined}
       onSelectSession={() => undefined}
       onOpenPalette={() => undefined}
     />

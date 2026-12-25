@@ -1314,7 +1314,7 @@ it('shows only the Inbox shortcuts in the footer', () => {
       container.querySelectorAll('.inbox-footer > span'),
       (shortcut) => shortcut.textContent,
     ),
-  ).toEqual(['j k Move', 'E Close', '⇧B Board'])
+  ).toEqual(['j k Move', 'E Close'])
 })
 
 it.each([

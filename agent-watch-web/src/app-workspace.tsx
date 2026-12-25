@@ -108,15 +108,15 @@ export function AppWorkspace({
   }
   const navigation = (
     <AgentWatchNav
-      activeView={state.view === 'inbox' && inboxHidden ? 'none' : state.view}
+      inboxActive={state.view === 'inbox' && !inboxHidden}
       isMobile={state.isMobile}
       paletteShortcut={paletteShortcut}
       inboxItemCount={state.inboxItemCount}
       sessions={state.sessions}
       openSession={openSession}
       folds={navFolds}
-      onViewChange={(nextView) => {
-        actions.navigate((current) => switchView(current, nextView))
+      onOpenInbox={() => {
+        actions.navigate((current) => switchView(current, 'inbox'))
         actions.closeMobileNav()
       }}
       onSelectSession={actions.openSessionFromNavigation}

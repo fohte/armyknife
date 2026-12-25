@@ -40,7 +40,6 @@ function ControllerHarness({
     navigate: () => undefined,
     navigateToMessage: () => undefined,
     setError: () => undefined,
-    setFocusedProjectName: () => undefined,
     setLaterExpanded: () => undefined,
     selectedId: null,
     selectedSessionExists: false,

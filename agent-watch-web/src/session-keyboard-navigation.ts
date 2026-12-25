@@ -4,7 +4,6 @@ import {
   type HistoryMode,
   isInboxListHidden,
   type SessionHistoryState,
-  switchView,
 } from '#session-history'
 import { unpinSessionInfo } from '#session-info-layout'
 import {
@@ -138,11 +137,8 @@ export function useSessionKeyboardNavigation({
 
       if (event.ctrlKey || event.metaKey) return
 
-      const action = getSessionShortcutAction(event.key, event.shiftKey, view)
-      if (action?.type === 'view') {
-        event.preventDefault()
-        navigate((current) => switchView(current, action.view))
-      } else if (action?.type === 'move' && inboxListShown) {
+      const action = getSessionShortcutAction(event.key, event.shiftKey)
+      if (action?.type === 'move' && inboxListShown) {
         event.preventDefault()
         const selectedRow = moveSessionNavigationRow(
           navigationRows,

@@ -285,9 +285,6 @@ export function InboxView({
         <span>
           <kbd>E</kbd> Close
         </span>
-        <span>
-          <kbd>⇧B</kbd> Board
-        </span>
       </footer>
       <InboxViewDialogLayers
         sessions={sessions}

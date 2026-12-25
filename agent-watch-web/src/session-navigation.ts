@@ -9,7 +9,6 @@ export type SessionNavigationRow = {
 
 export type SessionShortcutAction =
   | { type: 'move'; key: 'j' | 'k' }
-  | { type: 'view'; view: SessionView }
   | { type: 'new-session' }
   | { type: 'focus-composer' }
   | { type: 'later' }
@@ -37,15 +36,7 @@ export type LaterPresetTimes = Record<
 export function getSessionShortcutAction(
   key: string,
   shiftKey: boolean,
-  currentView: SessionView,
 ): SessionShortcutAction {
-  if (shiftKey && key.toLowerCase() === 'b') {
-    return {
-      type: 'view',
-      view: currentView === 'inbox' ? 'board' : 'inbox',
-    }
-  }
-
   if (!shiftKey && key.toLowerCase() === 'c') {
     return { type: 'new-session' }
   }

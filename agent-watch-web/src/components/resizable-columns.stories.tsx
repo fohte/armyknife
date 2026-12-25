@@ -25,10 +25,10 @@ const todaySession: Session = {
   isToday: true,
 }
 
-function navigation(activeView: 'inbox' | 'board') {
+function navigation() {
   return (
     <AgentWatchNav
-      activeView={activeView}
+      inboxActive
       paletteShortcut={{
         modifier: 'metaKey',
         label: '⌘K',
@@ -37,7 +37,7 @@ function navigation(activeView: 'inbox' | 'board') {
       inboxItemCount={3}
       sessions={[todaySession]}
       folds={noNavFolds}
-      onViewChange={() => undefined}
+      onOpenInbox={() => undefined}
       onSelectSession={() => undefined}
       onOpenPalette={() => undefined}
     />
@@ -47,7 +47,7 @@ function navigation(activeView: 'inbox' | 'board') {
 const meta = {
   component: ResizableColumns,
   args: {
-    first: navigation('inbox'),
+    first: navigation(),
     second: <div style={{ padding: '16px' }}>Conversation</div>,
     storageKey: null,
     firstSize: 360,
@@ -79,7 +79,7 @@ export const FirstPaneIsMissing: Story = {
 export const NavigationHasAnAdjustableBoundary: Story = {
   name: 'The Inbox view shows the navigation beside its content',
   args: {
-    first: navigation('inbox'),
+    first: navigation(),
     second: (
       <main className="agent-watch-main">
         <div style={{ padding: '16px' }}>Inbox and conversation panes</div>
@@ -89,21 +89,5 @@ export const NavigationHasAnAdjustableBoundary: Story = {
     firstMinSize: 160,
     secondMinSize: 508,
     label: 'Resize navigation and content',
-  },
-}
-
-export const BoardHasTheSameNavigationBoundary: Story = {
-  name: 'The Board view shows the navigation beside its content',
-  args: {
-    first: navigation('board'),
-    second: (
-      <main className="agent-watch-main">
-        <div style={{ padding: '16px' }}>Board</div>
-      </main>
-    ),
-    firstSize: 280,
-    firstMinSize: 160,
-    secondMinSize: 508,
-    label: 'Resize navigation and Board',
   },
 }

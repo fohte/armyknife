@@ -44,7 +44,7 @@ const childSession: Session = {
 const meta = {
   component: AgentWatchNav,
   args: {
-    activeView: 'inbox',
+    inboxActive: true,
     paletteShortcut: {
       modifier: 'metaKey',
       label: '⌘K',
@@ -54,7 +54,7 @@ const meta = {
     sessions: [starredSession, childSession],
     openSession: starredSession,
     folds: noNavFolds,
-    onViewChange: () => undefined,
+    onOpenInbox: () => undefined,
     onSelectSession: () => undefined,
     onOpenPalette: () => undefined,
     onNewSession: () => undefined,
@@ -91,13 +91,8 @@ export const InboxIsSelected: Story = {
 }
 
 export const NothingIsSelected: Story = {
-  name: 'Neither Inbox nor Board is selected, with the open session shaded',
-  args: { activeView: 'none' },
-}
-
-export const BoardIsSelected: Story = {
-  name: 'Board is selected and no session row is shaded',
-  args: { activeView: 'board', openSession: undefined },
+  name: 'Inbox is not selected, with the open session shaded',
+  args: { inboxActive: false },
 }
 
 export const PhoneDrawerShowsActivityBeforeAnyAction: Story = {

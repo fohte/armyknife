@@ -115,12 +115,6 @@ it('builds default groups from needs-action, recent, and available commands', ()
           },
           {
             type: 'command',
-            id: 'switch-board',
-            label: 'Switch to Board',
-            description: 'Show projects and sessions',
-          },
-          {
-            type: 'command',
             id: 'close-done',
             label: 'Close all done',
             description: 'Close every done session',
@@ -211,12 +205,6 @@ it('shows needs-action and recent sessions without special starred or work-type 
         },
         {
           type: 'command',
-          id: 'switch-board',
-          label: 'Switch to Board',
-          description: 'Show projects and sessions',
-        },
-        {
-          type: 'command',
           id: 'close-done',
           label: 'Close all done',
           description: 'Close every done session',
@@ -263,7 +251,6 @@ it('lists an ended needs-action session under Recent only', () => {
       heading: 'COMMANDS',
       itemIds: [
         'new-session',
-        'switch-board',
         'close-done',
         'restart-all-now',
         'restart-all-when-idle',

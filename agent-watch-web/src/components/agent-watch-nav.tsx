@@ -1,7 +1,7 @@
 import '#components/agent-watch-nav.css'
 
 import { Button } from '@fohte/ui/button'
-import { Inbox, Plus, Search, SquareKanban } from 'lucide-react'
+import { Inbox, Plus, Search } from 'lucide-react'
 
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
@@ -13,13 +13,12 @@ import { cn } from '#lib/utils'
 import type { Session } from '#types'
 import type { NavFolds } from '#use-nav-folds'
 
-type View = 'inbox' | 'board'
 type AgentWatchNavProps = {
-  // `none` is an open conversation, or a new one.
-  activeView: View | 'none'
+  // False while something other than the Inbox is on screen.
+  inboxActive: boolean
   paletteShortcut: CommandPaletteShortcut
   inboxItemCount: number
-  onViewChange: (view: View) => void
+  onOpenInbox: () => void
   sessions: readonly Session[]
   openSession?: Session | undefined
   folds: NavFolds
@@ -34,10 +33,10 @@ type AgentWatchNavProps = {
 }
 
 export function AgentWatchNav({
-  activeView,
+  inboxActive,
   paletteShortcut,
   inboxItemCount,
-  onViewChange,
+  onOpenInbox,
   sessions,
   openSession,
   folds,
@@ -92,34 +91,17 @@ export function AgentWatchNav({
       <div className="view-switch" role="group" aria-label="Views">
         <Button
           type="button"
-          aria-pressed={activeView === 'inbox'}
+          aria-pressed={inboxActive}
           variant="plain"
           className={cn(
             'view-switch-button cursor-pointer',
-            activeView === 'inbox' && 'is-active',
+            inboxActive && 'is-active',
           )}
-          onClick={() => {
-            onViewChange('inbox')
-          }}
+          onClick={onOpenInbox}
         >
           <Inbox aria-hidden="true" />
           <span>Inbox</span>
           <span className="view-switch-count">{inboxItemCount}</span>
-        </Button>
-        <Button
-          type="button"
-          aria-pressed={activeView === 'board'}
-          variant="plain"
-          className={cn(
-            'view-switch-button cursor-pointer',
-            activeView === 'board' && 'is-active',
-          )}
-          onClick={() => {
-            onViewChange('board')
-          }}
-        >
-          <SquareKanban aria-hidden="true" />
-          <span>Board</span>
         </Button>
       </div>
       <div className="agent-watch-nav-scroll">

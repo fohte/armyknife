@@ -159,6 +159,7 @@ const unitTestExcludedFiles = [
   ...appTestFiles,
   // These shared fixtures and helpers match Vitest's test-file pattern but have no test suites.
   'src/new-session-story-fixtures.test.ts',
+  'src/open-board-fixtures.test.ts',
   'src/components/pending-cards-fixtures.test.ts',
   'src/components/file-story-fixtures.test.ts',
   'src/components/peer-message-fixtures.test.ts',
