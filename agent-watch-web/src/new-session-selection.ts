@@ -24,7 +24,7 @@ export function defaultEffortModelOption(
   return {
     id: options.defaultModel ?? firstModel.id,
     label: 'Default',
-    defaultEffort: options.defaultEffort ?? firstModel.defaultEffort,
+    defaultEffort: options.defaultEffort,
     efforts: firstModel.efforts.filter((effort) =>
       otherModels.every((model) => model.efforts.includes(effort)),
     ),

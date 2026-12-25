@@ -33,6 +33,28 @@ it('offers only shared effort levels when the default model is unknown', () => {
   })
 })
 
+it('does not borrow another model effort when the default is unknown', () => {
+  expect(
+    defaultEffortModelOption({
+      defaultModel: null,
+      defaultEffort: null,
+      models: [
+        {
+          id: 'fixture-model-orbit',
+          label: 'Orbit',
+          defaultEffort: 'low',
+          efforts: ['low', 'medium'],
+        },
+      ],
+    }),
+  ).toEqual({
+    id: 'fixture-model-orbit',
+    label: 'Default',
+    defaultEffort: null,
+    efforts: ['low', 'medium'],
+  })
+})
+
 it('uses the profile effort when the configured model is in the catalog', () => {
   expect(
     defaultEffortModelOption({
