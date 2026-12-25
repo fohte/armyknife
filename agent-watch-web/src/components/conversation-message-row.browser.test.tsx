@@ -295,6 +295,7 @@ it('keeps generic event times smaller than until-done divider times', () => {
 
   expect(actual).toEqual([
     { untilDone: null, fontSize: '10px' },
-    { untilDone: 'true', fontSize: '12px' },
+    // The test viewport is a phone width.
+    { untilDone: 'true', fontSize: '13px' },
   ])
 })
