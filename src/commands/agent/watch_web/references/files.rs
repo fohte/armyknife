@@ -226,6 +226,7 @@ mod tests {
         write(&root.join("large.txt"), "a".repeat(MAX_BYTES as usize + 1));
         symlink(root.join("src/retry.ts"), root.join("alias.ts")).unwrap();
         symlink(directory.path().join("outside.ts"), root.join("escape.ts")).unwrap();
+        symlink(&root, directory.path().join("repo-link")).unwrap();
         Repo {
             _directory: directory,
             root,
@@ -288,8 +289,8 @@ mod tests {
     #[tokio::test]
     async fn the_lookup_returns_only_the_files_that_can_be_read(repo: Repo) {
         let found = json!({"session_id": "fixture-session", "path": "src/retry.ts"});
-        // The root as written here can go through a symlink, as `/var` does on macOS.
         let absolute = repo.root.join("src/retry.ts");
+        let linked = repo.root.with_file_name("repo-link").join("src/retry.ts");
         let outside = repo.root.with_file_name("outside.ts");
         let request = Request::builder()
             .method("POST")
@@ -301,6 +302,7 @@ mod tests {
                 json!({"files": [
                     found,
                     {"session_id": "fixture-session", "path": absolute},
+                    {"session_id": "fixture-session", "path": linked},
                     {"session_id": "fixture-session", "path": outside},
                     {"session_id": "fixture-session", "path": "src/gone.ts"},
                     {"session_id": "unknown", "path": "src/retry.ts"},
@@ -322,6 +324,11 @@ mod tests {
                         {
                             "session_id": "fixture-session",
                             "path": absolute,
+                            "relative_path": "src/retry.ts",
+                        },
+                        {
+                            "session_id": "fixture-session",
+                            "path": linked,
                             "relative_path": "src/retry.ts",
                         },
                     ],

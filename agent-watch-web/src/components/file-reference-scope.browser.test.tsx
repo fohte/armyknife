@@ -7,6 +7,7 @@ import { page, userEvent } from 'vitest/browser'
 
 import { ConversationMessageRow } from '#components/conversation-message-row'
 import { retrySource } from '#components/file-story-fixtures.test'
+import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 import { PendingCards } from '#components/pending-cards'
 import { ReferencedFilesProvider } from '#referenced-files-provider'
@@ -230,6 +231,9 @@ it('shows every way of writing a file as the same file link', async () => {
   const files = [
     { session_id: 'session-a', path: relative },
     { session_id: 'session-a', path: absolute, relative_path: relative },
+    // react-markdown empties the first as a link, and encodes the second.
+    { session_id: 'session-a', path: 'Cargo.toml' },
+    { session_id: 'session-a', path: 'docs/my notes.md' },
   ]
   vi.stubGlobal('fetch', (url: string) =>
     Promise.resolve(
@@ -248,36 +252,72 @@ it('shows every way of writing a file as the same file link', async () => {
         `[**retry.ts**](${absolute}#L12)`,
         `[\`notify/retry.ts:12\`](${relative})`,
         `[the retry loop](${relative}#L12-L14)`,
+        '[manifest](Cargo.toml:12)',
+        '[notes](<docs/my notes.md>)',
         '[gone](src/gone.ts)',
+        `[![diagram](/fixture-illustration.png)](${relative})`,
       ].join(' / '),
     }),
   )
   const shown = () => ({
-    // Without the labels of the state icons.
-    links: texts('a.reference-link .reference-link-identifier'),
+    text: texts('.markdown-message'),
     others: texts('.markdown-message a:not(.reference-link)'),
-    keptLabel:
-      container
-        .querySelector('.markdown-message')
-        ?.textContent.includes('the retry loop ') ?? false,
     expanded: [...container.querySelectorAll('a.reference-link')].map((link) =>
       link.getAttribute('aria-expanded'),
     ),
   })
   const same = `${relative}:12`
   const closed = {
-    links: [same, same, same, `${relative}:12-14`],
-    others: ['gone'],
-    keptLabel: true,
-    expanded: ['false', 'false', 'false', 'false'],
+    text: [
+      [
+        same,
+        same,
+        same,
+        `the retry loop ${relative}:12-14`,
+        'manifest Cargo.toml:12',
+        'notes docs/my notes.md',
+        'gone',
+        'Open link',
+      ].join(' / '),
+    ],
+    others: ['gone', 'Open link'],
+    expanded: ['false', 'false', 'false', 'false', 'false', 'false'],
   }
   await expect.poll(shown).toEqual(closed)
 
   container.querySelector<HTMLElement>('a.reference-link')?.click()
 
+  await expect.poll(shown).toEqual({
+    ...closed,
+    expanded: ['true', 'true', 'true', 'false', 'false', 'false'],
+  })
+})
+
+it('keeps a link in a document as written', async () => {
+  root.render(
+    <>
+      <ReferencesAsWritten value>
+        {messageRow({
+          type: 'assistant',
+          text: '[the source](src/notify/retry.ts)',
+        })}
+      </ReferencesAsWritten>
+      {messageRow({
+        type: 'assistant',
+        text: 'See `src/notify/retry.ts:12`.',
+      })}
+    </>,
+  )
+
   await expect
-    .poll(shown)
-    .toEqual({ ...closed, expanded: ['true', 'true', 'true', 'false'] })
+    .poll(() => ({
+      text: texts('.markdown-message'),
+      links: texts('.reference-link'),
+    }))
+    .toEqual({
+      text: ['the source', 'See src/notify/retry.ts:12.'],
+      links: ['src/notify/retry.ts:12'],
+    })
 })
 
 it('keeps the height of the excerpt while loading and after a failure, and loads again when reopened', async () => {
