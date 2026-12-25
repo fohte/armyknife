@@ -141,9 +141,9 @@ async function render(
       />,
     )
   })
-  // The scroll event of the first scroll to the latest message has to come
-  // while the reply still has that height, or the pane takes it for a scroll
-  // away from the latest message.
+  // Waits before pasting: a scroll event from opening the pane that arrives
+  // after the image has grown the reply counts as a scroll away from the latest
+  // message.
   await nextFrames()
   const clipboard = new DataTransfer()
   const gif = Uint8Array.from(
