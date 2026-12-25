@@ -41,22 +41,31 @@ function subscribeToFocus(listener: () => void) {
   }
 }
 
-// Where the focused text field is, relative to the container. A focused field
-// stands in for "the phone keyboard is up", which browsers do not report.
-export function useFocusedTextField(
+// Says what the focused text field is for. A focused field stands in for "the
+// phone keyboard is up", which browsers do not report.
+export function useFocusedTextField<T>(
   enabled: boolean,
-  containerRef: RefObject<HTMLElement | null>,
-): 'inside' | 'outside' | null {
+  classify: (field: HTMLElement) => T | null,
+): T | null {
   return useSyncExternalStore(
     subscribeToFocus,
     () => {
       const focused = document.activeElement
       if (!enabled || !isEditableElement(focused)) return null
-      return containerRef.current?.contains(focused) === true
-        ? 'inside'
-        : 'outside'
+      return classify(focused)
     },
     () => null,
+  )
+}
+
+export function useFocusedTextFieldWithin(
+  enabled: boolean,
+  containerRef: RefObject<HTMLElement | null>,
+): boolean {
+  return (
+    useFocusedTextField(enabled, (field) =>
+      containerRef.current?.contains(field) === true ? true : null,
+    ) === true
   )
 }
 

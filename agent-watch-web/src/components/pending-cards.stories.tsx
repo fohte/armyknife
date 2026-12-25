@@ -246,7 +246,6 @@ const meta = {
     onOpenChange: () => undefined,
     onAction: () => Promise.resolve(true),
     onSelectSession: () => undefined,
-    onCardEditingChange: () => undefined,
   },
   decorators: [
     (Story, { args, parameters }) => {
@@ -482,11 +481,6 @@ export const PhoneCommentTyping: Story = {
     defaultItemKey: 'sample-parent:proposal:1',
     defaultTypingIn: 'card',
   },
-}
-
-export const PhoneReplyTyping: Story = {
-  name: 'The phone leaves only the line while the reply is typed',
-  args: { isMobile: true, defaultOpen: true, defaultTypingIn: 'reply' },
 }
 
 const titleReferenceArgs = {

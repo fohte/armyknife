@@ -3,7 +3,11 @@ import type { ReactNode } from 'react'
 
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
-import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
+import {
+  sampleTodo,
+  sessionWaitingForCritReview,
+} from '#components/pending-cards-fixtures.test'
+import { pendingCardKey } from '#components/pending-cards-model'
 import { SessionInfo } from '#components/session-info'
 import { useSessionLinkTargets } from '#session-link-targets'
 import type { ChatItem, Session, SessionActions } from '#types'
@@ -1404,4 +1408,70 @@ export const IPhoneMessageLinkReturnsToLatest: Story = {
     start: 0,
   },
   decorators: [iPhoneViewportDecorator],
+}
+
+// The height left above the phone keyboard.
+const iPhoneAboveKeyboardDecorator: Decorator = (Story) => (
+  <div
+    className="story-mobile-layout"
+    data-layout="mobile"
+    style={{ width: 'min(390px, 100%)', height: '508px', display: 'flex' }}
+  >
+    <Story />
+  </div>
+)
+
+const typingMessages: ChatItem[] = [
+  { type: 'user', text: 'Please add retry handling to the request client.' },
+  {
+    type: 'assistant',
+    text: 'I added bounded retries with a delay that doubles after each attempt. Requests that change data are not retried.',
+  },
+]
+
+export const IPhoneReplyIsTyped: Story = {
+  name: 'The iPhone keeps only the conversation and the reply while the reply is typed',
+  args: {
+    isMobile: true,
+    messages: typingMessages,
+    pendingDescendantCards: [sampleTodo(session, 1)],
+    defaultTypingIn: 'reply',
+  },
+  decorators: [iPhoneAboveKeyboardDecorator],
+}
+
+export const IPhoneCardCommentIsTyped: Story = {
+  name: 'The iPhone keeps only the conversation and the opened item while its comment is typed',
+  args: {
+    isMobile: true,
+    messages: typingMessages,
+    pendingDescendantCards: [sampleTodo(session, 1)],
+    requestedCardKey: pendingCardKey(session.id, 'todo', 1),
+    defaultTypingIn: 'card',
+  },
+  decorators: [iPhoneAboveKeyboardDecorator],
+}
+
+export const IPhoneQuestionAnswerIsTyped: Story = {
+  name: 'The iPhone hides the reply while a free answer to a question is typed',
+  args: {
+    isMobile: true,
+    messages: [
+      ...typingMessages,
+      {
+        type: 'question',
+        requestId: 'ask-request-typing',
+        questions: [
+          {
+            question: 'Which retry policy should be used?',
+            choices: [{ label: 'Three attempts' }, { label: 'Five attempts' }],
+            multi_select: false,
+            answer: null,
+          },
+        ],
+      },
+    ],
+    defaultTypingIn: 'card',
+  },
+  decorators: [iPhoneAboveKeyboardDecorator],
 }

@@ -51,7 +51,6 @@ function render(
           onOpenChange={() => undefined}
           onAction={() => Promise.resolve(true)}
           onSelectSession={() => undefined}
-          onCardEditingChange={() => undefined}
           {...overrides}
         />
       </>,
@@ -456,45 +455,6 @@ it('leaves the focus and the typed text in the reply field when items arrive', a
     focused: 'TEXTAREA',
     value: 'Half a reply',
   })
-})
-
-it('hides the item while the phone reply is typed and shows it again', async () => {
-  render({ cards: two, isMobile: true })
-  await click('.pending-cards-line')
-  await click('.pending-card-row-trigger')
-  const states = [shown()]
-  act(() => {
-    replyField().focus()
-  })
-  states.push(shown())
-  act(() => {
-    replyField().blur()
-  })
-  states.push(shown())
-
-  expect(states).toEqual([firstOfTwo, closedTwo, firstOfTwo])
-})
-
-it.each([
-  { name: 'the titles from a closed line', presses: [], opened: listedTwo },
-  {
-    name: 'the item that the keyboard hid',
-    presses: ['.pending-cards-line', '.pending-card-row-trigger'],
-    opened: firstOfTwo,
-  },
-])('closes the phone keyboard and opens $name', async ({ presses, opened }) => {
-  render({ cards: two, isMobile: true })
-  for (const selector of presses) await click(selector)
-  act(() => {
-    replyField().focus()
-  })
-  await click('.pending-cards-line')
-
-  const actual = () => ({
-    ...shown(),
-    replyFocused: document.activeElement === replyField(),
-  })
-  expect(actual()).toEqual({ ...opened, replyFocused: false })
 })
 
 it('scrolls inside the list past its height limit', async () => {

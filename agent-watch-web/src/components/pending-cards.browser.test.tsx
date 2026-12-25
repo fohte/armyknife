@@ -258,7 +258,6 @@ function props(
     onOpenChange: vi.fn(),
     onAction: vi.fn(() => Promise.resolve(true)),
     onSelectSession: vi.fn(),
-    onCardEditingChange: vi.fn(),
     ...overrides,
   }
 }

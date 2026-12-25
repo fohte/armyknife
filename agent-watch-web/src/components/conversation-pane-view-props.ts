@@ -33,6 +33,8 @@ export type ConversationPaneViewProps = {
   pendingDescendantCards?: readonly PendingCard[]
   pendingCardOperationKeys?: readonly string[]
   requestedCardKey?: string | null
+  // Stands for the focused phone field, for states that need the keyboard up.
+  defaultTypingIn?: 'reply' | 'card'
   onRequestedCardKeyHandled?: () => void
   newerMessages?: readonly ChatItem[]
   newerMessageImageSources?:
