@@ -1,0 +1,219 @@
+//! Finds the processes that sessions started and that still run.
+
+use std::collections::{HashMap, HashSet};
+
+use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use super::super::identity::process_started_at;
+use super::ProcessSnapshot;
+use super::environ::session_id_env;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SessionProcess {
+    pub(crate) pid: u32,
+    pub(crate) started_at: DateTime<Utc>,
+    pub(crate) command: String,
+}
+
+/// Returns the running processes of each session, only the topmost of each
+/// process tree.
+///
+/// `owner_of` names the session to report a process under, given the session
+/// IDs in its environment. `serving` holds, for a session, processes to leave
+/// out together with their descendants.
+pub(crate) fn running_session_processes(
+    mut owner_of: impl FnMut(Vec<String>) -> Result<Option<String>>,
+    serving: &HashMap<String, HashSet<u32>>,
+) -> Result<HashMap<String, Vec<SessionProcess>>> {
+    ProcessSnapshot::capture_with_command_lines()
+        .context("failed to list processes")?
+        .session_processes(
+            |pid| {
+                let ids = session_id_env(pid);
+                if ids.is_empty() {
+                    Ok(None)
+                } else {
+                    owner_of(ids)
+                }
+            },
+            serving,
+            process_started_at,
+        )
+}
+
+impl ProcessSnapshot {
+    fn session_processes(
+        &self,
+        mut session_of: impl FnMut(u32) -> Result<Option<String>>,
+        serving: &HashMap<String, HashSet<u32>>,
+        mut started_at: impl FnMut(u32) -> Option<DateTime<Utc>>,
+    ) -> Result<HashMap<String, Vec<SessionProcess>>> {
+        let mut owned = HashMap::new();
+        for &pid in self.comms.keys() {
+            if self.is_codex_app_server(pid) {
+                continue;
+            }
+            let ancestry = self.ancestors(pid);
+            // What runs under armyknife is shown or cleaned up elsewhere.
+            if ancestry
+                .iter()
+                .any(|&pid| matches!(self.comm_basename(pid), Some("a" | "armyknife")))
+            {
+                continue;
+            }
+            let Some(session) = session_of(pid)? else {
+                continue;
+            };
+            if serving
+                .get(&session)
+                .is_some_and(|serving| !serving.is_disjoint(&ancestry))
+            {
+                continue;
+            }
+            owned.insert(pid, session);
+        }
+
+        let mut processes: HashMap<String, Vec<SessionProcess>> = HashMap::new();
+        for (&pid, session) in &owned {
+            // Any ancestor, as one in between can have an unreadable environment.
+            if self
+                .ancestors(pid)
+                .iter()
+                .any(|&ancestor| ancestor != pid && owned.get(&ancestor) == Some(session))
+            {
+                continue;
+            }
+            // A process that has exited has no start time.
+            let (Some(command), Some(started_at)) = (self.command_line(pid), started_at(pid))
+            else {
+                continue;
+            };
+            processes
+                .entry(session.clone())
+                .or_default()
+                .push(SessionProcess {
+                    pid,
+                    started_at,
+                    command: command.to_string(),
+                });
+        }
+        for of_session in processes.values_mut() {
+            of_session.sort_by_key(|process| process.pid);
+        }
+        Ok(processes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use indoc::indoc;
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::daemonized_server_without_its_workers(
+        indoc! {"
+            20 1 20 ruby
+            21 20 20 ruby
+            22 21 20 ruby
+        "},
+        &[(20, "s"), (21, "s"), (22, "s")],
+        &[],
+        &[("s", &[20][..])],
+    )]
+    #[case::unreadable_process_between_two_of_a_session(
+        indoc! {"
+            20 1 20 node
+            21 20 20 sh
+            22 21 20 node
+        "},
+        &[(20, "s"), (22, "s")],
+        &[],
+        &[("s", &[20][..])],
+    )]
+    #[case::child_of_another_session(
+        indoc! {"
+            20 1 20 tmux
+            21 20 21 node
+        "},
+        &[(20, "s"), (21, "t")],
+        &[],
+        &[("s", &[20][..]), ("t", &[21][..])],
+    )]
+    #[case::armyknife_and_its_descendants(
+        indoc! {"
+            20 1 20 /opt/tools/a
+            21 20 20 node
+        "},
+        &[(20, "s"), (21, "s")],
+        &[],
+        &[],
+    )]
+    #[case::shared_app_server_but_not_its_commands(
+        indoc! {"
+            20 1 20 codex
+            21 20 21 node
+        "},
+        &[(20, "s"), (21, "s")],
+        &[],
+        &[("s", &[21][..])],
+    )]
+    #[case::daemon_serving_the_session(
+        indoc! {"
+            20 1 20 crit
+            21 20 20 git
+            30 1 30 node
+        "},
+        &[(20, "s"), (21, "s"), (30, "s")],
+        &[("s", 20)],
+        &[("s", &[30][..])],
+    )]
+    fn keeps_the_topmost_processes_of_each_session(
+        #[case] processes: &str,
+        #[case] owners: &[(u32, &str)],
+        #[case] serving: &[(&str, u32)],
+        #[case] expected: &[(&str, &[u32])],
+    ) {
+        let args = processes
+            .lines()
+            .filter_map(|line| {
+                let mut columns = line.split_whitespace();
+                let pid = columns.next()?;
+                Some(match columns.nth(2)? {
+                    "codex" => format!("{pid} codex app-server --managed-daemon\n"),
+                    command => format!("{pid} {command}\n"),
+                })
+            })
+            .collect::<String>();
+        let snapshot = ProcessSnapshot::from_ps_outputs_with_groups(processes, &args);
+        let owners = owners.iter().copied().collect::<HashMap<_, _>>();
+        let serving = serving
+            .iter()
+            .map(|&(session, pid)| (session.to_string(), HashSet::from([pid])))
+            .collect();
+
+        let found = snapshot
+            .session_processes(
+                |pid| Ok(owners.get(&pid).map(|session| session.to_string())),
+                &serving,
+                |_| Some(DateTime::UNIX_EPOCH),
+            )
+            .expect("processes");
+
+        let found = found
+            .into_iter()
+            .map(|(session, processes)| {
+                let pids = processes.iter().map(|process| process.pid).collect();
+                (session, pids)
+            })
+            .collect::<HashMap<String, Vec<u32>>>();
+        let expected = expected
+            .iter()
+            .map(|&(session, pids)| (session.to_string(), pids.to_vec()))
+            .collect::<HashMap<_, _>>();
+        assert_eq!(found, expected);
+    }
+}

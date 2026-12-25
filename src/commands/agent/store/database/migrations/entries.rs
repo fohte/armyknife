@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 50] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 51] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -491,5 +491,10 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 50] = [
         "add_watch_web_session_until_done_registered_at",
         "ALTER TABLE watch_web_session_state
          ADD COLUMN until_done_registered_at TEXT;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_leftover_processes",
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN leftover_processes TEXT;",
     ),
 ];

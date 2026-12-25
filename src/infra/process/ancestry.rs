@@ -117,6 +117,13 @@ fn list_child_pids(_pid: u32) -> Vec<u32> {
 
 #[cfg(target_os = "macos")]
 pub(super) fn process_argv(pid: libc::pid_t) -> Option<Vec<String>> {
+    parse_macos_process_argv(&process_args(pid)?)
+}
+
+/// Returns the `KERN_PROCARGS2` area of `pid`. It holds the environment too,
+/// which can contain secrets.
+#[cfg(target_os = "macos")]
+pub(super) fn process_args(pid: libc::pid_t) -> Option<Vec<u8>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     let mut size = 0;
     // SAFETY: `mib` contains the sysctl key and `size` is a valid output pointer.
@@ -151,11 +158,15 @@ pub(super) fn process_argv(pid: libc::pid_t) -> Option<Vec<String>> {
         return None;
     }
     args.truncate(actual_size);
-    parse_macos_process_argv(&args)
+    Some(args)
 }
 
+/// Splits a `KERN_PROCARGS2` area into `argc` and the strings after the
+/// executable path: the arguments, then the environment up to an empty string.
 #[cfg(any(target_os = "macos", test))]
-fn parse_macos_process_argv(args: &[u8]) -> Option<Vec<String>> {
+pub(super) fn split_macos_process_args(
+    args: &[u8],
+) -> Option<(usize, impl Iterator<Item = &[u8]> + Clone)> {
     let argc_size = std::mem::size_of::<i32>();
     let argc = i32::from_ne_bytes(args.get(..argc_size)?.try_into().ok()?);
     if argc <= 0 {
@@ -170,13 +181,20 @@ fn parse_macos_process_argv(args: &[u8]) -> Option<Vec<String>> {
         offset += 1;
     }
 
-    // Environment variables follow the arguments, so take at most `argc` strings.
-    // A truncated argument area still identifies the process by `argv[0]`.
-    let argv = args
+    let strings = args
         .get(offset..)?
         .split_inclusive(|&byte| byte == 0)
+        .map_while(|string| string.strip_suffix(b"\0"));
+    Some((argc, strings))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_macos_process_argv(args: &[u8]) -> Option<Vec<String>> {
+    let (argc, strings) = split_macos_process_args(args)?;
+    // A truncated argument area still identifies the process by `argv[0]`.
+    let argv = strings
         .take(argc)
-        .map_while(|arg| Some(String::from_utf8_lossy(arg.strip_suffix(b"\0")?).into_owned()))
+        .map(|arg| String::from_utf8_lossy(arg).into_owned())
         .collect::<Vec<_>>();
     argv.first()
         .is_some_and(|argv0| !argv0.is_empty())
