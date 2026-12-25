@@ -19,6 +19,8 @@ pub(in crate::commands::agent::sweep) fn now() -> DateTime<Utc> {
     DateTime::UNIX_EPOCH + TimeDelta::days(1000)
 }
 
+type Processes = Vec<(u32, Option<ProcessInfo>)>;
+
 /// A record paused long enough ago, in the pane `pane_id`.
 pub(in crate::commands::agent::sweep) fn paused(session_id: &str, pane_id: &str) -> Session {
     Session {
@@ -74,7 +76,7 @@ pub(super) enum Behavior {
 pub(in crate::commands::agent::sweep) struct FakeHost {
     pub(super) panes: RefCell<HashMap<String, PaneState>>,
     /// The processes of each terminal. A terminal not listed cannot be read.
-    pub(super) terminals: RefCell<HashMap<String, Vec<(u32, Option<ProcessInfo>)>>>,
+    pub(super) terminals: RefCell<HashMap<String, Processes>>,
     pub(super) shell_started_at: Cell<Option<DateTime<Utc>>>,
     pub(super) behavior: Behavior,
     /// The pane is shown to a client from this listing on.
