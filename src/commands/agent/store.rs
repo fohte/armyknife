@@ -2776,7 +2776,7 @@ mod tests {
             let query_counts = std::cell::RefCell::new(HashMap::<Option<String>, usize>::new());
             let pane_info = |pane_id: &str| tmux::PaneProcessInfo {
                 pane_id: pane_id.to_string(),
-                pane_pid: 1,
+                pane_pid: Some(1),
                 session_id: None,
             };
             let removed = cleanup_stale_sessions_by_socket(
@@ -2827,6 +2827,7 @@ mod tests {
         #[derive(Debug)]
         struct PausedPaneOwnershipCase {
             pane_is_listed: bool,
+            pane_has_process: bool,
             query_succeeds: bool,
             pane_session_id: Option<&'static str>,
             expected_archived: bool,
@@ -2835,30 +2836,42 @@ mod tests {
         #[rstest]
         #[case::same_session_pane(PausedPaneOwnershipCase {
             pane_is_listed: true,
+            pane_has_process: true,
+            query_succeeds: true,
+            pane_session_id: Some("paused-session"),
+            expected_archived: false,
+        })]
+        #[case::same_session_pane_without_process(PausedPaneOwnershipCase {
+            pane_is_listed: true,
+            pane_has_process: false,
             query_succeeds: true,
             pane_session_id: Some("paused-session"),
             expected_archived: false,
         })]
         #[case::reused_pane_id(PausedPaneOwnershipCase {
             pane_is_listed: true,
+            pane_has_process: true,
             query_succeeds: true,
             pane_session_id: Some("different-session"),
             expected_archived: true,
         })]
         #[case::pane_session_option_is_missing(PausedPaneOwnershipCase {
             pane_is_listed: true,
+            pane_has_process: true,
             query_succeeds: true,
             pane_session_id: None,
             expected_archived: true,
         })]
         #[case::pane_missing(PausedPaneOwnershipCase {
             pane_is_listed: false,
+            pane_has_process: false,
             query_succeeds: true,
             pane_session_id: None,
             expected_archived: true,
         })]
         #[case::tmux_query_unavailable(PausedPaneOwnershipCase {
             pane_is_listed: true,
+            pane_has_process: true,
             query_succeeds: false,
             pane_session_id: None,
             expected_archived: false,
@@ -2892,7 +2905,7 @@ mod tests {
                     Ok(if case.pane_is_listed {
                         vec![tmux::PaneProcessInfo {
                             pane_id: "%99".to_string(),
-                            pane_pid: 1,
+                            pane_pid: case.pane_has_process.then_some(1),
                             session_id: case.pane_session_id.map(str::to_owned),
                         }]
                     } else {

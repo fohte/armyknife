@@ -293,15 +293,16 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
                 || self.registered_claude_pid(&session.session_id),
             );
         };
-        let Some(pids) = snapshot.find_self_and_descendants_by_command_excluding(
-            pane_process.pane_pid,
-            session.engine.process_name(),
-            MAX_DESCENDANT_NODES,
-            &excluded_forked_pids,
-        ) else {
-            return Err(anyhow::anyhow!(
-                "Could not inspect all agent processes in the recorded pane"
-            ));
+        let pids = match pane_process.pane_pid {
+            Some(pane_pid) => snapshot
+                .find_self_and_descendants_by_command_excluding(
+                    pane_pid,
+                    session.engine.process_name(),
+                    MAX_DESCENDANT_NODES,
+                    &excluded_forked_pids,
+                )
+                .context("Could not inspect all agent processes in the recorded pane")?,
+            None => Vec::new(),
         };
         if pids.is_empty() {
             return resolve_pid_without_pane_agent(
@@ -388,7 +389,9 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
             }
         };
 
-        snapshot.ancestors(pid).contains(&pane_process.pane_pid)
+        pane_process
+            .pane_pid
+            .is_some_and(|pane_pid| snapshot.ancestors(pid).contains(&pane_pid))
     }
 
     fn process_started_at(&self, pid: u32) -> Option<DateTime<Utc>> {
