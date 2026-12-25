@@ -13210,7 +13210,7 @@ it('hides working status when the session is done', () => {
 it('keeps background tasks visible while the session waits for input', () => {
   renderView(
     vi.fn().mockResolvedValue(true),
-    { ...session, category: 'needs_action' },
+    { ...session, category: 'needs_action', kind: 'Stopped' },
     undefined,
     [],
     actions,
@@ -13233,9 +13233,9 @@ it('keeps background tasks visible while the session waits for input', () => {
   const snapshot = () => ({
     status: container.querySelector('.conversation-status-band-label')
       ?.textContent,
-    waitingHourglassVisible:
+    stoppedSquareVisible:
       container.querySelector(
-        '.conversation-status-band--waiting .conversation-status-band-hourglass',
+        '.conversation-status-band--stopped .conversation-status-band-dot--needs-action',
       ) !== null,
     backgroundTasks: container.querySelector('.conversation-status-band-counts')
       ?.textContent,
@@ -13243,8 +13243,8 @@ it('keeps background tasks visible while the session waits for input', () => {
   })
 
   expect(snapshot()).toEqual({
-    status: 'Waiting',
-    waitingHourglassVisible: true,
+    status: 'Stopped',
+    stoppedSquareVisible: true,
     backgroundTasks: 'Background tasks (1)',
     expanded: 'false',
   })
@@ -13414,6 +13414,7 @@ it('shows running tasks in the desktop session info and keeps one dot per task',
           session={{
             ...session,
             category: 'needs_action',
+            kind: 'Stopped',
             elapsedSeconds: 30,
           }}
           refreshKey={0}
@@ -13470,7 +13471,7 @@ it('shows running tasks in the desktop session info and keeps one dot per task',
         'Inspect the fictional module2h 0m',
         'cargo test -p fictional-crate2h 0m',
       ],
-      workingStatus: 'Waiting',
+      workingStatus: 'Stopped',
       backgroundTaskCount: 'Background tasks (1)·Subagents (1)',
       legacyTaskList: false,
     },
