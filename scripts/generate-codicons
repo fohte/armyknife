@@ -19,7 +19,7 @@ output=src/shared/config/codicons.rs
 
 work_dir=$(mktemp -d)
 trap 'rm -r "$work_dir"' EXIT
-curl --fail --silent --show-error --location --output "$work_dir/glyphnames.json" \
+curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output "$work_dir/glyphnames.json" \
   "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/$NERD_FONTS_TAG/glyphnames.json"
 
 # Entries are sorted by name because the table is binary searched.

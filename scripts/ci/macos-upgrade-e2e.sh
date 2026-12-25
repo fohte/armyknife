@@ -41,6 +41,45 @@ run_with_timeout() {
     "$timeout_seconds" "$@"
 }
 
+# gh does not retry downloads itself. Only the successful attempt's stdout is passed on,
+# because a failed `gh api` also writes the error body there.
+retry() {
+  local delay
+  local output
+
+  for delay in 1 2 4 8 16; do
+    if output=$("$@"); then
+      printf '%s\n' "$output"
+      return 0
+    fi
+    echo "Retrying in ${delay}s: $*" >&2
+    sleep "$delay"
+  done
+  output=$("$@") || return
+  printf '%s\n' "$output"
+}
+
+# For commands that make `a` fetch from GitHub. Only a failed fetch is retried, so that a
+# retry cannot hide a bug in `a`. The output decides, because `a` exits 0 when an
+# automatic update fails. Earlier attempts go to stderr, out of the caller's capture.
+retry_fetch() {
+  local delay
+  local output
+  local status
+
+  for delay in 1 2 4 8 16 0; do
+    status=0
+    output=$("$@" 2>&1) || status=$?
+    if ((delay == 0)) || ! grep -Eq 'HttpStatusError: .* failed with status 5[0-9]{2}|TransportError: |IoError: (request or response body error|error decoding response body)' <<< "$output"; then
+      printf '%s\n' "$output"
+      return "$status"
+    fi
+    printf '%s\n' "$output" >&2
+    echo "Retrying in ${delay}s: $*" >&2
+    sleep "$delay"
+  done
+}
+
 binary_version() {
   "$1" --version | awk '{print $NF}'
 }
@@ -65,7 +104,7 @@ prepare_update_lookup() {
   local tag
   local has_asset
 
-  release_data=$(run_with_timeout 15 gh api "repos/fohte/armyknife/releases/latest")
+  release_data=$(retry run_with_timeout 15 gh api "repos/fohte/armyknife/releases/latest")
   tag=$(jq -r '.tag_name' <<< "$release_data")
   has_asset=$(jq --arg asset_name "$asset_name" 'any(.assets[]; .name == $asset_name)' <<< "$release_data")
   expected_update_version=$(version_after_latest_update "$build_version" "${tag#v}")
@@ -118,7 +157,7 @@ previous_version=
 release_page_number=1
 # The build often matches the latest release, so that target would not exercise a switch.
 while :; do
-  release_page=$(gh api "repos/fohte/armyknife/releases?per_page=100&page=$release_page_number")
+  release_page=$(retry gh api "repos/fohte/armyknife/releases?per_page=100&page=$release_page_number")
   release_tags=$(jq -r \
     --arg asset_name "$asset_name" \
     '.[] | select(.draft == false and .prerelease == false and any(.assets[]; .name == $asset_name)) | .tag_name' \
@@ -150,9 +189,10 @@ fi
 
 latest_version=${latest_tag#v}
 echo "Using previous release $previous_tag (version $previous_version)"
-gh release download "$latest_tag" \
+retry gh release download "$latest_tag" \
   --repo fohte/armyknife \
   --pattern "$asset_name" \
+  --clobber \
   --dir "$latest_dir"
 tar -xzf "$latest_dir/$asset_name" -C "$latest_dir"
 latest_binary="$latest_dir/a"
@@ -161,9 +201,10 @@ if [[ ! -x "$latest_binary" ]]; then
   exit 1
 fi
 
-gh release download "$previous_tag" \
+retry gh release download "$previous_tag" \
   --repo fohte/armyknife \
   --pattern "$asset_name" \
+  --clobber \
   --dir "$previous_dir"
 tar -xzf "$previous_dir/$asset_name" -C "$previous_dir"
 previous_binary="$previous_dir/a"
@@ -177,7 +218,7 @@ assert_binary_version "$previous_binary" "$previous_version"
 prepare_update_lookup latest-release
 if [[ "$can_run_lookup" == true ]]; then
   echo "Checking latest-release update lookup"
-  run_with_timeout 180 "$installed_binary" update
+  retry_fetch run_with_timeout 180 "$installed_binary" update
   assert_binary_version "$installed_binary" "$expected_update_version"
   restore_build_binary
 fi
@@ -186,8 +227,12 @@ last_update_check="$XDG_CACHE_HOME/armyknife/last_update_check"
 prepare_update_lookup automatic
 if [[ "$can_run_lookup" == true ]]; then
   echo "Checking automatic update lookup"
-  printf '0\n' > "$last_update_check"
-  if ! auto_update_output=$(run_with_timeout 300 "$installed_binary" agent peer list 2>&1); then
+  # The check time is written before the fetch, so every attempt has to make it due again.
+  list_with_due_update_check() {
+    printf '0\n' > "$last_update_check"
+    run_with_timeout 300 "$installed_binary" agent peer list
+  }
+  if ! auto_update_output=$(retry_fetch list_with_due_update_check); then
     printf '%s\n' "$auto_update_output" >&2
     exit 1
   fi
@@ -209,7 +254,7 @@ else
 fi
 
 echo "Downgrading the installed binary to $previous_version"
-run_with_timeout 300 "$installed_binary" update --to "$previous_version"
+retry_fetch run_with_timeout 300 "$installed_binary" update --to "$previous_version"
 assert_binary_version "$installed_binary" "$previous_version"
 
 kept_build_binary="$HOME/Library/Application Support/armyknife/versions/aarch64-apple-darwin/$build_version/a"
