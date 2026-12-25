@@ -1466,6 +1466,7 @@ mod tests {
             resolved: false,
             receiver_pid: None,
             sent_at: Utc.timestamp_opt(1_000, 0).unwrap(),
+            hold: None,
         };
         let queued_prompts = [queued_prompt];
         let (mut messages, background_tasks, mut resolved_ids) =
@@ -1531,6 +1532,7 @@ mod tests {
             resolved: false,
             receiver_pid: None,
             sent_at: Utc.timestamp_opt(1_000, 0).unwrap(),
+            hold: None,
         }];
         let (mut messages, background_tasks, mut resolved_ids) =
             parse_with_queued_prompts_and_proposals(
@@ -1669,6 +1671,7 @@ mod tests {
                 },],
                 queued_prompt_id: None,
                 undelivered: false,
+                when_idle: false,
                 timestamp: None,
                 from: None,
             }],

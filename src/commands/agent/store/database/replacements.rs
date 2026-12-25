@@ -28,6 +28,12 @@ pub(crate) fn save_rewind_sessions(
     );
     let mut connection = open_connection(sessions_dir)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Before ending the original session, which would give up on its held messages.
+    transaction.execute(
+        "UPDATE watch_web_queued_prompt SET session_id = ?2
+         WHERE session_id = ?1 AND hold_state = 'held'",
+        params![previous.session_id, forked.session_id],
+    )?;
     let previous_revision = write_session(&transaction, previous)?;
     write_session(&transaction, forked)?;
     transaction.execute(

@@ -2,7 +2,7 @@ use std::{collections::HashSet, path::Path};
 
 use anyhow::Result;
 
-use crate::commands::agent::store::WatchWebQueuedPrompt;
+use crate::commands::agent::store::{WatchWebPromptHold, WatchWebQueuedPrompt};
 use crate::commands::agent::types::{Engine, MAIN_THREAD_AGENT_KEY, Session};
 use crate::commands::agent::user_turn::is_ask_user_question;
 
@@ -207,7 +207,14 @@ fn load_conversation_with_tail_window_from(
             (loaders.process_is_alive)(pid)
         })
     } else {
-        Vec::new()
+        // Held messages given up on are undelivered whatever the engine.
+        queued_prompts
+            .iter()
+            .filter(|prompt| {
+                !prompt.resolved && prompt.hold == Some(WatchWebPromptHold::Undelivered)
+            })
+            .map(|prompt| prompt.id)
+            .collect()
     };
     let cache_key = MessageCacheKey::new(
         &session,
@@ -561,6 +568,7 @@ mod tests {
             resolved: false,
             receiver_pid,
             sent_at: Utc.with_ymd_and_hms(2026, 6, 1, 12, 5, 0).single().unwrap(),
+            hold: None,
         };
         let current_pid_calls = Arc::new(AtomicUsize::new(0));
         let process_liveness_calls = Arc::new(AtomicUsize::new(0));
@@ -621,6 +629,7 @@ mod tests {
                 ],
                 queued_prompt_id: Some(message_id.to_owned()),
                 undelivered: false,
+                when_idle: false,
                 from: None,
                 timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
             }

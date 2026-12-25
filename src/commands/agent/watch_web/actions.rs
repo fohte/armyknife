@@ -28,6 +28,8 @@ mod api_error;
 mod bang_commands;
 mod close;
 mod close_checks;
+mod delivery_record;
+mod held_prompts;
 mod interrupt;
 mod interrupt_locks;
 mod keyed_mutex_registry;
@@ -173,6 +175,14 @@ fn router_with_state(state: ActionState) -> Router {
         .route(
             "/sessions/{id}/queued-prompts/{message_id}/resend",
             post(queued_prompts::resend),
+        )
+        .route(
+            "/sessions/{id}/queued-prompts/{message_id}/send-now",
+            post(held_prompts::send_now),
+        )
+        .route(
+            "/sessions/{id}/queued-prompts/{message_id}/cancel",
+            post(held_prompts::cancel),
         )
         .route("/sessions/{id}/rewind", post(rewind::rewind))
         .route("/shell-commands", get(shell_commands::list))
@@ -359,6 +369,9 @@ mod tests {
             })
         })
     }
+
+    #[path = "held_prompts.rs"]
+    mod held_prompts;
 
     #[path = "send_message.rs"]
     mod send_message;

@@ -360,7 +360,7 @@ pub(super) fn find_queued_prompt_deliveries<R: Read + Seek>(
 
     if !queued_prompts
         .iter()
-        .any(|prompt| prompt.message_id.is_some())
+        .any(|prompt| prompt.message_id.is_some() && !prompt.is_held_back())
     {
         return Ok((Vec::new(), true));
     }

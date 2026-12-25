@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-use super::open_connection;
+use super::{WatchWebPromptHold, open_connection};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WatchWebQueuedPrompt {
@@ -18,6 +18,17 @@ pub(crate) struct WatchWebQueuedPrompt {
     pub(crate) resolved: bool,
     pub(crate) receiver_pid: Option<u32>,
     pub(crate) sent_at: DateTime<Utc>,
+    pub(crate) hold: Option<WatchWebPromptHold>,
+}
+
+impl WatchWebQueuedPrompt {
+    /// Whether the server has kept the message back, so no transcript holds it.
+    pub(crate) fn is_held_back(&self) -> bool {
+        matches!(
+            self.hold,
+            Some(WatchWebPromptHold::Held | WatchWebPromptHold::Undelivered)
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,13 +330,21 @@ pub(super) fn watch_web_queued_prompts_from_connection(
     connection: &Connection,
     session_id: &str,
 ) -> Result<Vec<WatchWebQueuedPrompt>> {
+    query_queued_prompts(connection, session_id, false)
+}
+
+pub(super) fn query_queued_prompts(
+    connection: &Connection,
+    session_id: &str,
+    include_cancelled: bool,
+) -> Result<Vec<WatchWebQueuedPrompt>> {
     super::validate_session_id(session_id)?;
     let mut statement = connection.prepare(
-        "SELECT id, message_id, content, attachments, action_event_kind, action_event_data, resolved, receiver_pid, sent_at
+        "SELECT id, message_id, content, attachments, action_event_kind, action_event_data, resolved, receiver_pid, sent_at, hold_state
          FROM watch_web_queued_prompt
-         WHERE session_id = ?1",
+         WHERE session_id = ?1 AND (?2 OR hold_state IS NOT 'cancelled')",
     )?;
-    let rows = statement.query_map([session_id], |row| {
+    let rows = statement.query_map(params![session_id, include_cancelled], |row| {
         Ok((
             row.get::<_, i64>(0)?,
             row.get::<_, Option<String>>(1)?,
@@ -336,6 +355,7 @@ pub(super) fn watch_web_queued_prompts_from_connection(
             row.get::<_, bool>(6)?,
             row.get::<_, Option<u32>>(7)?,
             row.get::<_, String>(8)?,
+            row.get::<_, Option<String>>(9)?,
         ))
     })?;
     let mut prompts = rows
@@ -350,6 +370,7 @@ pub(super) fn watch_web_queued_prompts_from_connection(
                 resolved,
                 receiver_pid,
                 sent_at,
+                hold_state,
             ) = row?;
             Ok(WatchWebQueuedPrompt {
                 id,
@@ -363,6 +384,7 @@ pub(super) fn watch_web_queued_prompts_from_connection(
                 resolved,
                 receiver_pid,
                 sent_at: DateTime::parse_from_rfc3339(&sent_at)?.with_timezone(&Utc),
+                hold: WatchWebPromptHold::from_db_value(hold_state)?,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -554,6 +576,7 @@ mod tests {
                         resolved: false,
                         receiver_pid: None,
                         sent_at: first_sent_at,
+                        hold: None,
                     },
                     WatchWebQueuedPrompt {
                         id: second_id,
@@ -565,6 +588,7 @@ mod tests {
                         resolved: false,
                         receiver_pid: None,
                         sent_at: second_sent_at,
+                        hold: None,
                     },
                 ],
                 vec![WatchWebQueuedPrompt {
@@ -577,6 +601,7 @@ mod tests {
                     resolved: false,
                     receiver_pid: None,
                     sent_at: second_sent_at,
+                    hold: None,
                 }],
                 vec![WatchWebQueuedPrompt {
                     id: second_id + 1,
@@ -588,6 +613,7 @@ mod tests {
                     resolved: false,
                     receiver_pid: None,
                     sent_at: second_sent_at,
+                    hold: None,
                 }],
             ),
         );
@@ -672,6 +698,7 @@ mod tests {
                 resolved: false,
                 receiver_pid: None,
                 sent_at,
+                hold: None,
             }],
         );
     }
@@ -717,6 +744,7 @@ mod tests {
                 resolved: false,
                 receiver_pid: None,
                 sent_at: set_at,
+                hold: None,
             }],
         );
     }
@@ -785,6 +813,7 @@ mod tests {
                     resolved: false,
                     receiver_pid: None,
                     sent_at: earlier_sent_at,
+                    hold: None,
                 },
                 WatchWebQueuedPrompt {
                     id: later_id,
@@ -796,6 +825,7 @@ mod tests {
                     resolved: false,
                     receiver_pid: None,
                     sent_at: later_sent_at,
+                    hold: None,
                 },
             ],
         );
@@ -836,6 +866,7 @@ mod tests {
                 resolved: true,
                 receiver_pid: None,
                 sent_at,
+                hold: None,
             }],
         );
     }

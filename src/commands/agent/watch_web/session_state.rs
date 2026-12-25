@@ -2210,6 +2210,7 @@ mod tests {
                     resolved: false,
                     receiver_pid: None,
                     sent_at: configured_at,
+                    hold: None,
                 }],
                 None,
                 vec![store::PermissionRequestWait::Decision {

@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::Context;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::super::file_attachment_support::{image_format_from_bytes, sanitize_filename};
@@ -20,11 +20,11 @@ const ATTACHMENT_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const ATTACHMENT_PATHS_HEADING: &str = "Attached file(s):";
 static STORAGE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Request {
     pub(super) name: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) mime_type: Option<String>,
     pub(super) size: usize,
     pub(super) data: String,
@@ -64,6 +64,44 @@ pub(super) fn queued_attachments(attachments: &[SavedAttachment]) -> Vec<WatchWe
                 name: attachment.name.clone(),
                 path: Some(attachment.path.to_string_lossy().into_owned()),
             },
+        })
+        .collect()
+}
+
+/// Reads saved attachments back into the shape a message request accepts.
+pub(super) fn restore(attachments: &[WatchWebQueuedAttachment]) -> anyhow::Result<Vec<Request>> {
+    attachments
+        .iter()
+        .map(|attachment| {
+            let (name, path) = match attachment {
+                WatchWebQueuedAttachment::File { name, path } => (Some(name.clone()), path),
+                WatchWebQueuedAttachment::Image { path, .. } => (None, path),
+            };
+            let path = Path::new(path.as_deref().context("attachment has no saved path")?);
+            let bytes =
+                fs::read(path).with_context(|| format!("read attachment {}", path.display()))?;
+            let mime_type = match attachment {
+                WatchWebQueuedAttachment::Image { .. } => {
+                    image_format_from_bytes(&bytes).map(|(mime_type, _)| mime_type.to_owned())
+                }
+                WatchWebQueuedAttachment::File { .. } => None,
+            };
+            let name = match name {
+                Some(name) => name,
+                // Saved as `{uuid}~image~{name}`.
+                None => path
+                    .file_name()
+                    .and_then(|file_name| file_name.to_str())
+                    .and_then(|file_name| file_name.splitn(3, '~').nth(2))
+                    .context("attachment has no file name")?
+                    .to_owned(),
+            };
+            Ok(Request {
+                name,
+                mime_type,
+                size: bytes.len(),
+                data: STANDARD.encode(bytes),
+            })
         })
         .collect()
 }

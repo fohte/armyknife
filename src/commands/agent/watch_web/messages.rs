@@ -2627,6 +2627,88 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::held_message_sorted_after_the_card(
+        Some(crate::commands::agent::store::WatchWebPromptHold::Held),
+        0,
+        &["todo", "queued_user"],
+        "0"
+    )]
+    #[case::until_done_result_inserted_before_the_card(
+        None,
+        1,
+        &["event", "queued_user", "todo"],
+        "2"
+    )]
+    #[tokio::test]
+    async fn image_sources_follow_their_message_when_the_conversation_is_rearranged(
+        #[case] hold: Option<crate::commands::agent::store::WatchWebPromptHold>,
+        #[case] until_done_results: usize,
+        #[case] types: &[&str],
+        #[case] image_position: &str,
+    ) {
+        let at = |seconds| chrono::DateTime::from_timestamp(seconds, 0).unwrap();
+        let prompt = WatchWebQueuedPrompt {
+            id: 1,
+            message_id: Some("fixture-message".to_owned()),
+            content: "Continue the sample task.".to_owned(),
+            action_event_kind: None,
+            action_event_data: None,
+            attachments: Vec::new(),
+            resolved: false,
+            receiver_pid: None,
+            sent_at: at(2),
+            hold,
+        };
+        let todo = AgentTodo {
+            session_id: "fixture-session".to_owned(),
+            seq: 1,
+            title: "Check the sample".to_owned(),
+            // An escaped destination is listed without reading or copying any file.
+            detail: Some(r"![](/fixture/sample\.png)".to_owned()),
+            folded: false,
+            added_folded: false,
+            created_at: at(0),
+            completed_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        };
+        let result = crate::commands::agent::store::WatchWebUntilDoneResult {
+            outcome: crate::commands::agent::store::WatchWebUntilDoneOutcome::Resumed,
+            task_id: "task-fixture".to_owned(),
+            targets: Vec::new(),
+            occurred_at: at(1),
+            reason: None,
+        };
+        let loaders = RouteLoaders::new(
+            move |_| Ok(vec![prompt.clone()]),
+            |_| Ok(Vec::new()),
+            |_, _| Ok(()),
+            |_| Ok(Vec::new()),
+        )
+        .with_todo_loader(move |_| Ok(vec![todo.clone()]))
+        .with_until_done_result_loader(move |_| Ok(vec![result.clone(); until_done_results]));
+        let router = routes_with_proposals_and_peer_out_messages(
+            |id| Ok((id == "fixture-session").then(stored_session)),
+            |_| Ok(None),
+            loaders,
+        );
+
+        let body = message_response(&router).await.2;
+        let message_types = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| message["type"].clone())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            json!([message_types, body["messageImageSources"]]),
+            json!([types, { image_position: { r"/fixture/sample\.png": null } }]),
+        );
+    }
+
     #[tokio::test]
     async fn messages_route_includes_recorded_todos_and_completion_state() {
         let epoch = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
@@ -3066,7 +3148,117 @@ mod tests {
             sent_at: chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
                 .unwrap()
                 .with_timezone(&chrono::Utc),
+            hold: None,
         }
+    }
+
+    fn queued_user_json(id: i64, text: &str, when_idle: bool) -> serde_json::Value {
+        let mut message = json!({
+            "type": "queued_user",
+            "content": [{"type": "text", "text": text}],
+            "queuedPromptId": format!("fixture-message-{id}"),
+            "timestamp": "2026-01-01T00:00:00+00:00",
+        });
+        if when_idle {
+            message["whenIdle"] = json!(true);
+        }
+        message
+    }
+
+    #[rstest]
+    #[case::held_follows_queued(
+        "",
+        vec![
+            queued_user_json(3, "Sent at once.", false),
+            queued_user_json(1, "First held.", true),
+            queued_user_json(2, "Second held.", true),
+        ],
+        Vec::new(),
+    )]
+    #[case::pop_all_leaves_held(
+        r#"{"type":"queue-operation","operation":"popAll","timestamp":"2026-01-02T00:00:00Z"}"#,
+        vec![
+            queued_user_json(1, "First held.", true),
+            queued_user_json(2, "Second held.", true),
+        ],
+        vec![vec![3]],
+    )]
+    #[tokio::test]
+    async fn messages_route_places_held_prompts_last(
+        #[case] transcript: &str,
+        #[case] expected: Vec<serde_json::Value>,
+        #[case] expected_resolved: Vec<Vec<i64>>,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture.jsonl");
+        std::fs::write(&transcript_path, transcript).unwrap();
+        let mut session = stored_session();
+        session.transcript_path = Some(transcript_path);
+        let held = |id, content| WatchWebQueuedPrompt {
+            hold: Some(crate::commands::agent::store::WatchWebPromptHold::Held),
+            ..saved_prompt(id, content)
+        };
+        let prompts = vec![
+            held(1, "First held."),
+            held(2, "Second held."),
+            saved_prompt(3, "Sent at once."),
+        ];
+        let resolved_ids = Arc::new(Mutex::new(Vec::new()));
+        let resolved_log = Arc::clone(&resolved_ids);
+        let router = routes_with_queued_prompts_and_peer_out_messages(
+            move |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |_| Ok(None),
+            move |_| Ok(prompts.clone()),
+            |_| Ok(Vec::new()),
+            move |_, ids| {
+                resolved_log.lock().unwrap().push(ids.to_vec());
+                Ok(())
+            },
+        );
+
+        let (status, _, body) = message_response(&router).await;
+
+        assert_eq!(
+            (
+                status,
+                body["messages"].clone(),
+                resolved_ids.lock().unwrap().clone(),
+            ),
+            (StatusCode::OK, json!(expected), expected_resolved),
+        );
+    }
+
+    #[rstest]
+    #[case::claude(Engine::Claude)]
+    #[case::codex(Engine::Codex)]
+    #[tokio::test]
+    async fn messages_route_marks_a_given_up_held_prompt_undelivered(#[case] engine: Engine) {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture.jsonl");
+        std::fs::write(&transcript_path, "").unwrap();
+        let mut session = stored_session();
+        session.engine = engine;
+        session.transcript_path = Some(transcript_path);
+        let prompts = vec![WatchWebQueuedPrompt {
+            hold: Some(crate::commands::agent::store::WatchWebPromptHold::Undelivered),
+            ..saved_prompt(1, "Never sent.")
+        }];
+        let router = routes_with_queued_prompts_and_peer_out_messages(
+            move |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |_| Ok(None),
+            move |_| Ok(prompts.clone()),
+            |_| Ok(Vec::new()),
+            |_, _| Ok(()),
+        );
+
+        let (status, _, body) = message_response(&router).await;
+
+        let mut expected = queued_user_json(1, "Never sent.", false);
+        expected["undelivered"] = json!(true);
+        assert_eq!(
+            (status, body["messages"].clone()),
+            (StatusCode::OK, json!([expected])),
+        );
     }
 
     #[test]

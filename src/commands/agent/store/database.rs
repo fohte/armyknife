@@ -17,6 +17,7 @@ mod agent_files;
 mod agent_session_pane_binding;
 mod deferred_stops;
 mod event_subscriptions;
+pub(crate) mod held_prompts;
 mod initial_prompt;
 mod initialization;
 mod migration;
@@ -49,6 +50,7 @@ pub(crate) use deferred_stops::{
 pub(crate) use event_subscriptions::{
     event_subscription_ids, forget_event_subscription, record_event_subscription,
 };
+pub(crate) use held_prompts::WatchWebPromptHold;
 pub(crate) use initial_prompt::{clear_pending_initial_prompt, mark_pending_initial_prompt};
 pub(crate) use one_time_permissions::{
     consume_permission_retry_approval, insert_permission_retry_approval,

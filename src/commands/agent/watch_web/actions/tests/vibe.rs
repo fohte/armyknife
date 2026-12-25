@@ -165,6 +165,7 @@ async fn codex_vibe_notifications_record_the_kind_and_normalized_event_text(
                 resolved: false,
                 receiver_pid: None,
                 sent_at: Utc.with_ymd_and_hms(2026, 3, 14, 9, 26, 53).unwrap(),
+                hold: None,
             }],
         ),
     );

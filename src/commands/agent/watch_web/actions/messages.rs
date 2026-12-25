@@ -13,6 +13,7 @@ use super::super::super::{
     types::{Engine, Session, SessionStatus},
 };
 use super::super::attachments;
+use super::delivery_record::{clear_until_done_wait, record_delivery};
 use super::{
     ActionState, ApiError, load_session, load_session_start_generation, resolve_sessions_dir,
     run_blocking,
@@ -46,6 +47,8 @@ pub(super) struct MessageRequest {
     images: Vec<attachments::LegacyImageRequest>,
     #[serde(default, rename = "messageId")]
     message_id: Option<String>,
+    #[serde(default, rename = "whenIdle")]
+    when_idle: bool,
 }
 
 fn is_valid_message_id(message_id: &str) -> bool {
@@ -100,6 +103,21 @@ pub(super) async fn send_message(
     .await?;
     if message_id_exists {
         return Err(ApiError::conflict("message ID has already been used"));
+    }
+    if request.when_idle {
+        super::held_prompts::hold(
+            &state,
+            sessions_dir,
+            session.session_id,
+            message_id.clone(),
+            request.content,
+            attachments,
+        )
+        .await?;
+        return Ok(Json(MessageSuccess {
+            ok: true,
+            queued_prompt_id: message_id,
+        }));
     }
     let marker = if session.engine == Engine::Claude {
         let session_id = session.session_id.clone();
@@ -172,18 +190,7 @@ pub(super) async fn send_message(
             return Err(error);
         }
     };
-    let session_id_for_wait = pending_session_id.clone();
-    if let Err(error) = run_blocking(move || {
-        store::clear_watch_web_until_done_wait_from(&sessions_dir_for_wait, &session_id_for_wait)
-    })
-    .await
-    {
-        tracing::warn!(
-            session_id = %pending_session_id,
-            error = %error.message,
-            "failed to clear until-done wait after delivering a watch-web message"
-        );
-    }
+    clear_until_done_wait(sessions_dir_for_wait, &pending_session_id).await;
     Ok(Json(MessageSuccess {
         ok: true,
         queued_prompt_id,
@@ -392,47 +399,14 @@ where
                 return Err(error);
             }
         };
-    if let Some(receiver_pid) = receiver_pid {
-        let update_session_id = session.session_id.clone();
-        let receiver_sessions_dir = sessions_dir.clone();
-        if let Err(error) = run_blocking(move || {
-            store::set_watch_web_queued_prompt_receiver_pid_from(
-                &receiver_sessions_dir,
-                &update_session_id,
-                queued_prompt_id,
-                receiver_pid,
-            )
-        })
-        .await
-        {
-            tracing::warn!(
-                session_id = %session.session_id,
-                error = %error.message,
-                "failed to save the receiving process for a watch-web queued prompt"
-            );
-        }
-    }
-    let session_id = session.session_id.clone();
-    if let Err(error) = run_blocking(move || {
-        store::update_session_in(&sessions_dir, &session_id, |session| {
-            if session
-                .last_prompted_at
-                .is_some_and(|last_prompted_at| last_prompted_at > sent_at)
-            {
-                return false;
-            }
-            session.last_prompted_at = Some(sent_at);
-            true
-        })
-    })
-    .await
-    {
-        tracing::warn!(
-            session_id = %session.session_id,
-            error = %error.message,
-            "failed to save the prompt timestamp after delivering a watch-web message"
-        );
-    }
+    record_delivery(
+        sessions_dir,
+        &session.session_id,
+        queued_prompt_id,
+        receiver_pid,
+        sent_at,
+    )
+    .await;
     Ok(Some(message_id))
 }
 

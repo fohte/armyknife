@@ -558,6 +558,7 @@ mod tests {
                 resolved: false,
                 receiver_pid: None,
                 sent_at,
+                hold: None,
             })
             .collect::<Vec<_>>();
         let parse = |prompts: &[WatchWebQueuedPrompt]| {

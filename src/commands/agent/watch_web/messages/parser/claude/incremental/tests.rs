@@ -75,6 +75,7 @@ fn saved_queued_prompt() -> WatchWebQueuedPrompt {
         resolved: false,
         receiver_pid: None,
         sent_at: fixed_time(),
+        hold: None,
     }
 }
 
@@ -3086,6 +3087,7 @@ fn inactive_peer_delivery_does_not_resolve_queued_prompt(
                         }],
                         queued_prompt_id: Some("fixture-message-cyan".to_owned()),
                         undelivered: false,
+                        when_idle: false,
                         from: None,
                         timestamp: Some("2026-01-01T00:00:00+00:00".to_owned()),
                     },
@@ -3150,6 +3152,7 @@ fn rewound_peer_delivery_with_an_in_order_child_does_not_resolve_queued_prompt(
                     }],
                     queued_prompt_id: Some("fixture-message-cyan".to_owned()),
                     undelivered: false,
+                    when_idle: false,
                     from: None,
                     timestamp: Some("2026-01-01T00:00:00+00:00".to_owned()),
                 },

@@ -1282,6 +1282,7 @@ mod tests {
             resolved: false,
             receiver_pid: None,
             sent_at: Utc::now(),
+            hold: None,
         }];
         let mut messages = parse(Cursor::new(transcript), None).unwrap();
         let resolved_ids =
@@ -1346,6 +1347,7 @@ mod tests {
             resolved: false,
             receiver_pid: None,
             sent_at: Utc::now(),
+            hold: None,
         }];
         let resolved_prompt_ids =
             queued_prompt::resolve_transcript_messages(&mut messages, &queued_prompts);

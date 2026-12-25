@@ -487,6 +487,7 @@ mod tests {
                     resolved: false,
                     receiver_pid: None,
                     sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).single().unwrap(),
+                    hold: None,
                 }],
             ),
         );

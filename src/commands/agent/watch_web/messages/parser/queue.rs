@@ -190,7 +190,10 @@ impl Queue {
                     // Popped prompts have no delivery record, so stop showing them as pending.
                     if let Some(popped_at) = event.timestamp {
                         for queued in &mut self.queued_prompts {
-                            if !queued.resolved && queued.sent_at <= popped_at {
+                            if !queued.resolved
+                                && !queued.is_held_back()
+                                && queued.sent_at <= popped_at
+                            {
                                 queued.resolved = true;
                                 self.resolved_queued_prompt_ids.push(queued.id);
                             }
@@ -269,7 +272,7 @@ impl Queue {
     pub(super) fn all_queued_prompt_ids_delivered(&self) -> bool {
         self.queued_prompts
             .iter()
-            .filter(|prompt| prompt.message_id.is_some())
+            .filter(|prompt| prompt.message_id.is_some() && !prompt.is_held_back())
             .all(|prompt| self.delivered_prompt_ids.contains(&prompt.id))
     }
 
@@ -336,6 +339,7 @@ impl Queue {
                         content: vec![UserContentPart::Text { text }],
                         queued_prompt_id: None,
                         undelivered: false,
+                        when_idle: false,
                         from,
                         timestamp,
                     },
@@ -348,6 +352,7 @@ impl Queue {
                         content,
                         queued_prompt_id: None,
                         undelivered: false,
+                        when_idle: false,
                         from,
                         timestamp,
                     },
@@ -462,6 +467,7 @@ mod tests {
                 }],
                 queued_prompt_id: Some("fixture-message-7".to_string()),
                 undelivered: false,
+                when_idle: false,
                 from: None,
                 timestamp: Some("2026-01-01T00:00:00+00:00".to_string()),
             }],
@@ -490,6 +496,7 @@ mod tests {
                 }],
                 queued_prompt_id: None,
                 undelivered: false,
+                when_idle: false,
                 timestamp: None,
                 from: None,
             }],
@@ -592,6 +599,7 @@ mod tests {
                 ],
                 queued_prompt_id: Some("fixture-message-7".to_owned()),
                 undelivered: false,
+                when_idle: false,
                 from: None,
                 timestamp: Some("2026-01-01T00:00:00+00:00".to_owned()),
             }],
@@ -965,6 +973,7 @@ mod tests {
             }],
             queued_prompt_id: None,
             undelivered: false,
+            when_idle: false,
             timestamp: None,
             from: None,
         }
@@ -977,6 +986,7 @@ mod tests {
             }],
             queued_prompt_id: Some("fixture-message-7".to_owned()),
             undelivered: false,
+            when_idle: false,
             timestamp: Some(timestamp.to_owned()),
             from: None,
         }
@@ -1049,6 +1059,7 @@ mod tests {
             sent_at: DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
                 .unwrap()
                 .with_timezone(&Utc),
+            hold: None,
         }
     }
 }

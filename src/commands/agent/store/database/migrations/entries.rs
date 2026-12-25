@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 55] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 56] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -536,5 +536,31 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 55] = [
         "drop_watch_web_leftover_processes",
         "ALTER TABLE watch_web_session_state
          DROP COLUMN leftover_processes;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_queued_prompt_hold_state",
+        "ALTER TABLE watch_web_queued_prompt ADD COLUMN hold_state TEXT;
+        ALTER TABLE watch_web_queued_prompt
+            ADD COLUMN awaiting_turn INTEGER NOT NULL DEFAULT 0;
+        CREATE INDEX watch_web_queued_prompt_pending_hold
+            ON watch_web_queued_prompt (session_id)
+            WHERE hold_state IN ('held', 'delivering');
+        CREATE TRIGGER watch_web_queued_prompt_turn_started
+            AFTER UPDATE OF data ON sessions
+            WHEN CASE WHEN json_valid(NEW.data)
+                THEN json_extract(NEW.data, '$.status') NOT IN ('stopped', 'paused') END
+            BEGIN
+                UPDATE watch_web_queued_prompt SET awaiting_turn = 0
+                    WHERE session_id = NEW.session_id AND awaiting_turn = 1;
+            END;
+        CREATE TRIGGER watch_web_queued_prompt_session_over
+            AFTER UPDATE OF data ON sessions
+            WHEN CASE WHEN json_valid(NEW.data)
+                THEN json_extract(NEW.data, '$.status') = 'ended'
+                    OR json_extract(NEW.data, '$.archived_at') IS NOT NULL END
+            BEGIN
+                UPDATE watch_web_queued_prompt SET hold_state = 'undelivered'
+                    WHERE session_id = NEW.session_id AND hold_state = 'held';
+            END;",
     ),
 ];

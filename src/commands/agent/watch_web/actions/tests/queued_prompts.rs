@@ -159,6 +159,7 @@ async fn discard_removes_source_when_replacement_has_no_receiver_pid(
                 resolved: false,
                 receiver_pid: None,
                 sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                hold: None,
             }],
             true,
         ),
@@ -199,6 +200,7 @@ async fn discard_rejects_a_prompt_while_its_receiver_is_alive(action_context: Ac
                 resolved: false,
                 receiver_pid: Some(4242),
                 sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                hold: None,
             }],
         ),
     );
@@ -264,6 +266,7 @@ async fn resend_delivers_an_undelivered_prompt_under_a_new_id(action_context: Ac
                 resolved: false,
                 receiver_pid: Some(4242),
                 sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                hold: None,
             }],
             vec![json!({
                 "kind": "message",
@@ -321,6 +324,7 @@ async fn resend_cleans_up_source_when_replacement_has_no_receiver_pid(
                 resolved: false,
                 receiver_pid: None,
                 sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                hold: None,
             }],
         ),
     );
@@ -387,6 +391,7 @@ async fn resend_preserves_action_event_tags(action_context: ActionContext) {
                 resolved: false,
                 receiver_pid: Some(4242),
                 sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                hold: None,
             }],
         ),
     );
@@ -469,6 +474,7 @@ async fn resend_later_until_done_sends_the_stop_message_and_preserves_the_divide
                 resolved: false,
                 receiver_pid: Some(4242),
                 sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                hold: None,
             }],
         ),
     );
@@ -540,6 +546,7 @@ async fn resend_preserves_the_original_prompt_and_attachment_when_delivery_fails
                 resolved: false,
                 receiver_pid: Some(4242),
                 sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                hold: None,
             }],
             true,
             1,
@@ -624,6 +631,7 @@ async fn resend_does_not_deliver_twice_when_old_prompt_cleanup_fails(
                 resolved: false,
                 receiver_pid: Some(4242),
                 sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                hold: None,
             }],
             1,
         ),

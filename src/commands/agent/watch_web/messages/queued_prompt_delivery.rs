@@ -1,8 +1,39 @@
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 
-use crate::commands::agent::store::WatchWebQueuedPrompt;
+use anyhow::{Context, Result};
+
+use crate::commands::agent::store::{WatchWebPromptHold, WatchWebQueuedPrompt};
+use crate::commands::agent::types::Session;
 
 use super::ChatItem;
+use super::transcript_path::archived_codex_transcript_path;
+
+/// Whether the session transcript shows that the agent received the message.
+pub(in crate::commands::agent::watch_web) fn transcript_has_id_marker(
+    session: &Session,
+    message_id: &str,
+) -> Result<bool> {
+    let codex_home = crate::shared::dirs::codex_home_dir();
+    let archived = archived_codex_transcript_path(
+        session.engine,
+        session.transcript_path.as_deref(),
+        codex_home.as_deref(),
+    )?;
+    let Some(path) = archived.as_deref().or(session.transcript_path.as_deref()) else {
+        return Ok(false);
+    };
+    let marker = super::queued_prompt::add_id_marker("", message_id);
+    let marker = memchr::memmem::Finder::new(marker.as_bytes());
+    let file = File::open(path).with_context(|| format!("open transcript {}", path.display()))?;
+    for line in BufReader::new(file).split(b'\n') {
+        if marker.find(&line?).is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 pub(super) fn undelivered_prompt_ids(
     prompts: &[WatchWebQueuedPrompt],
@@ -22,9 +53,10 @@ pub(in crate::commands::agent::watch_web) fn is_undelivered(
     is_process_alive: impl FnOnce(u32) -> bool,
 ) -> bool {
     !prompt.resolved
-        && prompt.receiver_pid.is_some_and(|receiver_pid| {
-            !is_process_alive(receiver_pid) || current_pid != Some(receiver_pid)
-        })
+        && (prompt.hold == Some(WatchWebPromptHold::Undelivered)
+            || prompt.receiver_pid.is_some_and(|receiver_pid| {
+                !is_process_alive(receiver_pid) || current_pid != Some(receiver_pid)
+            }))
 }
 
 pub(super) fn apply_to_messages(
@@ -71,6 +103,7 @@ mod tests {
             }],
             queued_prompt_id: prompt.message_id.clone(),
             undelivered: false,
+            when_idle: false,
             from: None,
             timestamp: None,
         }
@@ -88,6 +121,7 @@ mod tests {
             resolved: false,
             receiver_pid: Some(4242),
             sent_at: Utc::now(),
+            hold: None,
         }
     }
 
@@ -120,6 +154,7 @@ mod tests {
                 }],
                 queued_prompt_id: Some("fixture-message-id".to_owned()),
                 undelivered: expected,
+                when_idle: false,
                 from: None,
                 timestamp: None,
             }],
@@ -146,6 +181,7 @@ mod tests {
                 }],
                 queued_prompt_id: Some("fixture-message-id".to_owned()),
                 undelivered: false,
+                when_idle: false,
                 from: None,
                 timestamp: None,
             }],

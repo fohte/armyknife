@@ -4,7 +4,9 @@ use axum::Json;
 use axum::extract::{Path as RoutePath, State};
 use serde::Serialize;
 
-use super::super::super::store::{self, WatchWebQueuedAttachment, WatchWebQueuedPrompt};
+use super::super::super::store::{
+    self, WatchWebPromptHold, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
+};
 use super::super::super::types::{Engine, Session, SessionStatus};
 use super::messages::{QueuedPromptDelivery, lock_session_action};
 use super::{
@@ -188,9 +190,6 @@ async fn load_undelivered_prompt(
     session: &Session,
     message_id: &str,
 ) -> Result<(PathBuf, WatchWebQueuedPrompt), ApiError> {
-    if session.engine != Engine::Claude {
-        return Err(ApiError::conflict("queued prompt is not undelivered"));
-    }
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let session_id = session.session_id.clone();
@@ -203,6 +202,10 @@ async fn load_undelivered_prompt(
         .into_iter()
         .find(|prompt| prompt.message_id.as_deref() == Some(message_id))
         .ok_or_else(ApiError::not_found)?;
+    // Only Claude can lose a message it has already received.
+    if session.engine != Engine::Claude && prompt.hold != Some(WatchWebPromptHold::Undelivered) {
+        return Err(ApiError::conflict("queued prompt is not undelivered"));
+    }
     let current_pid = (state.current_peer_pid)(&session.session_id);
     if !crate::commands::agent::watch_web::messages::queued_prompt_delivery::is_undelivered(
         &prompt,
@@ -222,7 +225,9 @@ fn attachment_paths(prompt: &WatchWebQueuedPrompt) -> Vec<PathBuf> {
         .collect()
 }
 
-fn resend_attachment_paths(prompt: &WatchWebQueuedPrompt) -> Result<Vec<PathBuf>, ApiError> {
+pub(super) fn resend_attachment_paths(
+    prompt: &WatchWebQueuedPrompt,
+) -> Result<Vec<PathBuf>, ApiError> {
     prompt
         .attachments
         .iter()

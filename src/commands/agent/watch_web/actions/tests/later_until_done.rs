@@ -75,6 +75,7 @@ async fn later_until_done_sends_the_stop_message_and_records_a_structured_divide
                 resolved: false,
                 receiver_pid: None,
                 sent_at: event_data.set_at,
+                hold: None,
             }],
             vec![json!({
                 "kind": "message",
@@ -211,6 +212,7 @@ async fn later_until_done_resolves_only_pending_questions_after_sending(
                 resolved: false,
                 receiver_pid: Some(4242),
                 sent_at: event_data().set_at,
+                hold: None,
             }],
         ),
     );
@@ -300,6 +302,7 @@ async fn later_until_done_resolves_the_question_when_delivery_metadata_cannot_be
                 resolved: false,
                 receiver_pid: Some(4242),
                 sent_at: event_data().set_at,
+                hold: None,
             }],
             vec![json!({
                 "kind": "message",
@@ -398,6 +401,7 @@ async fn later_until_done_records_a_divider_without_waking_an_inactive_session(
                 resolved: true,
                 receiver_pid: None,
                 sent_at: event_data.set_at,
+                hold: None,
             }],
             Vec::new(),
         ),

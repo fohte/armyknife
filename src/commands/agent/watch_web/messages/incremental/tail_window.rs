@@ -443,7 +443,7 @@ fn resolve_queued_prompt_ids_before_window(
     };
     let unresolved_prompts = queued_prompts
         .iter()
-        .filter(|prompt| !prompt.resolved && prompt.sent_at < cutoff)
+        .filter(|prompt| !prompt.resolved && !prompt.is_held_back() && prompt.sent_at < cutoff)
         .cloned()
         .collect::<Vec<_>>();
     if unresolved_prompts.is_empty() {
@@ -517,6 +517,7 @@ mod tests {
             resolved: true,
             receiver_pid: None,
             sent_at: set_at,
+            hold: None,
         }
     }
 

@@ -1,0 +1,809 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use chrono::{TimeZone, Utc};
+use indoc::formatdoc;
+use rstest::rstest;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use super::{ActionContext, action_context, post, post_empty, response_snapshot, session};
+use crate::commands::agent::store::{self, WatchWebPromptHold, held_prompts};
+use crate::commands::agent::types::{Engine, Session, SessionStatus};
+use crate::commands::agent::watch_web::{attachments, messages};
+use crate::commands::agent::watch_web_user_marker;
+
+const SESSION_ID: &str = "fixture-session";
+
+fn message_id(number: u8) -> String {
+    format!("00000000-0000-4000-8000-00000000000{number}")
+}
+
+fn sessions_dir(context: &ActionContext) -> PathBuf {
+    context.temp_dir.path().join("sessions")
+}
+
+fn idle_session(engine: Engine) -> Session {
+    let mut session = session(SESSION_ID);
+    session.engine = engine;
+    session.status = SessionStatus::Stopped;
+    // Past the grace period that follows a Claude stop.
+    session.updated_at = Utc::now() - chrono::Duration::seconds(11);
+    session
+}
+
+fn save_idle(context: &ActionContext, engine: Engine) {
+    *context.runtime.codex_idle.lock().unwrap() = true;
+    context.save_session(&idle_session(engine));
+}
+
+fn save_running(context: &ActionContext) {
+    let mut session = session(SESSION_ID);
+    session.status = SessionStatus::Running;
+    context.save_session(&session);
+}
+
+fn insert_held(context: &ActionContext, number: u8, content: &str) {
+    held_prompts::insert(
+        &sessions_dir(context),
+        SESSION_ID,
+        &message_id(number),
+        content,
+        &[],
+        Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+    )
+    .unwrap();
+}
+
+async fn process_with(
+    context: &ActionContext,
+    resume_pending: &super::super::resume::PendingSessionResumes,
+    session_action_locks: super::super::SessionActionLocks,
+) -> anyhow::Result<bool> {
+    super::super::restart_when_idle::process_pending(
+        sessions_dir(context),
+        context.runtime.clone(),
+        resume_pending.clone(),
+        session_action_locks,
+        super::super::restart_when_idle::RestartWhenIdleRetryScheduler::default(),
+        None,
+        SESSION_ID.to_string(),
+    )
+    .await
+}
+
+async fn process(context: &ActionContext) {
+    let resume_pending =
+        super::super::resume::PendingSessionResumes::new(context.resume_updates.clone());
+    process_with(
+        context,
+        &resume_pending,
+        context.session_action_locks.clone(),
+    )
+    .await
+    .unwrap();
+}
+
+/// The sent texts with the random user marker replaced, and the kinds of the other runtime calls.
+fn calls(context: &ActionContext) -> Vec<String> {
+    context
+        .runtime
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|call| match call["content"].as_str() {
+            Some(content) => match content.lines().next() {
+                Some(marker) if marker.starts_with("⟦armyknife-user:") => {
+                    content.replacen(marker, "<user-marker>", 1)
+                }
+                _ => content.to_owned(),
+            },
+            None => call["kind"].as_str().unwrap_or_default().to_owned(),
+        })
+        .collect()
+}
+
+/// The whole text that delivers a held message.
+fn delivery_text(engine: Engine, number: u8, body: &str) -> String {
+    let text = formatdoc! {"
+        {body}
+        <!-- armyknife-queued-prompt-id:{id} -->",
+        body = body,
+        id = message_id(number),
+    };
+    match engine {
+        Engine::Claude => watch_web_user_marker::prefix_message("<user-marker>", &text),
+        Engine::Codex => text,
+    }
+}
+
+/// The messages of the conversation route, read from the store that the delivery wrote.
+async fn conversation(context: &ActionContext) -> Value {
+    let dir = sessions_dir(context);
+    let (marker_dir, prompts_dir, resolved_dir) = (dir.clone(), dir.clone(), dir.clone());
+    let router = messages::routes_with_proposals_and_peer_out_messages(
+        move |id| store::load_session_from(&dir, id),
+        move |id| store::watch_web_user_marker_from(&marker_dir, id),
+        messages::RouteLoaders::new(
+            move |id| store::watch_web_queued_prompts_from(&prompts_dir, id),
+            |_| Ok(Vec::new()),
+            move |id, ids| {
+                store::mark_watch_web_queued_prompts_resolved_from(&resolved_dir, id, ids)
+            },
+            |_| Ok(Vec::new()),
+        ),
+    );
+    let response = router
+        .oneshot(
+            Request::builder()
+                .uri(format!("/sessions/{SESSION_ID}/messages"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    serde_json::from_slice::<Value>(&body).unwrap()["messages"].clone()
+}
+
+fn holds(context: &ActionContext) -> Vec<(String, Option<WatchWebPromptHold>)> {
+    store::watch_web_queued_prompts_from(&sessions_dir(context), SESSION_ID)
+        .unwrap()
+        .into_iter()
+        .map(|prompt| (prompt.content, prompt.hold))
+        .collect()
+}
+
+fn held(content: &str, hold: Option<WatchWebPromptHold>) -> (String, Option<WatchWebPromptHold>) {
+    (content.to_owned(), hold)
+}
+
+fn sample_attachments() -> Value {
+    json!([
+        { "name": "notes.txt", "size": 5, "data": "aGVsbG8=" },
+        { "name": "diagram.png", "mimeType": "image/png", "size": 8, "data": "iVBORw0KGgo=" },
+    ])
+}
+
+async fn post_action(context: &ActionContext, number: u8, action: &str) -> Value {
+    let response = context
+        .router()
+        .oneshot(post_empty(&format!(
+            "/sessions/{SESSION_ID}/queued-prompts/{}/{action}",
+            message_id(number)
+        )))
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    json!({
+        "status": status,
+        "body": serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
+    })
+}
+
+fn until_done_state(context: &ActionContext) -> (bool, Option<String>) {
+    let task_id = store::watch_web_session_state_from(&sessions_dir(context), SESSION_ID)
+        .unwrap()
+        .and_then(|state| state.until_done_task_id);
+    (
+        context.load_session(SESSION_ID).last_prompted_at.is_some(),
+        task_id,
+    )
+}
+
+/// Holds a message for a running session that has an until-done wait.
+async fn hold_while_waiting_until_done(context: &ActionContext) -> Value {
+    let mut running = session(SESSION_ID);
+    running.status = SessionStatus::Running;
+    context.save_session(&running);
+    store::set_watch_web_later_after_until_done_in(
+        &sessions_dir(context),
+        SESSION_ID,
+        "sample-task-id",
+        &["sample-target".to_owned()],
+        running.updated_at,
+        running.updated_at,
+    )
+    .unwrap();
+
+    let response = context
+        .router()
+        .oneshot(post(
+            "/sessions/fixture-session/messages",
+            json!({ "content": "first", "messageId": message_id(1), "whenIdle": true }),
+        ))
+        .await
+        .unwrap();
+    response_snapshot(response, context).await
+}
+
+#[rstest]
+#[tokio::test]
+async fn holding_a_message_neither_sends_it_nor_ends_the_until_done_wait(
+    action_context: ActionContext,
+) {
+    let response = hold_while_waiting_until_done(&action_context).await;
+
+    assert_eq!(
+        (
+            response,
+            until_done_state(&action_context),
+            holds(&action_context),
+        ),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true, "queuedPromptId": "<message-id>" },
+                "calls": [],
+            }),
+            (false, Some("sample-task-id".to_owned())),
+            vec![held("first", Some(WatchWebPromptHold::Held))],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn send_now_delivers_a_held_message_while_the_session_is_busy(action_context: ActionContext) {
+    hold_while_waiting_until_done(&action_context).await;
+
+    let sent = post_action(&action_context, 1, "send-now").await;
+
+    assert_eq!(
+        (
+            sent,
+            until_done_state(&action_context),
+            holds(&action_context),
+            calls(&action_context),
+        ),
+        (
+            json!({ "status": StatusCode::OK.as_u16(), "body": { "ok": true } }),
+            (true, None),
+            vec![held("first", None)],
+            vec![delivery_text(Engine::Claude, 1, "first")],
+        ),
+    );
+}
+
+#[rstest]
+#[case::send_now("send-now")]
+#[case::cancel("cancel")]
+#[tokio::test]
+async fn delivered_message_is_no_longer_held(#[case] action: &str, action_context: ActionContext) {
+    hold_while_waiting_until_done(&action_context).await;
+    post_action(&action_context, 1, "send-now").await;
+
+    let status = post_action(&action_context, 1, action).await["status"].clone();
+
+    assert_eq!(
+        (status, calls(&action_context)),
+        (
+            json!(StatusCode::CONFLICT.as_u16()),
+            vec![delivery_text(Engine::Claude, 1, "first")]
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn held_message_is_delivered_with_its_attachments(action_context: ActionContext) {
+    save_running(&action_context);
+    action_context
+        .router()
+        .oneshot(post(
+            "/sessions/fixture-session/messages",
+            json!({
+                "content": "first",
+                "messageId": message_id(1),
+                "whenIdle": true,
+                "attachments": sample_attachments(),
+            }),
+        ))
+        .await
+        .unwrap();
+    let paths = store::watch_web_queued_prompts_from(&sessions_dir(&action_context), SESSION_ID)
+        .unwrap()
+        .into_iter()
+        .flat_map(|prompt| prompt.attachments)
+        .filter_map(|attachment| match attachment {
+            store::WatchWebQueuedAttachment::File { path, .. }
+            | store::WatchWebQueuedAttachment::Image { path, .. } => path.map(PathBuf::from),
+        })
+        .collect::<Vec<_>>();
+
+    save_idle(&action_context, Engine::Claude);
+    process(&action_context).await;
+
+    assert_eq!(
+        (paths.len(), calls(&action_context)),
+        (
+            2,
+            vec![delivery_text(
+                Engine::Claude,
+                1,
+                &attachments::append_paths_to_message("first".to_owned(), &paths)
+            )],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn holding_for_an_idle_session_delivers_without_another_event(action_context: ActionContext) {
+    save_idle(&action_context, Engine::Claude);
+    let (sent, sent_receiver) = tokio::sync::oneshot::channel();
+    action_context.set_after_message(move || {
+        let _ = sent.send(());
+    });
+
+    action_context
+        .router()
+        .oneshot(post(
+            "/sessions/fixture-session/messages",
+            json!({ "content": "first", "messageId": message_id(1), "whenIdle": true }),
+        ))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), sent_receiver)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        calls(&action_context),
+        vec![delivery_text(Engine::Claude, 1, "first")]
+    );
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Busy {
+    Running,
+    BackgroundTask,
+    Subagent,
+    Permission,
+    CodexThread,
+}
+
+#[rstest]
+#[case::claude_running(Engine::Claude, Busy::Running)]
+#[case::claude_background_task(Engine::Claude, Busy::BackgroundTask)]
+#[case::claude_subagent(Engine::Claude, Busy::Subagent)]
+#[case::claude_permission(Engine::Claude, Busy::Permission)]
+#[case::codex_running(Engine::Codex, Busy::Running)]
+#[case::codex_background_task(Engine::Codex, Busy::BackgroundTask)]
+#[case::codex_subagent(Engine::Codex, Busy::Subagent)]
+#[case::codex_permission(Engine::Codex, Busy::Permission)]
+#[case::codex_active_thread(Engine::Codex, Busy::CodexThread)]
+#[tokio::test]
+async fn held_message_waits_until_the_session_is_idle(
+    #[case] engine: Engine,
+    #[case] busy: Busy,
+    action_context: ActionContext,
+) {
+    save_idle(&action_context, engine);
+    let mut session = idle_session(engine);
+    match busy {
+        Busy::Running => session.status = SessionStatus::Running,
+        Busy::BackgroundTask => {
+            session
+                .pending_bg_task_ids
+                .insert("fixture-task".to_owned());
+        }
+        Busy::Subagent => {
+            session
+                .pending_agent_task_ids
+                .insert("fixture-agent".to_owned());
+        }
+        Busy::Permission => {
+            session
+                .pending_permission_agent_ids
+                .insert("fixture-agent".to_owned());
+        }
+        Busy::CodexThread => *action_context.runtime.codex_idle.lock().unwrap() = false,
+    }
+    action_context.save_session(&session);
+    insert_held(&action_context, 1, "first");
+
+    process(&action_context).await;
+    let while_busy = calls(&action_context);
+    save_idle(&action_context, engine);
+    process(&action_context).await;
+
+    assert_eq!(
+        (while_busy, calls(&action_context)),
+        (Vec::new(), vec![delivery_text(engine, 1, "first")]),
+    );
+}
+
+#[rstest]
+#[case::claude_stopped(Engine::Claude, SessionStatus::Stopped, Some(4242))]
+#[case::claude_paused(Engine::Claude, SessionStatus::Paused, Some(4242))]
+#[case::codex_stopped(Engine::Codex, SessionStatus::Stopped, None)]
+#[case::codex_paused(Engine::Codex, SessionStatus::Paused, None)]
+#[tokio::test]
+async fn delivered_held_message_is_stored_like_a_sent_one(
+    #[case] engine: Engine,
+    #[case] status: SessionStatus,
+    #[case] receiver_pid: Option<u32>,
+    action_context: ActionContext,
+) {
+    save_idle(&action_context, engine);
+    let mut session = idle_session(engine);
+    session.status = status;
+    action_context.save_session(&session);
+    insert_held(&action_context, 1, "first");
+    let before = Utc::now();
+
+    process(&action_context).await;
+    let mut prompts =
+        store::watch_web_queued_prompts_from(&sessions_dir(&action_context), SESSION_ID).unwrap();
+    let delivered_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+    let sent_after_delivery = prompts.iter().all(|prompt| prompt.sent_at >= before);
+    for prompt in &mut prompts {
+        prompt.sent_at = delivered_at;
+    }
+
+    assert_eq!(
+        (sent_after_delivery, prompts),
+        (
+            true,
+            vec![store::WatchWebQueuedPrompt {
+                id: 1,
+                message_id: Some(message_id(1)),
+                content: "first".to_owned(),
+                action_event_kind: None,
+                action_event_data: None,
+                attachments: Vec::new(),
+                resolved: false,
+                receiver_pid,
+                sent_at: delivered_at,
+                hold: None,
+            }],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn delivered_held_message_appears_once_in_the_conversation(action_context: ActionContext) {
+    let transcript = action_context.temp_dir.path().join("transcript.jsonl");
+    save_idle(&action_context, Engine::Claude);
+    let mut session = idle_session(Engine::Claude);
+    session.transcript_path = Some(transcript.clone());
+    action_context.save_session(&session);
+    insert_held(&action_context, 1, "first");
+    process(&action_context).await;
+    let delivered = action_context.runtime.calls.lock().unwrap()[0]["content"].clone();
+    std::fs::write(
+        &transcript,
+        json!({
+            "type": "user",
+            "origin": { "kind": "peer", "from": "unknown" },
+            "timestamp": "2026-01-02T03:04:06Z",
+            "message": { "content": delivered },
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        conversation(&action_context).await,
+        json!([{
+            "type": "user",
+            "text": "first",
+            "queuedPromptId": message_id(1),
+            "timestamp": "2026-01-02T03:04:06+00:00",
+        }]),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn delivers_one_held_message_per_idle_in_order(action_context: ActionContext) {
+    save_idle(&action_context, Engine::Claude);
+    insert_held(&action_context, 1, "first");
+    insert_held(&action_context, 2, "second");
+    insert_held(&action_context, 3, "third");
+    let mut delivered = Vec::new();
+
+    for _ in 0..3 {
+        process(&action_context).await;
+        // No turn has started yet, so nothing more may go out.
+        process(&action_context).await;
+        delivered.push(calls(&action_context));
+        save_running(&action_context);
+        save_idle(&action_context, Engine::Claude);
+    }
+
+    let expected = [(1, "first"), (2, "second"), (3, "third")]
+        .map(|(number, body)| delivery_text(Engine::Claude, number, body));
+    assert_eq!(
+        delivered,
+        vec![
+            expected[..1].to_vec(),
+            expected[..2].to_vec(),
+            expected.to_vec(),
+        ],
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn pending_restart_goes_before_a_held_message(action_context: ActionContext) {
+    save_idle(&action_context, Engine::Claude);
+    insert_held(&action_context, 1, "first");
+    store::set_watch_web_restart_when_idle(&sessions_dir(&action_context), SESSION_ID, true)
+        .unwrap();
+    let resume_pending =
+        super::super::resume::PendingSessionResumes::new(action_context.resume_updates.clone());
+    let locks = action_context.session_action_locks.clone();
+
+    process_with(&action_context, &resume_pending, locks.clone())
+        .await
+        .unwrap();
+    process_with(&action_context, &resume_pending, locks.clone())
+        .await
+        .unwrap();
+    let before_resumed = calls(&action_context);
+    action_context.record_session_start(&idle_session(Engine::Claude));
+    process_with(&action_context, &resume_pending, locks)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (before_resumed, calls(&action_context)),
+        (
+            vec!["restart".to_owned()],
+            vec![
+                "restart".to_owned(),
+                delivery_text(Engine::Claude, 1, "first")
+            ],
+        ),
+    );
+}
+
+#[rstest]
+#[case::ended(true)]
+#[case::archived(false)]
+#[tokio::test]
+async fn session_that_is_over_leaves_held_messages_undelivered(
+    #[case] ended: bool,
+    action_context: ActionContext,
+) {
+    save_running(&action_context);
+    insert_held(&action_context, 1, "first");
+    let mut session = idle_session(Engine::Codex);
+    if ended {
+        session.status = SessionStatus::Ended;
+    } else {
+        session.archived_at = Some(Utc::now());
+    }
+    action_context.save_session(&session);
+    let after_end = holds(&action_context);
+
+    save_idle(&action_context, Engine::Codex);
+    process(&action_context).await;
+    let after_resume = (holds(&action_context), calls(&action_context));
+    let discarded = post_action(&action_context, 1, "discard").await["status"].clone();
+
+    let undelivered = vec![held("first", Some(WatchWebPromptHold::Undelivered))];
+    assert_eq!(
+        (after_end, after_resume, discarded, holds(&action_context)),
+        (
+            undelivered.clone(),
+            (undelivered, Vec::new()),
+            json!(StatusCode::OK.as_u16()),
+            Vec::new(),
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn failed_delivery_keeps_the_message_as_undelivered(action_context: ActionContext) {
+    save_idle(&action_context, Engine::Claude);
+    insert_held(&action_context, 1, "first");
+    action_context.set_message_error("fixture delivery failure");
+
+    process(&action_context).await;
+    save_running(&action_context);
+    save_idle(&action_context, Engine::Claude);
+    process(&action_context).await;
+
+    assert_eq!(
+        (holds(&action_context), calls(&action_context)),
+        (
+            vec![held("first", Some(WatchWebPromptHold::Undelivered))],
+            vec![delivery_text(Engine::Claude, 1, "first")],
+        ),
+    );
+}
+
+#[rstest]
+#[case::marker_in_transcript(true, None)]
+#[case::no_marker(false, Some(WatchWebPromptHold::Undelivered))]
+#[tokio::test]
+async fn abandoned_delivery_is_settled_without_sending_again(
+    #[case] in_transcript: bool,
+    #[case] expected: Option<WatchWebPromptHold>,
+    action_context: ActionContext,
+) {
+    let transcript = action_context.temp_dir.path().join("transcript.jsonl");
+    let line = if in_transcript {
+        format!(
+            r#"{{"content":"<!-- armyknife-queued-prompt-id:{} -->"}}"#,
+            message_id(1)
+        )
+    } else {
+        "{}".to_owned()
+    };
+    std::fs::write(&transcript, line).unwrap();
+    let mut session = idle_session(Engine::Claude);
+    session.transcript_path = Some(transcript);
+    action_context.save_session(&session);
+    insert_held(&action_context, 1, "first");
+    // A process that stopped between taking the message and recording the result.
+    held_prompts::claim(&sessions_dir(&action_context), SESSION_ID, 1, Utc::now()).unwrap();
+
+    process(&action_context).await;
+
+    assert_eq!(
+        (holds(&action_context), calls(&action_context)),
+        (vec![held("first", expected)], Vec::new()),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn another_process_neither_resends_nor_cancels_a_delivery_in_progress(
+    action_context: ActionContext,
+) {
+    save_idle(&action_context, Engine::Claude);
+    insert_held(&action_context, 1, "first");
+    let (started, release) = action_context.block_next_message();
+    let resume_pending =
+        super::super::resume::PendingSessionResumes::new(action_context.resume_updates.clone());
+    // Separate session action locks stand for separate processes.
+    let first = process_with(&action_context, &resume_pending, Default::default());
+    let second = async {
+        started.await.unwrap();
+        let cancel = post_action(&action_context, 1, "cancel").await["status"].clone();
+        let other = process_with(&action_context, &resume_pending, Default::default());
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            release.send(()).unwrap();
+        };
+        let (other, ()) = tokio::join!(other, release);
+        other.unwrap();
+        cancel
+    };
+    let (first, cancel) = tokio::join!(first, second);
+    first.unwrap();
+
+    assert_eq!(
+        (cancel, holds(&action_context), calls(&action_context)),
+        (
+            json!(StatusCode::CONFLICT.as_u16()),
+            vec![held("first", None)],
+            vec![delivery_text(Engine::Claude, 1, "first")],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn cancel_returns_the_message_again_when_repeated(action_context: ActionContext) {
+    save_running(&action_context);
+    let attachments = sample_attachments();
+    action_context
+        .router()
+        .oneshot(post(
+            "/sessions/fixture-session/messages",
+            json!({
+                "content": "first",
+                "messageId": message_id(1),
+                "whenIdle": true,
+                "attachments": attachments,
+            }),
+        ))
+        .await
+        .unwrap();
+
+    let first = post_action(&action_context, 1, "cancel").await;
+    let second = post_action(&action_context, 1, "cancel").await;
+    let send_now = post_action(&action_context, 1, "send-now").await["status"].clone();
+    save_idle(&action_context, Engine::Claude);
+    process(&action_context).await;
+
+    let cancelled = json!({
+        "status": StatusCode::OK.as_u16(),
+        "body": { "ok": true, "content": "first", "attachments": attachments },
+    });
+    assert_eq!(
+        (
+            first,
+            second,
+            send_now,
+            holds(&action_context),
+            calls(&action_context)
+        ),
+        (
+            cancelled.clone(),
+            cancelled,
+            json!(StatusCode::CONFLICT.as_u16()),
+            Vec::new(),
+            Vec::new(),
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn cancel_keeps_the_message_when_an_attachment_is_unreadable(action_context: ActionContext) {
+    save_running(&action_context);
+    held_prompts::insert(
+        &sessions_dir(&action_context),
+        SESSION_ID,
+        &message_id(1),
+        "first",
+        &[store::WatchWebQueuedAttachment::File {
+            name: "missing.txt".to_owned(),
+            path: Some(
+                action_context
+                    .temp_dir
+                    .path()
+                    .join("missing.txt")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        }],
+        Utc::now(),
+    )
+    .unwrap();
+
+    let status = post_action(&action_context, 1, "cancel").await["status"].clone();
+
+    assert_eq!(
+        (status, holds(&action_context)),
+        (
+            json!(StatusCode::CONFLICT.as_u16()),
+            vec![held("first", Some(WatchWebPromptHold::Held))],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn rewind_moves_held_messages_to_the_new_session(action_context: ActionContext) {
+    let previous = idle_session(Engine::Claude);
+    action_context.save_session(&previous);
+    insert_held(&action_context, 1, "first");
+    let mut ended = previous.clone();
+    ended.status = SessionStatus::Ended;
+    let mut forked = previous;
+    forked.session_id = "fixture-fork".to_owned();
+
+    store::save_rewind_sessions(&sessions_dir(&action_context), &ended, &forked).unwrap();
+    let moved =
+        store::watch_web_queued_prompts_from(&sessions_dir(&action_context), "fixture-fork")
+            .unwrap()
+            .into_iter()
+            .map(|prompt| (prompt.content, prompt.hold))
+            .collect::<Vec<_>>();
+
+    assert_eq!(
+        (holds(&action_context), moved),
+        (
+            Vec::new(),
+            vec![held("first", Some(WatchWebPromptHold::Held))],
+        ),
+    );
+}
