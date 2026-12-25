@@ -1,3 +1,6 @@
+import '#components/new-session-panel.css'
+import '#components/new-session.css'
+
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { DirectorySearch } from '#components/directory-search'
@@ -11,9 +14,16 @@ const meta = {
     onSelect: () => undefined,
   },
   decorators: [
-    (Story) => (
-      <div style={{ width: 'min(680px, 100%)' }}>
-        <Story />
+    (Story, { args }) => (
+      <div
+        className={`new-session-panel is-pane${args.isMobile === true ? ' is-mobile' : ''}`}
+        style={{
+          width: args.isMobile === true ? '390px' : 'min(680px, 100%)',
+        }}
+      >
+        <div className="new-session-panel-search">
+          <Story />
+        </div>
       </div>
     ),
   ],
@@ -41,4 +51,9 @@ export const Loading: Story = {
   args: {
     state: createNewSessionStoryState({ isLoadingDirectories: true }),
   },
+}
+
+export const IPhoneRecentDirectories: Story = {
+  name: 'The iPhone candidate list shows names and timestamps without paths',
+  args: { isMobile: true },
 }

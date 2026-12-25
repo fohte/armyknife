@@ -306,22 +306,6 @@
   max-height: none;
 }
 
-.new-session-panel .session-directory-option {
-  min-height: 40px;
-  flex-direction: row;
-  gap: 10px;
-}
-
-.new-session-panel .session-directory-option > span:first-child {
-  min-width: 0;
-  flex: 1;
-}
-
-.new-session-panel .session-directory-option kbd {
-  flex: 0 0 auto;
-  font-family: var(--font-mono);
-}
-
 .new-session-panel .composer-status[role='alert'] {
   color: var(--aw-color-error);
 }

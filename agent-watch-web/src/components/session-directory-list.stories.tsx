@@ -16,10 +16,17 @@ const meta = {
     onActiveIndexChange: () => undefined,
     onSelect: () => undefined,
     showEnterKey: true,
+    now: new Date('2026-05-06T12:00:00Z'),
   },
   decorators: [
-    (Story) => (
-      <div style={{ maxHeight: '420px', width: '680px' }}>
+    (Story, { args }) => (
+      <div
+        className={`new-session-panel is-pane${args.isMobile === true ? ' is-mobile' : ''}`}
+        style={{
+          maxHeight: '420px',
+          width: args.isMobile === true ? '390px' : '680px',
+        }}
+      >
         <Story />
       </div>
     ),
@@ -46,4 +53,36 @@ export const DirectoryLoading: Story = {
 export const IPhoneDirectories: Story = {
   name: 'The iPhone directory list hides paths and keeps recent timestamps',
   args: { isMobile: true, showEnterKey: false },
+}
+
+export const UnevenNamesAndPaths: Story = {
+  name: 'Rows with names and paths of different lengths keep their timestamps aligned',
+  args: {
+    directories: [
+      {
+        path: '/Users/example/work/api',
+        source: 'recent',
+        lastUsedAt: '2026-05-06T10:00:00Z',
+      },
+      {
+        path: '/Users/example/repositories/example-org/notification-delivery-service',
+        source: 'recent',
+        lastUsedAt: '2026-04-01T10:00:00Z',
+      },
+      { path: '/Users/example/work/handbook', source: 'repo' },
+    ],
+  },
+}
+
+export const PathDoesNotFit: Story = {
+  name: 'A path too long for one line is cut off before the timestamp and the Enter key',
+  args: {
+    directories: [
+      {
+        path: `/Users/example/${'deeply-nested-folder/'.repeat(6)}example-org/notification-delivery-service`,
+        source: 'recent',
+        lastUsedAt: '2026-05-06T10:00:00Z',
+      },
+    ],
+  },
 }
