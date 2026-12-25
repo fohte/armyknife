@@ -29,3 +29,8 @@ type Story = StoryObj<typeof meta>
 export const HeaderControls: Story = {
   name: 'Mobile navigation and search controls sit beside the brand',
 }
+
+export const ActivityFailed: Story = {
+  name: 'The navigation button is marked while Activity has a failed action',
+  args: { activityFailed: true },
+}

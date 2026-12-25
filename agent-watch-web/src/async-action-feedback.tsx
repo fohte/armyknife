@@ -19,6 +19,7 @@ import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
 
 export {
   useAsyncActionStarter,
+  useHasFailedAsyncAction,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback-hooks'
 export type {

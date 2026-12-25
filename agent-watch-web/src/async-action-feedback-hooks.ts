@@ -5,7 +5,10 @@ import {
   AsyncActionFeedbackContext,
   type AsyncActionFeedbackValue,
 } from '#async-action-feedback-context'
-import type { StartAsyncActionOptions } from '#async-action-model'
+import {
+  isAsyncActionFailureStatus,
+  type StartAsyncActionOptions,
+} from '#async-action-model'
 
 function useAsyncActionFeedback(): Result<AsyncActionFeedbackValue, Error> {
   const context = useContext(AsyncActionFeedbackContext)
@@ -32,4 +35,12 @@ export function useAsyncActionStarter(onProviderError: (error: Error) => void) {
 
 export function useOptionalAsyncActionFeedback() {
   return useContext(AsyncActionFeedbackContext)
+}
+
+export function useHasFailedAsyncAction() {
+  return (
+    useOptionalAsyncActionFeedback()?.actions.some((action) =>
+      isAsyncActionFailureStatus(action.status),
+    ) ?? false
+  )
 }

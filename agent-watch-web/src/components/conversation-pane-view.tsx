@@ -6,7 +6,7 @@ import { Button } from '@fohte/ui/button'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
-  isAsyncActionFailureStatus,
+  useHasFailedAsyncAction,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import { useAgentUsageContext } from '#components/agent-usage-context'
@@ -110,6 +110,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     onSelectWorkType,
   } = props
   const actionFeedback = useOptionalAsyncActionFeedback()
+  const activityFailed = useHasFailedAsyncAction()
   const { usage } = useAgentUsageContext()
   const [mergeBandTarget, setMergeBandTarget] = useState<HTMLDivElement | null>(
     null,
@@ -271,11 +272,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         session={session}
         mergeBandTarget={mergeBandTarget}
         pullRequestListTarget={pullRequestListTarget}
-        activityFailed={
-          actionFeedback?.actions.some((action) =>
-            isAsyncActionFailureStatus(action.status),
-          ) ?? false
-        }
+        activityFailed={activityFailed}
         mobileNavOpen={mobileNavOpen}
         vibeMode={vibeMode}
         actions={actions}
