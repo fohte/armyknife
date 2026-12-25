@@ -1,0 +1,63 @@
+.conversation-merge-band-slot {
+  display: flex;
+  width: 100%;
+  flex: 0 0 auto;
+  flex-direction: column;
+}
+
+.conversation-pane[data-mobile='true'] .conversation-merge-band-slot {
+  min-height: 0;
+  flex: 0 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.conversation-merge-band-slot:has(> .merge-band.is-fold) {
+  /* The line plus the band's top border. */
+  min-height: 37px;
+  flex: 0 1 auto;
+}
+
+/* The large shrink factor makes the open merge list give up its height before
+   the pending cards below it lose any. */
+.conversation-merge-band-slot:has(> .merge-band > .merge-band-list) {
+  /* The list's border stays when the list has no height left. */
+  min-height: 38px;
+  flex-shrink: 9999;
+}
+
+/* An open pending card can give up the height, so one pull request stays
+   visible in the list. */
+.conversation-merge-band-slot:has(> .merge-band > .merge-band-list):has(
+    ~ .pending-cards .pending-cards-panel:not([hidden])
+  ) {
+  min-height: 74px;
+}
+
+/* On a very short phone screen the line gives way to the send button, unless
+   pending cards can give up the height instead. */
+.conversation-pane[data-mobile='true']
+  .conversation-merge-band-slot:has(> .merge-band.is-fold) {
+  min-height: 0;
+}
+
+.conversation-pane[data-mobile='true']
+  .conversation-merge-band-slot:has(> .merge-band.is-fold):has(
+    ~ .pending-cards
+  ) {
+  min-height: 45px;
+}
+
+.conversation-pane[data-mobile='true']
+  .conversation-merge-band-slot:has(> .merge-band > .merge-band-list):has(
+    ~ .pending-cards
+  ) {
+  min-height: 46px;
+}
+
+.conversation-pane[data-mobile='true']
+  .conversation-merge-band-slot:has(> .merge-band > .merge-band-list):has(
+    ~ .pending-cards .pending-cards-panel:not([hidden])
+  ) {
+  min-height: 98px;
+}

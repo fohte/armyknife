@@ -35,7 +35,10 @@ export function sessionWaitingForCritReview(
 export function sampleTodo(
   session: Session,
   seq: number,
-  { folded = false }: { folded?: boolean } = {},
+  {
+    folded = false,
+    detail = null,
+  }: { folded?: boolean; detail?: string | null } = {},
 ): PendingCard {
   return {
     sessionId: session.id,
@@ -45,7 +48,7 @@ export function sampleTodo(
       type: 'todo',
       seq,
       title: `Sample to-do ${String(seq)}`,
-      detail: null,
+      detail,
       folded,
       addedFolded: false,
       completed: false,

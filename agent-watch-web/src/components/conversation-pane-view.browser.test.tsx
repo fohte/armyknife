@@ -543,3 +543,144 @@ it('counts the running work in the status band of a pending restart', () => {
     container.querySelector('.conversation-status-band-counts')?.textContent,
   ).toBe('Subagents (1)')
 })
+
+function renderWithPullRequests(
+  height: number,
+  {
+    isMobile = true,
+    pendingDescendantCards = [],
+  }: { isMobile?: boolean; pendingDescendantCards?: PendingCard[] } = {},
+) {
+  const width = isMobile ? 390 : 800
+  container.style.cssText = `position: fixed; inset: 0 auto auto 0; width: ${String(width)}px; height: ${String(height)}px`
+  const pullRequests = Array.from({ length: 9 }, (_, index) => ({
+    number: 42 + index,
+    state: 'Open' as const,
+    owner: 'example-org',
+    repo: 'example-service',
+    title: `Update service ${String(index)}`,
+    url: `https://github.com/example-org/example-service/pull/${String(42 + index)}`,
+    headSha: `fixture-head-${String(index)}`,
+    ciState: 'Successful' as const,
+    isCurrentBranch: index === 0,
+  }))
+  renderConversation({
+    session: {
+      ...parent,
+      pullRequest: pullRequests[0] ?? null,
+      pullRequests,
+    },
+    messages: [],
+    pendingDescendantCards,
+    isMobile,
+  })
+}
+
+function press(selector: string) {
+  act(() => {
+    requireElement(container.querySelector<HTMLButtonElement>(selector)).click()
+  })
+}
+
+const sendButton = '.conversation-composer [aria-label="Send message"]'
+
+function boundsOf(selector: string) {
+  return requireElement(
+    container.querySelector(selector),
+  ).getBoundingClientRect()
+}
+
+function isInPane(selector: string) {
+  const pane = boundsOf('.conversation-pane')
+  const bounds = boundsOf(selector)
+  return (
+    bounds.height > 0 && bounds.top >= pane.top && bounds.bottom <= pane.bottom
+  )
+}
+
+it('keeps the send button on a very short phone screen with the merge list open', () => {
+  renderWithPullRequests(260)
+  press('.merge-band-line')
+  const snapshot = () => ({
+    mergeRows: container.querySelectorAll('.merge-band-row').length,
+    sendButtonVisible: isInPane(sendButton),
+  })
+
+  expect(snapshot()).toEqual({ mergeRows: 9, sendButtonVisible: true })
+})
+
+const phone = { screen: 'phone', isMobile: true, height: 450, rowHeight: 52 }
+const desktop = {
+  screen: 'desktop',
+  isMobile: false,
+  height: 800,
+  rowHeight: 36,
+}
+const mergeList = {
+  opened: 'the merge list',
+  lines: ['.merge-band-line'],
+}
+const longTodo = {
+  opened: 'a long to-do',
+  lines: ['.pending-cards-line'],
+}
+const both = {
+  opened: 'the merge list and a long to-do',
+  lines: ['.merge-band-line', '.pending-cards-line'],
+}
+
+it.each([
+  { ...phone, ...mergeList },
+  { ...phone, ...longTodo },
+  { ...phone, ...both },
+  { ...desktop, ...both },
+])(
+  'cuts no line on a short $screen screen with $opened open',
+  ({ isMobile, height, rowHeight, lines: opened }) => {
+    // Long enough that the open card does not fit the screen.
+    const detail = 'Sample step.\n\n'.repeat(60)
+    renderWithPullRequests(height, {
+      isMobile,
+      pendingDescendantCards: [sampleTodo(parent, 1, { detail })],
+    })
+    opened.forEach(press)
+    // From the top of the screen down.
+    const stacked = [
+      '.merge-band-line',
+      '.pending-cards',
+      '.conversation-status-band',
+      sendButton,
+    ]
+    const snapshot = () => ({
+      opened: opened.map((selector) =>
+        container.querySelector(selector)?.getAttribute('aria-expanded'),
+      ),
+      mergeLineCut:
+        boundsOf('.merge-band-line').bottom >
+        boundsOf('.conversation-merge-band-slot').bottom,
+      listShorterThanRow: Array.from(
+        container.querySelectorAll('.merge-band-list'),
+        (list) => list.clientHeight < rowHeight,
+      ),
+      todoLineCut:
+        boundsOf('.pending-cards-line').bottom >
+        boundsOf('.pending-cards').bottom,
+      outsidePane: stacked.filter((selector) => !isInPane(selector)),
+      overlapping: stacked.filter((selector, index) => {
+        const next = stacked[index + 1]
+        return (
+          next !== undefined && boundsOf(selector).bottom > boundsOf(next).top
+        )
+      }),
+    })
+
+    expect(snapshot()).toEqual({
+      opened: opened.map(() => 'true'),
+      mergeLineCut: false,
+      listShorterThanRow: opened.includes('.merge-band-line') ? [false] : [],
+      todoLineCut: false,
+      outsidePane: [],
+      overlapping: [],
+    })
+  },
+)

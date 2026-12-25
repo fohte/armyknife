@@ -1,5 +1,6 @@
 import '#components/conversation-pane.css'
 import '#components/conversation-pane-view.css'
+import '#components/conversation-merge-band-slot.css'
 
 import { Button } from '@fohte/ui/button'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
