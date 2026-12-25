@@ -259,7 +259,11 @@ fn prepare_restored_pane(
             if !matches!(status, SessionStatus::Paused | SessionStatus::Ended) {
                 plan.pause_candidate = Some(PauseCandidate {
                     session_id: pane_session.session_id.clone(),
-                    pane_targets: vec![(pane_info.pane_pid, engine)],
+                    pane_targets: pane_info
+                        .pane_pid
+                        .map(|pane_pid| (pane_pid, engine))
+                        .into_iter()
+                        .collect(),
                     status,
                     updated_at,
                 });
@@ -503,7 +507,7 @@ mod tests {
             window_index: 2,
             pane_index: 0,
             pane_id: "%9".to_string(),
-            pane_pid: 321,
+            pane_pid: Some(321),
             pane_current_path: "/fixture/worktree".to_string(),
         }
     }
@@ -698,6 +702,46 @@ mod tests {
             PaneRestorePlan {
                 commands: restore_pane_commands("%9", "fixture-session"),
                 pause_candidate,
+                warnings: Vec::new(),
+            },
+        );
+    }
+
+    #[rstest]
+    fn plans_a_pause_check_without_processes_for_a_dead_pane(
+        sessions_dir: TempDir,
+        stored_session: Session,
+        restored_pane_session: RestoredPaneSession,
+        restored_pane_info: PaneInfoWithPid,
+        restored_tmux_info: TmuxInfo,
+    ) {
+        let dead_pane = PaneInfoWithPid {
+            pane_pid: None,
+            ..restored_pane_info
+        };
+
+        let plan = prepare_restored_pane(
+            sessions_dir.path(),
+            &restored_pane_session,
+            &dead_pane,
+            &restored_tmux_info,
+            Ok(Some((
+                SessionStatus::Stopped,
+                stored_session.updated_at,
+                Engine::Claude,
+            ))),
+        );
+
+        assert_eq!(
+            plan,
+            PaneRestorePlan {
+                commands: restore_pane_commands("%9", "fixture-session"),
+                pause_candidate: Some(PauseCandidate {
+                    session_id: "fixture-session".to_string(),
+                    pane_targets: Vec::new(),
+                    status: SessionStatus::Stopped,
+                    updated_at: stored_session.updated_at,
+                }),
                 warnings: Vec::new(),
             },
         );

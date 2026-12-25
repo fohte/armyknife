@@ -89,7 +89,8 @@ pub struct PaneInfoWithPid {
     pub window_index: u32,
     pub pane_index: u32,
     pub pane_id: String,
-    pub pane_pid: u32,
+    /// `None` for a pane without a process, such as a dead pane.
+    pub pane_pid: Option<u32>,
     pub pane_current_path: String,
 }
 
@@ -154,7 +155,10 @@ fn parse_pane_with_pid_line(line: &str) -> Option<PaneInfoWithPid> {
         window_index: parts.next()?.parse().ok()?,
         pane_index: parts.next()?.parse().ok()?,
         pane_id: parts.next()?.to_string(),
-        pane_pid: parts.next()?.parse().ok()?,
+        pane_pid: match parts.next()? {
+            "" => None,
+            pid => Some(pid.parse().ok()?),
+        },
         pane_current_path: parts.next()?.to_string(),
     })
 }
@@ -203,7 +207,7 @@ mod tests {
             window_index: 0,
             pane_index: 1,
             pane_id: "%5".to_string(),
-            pane_pid: 12345,
+            pane_pid: Some(12345),
             pane_current_path: "/fixture/worktree".to_string(),
         })
     )]
@@ -215,7 +219,7 @@ mod tests {
             window_index: 1,
             pane_index: 2,
             pane_id: "%3".to_string(),
-            pane_pid: 99999,
+            pane_pid: Some(99999),
             pane_current_path: "/fixture/repo".to_string(),
         })
     )]
@@ -227,8 +231,21 @@ mod tests {
             window_index: 0,
             pane_index: 1,
             pane_id: "%5".to_string(),
-            pane_pid: 12345,
+            pane_pid: Some(12345),
             pane_current_path: "/fixture/work tree\tcopy".to_string(),
+        })
+    )]
+    // `list-panes` leaves both the PID and the current path of a dead pane empty.
+    #[case::dead_pane(
+        "main\teditor\t0\t1\t%5\t\t",
+        Some(PaneInfoWithPid {
+            session_name: "main".to_string(),
+            window_name: "editor".to_string(),
+            window_index: 0,
+            pane_index: 1,
+            pane_id: "%5".to_string(),
+            pane_pid: None,
+            pane_current_path: String::new(),
         })
     )]
     #[case::missing_current_path("main\twindow\t0\t1\t%5\t12345", None)]

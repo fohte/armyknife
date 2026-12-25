@@ -165,7 +165,8 @@ pub(crate) fn list_all_pane_process_info_for_socket(
     option: &str,
     legacy_option: &str,
 ) -> Result<Vec<PaneProcessInfo>> {
-    let format = format!("#{{pane_id}}\t#{{pane_pid}}\t#{{{option}}}\t#{{{legacy_option}}}");
+    let format =
+        format!("#{{pane_id}}\t#{{pane_pid}}\t#{{{option}}}\t#{{{legacy_option}}}\t#{{pane_dead}}");
     let output = run_tmux_output_for_socket(socket_path, &["list-panes", "-a", "-F", &format])?;
     parse_pane_process_info_output(&output, socket_path)
 }
@@ -179,7 +180,8 @@ fn parse_pane_process_info_output(
         .map(|line| {
             let pane = parse_pane_process_info_line(line)
                 .map_err(|error| TmuxError::Internal(error.to_string()))?;
-            if pane.pane_pid.is_none() {
+            // A dead pane is expected to have no process.
+            if pane.pane_pid.is_none() && line.split('\t').nth(4) != Some("1") {
                 tracing::warn!(
                     event = "tmux.pane_without_process",
                     pane_id = %pane.pane_id,
@@ -469,6 +471,15 @@ pub fn kill_pane_for_socket(socket_path: Option<&str>, pane_id: &str) -> Result<
     run_tmux_for_socket(socket_path, &["kill-pane", "-t", pane_id])
 }
 
+/// Returns whether a pane outlived its process (`remain-on-exit`). A missing pane is not dead.
+pub fn is_pane_dead_for_socket(socket_path: Option<&str>, pane_id: &str) -> Result<bool> {
+    run_tmux_output_for_socket(
+        socket_path,
+        &["display-message", "-p", "-t", pane_id, "#{pane_dead}"],
+    )
+    .map(|output| output == "1")
+}
+
 /// Returns a pane's current command from its recorded server.
 pub fn get_pane_current_command_for_socket(
     socket_path: Option<&str>,
@@ -481,14 +492,17 @@ pub fn get_pane_current_command_for_socket(
             "-p",
             "-t",
             pane_id,
-            "#{pane_current_command}",
+            // tmux keeps naming the start command of a dead pane, though nothing
+            // runs there; report it as an idle shell so it can be respawned.
+            "#{?pane_dead,sh,#{pane_current_command}}",
         ],
     )
     .ok()?;
     (!output.is_empty()).then_some(output)
 }
 
-/// Restarts a pane on its recorded server with `command`.
+/// Restarts a pane on its recorded server with `command`, and lets the pane close
+/// again when that command's process exits.
 pub fn respawn_pane_for_socket(
     socket_path: Option<&str>,
     pane_id: &str,
@@ -499,7 +513,7 @@ pub fn respawn_pane_for_socket(
 }
 
 fn respawn_pane_args(pane_id: &str, cwd: &Path, command: &str) -> Vec<OsString> {
-    [
+    let mut args: Vec<OsString> = [
         OsString::from("respawn-pane"),
         OsString::from("-k"),
         OsString::from("-c"),
@@ -508,7 +522,14 @@ fn respawn_pane_args(pane_id: &str, cwd: &Path, command: &str) -> Vec<OsString> 
         OsString::from(pane_id),
         OsString::from(command),
     ]
-    .into()
+    .into();
+    // tmux skips the chained commands when the respawn fails.
+    for option in ["remain-on-exit", "remain-on-exit-format"] {
+        args.extend(
+            [";", "set-option", "-p", "-u", "-q", "-t", pane_id, option].map(OsString::from),
+        );
+    }
+    args
 }
 
 #[cfg(test)]
@@ -611,6 +632,22 @@ mod tests {
                 "-t",
                 "%fixture",
                 "a agent resume",
+                ";",
+                "set-option",
+                "-p",
+                "-u",
+                "-q",
+                "-t",
+                "%fixture",
+                "remain-on-exit",
+                ";",
+                "set-option",
+                "-p",
+                "-u",
+                "-q",
+                "-t",
+                "%fixture",
+                "remain-on-exit-format",
             ],
         );
     }
@@ -844,9 +881,10 @@ mod tests {
     #[test]
     fn warns_about_each_pane_without_process() {
         let output = indoc! {"
-            %47\t\t\t
-            %48\t7102\t\t
+            %47\t\t\t\t0
+            %48\t7102\t\t\t0
             %49
+            %50\t\t\t\t1
         "};
 
         let (_, events) = capture_json_events(tracing::Level::WARN, || {

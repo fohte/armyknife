@@ -17,9 +17,12 @@ pub(crate) fn stop_agent(session: &Session, graceful_codex_quit: bool) -> Result
     let Some(tmux_info) = session.tmux_info.as_ref() else {
         bail!("session has no tmux pane");
     };
-    let pane_pid =
-        tmux::get_pane_pid_for_socket(tmux_info.socket_path.as_deref(), &tmux_info.pane_id)?
-            .context("session pane is no longer available")?;
+    let socket_path = tmux_info.socket_path.as_deref();
+    if tmux::is_pane_dead_for_socket(socket_path, &tmux_info.pane_id)? {
+        return Ok(StopOutcome::NotStopped);
+    }
+    let pane_pid = tmux::get_pane_pid_for_socket(socket_path, &tmux_info.pane_id)?
+        .context("session pane is no longer available")?;
     let snapshot = ProcessSnapshot::capture().context("could not inspect running processes")?;
     let Some(agent_pid) =
         snapshot.find_self_or_descendant_by_command(pane_pid, session.engine.process_name(), 64)

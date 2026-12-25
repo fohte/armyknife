@@ -36,10 +36,10 @@ pub(crate) use server::{PaneProcessInfo, list_all_pane_process_info_for_socket};
 pub use server::{
     capture_pane_for_socket, capture_pane_with_escapes_for_socket, current_socket_path,
     focus_pane_for_socket, get_pane_current_command_for_socket, get_pane_option_for_socket,
-    get_pane_pid_for_socket, is_pane_alive_for_socket, kill_pane_for_socket,
-    list_all_pane_ids_for_socket, respawn_pane_for_socket, send_keys_for_socket,
-    send_keys_if_pane_command_matches_for_socket, send_keys_sequence_for_socket,
-    send_sigterm_to_pane_for_socket, set_pane_option_for_socket,
+    get_pane_pid_for_socket, is_pane_alive_for_socket, is_pane_dead_for_socket,
+    kill_pane_for_socket, list_all_pane_ids_for_socket, respawn_pane_for_socket,
+    send_keys_for_socket, send_keys_if_pane_command_matches_for_socket,
+    send_keys_sequence_for_socket, send_sigterm_to_pane_for_socket, set_pane_option_for_socket,
 };
 pub(crate) use server::{run_tmux_for_socket, run_tmux_output_for_socket};
 
@@ -278,11 +278,12 @@ pub fn kill_pane(pane_id: &str) -> Result<()> {
 
 /// Get all pane IDs whose working directories are inside the given path.
 pub fn get_pane_ids_in_path(path: &str) -> Vec<String> {
-    let output =
-        match run_tmux_output(&["list-panes", "-a", "-F", "#{pane_current_path}\t#{pane_id}"]) {
-            Ok(output) => output,
-            Err(_) => return Vec::new(),
-        };
+    // A dead pane has no current path, so it is located by where it started.
+    let format = "#{?pane_dead,#{pane_start_path},#{pane_current_path}}\t#{pane_id}";
+    let output = match run_tmux_output(&["list-panes", "-a", "-F", format]) {
+        Ok(output) => output,
+        Err(_) => return Vec::new(),
+    };
 
     pane_ids_in_path(&output, path)
 }

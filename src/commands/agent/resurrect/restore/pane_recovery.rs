@@ -186,7 +186,7 @@ mod tests {
             window_index: 2,
             pane_index: 0,
             pane_id: "%9".to_string(),
-            pane_pid: 321,
+            pane_pid: Some(321),
             pane_current_path: "/fixture/worktree".to_string(),
         }
     }
