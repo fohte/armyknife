@@ -1180,6 +1180,7 @@ function renderLinkedWindowView(
   messages: readonly ChatItem[],
   latestMessages: readonly ChatItem[],
   onBackToLatest: () => void,
+  newerMessages: readonly ChatItem[] = [],
 ) {
   renderedSessionIds.add(session.id)
   root ??= createRoot(container)
@@ -1196,6 +1197,7 @@ function renderLinkedWindowView(
           latestStart={100}
           linkedWindowMessages={messages}
           linkedWindowStart={0}
+          newerMessages={newerMessages}
           newerStart={messages.length}
           linkedWindow
           onBackToLatest={onBackToLatest}
@@ -22205,36 +22207,47 @@ const lookalikeRows = [
       text: `Report ${String(minute)}.`,
     }),
   },
+  {
+    type: 'assistant',
+    row: (minute: number): ChatItem => ({
+      type: 'assistant',
+      text: '<details>\n<summary>Log</summary>\n\nBody\n\n</details>',
+      timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
+    }),
+  },
 ]
 
-function toolSummaryElements() {
+function foldToggles() {
   return Array.from(
-    container.querySelectorAll<HTMLDetailsElement>('.chat-tool-summary'),
+    container.querySelectorAll<HTMLElement>(
+      '.chat-tool-summary > summary, .markdown-details-summary',
+    ),
   )
 }
 
-function clickToolSummary(position: number) {
+function clickFold(position: number) {
   act(() => {
-    requireElement(
-      toolSummaryElements()[position]?.querySelector<HTMLElement>('summary') ??
-        null,
-    ).click()
+    requireElement(foldToggles()[position] ?? null).click()
   })
+}
+
+function foldStates() {
+  return foldToggles().map((toggle) =>
+    toggle.hasAttribute('aria-expanded')
+      ? toggle.getAttribute('aria-expanded') === 'true'
+      : toggle.closest('details')?.open,
+  )
 }
 
 it.each(lookalikeRows)(
   'keeps each $type row opened or closed when older rows arrive',
   ({ row }) => {
     renderConversationMessages([row(2), row(3)], 1)
-    clickToolSummary(0)
+    clickFold(0)
 
     renderConversationMessages([row(1), row(2), row(3)], 0)
 
-    expect(toolSummaryElements().map((details) => details.open)).toEqual([
-      false,
-      true,
-      false,
-    ])
+    expect(foldStates()).toEqual([false, true, false])
   },
 )
 
@@ -22245,40 +22258,39 @@ it.each(lookalikeRows)(
       linkedWindowMessages: readonly ChatItem[],
       newerMessages: readonly ChatItem[],
     ) => {
-      root ??= createRoot(container)
-      act(() => {
-        root?.render(
-          <ConversationPaneView
-            session={session}
-            messages={[]}
-            latestStart={100}
-            linkedWindow
-            linkedWindowMessages={linkedWindowMessages}
-            linkedWindowStart={0}
-            newerMessages={newerMessages}
-            newerStart={linkedWindowMessages.length}
-            actions={actions}
-            loading={false}
-            error={null}
-            onAction={() => Promise.resolve(true)}
-            onSelectSession={() => undefined}
-          />,
-        )
-      })
+      renderLinkedWindowView(
+        linkedWindowMessages,
+        [],
+        () => undefined,
+        newerMessages,
+      )
     }
     render([row(1)], [row(3)])
-    clickToolSummary(1)
+    clickFold(1)
 
     render([row(1), row(2), row(3)], [row(4)])
 
-    expect(toolSummaryElements().map((details) => details.open)).toEqual([
-      false,
-      false,
-      true,
-      false,
-    ])
+    expect(foldStates()).toEqual([false, false, true, false])
   },
 )
+
+it('keeps a subagent report open when its description arrives later', () => {
+  const report: ChatItem = {
+    type: 'subagent_report',
+    agent_id: 'fixture-agent',
+    agent_name: 'Explore',
+    text: 'Report.',
+  }
+  renderConversationMessages([report], 0)
+  clickFold(0)
+
+  renderConversationMessages(
+    [{ ...report, description: 'Check the fixture' }],
+    0,
+  )
+
+  expect(foldStates()).toEqual([true])
+})
 
 it('keeps message rows memoized when linked session metadata changes', async () => {
   const message: ChatItem = {
