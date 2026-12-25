@@ -390,6 +390,7 @@ export function useConversationScroll({
     onPruneOldMessagesRef,
     recentResolutionCardsRef,
     conversationAnchorOffsetsRef,
+    anchorExtraPaddingBottomRef,
   })
 
   const loadOlder = useCallback(() => {
