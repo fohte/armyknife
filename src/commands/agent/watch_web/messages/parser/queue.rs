@@ -493,6 +493,15 @@ mod tests {
         "#},
         vec![queued_user_at("Waiting request.", "2026-01-01T00:00:00+00:00")]
     )]
+    #[case::dropped_prompt_enqueued_without_text(
+        indoc! {r#"
+            {"type":"queue-operation","operation":"enqueue","content":null}
+            {"type":"queue-operation","operation":"enqueue","content":"Typed in the terminal."}
+            {"type":"queue-operation","operation":"remove","reason":"dropped_by_hook"}
+            {"type":"queue-operation","operation":"dequeue"}
+        "#},
+        vec![queued_user_at("Waiting request.", "2026-01-01T00:00:00+00:00")]
+    )]
     #[case::dropped_by_a_dequeue(
         indoc! {r#"
             {"type":"queue-operation","operation":"enqueue","content":"Cancelled request.\n<!-- armyknife-queued-prompt-id:fixture-message-8 -->"}

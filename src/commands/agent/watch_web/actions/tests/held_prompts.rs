@@ -1011,17 +1011,16 @@ async fn cancelling_a_delivered_message_sends_the_next_held_one(action_context: 
         let _ = sent.send(());
     });
 
-    let status =
-        cancel_with(&action_context, live_loaders(&action_context)).await["status"].clone();
+    let response = cancel_with(&action_context, live_loaders(&action_context)).await;
     tokio::time::timeout(Duration::from_secs(10), sent_receiver)
         .await
         .unwrap()
         .unwrap();
 
     assert_eq!(
-        (status, calls(&action_context)),
+        (response, calls(&action_context)),
         (
-            json!(StatusCode::OK.as_u16()),
+            cancelled_first(),
             vec![
                 delivery_text(Engine::Claude, 1, "first"),
                 delivery_text(Engine::Claude, 2, "second"),
@@ -1041,13 +1040,20 @@ async fn cancel_does_not_wait_for_the_session_action_lock(action_context: Action
     )
     .await;
 
-    let status = tokio::time::timeout(
+    let response = tokio::time::timeout(
         Duration::from_secs(10),
         post_action(&action_context, 1, "cancel"),
     )
     .await
-    .unwrap()["status"]
-        .clone();
+    .unwrap();
 
-    assert_eq!(status, json!(StatusCode::OK.as_u16()));
+    assert_eq!(response, cancelled_first());
+}
+
+/// The response that takes back the message "first", sent without attachments.
+fn cancelled_first() -> Value {
+    json!({
+        "status": StatusCode::OK.as_u16(),
+        "body": { "ok": true, "content": "first", "attachments": [] },
+    })
 }
