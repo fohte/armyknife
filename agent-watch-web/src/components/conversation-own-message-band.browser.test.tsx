@@ -466,9 +466,9 @@ it.each([
     expected: secondBand,
   },
   {
-    name: 'an arrow key with ⌥',
+    name: 'a page key with ⌥',
     input: () => {
-      dispatchOnScroll(keyDown('ArrowLeft', { altKey: true }))
+      dispatchOnScroll(keyDown('PageUp', { altKey: true }))
     },
     expected: secondBand,
   },
