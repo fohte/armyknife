@@ -31,7 +31,8 @@ export function useLinkedMessageLookupFailure(
       // so it has the same request and leaves the error for the one after it.
       if (lookup !== null || carried?.request !== request)
         jumpError.current = null
-      if (lookup === null) return carried?.message ?? null
+      const carriedError = carried?.message ?? null
+      if (lookup === null) return carriedError
       const { messageResult, aroundFailure, aroundMessageId } = lookup
       const failure =
         messageResult.isErr() && !aroundFailure.messageNotFound
@@ -41,7 +42,7 @@ export function useLinkedMessageLookupFailure(
       setFailedMessageId(
         failure === null || drop !== undefined ? null : aroundMessageId,
       )
-      if (failure === null || drop === undefined) return null
+      if (failure === null || drop === undefined) return carriedError
       jumpError.current = { message: failure, request }
       drop()
       return failure
