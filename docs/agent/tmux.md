@@ -57,7 +57,11 @@ set -g @resurrect-hook-post-restore-all '$HOME/.cargo/bin/a agent tmux resurrect
 
 Use `$HOME` instead of `~` in these option values because tmux escapes a leading tilde before tmux-resurrect evaluates the hook.
 
-Restore reattaches session IDs to restored panes and does not start agent processes. If a saved pane is missing but its tmux session, session record, and working directory still exist, armyknife creates a `restore-<session_id>` window for it. If a pane is restored but its session record is missing, armyknife rebuilds the record as paused. An existing nonterminal record whose pane has no live agent process is also marked paused; resume these sessions from the TUI, watch-web, or their pane. If a required tmux session or working directory is unavailable, restoration skips that pane and logs a warning. If the session database cannot be read, restore only reapplies the pane's session-ID option and logs a warning.
+Restore reattaches session IDs to restored panes and does not start agent processes. If a saved pane is missing but its tmux session, session record, and working directory still exist, armyknife creates a `restore-<session_id>` window for it. If a pane is restored but its session record is missing, armyknife rebuilds the record as paused. An existing nonterminal record whose pane has no live agent process is also marked paused; resume these sessions from the TUI or watch-web, or from their pane until [sweep releases it](#panes-of-paused-sessions). If a required tmux session or working directory is unavailable, restoration skips that pane and logs a warning. If the session database cannot be read, restore only reapplies the pane's session-ID option and logs a warning.
+
+## Panes of paused sessions
+
+A paused session keeps its pane, but [sweep](sweep.md#panes-of-paused-sessions) ends the shell in it to return the pty. The dead pane takes no input; resume the session from `a agent watch` or watch-web.
 
 ## Paused-pane marker
 

@@ -15,6 +15,7 @@ pub(super) enum Pass {
     MergedClose,
     WaitCheck,
     LeftoverProcesses,
+    PaneRelease,
     Redelivery,
 }
 

@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 51] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 52] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -496,5 +496,29 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 51] = [
         "add_watch_web_leftover_processes",
         "ALTER TABLE watch_web_session_state
          ADD COLUMN leftover_processes TEXT;",
+    ),
+    // The panes of sessions already paused when this is applied are left alone
+    // until they leave `paused`.
+    MigrationEntry::new(
+        "create_agent_pane_release_exemption",
+        "CREATE TABLE agent_pane_release_exemption (
+            session_id TEXT PRIMARY KEY NOT NULL
+        );
+        INSERT INTO agent_pane_release_exemption (session_id)
+            SELECT session_id FROM sessions
+            WHERE CASE WHEN json_valid(data)
+                THEN json_extract(data, '$.status') = 'paused' END;
+        CREATE TRIGGER agent_pane_release_exemption_leave_paused
+            AFTER UPDATE OF data ON sessions
+            WHEN CASE WHEN json_valid(NEW.data)
+                THEN json_extract(NEW.data, '$.status') IS NOT 'paused' END
+            BEGIN
+                DELETE FROM agent_pane_release_exemption WHERE session_id = NEW.session_id;
+            END;
+        CREATE TRIGGER agent_pane_release_exemption_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_pane_release_exemption WHERE session_id = OLD.session_id;
+            END;",
     ),
 ];
