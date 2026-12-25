@@ -41,6 +41,24 @@ run_with_timeout() {
     "$timeout_seconds" "$@"
 }
 
+# gh does not retry downloads itself. Only the successful attempt's stdout is passed on,
+# because a failed `gh api` also writes the error body there.
+retry() {
+  local delay
+  local output
+
+  for delay in 1 2 4 8 16; do
+    if output=$("$@"); then
+      printf '%s\n' "$output"
+      return 0
+    fi
+    echo "Retrying in ${delay}s: $*" >&2
+    sleep "$delay"
+  done
+  output=$("$@") || return
+  printf '%s\n' "$output"
+}
+
 binary_version() {
   "$1" --version | awk '{print $NF}'
 }
@@ -65,7 +83,7 @@ prepare_update_lookup() {
   local tag
   local has_asset
 
-  release_data=$(run_with_timeout 15 gh api "repos/fohte/armyknife/releases/latest")
+  release_data=$(retry run_with_timeout 15 gh api "repos/fohte/armyknife/releases/latest")
   tag=$(jq -r '.tag_name' <<< "$release_data")
   has_asset=$(jq --arg asset_name "$asset_name" 'any(.assets[]; .name == $asset_name)' <<< "$release_data")
   expected_update_version=$(version_after_latest_update "$build_version" "${tag#v}")
@@ -118,7 +136,7 @@ previous_version=
 release_page_number=1
 # The build often matches the latest release, so that target would not exercise a switch.
 while :; do
-  release_page=$(gh api "repos/fohte/armyknife/releases?per_page=100&page=$release_page_number")
+  release_page=$(retry gh api "repos/fohte/armyknife/releases?per_page=100&page=$release_page_number")
   release_tags=$(jq -r \
     --arg asset_name "$asset_name" \
     '.[] | select(.draft == false and .prerelease == false and any(.assets[]; .name == $asset_name)) | .tag_name' \
@@ -150,9 +168,10 @@ fi
 
 latest_version=${latest_tag#v}
 echo "Using previous release $previous_tag (version $previous_version)"
-gh release download "$latest_tag" \
+retry gh release download "$latest_tag" \
   --repo fohte/armyknife \
   --pattern "$asset_name" \
+  --clobber \
   --dir "$latest_dir"
 tar -xzf "$latest_dir/$asset_name" -C "$latest_dir"
 latest_binary="$latest_dir/a"
@@ -161,9 +180,10 @@ if [[ ! -x "$latest_binary" ]]; then
   exit 1
 fi
 
-gh release download "$previous_tag" \
+retry gh release download "$previous_tag" \
   --repo fohte/armyknife \
   --pattern "$asset_name" \
+  --clobber \
   --dir "$previous_dir"
 tar -xzf "$previous_dir/$asset_name" -C "$previous_dir"
 previous_binary="$previous_dir/a"
