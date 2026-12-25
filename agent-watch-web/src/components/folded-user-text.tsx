@@ -126,8 +126,10 @@ export function FoldedUserText({
   const openForHiddenFocus = (event: FocusEvent<HTMLDivElement>) => {
     const clip = event.currentTarget
     const target = event.target
+    // A click also focuses a link, one whose visible part was pressed.
     if (
       clip.style.maxHeight === '' ||
+      !target.matches(':focus-visible') ||
       target.getBoundingClientRect().bottom <=
         clip.getBoundingClientRect().bottom
     ) {

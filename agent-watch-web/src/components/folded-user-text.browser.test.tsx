@@ -3,6 +3,7 @@ import '#index.css'
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
 
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
@@ -230,6 +231,57 @@ it('does not fold a message for a details block the user opened', async () => {
   expect(view()).toEqual(whole)
 })
 
+it('folds a message for a details block that is written open', () => {
+  render(
+    `intro\n\n<details open>\n<summary>More</summary>\n\n${numbered(30)}\n\n</details>`,
+  )
+
+  expect(view().folded).toEqual(true)
+})
+
+it('keeps a queued message open once it is delivered', () => {
+  const queuedPromptId = 'fixture-queued'
+  render('', {
+    message: {
+      type: 'queued_user',
+      queuedPromptId,
+      content: [{ type: 'text', text: numbered(30) }],
+    },
+  })
+  click(toggle())
+  unmount()
+
+  render('', {
+    message: {
+      type: 'user',
+      id: 'fixture-delivered',
+      queuedPromptId,
+      text: numbered(30),
+    },
+  })
+
+  expect(view()).toEqual(opened)
+})
+
+it('stays folded when a link across the fold is clicked', async () => {
+  // The link would open another page.
+  container.addEventListener('click', (event) => {
+    event.preventDefault()
+  })
+  render(
+    `${numbered(9)}\n[${'sample link '.repeat(30)}](https://example.com)\n${numbered(10)}`,
+  )
+  const link = requireElement(clip().querySelector('a'))
+
+  await act(() => userEvent.click(link, { position: { x: 5, y: 5 } }))
+
+  expect(pressState(link)).toEqual({ folded: true, focused: true })
+})
+
+function pressState(pressed: Element) {
+  return { folded: view().folded, focused: document.activeElement === pressed }
+}
+
 it('leaves a message from another session whole', () => {
   render('', {
     message: {
@@ -382,6 +434,8 @@ it('opens the message when focus moves to a hidden link', async () => {
   await settle()
   const link = requireElement(clip().querySelector('a'))
 
+  // After a key press, a focus is one that the keyboard moved.
+  await act(() => userEvent.tab())
   act(() => {
     link.focus()
   })
