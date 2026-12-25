@@ -405,8 +405,16 @@ export type SkillSuggestion = {
   description: string
 }
 
+// How a permission request of the session ended.
+export type SettledPermission = {
+  requestId: string
+  outcome: 'approved' | 'rejected' | 'no answer'
+  settledAt: string
+}
+
 export type ConversationResponse = {
   messages: ChatItem[]
+  settledPermissions?: SettledPermission[]
   pendingDescendantCards?: PendingCard[]
   messageImageSources?: Record<string, Record<string, string | null>>
   confirmedQueuedPromptIds?: string[]
