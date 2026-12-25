@@ -3,7 +3,6 @@ import '#components/conversation-pane-view.css'
 import '#components/conversation-merge-band-slot.css'
 import '#components/conversation-keyboard.css'
 
-import { Button } from '@fohte/ui/button'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -11,6 +10,7 @@ import {
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import { useAgentUsageContext } from '#components/agent-usage-context'
+import { ConversationBackToLatest } from '#components/conversation-back-to-latest'
 import { ConversationLinkMissingNotice } from '#components/conversation-link-missing-notice'
 import { ConversationOwnMessageBand } from '#components/conversation-own-message-band'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
@@ -340,6 +340,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           data-linked-message-missing={
             linkedMessageMissing ? 'true' : undefined
           }
+          data-linked-window={linkedWindow ? 'true' : undefined}
         >
           {linkedMessageMissing ? (
             <ConversationLinkMissingNotice
@@ -386,16 +387,10 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
               ? {}
               : { actionHandlers: actionFeedback })}
           />
-          {linkedWindow ? (
-            <Button
-              className="conversation-back-to-latest"
-              type="button"
-              variant="outline"
-              onClick={handleBackToLatest}
-            >
-              Back to latest ↓
-            </Button>
-          ) : null}
+          <ConversationBackToLatest
+            scrollRef={conversationScrollRef}
+            onClick={handleBackToLatest}
+          />
         </div>
 
         <div
