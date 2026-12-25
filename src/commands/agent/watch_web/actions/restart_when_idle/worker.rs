@@ -632,4 +632,52 @@ mod tests {
             Vec::<String>::new(),
         );
     }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn worker_startup_settles_an_abandoned_delivery_without_sending_it(
+        action_context: ActionContext,
+    ) {
+        let mut session = session("fixture-session");
+        session.status = SessionStatus::Stopped;
+        session.updated_at = Utc::now() - chrono::Duration::seconds(11);
+        let sessions_dir = action_context.temp_dir.path().join("sessions");
+        store::save_session_to(&sessions_dir, &session).unwrap();
+        held_prompts::insert(
+            &sessions_dir,
+            &session.session_id,
+            "00000000-0000-4000-8000-000000000001",
+            "first",
+            &[],
+            Utc::now(),
+        )
+        .unwrap();
+        // A process that stopped between taking the message and recording the result.
+        held_prompts::claim(&sessions_dir, &session.session_id, 1, Utc::now()).unwrap();
+        let (_events_sender, events_receiver) = broadcast::channel(8);
+        let (shutdown_sender, shutdown_receiver) = watch::channel(false);
+        // The worker returns right after its startup scan.
+        shutdown_sender.send(true).unwrap();
+
+        run(
+            sessions_dir.clone(),
+            events_receiver,
+            shutdown_receiver,
+            action_context.runtime.clone(),
+            PendingSessionResumes::new(action_context.resume_updates.clone()),
+            action_context.session_action_locks.clone(),
+            RetryScheduler::default(),
+        )
+        .await;
+
+        let holds = store::watch_web_queued_prompts_from(&sessions_dir, &session.session_id)
+            .unwrap()
+            .into_iter()
+            .map(|prompt| prompt.hold)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            (holds, action_context.runtime.calls.lock().unwrap().clone()),
+            (vec![Some(WatchWebPromptHold::Undelivered)], Vec::new()),
+        );
+    }
 }
