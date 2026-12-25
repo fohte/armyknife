@@ -322,7 +322,7 @@ async fn process_pending_inner(
         }
         IdleDecision::Ready => match next_held {
             Some(prompt) => {
-                deliver_held(
+                held::deliver(
                     worker_context,
                     session_id,
                     session_with_pending,

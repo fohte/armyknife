@@ -107,7 +107,7 @@ fn calls(context: &ActionContext) -> Vec<String> {
 }
 
 /// The whole text that delivers a held message.
-fn sent(engine: Engine, number: u8, body: &str) -> String {
+fn delivery_text(engine: Engine, number: u8, body: &str) -> String {
     let text = formatdoc! {"
         {body}
         <!-- armyknife-queued-prompt-id:{id} -->",
@@ -268,7 +268,7 @@ async fn send_now_delivers_a_held_message_while_the_session_is_busy(action_conte
             json!({ "status": StatusCode::OK.as_u16(), "body": { "ok": true } }),
             (true, None),
             vec![held("first", None)],
-            vec![sent(Engine::Claude, 1, "first")],
+            vec![delivery_text(Engine::Claude, 1, "first")],
         ),
     );
 }
@@ -287,7 +287,7 @@ async fn delivered_message_is_no_longer_held(#[case] action: &str, action_contex
         (status, calls(&action_context)),
         (
             json!(StatusCode::CONFLICT.as_u16()),
-            vec![sent(Engine::Claude, 1, "first")]
+            vec![delivery_text(Engine::Claude, 1, "first")]
         ),
     );
 }
@@ -326,7 +326,7 @@ async fn held_message_is_delivered_with_its_attachments(action_context: ActionCo
         (paths.len(), calls(&action_context)),
         (
             2,
-            vec![sent(
+            vec![delivery_text(
                 Engine::Claude,
                 1,
                 &attachments::append_paths_to_message("first".to_owned(), &paths)
@@ -359,7 +359,7 @@ async fn holding_for_an_idle_session_delivers_without_another_event(action_conte
 
     assert_eq!(
         calls(&action_context),
-        vec![sent(Engine::Claude, 1, "first")]
+        vec![delivery_text(Engine::Claude, 1, "first")]
     );
 }
 
@@ -419,7 +419,7 @@ async fn held_message_waits_until_the_session_is_idle(
 
     assert_eq!(
         (while_busy, calls(&action_context)),
-        (Vec::new(), vec![sent(engine, 1, "first")]),
+        (Vec::new(), vec![delivery_text(engine, 1, "first")]),
     );
 }
 
@@ -524,7 +524,7 @@ async fn delivers_one_held_message_per_idle_in_order(action_context: ActionConte
     }
 
     let expected = [(1, "first"), (2, "second"), (3, "third")]
-        .map(|(number, body)| sent(Engine::Claude, number, body));
+        .map(|(number, body)| delivery_text(Engine::Claude, number, body));
     assert_eq!(
         delivered,
         vec![
@@ -562,7 +562,10 @@ async fn pending_restart_goes_before_a_held_message(action_context: ActionContex
         (before_resumed, calls(&action_context)),
         (
             vec!["restart".to_owned()],
-            vec!["restart".to_owned(), sent(Engine::Claude, 1, "first")],
+            vec![
+                "restart".to_owned(),
+                delivery_text(Engine::Claude, 1, "first")
+            ],
         ),
     );
 }
@@ -619,7 +622,7 @@ async fn failed_delivery_keeps_the_message_as_undelivered(action_context: Action
         (holds(&action_context), calls(&action_context)),
         (
             vec![held("first", Some(WatchWebPromptHold::Undelivered))],
-            vec![sent(Engine::Claude, 1, "first")],
+            vec![delivery_text(Engine::Claude, 1, "first")],
         ),
     );
 }
@@ -690,7 +693,7 @@ async fn another_process_neither_resends_nor_cancels_a_delivery_in_progress(
         (
             json!(StatusCode::CONFLICT.as_u16()),
             vec![held("first", None)],
-            vec![sent(Engine::Claude, 1, "first")],
+            vec![delivery_text(Engine::Claude, 1, "first")],
         ),
     );
 }
