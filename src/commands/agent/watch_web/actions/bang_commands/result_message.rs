@@ -54,7 +54,7 @@ pub(super) fn command_result_message(
 // Reads the message the same way as `command-result-message.ts`.
 pub(in crate::commands::agent::watch_web) fn is_command_result_message(message: &str) -> bool {
     regex_find!(
-        r"\ACommand (?:exited with code \d+|cancelled|timed out after \d+ (?:minutes|seconds)) in .+\.(?:\n\nRun from todo-\d+, which .+\.)?",
+        r"\ACommand (?:exited with code \d+|cancelled|timed out after \d+ (?:minutes|seconds)) in .+\.(?:\n\nRun from todo-\d+, which (?:is now done|was already closed|is still open(?:: other commands in it have not succeeded yet)?)\.)?",
         message
     )
     .and_then(|header| after_block(message.strip_prefix(header)?, "Command"))
@@ -125,7 +125,10 @@ mod tests {
     #[rstest]
     #[case::exited(false, None)]
     #[case::cancelled(true, None)]
-    #[case::from_todo(false, Some(TodoReport { seq: 1, state: TodoState::Waiting }))]
+    #[case::from_done_todo(false, Some(TodoReport { seq: 1, state: TodoState::Done }))]
+    #[case::from_closed_todo(false, Some(TodoReport { seq: 1, state: TodoState::AlreadyClosed }))]
+    #[case::from_waiting_todo(false, Some(TodoReport { seq: 1, state: TodoState::Waiting }))]
+    #[case::from_open_todo(false, Some(TodoReport { seq: 1, state: TodoState::Open }))]
     fn reads_back_a_written_result(#[case] cancelled: bool, #[case] todo: Option<TodoReport>) {
         let result = CommandResult {
             exit_code: 1,
