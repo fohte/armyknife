@@ -107,11 +107,6 @@
   font-size: 11.5px;
 }
 
-.session-directory-option kbd {
-  flex: 0 0 auto;
-  font-size: 11.5px;
-}
-
 .session-directory-feedback {
   margin: 0;
   padding: 14px 16px;

@@ -13,7 +13,6 @@ type SessionDirectoryListProps = {
   id?: string
   now?: Date
   focusStaysInInput?: boolean
-  showEnterKey?: boolean
   isMobile?: boolean
   onSelect: (directory: SessionDirectory) => void
   onActiveIndexChange: (index: number) => void
@@ -37,7 +36,6 @@ export function SessionDirectoryList({
   id,
   now,
   focusStaysInInput = false,
-  showEnterKey = false,
   isMobile = false,
   onSelect,
   onActiveIndexChange,
@@ -126,9 +124,6 @@ export function SessionDirectoryList({
                         {lastUsed}
                       </span>
                     )}
-                    {showEnterKey && activeIndex === index ? (
-                      <kbd>↵</kbd>
-                    ) : null}
                   </button>
                 )
               })}

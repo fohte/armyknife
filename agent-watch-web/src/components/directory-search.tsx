@@ -89,7 +89,6 @@ export function DirectorySearch({
         {...(now === undefined ? {} : { now })}
         onActiveIndexChange={setActiveIndex}
         onSelect={onSelect}
-        showEnterKey={!isMobile}
       />
     </div>
   )
