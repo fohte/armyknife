@@ -1402,7 +1402,7 @@ it.each([
     ],
   },
   {
-    name: 'between turns',
+    name: 'between turns with a pending restart',
     kind: 'background-tasks' as const,
     expected: [
       'Background tasks (2)',
