@@ -7963,12 +7963,15 @@ function conversationServer(conversation: {
         newerCount: aroundLength - end,
       }
     }
-    // Older pages never arrive.
-    if (searchParams.has('before') || searchParams.has('olderCursor')) {
-      return undefined
-    }
     const from = searchParams.get('from')
     const limit = searchParams.get('limit')
+    // Older pages never arrive. A refresh carries `olderCursor` too.
+    if (
+      from === null &&
+      (searchParams.has('before') || searchParams.has('olderCursor'))
+    ) {
+      return undefined
+    }
     if (from !== null && limit !== null) {
       // Pages of the gap arrive only when the test gives them a length.
       if (pagesLength === undefined) return undefined
