@@ -372,6 +372,8 @@ enum Busy {
     Running,
     Permission,
     CodexThread,
+    Failed,
+    SweepSignaled,
 }
 
 #[rstest]
@@ -380,6 +382,9 @@ enum Busy {
 #[case::codex_running(Engine::Codex, Busy::Running)]
 #[case::codex_permission(Engine::Codex, Busy::Permission)]
 #[case::codex_active_thread(Engine::Codex, Busy::CodexThread)]
+#[case::claude_failed(Engine::Claude, Busy::Failed)]
+#[case::claude_sweep_signaled(Engine::Claude, Busy::SweepSignaled)]
+#[case::codex_sweep_signaled(Engine::Codex, Busy::SweepSignaled)]
 #[tokio::test]
 async fn held_message_waits_until_the_session_is_idle(
     #[case] engine: Engine,
@@ -396,6 +401,8 @@ async fn held_message_waits_until_the_session_is_idle(
                 .insert("fixture-agent".to_owned());
         }
         Busy::CodexThread => *action_context.runtime.codex_idle.lock().unwrap() = false,
+        Busy::Failed => session.status = SessionStatus::Failed,
+        Busy::SweepSignaled => session.sweep_signaled = true,
     }
     action_context.save_session(&session);
     insert_held(&action_context, 1, "first");
@@ -451,8 +458,14 @@ async fn held_message_does_not_wait_for_work_left_after_the_turn(
 }
 
 #[rstest]
+#[case::within_the_grace(1, false)]
+#[case::past_the_grace(11, true)]
 #[tokio::test]
-async fn subagent_hooks_do_not_extend_the_wait_after_the_turn(action_context: ActionContext) {
+async fn subagent_hooks_do_not_extend_the_wait_after_the_turn(
+    #[case] seconds_since_turn: i64,
+    #[case] delivered: bool,
+    action_context: ActionContext,
+) {
     save_idle(&action_context, Engine::Claude);
     let mut session = idle_session(Engine::Claude);
     leave_over(&mut session, LeftOver::Subagent);
@@ -461,17 +474,15 @@ async fn subagent_hooks_do_not_extend_the_wait_after_the_turn(action_context: Ac
     let session_lock =
         store::lock_session_for_update(&sessions_dir(&action_context), SESSION_ID).unwrap();
     session_lock
-        .record_agent_response_at(Utc::now() - chrono::Duration::seconds(11))
+        .record_agent_response_at(Utc::now() - chrono::Duration::seconds(seconds_since_turn))
         .unwrap();
     session_lock.save(&session).unwrap();
     insert_held(&action_context, 1, "first");
 
     process(&action_context).await;
 
-    assert_eq!(
-        calls(&action_context),
-        vec![delivery_text(Engine::Claude, 1, "first")]
-    );
+    let expected = delivered.then(|| delivery_text(Engine::Claude, 1, "first"));
+    assert_eq!(calls(&action_context), Vec::from_iter(expected));
 }
 
 #[rstest]
