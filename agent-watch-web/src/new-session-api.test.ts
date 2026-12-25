@@ -18,6 +18,7 @@ it('searches directory suggestions with the encoded query', async () => {
         directories: [
           {
             path: '/Users/example/work/service',
+            displayPath: '~/work/service',
             source: 'recent',
             lastUsedAt: '2026-05-06T12:00:00Z',
           },
@@ -42,6 +43,7 @@ it('searches directory suggestions with the encoded query', async () => {
     result: [
       {
         path: '/Users/example/work/service',
+        displayPath: '~/work/service',
         source: 'recent',
         lastUsedAt: '2026-05-06T12:00:00Z',
       },
