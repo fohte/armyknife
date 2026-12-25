@@ -20,7 +20,6 @@ export function markItemInputsSent(count: number) {
   sentInputs = Math.max(sentInputs, count)
 }
 
-// `typed` once something has been typed since that send.
 function readTyping() {
   if (!pressing && !hasFocus()) return 'none'
   return inputs > sentInputs ? 'typed' : 'focused'
@@ -57,8 +56,9 @@ function subscribe(onChange: () => void) {
   }
 }
 
-// Whether a text field of the Inbox item is being typed in. Swapping the item
-// then would send the next keys to another one.
+// Whether a text field of the Inbox item has the focus (`none` if not), and if
+// so whether it was typed in since the latest successful send (`typed`).
+// Swapping the item then would send the next keys to another one.
 export function useTypingInItem() {
   return useSyncExternalStore(subscribe, readTyping)
 }
