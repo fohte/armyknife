@@ -75,7 +75,10 @@ export function findCardUrlKeys(value: string): string[] {
 
 function watchWebTarget(url: string) {
   // Outside a browser there is no origin to compare with.
-  if (typeof window === 'undefined' || url.includes('#')) return null
+  // An empty URL would resolve to the page being shown, query and all.
+  if (typeof window === 'undefined' || url === '' || url.includes('#')) {
+    return null
+  }
   const current = new URL(window.location.href)
   if (!URL.canParse(url, current)) return null
   const target = new URL(url, current)

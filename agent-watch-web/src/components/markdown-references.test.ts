@@ -473,7 +473,7 @@ const referenceNode = (text: string) =>
   linkNode(`https://watch-reference.invalid/${text}`, textNode(text))
 
 beforeEach(() => {
-  vi.stubGlobal('window', { location: { href: `${origin}/` } })
+  vi.stubGlobal('window', { location: { href: sessionUrl } })
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -533,6 +533,7 @@ it.each([
 )
 
 it.each([
+  '',
   `${taskUrl}/pages/1`,
   `${taskUrl}#comment-1`,
   `${taskUrl}?tab=pages`,
