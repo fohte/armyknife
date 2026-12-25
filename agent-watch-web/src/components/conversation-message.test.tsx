@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 
 import { renderConversationMessage } from '#components/conversation-message'
 import { ConversationMessageRow } from '#components/conversation-message-row'
+import { formatMessageTime } from '#components/message-time'
 import type { ChatItem, UntilDoneTarget } from '#types'
 
 const localImagePath = '/Users/guest/screenshot.png'
@@ -298,6 +299,24 @@ it.each([
     expected: `${taskLink} is closed`,
   },
   {
+    name: 'tq task wait saved with the internal ID',
+    targets: [{ ...taskTarget, reference: 'fixture-task-58' }],
+    expected:
+      '<a class="chat-event-target" href="https://tq.fohte.net/tasks/fixture-task-58" title="Announce the release">Announce the release</a> is closed',
+  },
+  {
+    name: 'tq task that could not be looked up',
+    targets: [
+      {
+        ...taskTarget,
+        reference: 'fixture-task-58',
+        title: 'fixture-task-58',
+      },
+    ],
+    expected:
+      '<a class="chat-event-target" href="https://tq.fohte.net/tasks/fixture-task-58" title="fixture-task-58"><span class="chat-event-reference">tq fixture-task-58</span></a> is closed',
+  },
+  {
     name: 'wait on several targets',
     targets: [pullRequestTarget, issueTarget, taskTarget],
     expected: `${pullRequestLink} is merged, ${issueLink} is closed, ${taskLink} is closed`,
@@ -324,6 +343,23 @@ it.each([
 
   expect(markup).toBe(
     `<div class="chat-event" data-kind="armyknife" data-until-done="true"><span class="chat-event-text">Later until ${expected}</span></div>`,
+  )
+})
+
+it('puts the time of a set line inside its wrapping text', () => {
+  const timestamp = '2030-05-02T10:00:00.000Z'
+  const markup = renderConversationCardMarkup({
+    type: 'event',
+    kind: 'armyknife',
+    text: 'Later until fixture targets',
+    failed: false,
+    timestamp,
+    targets: [pullRequestTarget],
+    setAt: timestamp,
+  })
+
+  expect(markup).toBe(
+    `<div class="chat-event" data-kind="armyknife" data-until-done="true"><span class="chat-event-text">Later until ${pullRequestLink} is merged<span class="chat-event-time"> · <time dateTime="${timestamp}">${String(formatMessageTime(timestamp))}</time></span></span></div>`,
   )
 })
 

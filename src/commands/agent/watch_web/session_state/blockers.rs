@@ -262,14 +262,18 @@ fn github_blocker_state(kind: store::WatchWebWaitTargetKind, state: &str) -> &'s
 
 #[cfg(test)]
 mod resolve_wait_targets_tests {
+    use rstest::rstest;
+
     use super::resolve_wait_targets;
     use crate::commands::agent::store::{
         WatchWebTargetCondition, WatchWebWaitTarget, WatchWebWaitTargetKind,
     };
     use crate::infra::tq::TqTaskDetails;
 
-    #[test]
-    fn resolves_wait_targets_with_tq_and_github_metadata() {
+    #[rstest]
+    #[case::tq_task_by_id("fixture-blocker-task-id")]
+    #[case::tq_task_by_number("42")]
+    fn resolves_wait_targets_with_tq_and_github_metadata(#[case] task_target: &str) {
         let issue_url = "https://github.com/fixture-team/sample-project/issues/73";
         let pull_request_url = "https://github.com/fixture-team/sample-project/pull/91";
         let details: TqTaskDetails = serde_json::from_value(serde_json::json!({
@@ -308,7 +312,7 @@ mod resolve_wait_targets_tests {
             resolve_wait_targets(
                 &details,
                 &[
-                    "fixture-blocker-task-id".to_owned(),
+                    task_target.to_owned(),
                     issue_url.to_owned(),
                     pull_request_url.to_owned(),
                 ],

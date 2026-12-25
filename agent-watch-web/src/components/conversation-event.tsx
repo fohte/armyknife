@@ -11,18 +11,25 @@ import {
   untilDoneTargetReference,
 } from '#until-done-presentation'
 
-function targetLink(target: UntilDoneTarget, title: string, key?: string) {
+function targetLink(
+  target: UntilDoneTarget,
+  title: string,
+  key?: string,
+  showsReference = true,
+) {
   return (
     <a
       className="chat-event-target"
       href={untilDoneTargetHref(target)}
       key={key}
-      title={target.url ?? target.reference}
+      title={target.url ?? (showsReference ? target.reference : title)}
     >
-      <span className="chat-event-reference">
-        {untilDoneTargetReference(target)}
-      </span>
-      {title === '' ? null : ` ${title}`}
+      {showsReference && (
+        <span className="chat-event-reference">
+          {untilDoneTargetReference(target)}
+        </span>
+      )}
+      {title === '' ? null : showsReference ? ` ${title}` : title}
     </a>
   )
 }
@@ -38,10 +45,17 @@ function untilDoneSetText(targets: UntilDoneTarget[]) {
           target.title === target.reference || target.title === target.url
             ? ''
             : target.title
+        // Some saved waits carry a tq task's internal ID as its reference,
+        // which says nothing to a reader.
+        const showsReference = !(
+          target.kind === 'tq_task' &&
+          target.reference === target.id &&
+          title !== ''
+        )
         return (
           <Fragment key={`${target.id}-${String(index)}`}>
             {index > 0 && ', '}
-            {targetLink(target, title)}
+            {targetLink(target, title, undefined, showsReference)}
             {` ${untilDoneTargetGoal(target)}`}
           </Fragment>
         )
