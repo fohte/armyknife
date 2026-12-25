@@ -164,6 +164,33 @@ it('shows your message only while all of it is above the conversation', async ()
   })
 })
 
+// The band is 36px high, and 44px on the iPhone.
+it.each([
+  {
+    name: 'hides when your next message is under the band',
+    isMobile: false,
+    below: 30,
+    expected: null,
+  },
+  {
+    name: 'keeps the band while your next message is below it',
+    isMobile: false,
+    below: 40,
+    expected: firstBand,
+  },
+  {
+    name: 'measures the taller band of the iPhone',
+    isMobile: true,
+    below: 40,
+    expected: null,
+  },
+])('$name', async ({ isMobile, below, expected }) => {
+  await render({ isMobile })
+  await scrollTo(second, 'top', below)
+
+  expect(band()).toEqual(expected)
+})
+
 it('follows the messages that arrive while you read', async () => {
   await render({ messages: [ownMessage('first', 'First request')] })
   const before = band()
@@ -189,11 +216,14 @@ it('shows nothing when messages not loaded yet come after your message', async (
   })
   await scrollTo(first, 'bottom', -1)
   const beforeGap = band()
+  await scrollTo('.conversation-message-gap', 'top', 30)
+  const gapUnderBand = band()
   await scrollTo('.conversation-message-gap', 'bottom', -1)
 
-  const actual = () => ({ beforeGap, pastGap: band() })
+  const actual = () => ({ beforeGap, gapUnderBand, pastGap: band() })
   expect(actual()).toEqual({
     beforeGap: firstBand,
+    gapUnderBand: null,
     pastGap: null,
   })
 })
@@ -372,7 +402,7 @@ it('follows a message that grows and shrinks without a scroll', async () => {
   })
 })
 
-it('keeps the start of a message folded again below the band', async () => {
+it('covers nothing of a message folded again', async () => {
   const long = Array.from(
     { length: 30 },
     (_, index) => `Sample line ${String(index + 1)}`,
@@ -397,12 +427,14 @@ it('keeps the start of a message folded again below the band', async () => {
   await nextFrames()
 
   const actual = () => ({
-    below:
-      find(second).getBoundingClientRect().top >=
-      find('.own-message-band').getBoundingClientRect().bottom - 1,
+    atTop:
+      Math.abs(
+        find(second).getBoundingClientRect().top -
+          find('.conversation-scroll').getBoundingClientRect().top,
+      ) < 1,
     band: band(),
   })
-  expect(actual()).toEqual({ below: true, band: firstBand })
+  expect(actual()).toEqual({ atTop: true, band: null })
 })
 
 // What a press at the middle height of the band, at `x`, lands on.

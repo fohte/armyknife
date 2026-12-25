@@ -8,10 +8,16 @@ type BandMessage = {
   text: string
 }
 
-// The message of yours that the top of the screen answers, while all of it is
-// above the screen.
+// The last of yours that starts above the bottom edge of the band, while all of
+// it is above the screen. A later one under the band counts, so that the band
+// of an earlier one never covers the start of its reply.
 function findHiddenOwnMessage(scroll: HTMLElement): HTMLElement | null {
   const viewportTop = scroll.getBoundingClientRect().top + scroll.clientTop
+  const bandBottom =
+    viewportTop +
+    (Number.parseFloat(
+      getComputedStyle(scroll).getPropertyValue('--own-message-band-height'),
+    ) || 0)
   const messages = scroll.querySelectorAll<HTMLElement>(
     '[data-own-message="true"]',
   )
@@ -20,8 +26,8 @@ function findHiddenOwnMessage(scroll: HTMLElement): HTMLElement | null {
   let high = messages.length
   while (low < high) {
     const middle = Math.floor((low + high) / 2)
-    const top = messages[middle]?.getBoundingClientRect().top ?? viewportTop
-    if (top < viewportTop) low = middle + 1
+    const top = messages[middle]?.getBoundingClientRect().top ?? bandBottom
+    if (top < bandBottom) low = middle + 1
     else high = middle
   }
   const message = messages[low - 1]
@@ -37,7 +43,7 @@ function findHiddenOwnMessage(scroll: HTMLElement): HTMLElement | null {
     (message.compareDocumentPosition(gap) &
       Node.DOCUMENT_POSITION_FOLLOWING) !==
       0 &&
-    gap.getBoundingClientRect().top < viewportTop
+    gap.getBoundingClientRect().top < bandBottom
     ? null
     : message
 }
