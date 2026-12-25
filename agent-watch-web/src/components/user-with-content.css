@@ -119,6 +119,24 @@
   color: var(--aw-text-muted);
 }
 
+.chat-user-group[data-queued='true'] > .message-actions {
+  align-items: flex-end;
+}
+
+.chat-user-group[data-queued='true']
+  > .message-actions
+  > :is(
+    .folded-user-text,
+    .image-lightbox-trigger,
+    .chat-user-file,
+    .chat-image-unavailable
+  ) {
+  box-sizing: border-box;
+  max-width: 100%;
+  border: 1px dashed #71717a;
+  background: transparent;
+}
+
 .chat-user-group[data-undelivered='resend'],
 .chat-user-group[data-undelivered='resumeResend'],
 .chat-user-group[data-undelivered='resending'],

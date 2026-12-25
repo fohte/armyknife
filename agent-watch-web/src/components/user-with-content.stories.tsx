@@ -189,9 +189,21 @@ export const RewindMenuShowsEngineOptions: Story = {
   },
 }
 
-export const QueuedPromptUsesUserMessageStyling: Story = {
-  name: 'A queued prompt uses the You message styling',
+export const QueuedPromptHasDashedOutline: Story = {
+  name: 'A queued prompt has a dashed outline and no send time',
   args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      timestamp: '2030-09-12T03:03:00.000Z',
+    },
+  },
+}
+
+export const PhoneQueuedPrompt: Story = {
+  name: 'A queued prompt on a phone has a dashed outline',
+  args: {
+    isMobile: true,
     message: {
       type: 'queued_user',
       content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
@@ -199,8 +211,39 @@ export const QueuedPromptUsesUserMessageStyling: Story = {
   },
 }
 
+export const FoldedQueuedPrompt: Story = {
+  name: 'A long queued prompt keeps its Show all button inside the outline',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [
+        {
+          type: 'text',
+          text: Array.from(
+            { length: 20 },
+            (_, index) => `Fixture line ${String(index + 1)}`,
+          ).join('\n'),
+        },
+      ],
+    },
+  },
+}
+
+export const QueuedPromptShowsItsFile: Story = {
+  name: 'A queued prompt outlines its text and its document attachment',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [
+        { type: 'text', text: 'Inspect this document.' },
+        { type: 'file', name: 'sample-layout.html' },
+      ],
+    },
+  },
+}
+
 export const QueuedPromptShowsItsImage: Story = {
-  name: 'A queued prompt shows its image attachment at full brightness',
+  name: 'A queued prompt outlines its text and its image attachment',
   args: {
     message: {
       type: 'queued_user',

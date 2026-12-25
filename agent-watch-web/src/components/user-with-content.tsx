@@ -125,11 +125,13 @@ export function UserWithContent({
     isOwnMessage && content.every((part) => part.type === 'text')
       ? parseCommandResult(draftText)
       : null
+  // Sent, but not read by the agent yet.
+  const unread = queued && message.undelivered !== true
   const time = formatMessageTime(message.timestamp, now)
   const label = queued
-    ? message.undelivered === true
-      ? 'You'
-      : 'You · Queued'
+    ? unread
+      ? 'You · Queued'
+      : 'You'
     : message.from != null && message.from !== ''
       ? `From ${message.from}`
       : 'You'
@@ -166,6 +168,7 @@ export function UserWithContent({
           : undefined
       }
       data-mobile={isMobile ? 'true' : undefined}
+      data-queued={unread && commandResult === null ? 'true' : undefined}
       aria-label={
         undeliveredState === 'no'
           ? undefined
@@ -177,7 +180,7 @@ export function UserWithContent({
       {commandResult === null ? (
         <div className="chat-from">
           {label}
-          {time !== null && (
+          {time !== null && !unread && (
             <>
               {' · '}
               <time dateTime={message.timestamp}>{time}</time>
@@ -302,7 +305,7 @@ export function UserWithContent({
           <CommandResult
             result={commandResult}
             isMobile={isMobile}
-            {...(queued && message.undelivered !== true
+            {...(unread
               ? { time: 'Queued' }
               : time === null
                 ? {}

@@ -143,19 +143,89 @@ it('bounds a large attached image in a 1000px conversation pane', async () => {
   expect(size).toEqual({ width: 560, height: 420 })
 })
 
-it('labels a queued prompt as You and keeps the user bubble style', () => {
-  const timestamp = '2026-06-01T12:00:00Z'
-  const localTime = formatMessageTime(timestamp, now) ?? 'invalid timestamp'
+const outlined = {
+  border: '1px dashed rgb(113, 113, 122)',
+  background: 'rgba(0, 0, 0, 0)',
+  rightGap: 0,
+  narrowerThanColumn: true,
+}
+const filled = {
+  border: 'none',
+  background: 'rgb(31, 31, 31)',
+  rightGap: 0,
+  narrowerThanColumn: true,
+}
+
+it.each([
+  {
+    name: 'a queued message on a desktop',
+    type: 'queued_user' as const,
+    isMobile: false,
+    expected: [outlined, outlined, outlined],
+  },
+  {
+    name: 'a queued message on a phone',
+    type: 'queued_user' as const,
+    isMobile: true,
+    expected: [outlined, outlined, outlined],
+  },
+  {
+    name: 'a read message on a desktop',
+    type: 'user_with_content' as const,
+    isMobile: false,
+    // The fill of an image is the image itself.
+    expected: [filled, { ...filled, background: 'rgba(0, 0, 0, 0)' }, filled],
+  },
+])('frames each part of $name', ({ type, isMobile, expected }) => {
+  container.style.cssText =
+    'display: flex; flex-direction: column; width: 600px'
+  container.className = 'conversation-scroll'
+  render(
+    {
+      type,
+      content: [
+        { type: 'text', text: 'Inspect these sample attachments.' },
+        { type: 'image', source: imageSource, available: true },
+        { type: 'file', name: 'sample.html' },
+      ],
+    },
+    { isMobile },
+  )
+
+  const frames = () =>
+    Array.from(
+      container.querySelectorAll(
+        '.message-actions > :is(.folded-user-text, .image-lightbox-trigger, .chat-user-file)',
+      ),
+      (part) => {
+        const style = getComputedStyle(part)
+        const bounds = part.getBoundingClientRect()
+        const column = container.getBoundingClientRect()
+        return {
+          border:
+            style.borderTopStyle === 'none' || style.borderTopWidth === '0px'
+              ? 'none'
+              : `${style.borderTopWidth} ${style.borderTopStyle} ${style.borderTopColor}`,
+          background: style.backgroundColor,
+          rightGap: Math.round(column.right - bounds.right),
+          narrowerThanColumn: bounds.width < column.width,
+        }
+      },
+    )
+  expect(frames()).toEqual(expected)
+})
+
+it('labels a queued prompt as Queued without its send time', () => {
   render({
     type: 'queued_user',
     content: [{ type: 'text', text: 'Please rerun the example check.' }],
-    timestamp,
+    timestamp: '2026-06-01T12:00:00Z',
   })
 
   expect(snapshot()).toEqual([
     {
       className: 'chat-from',
-      text: `You · Queued · ${localTime}`,
+      text: 'You · Queued',
       source: null,
     },
     {
