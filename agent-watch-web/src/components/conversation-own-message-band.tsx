@@ -10,6 +10,7 @@ import {
   type OwnMessageKey,
   ownNeighbor,
 } from '#components/own-message-list'
+import { partitionPoint } from '#components/partition-point'
 import {
   isOwnMessageElement,
   ownMessageKeyOf,
@@ -86,15 +87,12 @@ function findHiddenOwnMessage(
     '[data-own-message="true"]',
   )
   // The messages are in order, so a binary search measures only a few of them.
-  let low = 0
-  let high = messages.length
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2)
-    const top = messages[middle]?.getBoundingClientRect().top ?? bandBottom
-    if (top < bandBottom) low = middle + 1
-    else high = middle
-  }
-  const message = messages[low - 1]
+  const started = partitionPoint(
+    messages.length,
+    (i) =>
+      (messages[i]?.getBoundingClientRect().top ?? bandBottom) < bandBottom,
+  )
+  const message = messages[started - 1]
   const gap = scroll.querySelector('.conversation-message-gap')
   // Messages not loaded yet may hold a later one of yours. A gap that starts
   // under the band counts as hidden as a whole.

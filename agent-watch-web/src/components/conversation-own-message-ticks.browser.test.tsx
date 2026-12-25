@@ -349,6 +349,25 @@ it('keeps the shade tall enough to see in a long conversation', async () => {
   expect(actual()).toEqual({ height: 8, bottomGap: 0 })
 })
 
+it('places the shade by a message added after the first measure', async () => {
+  // One item much taller than the others, so that heights and positions differ.
+  const tall: ChatItem = {
+    type: 'assistant',
+    text: Array.from({ length: 60 }, () => 'Sample line').join('\n\n'),
+  }
+  const shown = [
+    ...messages,
+    tall,
+    ownMessage('third', 'Third request'),
+    ...replies,
+  ]
+  await render()
+  await render({ messages: shown })
+  await scrollTo('[data-message-id="third"]')
+
+  expect(viewFrom(164)).toBe(143)
+})
+
 const short = [ownMessage('first', 'First request')]
 
 it.each([
@@ -403,6 +422,20 @@ it.each([
   await render(props())
 
   expect(container.querySelector('.own-message-ticks') !== null).toBe(shown)
+})
+
+it('shows once the list has loaded, without a scroll', async () => {
+  await render({
+    ownMessageSource: listSource(messages, { complete: false }),
+  })
+  const loading = container.querySelector('.own-message-ticks') !== null
+  await render()
+
+  const actual = () => ({
+    loading,
+    loaded: container.querySelector('.own-message-ticks') !== null,
+  })
+  expect(actual()).toEqual({ loading: false, loaded: true })
 })
 
 it('shows only the part on the screen without a message of yours', async () => {
@@ -533,6 +566,22 @@ it.each([
     cancelled: cancel.mock.calls.length,
   })
   expect(actual()).toEqual(expected)
+})
+
+it('moves to the message tapped without hovering', async () => {
+  await render()
+  const rail = box('.own-message-ticks')
+  act(() => {
+    find('.own-message-ticks').dispatchEvent(
+      new MouseEvent('click', {
+        bubbles: true,
+        clientX: rail.left + 10,
+        clientY: rail.top + (rail.height * 121) / 142,
+      }),
+    )
+  })
+
+  expect(highlighted()).toEqual(['Second request'])
 })
 
 it('moves to a queued message while a linked window is open', async () => {

@@ -3,6 +3,7 @@ import {
   isSameOwnMessage,
   type OwnMessageEntry,
 } from '#components/own-message-list'
+import { partitionPoint } from '#components/partition-point'
 import {
   ownMessageKeyOf,
   type OwnMessageSource,
@@ -71,14 +72,10 @@ export function createConversationViewReader() {
 
     // Between two known points, positions are in proportion to the height.
     const positionAt = (y: number) => {
-      let low = 0
-      let high = found.length
-      while (low < high) {
-        const middle = Math.floor((low + high) / 2)
-        const top = found[middle]?.getBoundingClientRect().top ?? y
-        if (top <= y) low = middle + 1
-        else high = middle
-      }
+      const low = partitionPoint(
+        found.length,
+        (i) => (found[i]?.getBoundingClientRect().top ?? y) <= y,
+      )
       let from = { y: contentTop, position: first }
       let to = { y: contentTop + scroll.scrollHeight, position: count }
       let inside = false

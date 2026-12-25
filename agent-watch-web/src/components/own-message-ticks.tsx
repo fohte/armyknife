@@ -1,8 +1,9 @@
 import '#components/own-message-ticks.css'
 
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { type MouseEvent, useLayoutEffect, useMemo, useRef } from 'react'
 
 import type { OwnMessageEntry } from '#components/own-message-list'
+import { partitionPoint } from '#components/partition-point'
 
 // How many messages the tooltip shows on each side of the pointed one.
 const NEIGHBORS = 2
@@ -32,13 +33,10 @@ function nearest(
   at: (i: number) => OwnMessageEntry | undefined,
   position: number,
 ) {
-  let low = 0
-  let high = length
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2)
-    if ((at(middle)?.index ?? position) < position) low = middle + 1
-    else high = middle
-  }
+  const low = partitionPoint(
+    length,
+    (i) => (at(i)?.index ?? position) < position,
+  )
   const before = at(low - 1)
   const after = at(low)
   return before !== undefined &&
@@ -103,6 +101,10 @@ export function OwnMessageTicks({
 
   const from = (view.from / count) * 100
   const size = ((view.to - view.from) / count) * 100
+  const fractionAt = (event: MouseEvent<HTMLDivElement>) => {
+    const box = event.currentTarget.getBoundingClientRect()
+    return (event.clientY - box.top) / box.height
+  }
   return (
     <>
       <div
@@ -110,8 +112,7 @@ export function OwnMessageTicks({
         className="own-message-ticks"
         aria-hidden="true"
         onPointerMove={(event) => {
-          const box = event.currentTarget.getBoundingClientRect()
-          onPoint((event.clientY - box.top) / box.height)
+          onPoint(fractionAt(event))
         }}
         onPointerLeave={() => {
           onPoint(null)
@@ -120,8 +121,11 @@ export function OwnMessageTicks({
         onMouseDown={(event) => {
           event.preventDefault()
         }}
-        onClick={() => {
-          if (bright !== undefined) onSelect(bright)
+        onClick={(event) => {
+          // A tap leaves nothing pointed, so it picks from where it landed.
+          const entry =
+            bright ?? at(nearest(length, at, fractionAt(event) * count))
+          if (entry !== undefined) onSelect(entry)
         }}
         onWheel={(event) => {
           onWheel(event.nativeEvent)
