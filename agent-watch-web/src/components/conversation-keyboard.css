@@ -68,6 +68,15 @@
   max-height: none;
 }
 
+/* A long error scrolls, so that the skill list below knows how tall it can be. */
+.conversation-pane[data-keyboard='reply']
+  .conversation-composer
+  ~ .conversation-error {
+  max-height: 3lh;
+  flex: none;
+  overflow-y: auto;
+}
+
 /* The skill list stays below the top of the screen, over the upper part of a
    tall reply if need be. `--below` is what sits under the reply box. */
 .conversation-pane[data-keyboard='reply']
@@ -88,5 +97,5 @@
 .conversation-pane[data-keyboard='reply']
   .conversation-composer:has(~ .conversation-error)
   .composer-skill-suggestions {
-  --below: 80px;
+  --below: 100px;
 }

@@ -238,6 +238,22 @@ it('scrolls a longer text inside the space above the keyboard', async () => {
   })
 })
 
+it('keeps the latest message in view while a tall reply is typed', async () => {
+  await render(lines(5))
+  await openKeyboard()
+  const fromBottom = () => {
+    const scroll = find('.conversation-scroll')
+    return Math.round(
+      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight,
+    )
+  }
+  const before = fromBottom()
+  await type(' more')
+  const states = () => ({ before, after: fromBottom() })
+
+  expect(states()).toEqual({ before: 0, after: 0 })
+})
+
 it('returns to its usual height without the keyboard and grows again with it', async () => {
   await render(lines(40))
   const resting = sizes()
@@ -282,6 +298,7 @@ it('keeps the skill list above a short reply', async () => {
 it.each([
   { name: 'alone', error: null },
   { name: 'above an error', error: 'Sample error' },
+  { name: 'above a long error', error: 'Sample error '.repeat(40) },
 ])(
   'offers every skill within the screen over a tall reply $name',
   async ({ error }) => {
@@ -309,11 +326,11 @@ it.each([
 
     const actual = () => ({
       before,
-      inserted: textarea().value.endsWith(' /sample-8 '),
+      value: textarea().value,
     })
     expect(actual()).toEqual({
       before: { fits: true, threeOptions: true },
-      inserted: true,
+      value: `${lines(40)} /sample-8 `,
     })
   },
 )
