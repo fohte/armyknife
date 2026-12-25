@@ -7898,6 +7898,8 @@ function conversationServer(conversation: {
   pagesLength?: number
   // Positions of the messages that carry no id.
   unidentified?: number[]
+  // How many messages the older page of a linked window brings.
+  olderLength?: number
 }) {
   const { engine, own, unidentified = [] } = conversation
   const id = (position: number) => `fixture-message-${String(position)}`
@@ -7969,12 +7971,27 @@ function conversationServer(conversation: {
     }
     const from = searchParams.get('from')
     const limit = searchParams.get('limit')
-    // Older pages never arrive. A refresh carries `olderCursor` too.
+    // A refresh carries `olderCursor` too.
     if (
       from === null &&
       (searchParams.has('before') || searchParams.has('olderCursor'))
     ) {
-      return undefined
+      const { olderLength } = conversation
+      // Older pages arrive only when the test gives them a length.
+      if (olderLength === undefined || epoch?.startsWith('around-') !== true) {
+        return undefined
+      }
+      const first = head - olderLength
+      return {
+        ...page({
+          head: first,
+          first,
+          end: head,
+          length: aroundLength,
+          epoch: `around-${String(first)}`,
+        }),
+        olderCursor: undefined,
+      }
     }
     if (from !== null && limit !== null) {
       // Pages of the gap arrive only when the test gives them a length.
@@ -8252,36 +8269,55 @@ it.each([
   },
 )
 
-it('drops an overlap without any id once a page tells where it is', async () => {
-  // Message 205 both ends the linked page and heads the latest one.
-  await renderLatestOwnMessage(
-    conversationServer({
-      engine: 'claude',
-      own: [304],
-      latestLength: 305,
-      aroundLength: 305,
-      pagesLength: 305,
-      unidentified: [205],
-    }),
-    'fixture-message-185',
-    'fixture-message-304',
-  )
-  await waitForState(() =>
-    highlightedMessageIds().includes('fixture-message-185'),
-  )
+it.each([
+  { read: 'the linked page alone', olderLength: undefined, first: 165 },
+  { read: 'an older page too', olderLength: 20, first: 145 },
+])(
+  'drops an overlap without any id found after reading $read',
+  async ({ olderLength, first }) => {
+    keepGapUnread()
+    // Message 205 both ends the linked page and heads the latest one.
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [304],
+        latestLength: 305,
+        aroundLength: 305,
+        pagesLength: 305,
+        unidentified: [205],
+        ...(olderLength === undefined ? {} : { olderLength }),
+      }),
+      'fixture-message-185',
+      'fixture-message-304',
+    )
+    await waitForState(() =>
+      highlightedMessageIds().includes('fixture-message-185'),
+    )
+    if (olderLength !== undefined) {
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>('.conversation-load-older')
+          ?.click()
+      })
+      await waitForState(() =>
+        renderedMessageIds().includes(`fixture-message-${String(first)}`),
+      )
+    }
 
-  await readGapToEnd()
+    await readGapToEnd()
 
-  const actual = () => ({
-    ...loadedMessages(),
-    unidentified: container.querySelectorAll('.chat-narration-message').length,
-  })
-  expect(actual()).toEqual({
-    ids: fixtureMessageIds([165, 204], [206, 304]),
-    gap: null,
-    unidentified: 1,
-  })
-})
+    const actual = () => ({
+      ...loadedMessages(),
+      unidentified: container.querySelectorAll('.chat-narration-message')
+        .length,
+    })
+    expect(actual()).toEqual({
+      ids: fixtureMessageIds([first, 204], [206, 304]),
+      gap: null,
+      unidentified: 1,
+    })
+  },
+)
 
 it.each([
   {

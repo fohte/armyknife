@@ -147,9 +147,11 @@ export function useLinkedMessageWindowPagination({
           sharedHead !== undefined &&
           sharedHead < newerCursorStartRef.current
         ) {
-          const cut = cutWindow(windowPage, sharedHead)
+          // Older pages of a new epoch move the positions of the window only.
+          const offset = linkedWindowDisplayOffsetRef.current
+          const cut = cutWindow(windowPage, sharedHead + offset)
           setWindow(cut)
-          newerCursorStartRef.current = cut.start + cut.messages.length
+          newerCursorStartRef.current = cut.start + cut.messages.length - offset
         }
         // A shared message tells where the latest side starts, which may also
         // drop messages already read into the gap. Without one, the position

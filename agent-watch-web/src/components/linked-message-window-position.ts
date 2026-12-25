@@ -46,10 +46,8 @@ export function latestHeadPosition(
   const sharedPosition = sharedHeadPosition(page, latest)
   if (sharedPosition !== undefined) return sharedPosition
   if (page.epoch === latest.epoch) return sameEpochPosition
-  // Both reach the end of the conversation, so their ends are matched instead.
-  // That falls short by what the conversation has grown by between the two, and
-  // so at least one message is left unread between them: the page read for it
-  // shares a message with the latest side.
+  // Matching their ends is inexact if the conversation grew in between, so leave
+  // at least one message unread: the page read for it shows where `latest` is.
   return Math.max(
     transcriptEnd(page) - (transcriptEnd(latest) - latest.start),
     page.start + page.messages.length + 1,
