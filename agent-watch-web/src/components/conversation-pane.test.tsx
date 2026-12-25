@@ -7688,17 +7688,17 @@ function PaneWithLink({ linkedMessageId }: { linkedMessageId?: string }) {
 }
 
 function deferredResponse() {
-  let resolve: (body: unknown) => void = () => undefined
+  let resolve: (body: unknown, status?: number) => void = () => undefined
   const response = new Promise<Response>((settle) => {
-    resolve = (body) => {
-      settle(jsonResponse(body))
+    resolve = (body, status) => {
+      settle(jsonResponse(body, status))
     }
   })
   return {
     response,
-    resolve: async (body: unknown) => {
+    resolve: async (body: unknown, status?: number) => {
       await act(async () => {
-        resolve(body)
+        resolve(body, status)
         await new Promise((done) => window.setTimeout(done, 20))
       })
     },
@@ -8177,6 +8177,68 @@ it.each([
       alert: alertText(),
     })
     expect(actual()).toEqual({ messages: ['fixture-own-100'], alert: null })
+  },
+)
+
+it.each([
+  { target: 'another message', id: 'fixture-own-5', start: 5 },
+  { target: 'the same message', id: 'fixture-own-3', start: 3 },
+])(
+  'moves to $target although the window given up on fails to load',
+  async ({ id, start }) => {
+    const late = deferredResponse()
+    const answers = ['fixture-own-10', 'fixture-own-3', id]
+    let slowAsked = false
+    const { ownMessageRequests } = await renderLatestOwnMessage((url) => {
+      if (url.includes('/own-message?')) {
+        return Promise.resolve(
+          jsonResponse({ messageId: answers.shift() ?? null }),
+        )
+      }
+      if (url.includes('around=fixture-own-10')) {
+        return Promise.resolve(
+          jsonResponse(ownMessagePage(10, 'An early message.', 1, 89)),
+        )
+      }
+      if (url.includes('around=fixture-own-3') && !slowAsked) {
+        slowAsked = true
+        return late.response
+      }
+      if (url.includes(`around=${id}`)) {
+        return Promise.resolve(
+          jsonResponse(ownMessagePage(start, 'The target.', 1, 99 - start)),
+        )
+      }
+      return undefined
+    })
+    dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
+    dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    await waitForState(() => slowAsked)
+    await act(async () =>
+      userEvent.click(
+        requireElement(
+          Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Back to latest ↓',
+          ) ?? null,
+        ),
+      ),
+    )
+    dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    await waitForState(() => ownMessageRequests().length === 3)
+    // The new jump has to be set before the old window fails.
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 20))
+    })
+
+    await late.resolve({}, 500)
+    await waitForState(() => highlightedMessageIds().includes(id))
+
+    const actual = () => ({
+      highlighted: highlightedMessageIds(),
+      alert: alertText(),
+    })
+    expect(actual()).toEqual({ highlighted: [id], alert: null })
   },
 )
 

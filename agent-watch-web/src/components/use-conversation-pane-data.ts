@@ -81,8 +81,9 @@ export function useConversationPaneData({
     useLinkedMessageLookupFailure(sessionId, dropLinkedMessageJump)
   const currentSessionId = useRef(sessionId)
   currentSessionId.current = sessionId
-  const linkedMessageIdRef = useRef(linkedMessageId)
-  linkedMessageIdRef.current = linkedMessageId
+  const linkRequest = `${String(linkedMessageRequestId)} ${String(linkedMessageId)}`
+  const linkRequestRef = useRef(linkRequest)
+  linkRequestRef.current = linkRequest
   const requestGeneration = useRef(0)
   const messagesRequestInFlight = useRef(false)
   const refreshQueued = useRef(false)
@@ -246,9 +247,9 @@ export function useConversationPaneData({
       loadedConversation === null
         ? `${sessionPath}/messages?limit=${String(INITIAL_MESSAGE_LIMIT)}${pendingPromptIdsQuery}`
         : `${sessionPath}/messages?from=${String(loadedConversation.start)}${epochQuery}${stableDigestQuery}${pendingPromptIdsQuery}`
-    // The link or jump can be dropped while its message is being fetched.
-    const linkDropped = () =>
-      linkedMessageId !== null && linkedMessageIdRef.current === null
+    // The link or jump can be dropped or replaced while its message is fetched.
+    const linkSuperseded = () =>
+      linkedMessageId !== null && linkRequestRef.current !== linkRequest
     try {
       const linkedRefreshRequest = refreshLinkedMessageWindow({
         sessionPath,
@@ -259,7 +260,7 @@ export function useConversationPaneData({
         isCurrent: () =>
           requestGeneration.current === generation &&
           currentSessionId.current === sessionId &&
-          !linkDropped(),
+          !linkSuperseded(),
       })
       const normalMessagesRequest = (async () =>
         await requestJson(normalMessagesUrl, isConversationResponse))()
@@ -275,7 +276,7 @@ export function useConversationPaneData({
         return
       }
       const lookupError = settleLookup(
-        linkedRefresh.kind === 'lookup' && !linkDropped()
+        linkedRefresh.kind === 'lookup' && !linkSuperseded()
           ? linkedRefresh
           : null,
       )
