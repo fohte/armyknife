@@ -224,6 +224,62 @@ it('shows the referenced line and the lines around it in a card on hover', async
   })
 })
 
+it('shows every way of writing a file as the same file link', async () => {
+  const relative = 'src/notify/retry.ts'
+  const absolute = `/repo/${relative}`
+  const files = [
+    { session_id: 'session-a', path: relative },
+    { session_id: 'session-a', path: absolute, relative_path: relative },
+  ]
+  vi.stubGlobal('fetch', (url: string) =>
+    Promise.resolve(
+      Response.json(
+        url === '/api/references'
+          ? { sessions: [], files }
+          : { content: retrySource },
+      ),
+    ),
+  )
+  root.render(
+    messageRow({
+      type: 'assistant',
+      text: [
+        `\`${absolute}:12\``,
+        `[**retry.ts**](${absolute}#L12)`,
+        `[\`notify/retry.ts:12\`](${relative})`,
+        `[the retry loop](${relative}#L12-L14)`,
+        '[gone](src/gone.ts)',
+      ].join(' / '),
+    }),
+  )
+  const shown = () => ({
+    // Without the labels of the state icons.
+    links: texts('a.reference-link .reference-link-identifier'),
+    others: texts('.markdown-message a:not(.reference-link)'),
+    keptLabel:
+      container
+        .querySelector('.markdown-message')
+        ?.textContent.includes('the retry loop ') ?? false,
+    expanded: [...container.querySelectorAll('a.reference-link')].map((link) =>
+      link.getAttribute('aria-expanded'),
+    ),
+  })
+  const same = `${relative}:12`
+  const closed = {
+    links: [same, same, same, `${relative}:12-14`],
+    others: ['gone'],
+    keptLabel: true,
+    expanded: ['false', 'false', 'false', 'false'],
+  }
+  await expect.poll(shown).toEqual(closed)
+
+  container.querySelector<HTMLElement>('a.reference-link')?.click()
+
+  await expect
+    .poll(shown)
+    .toEqual({ ...closed, expanded: ['true', 'true', 'true', 'false'] })
+})
+
 it('keeps the height of the excerpt while loading and after a failure, and loads again when reopened', async () => {
   // How the server answers for the content; while null, requests are held back.
   let answer: (() => Response) | null = null

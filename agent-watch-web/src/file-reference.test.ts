@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   linesAround,
+  parseFileLink,
   parseFileReference,
   splitFileLines,
 } from '#file-reference'
@@ -18,13 +19,20 @@ describe('parseFileReference', () => {
       text: 'src/retry.ts:12-20',
       expected: { path: 'src/retry.ts', lines: { start: 12, end: 20 } },
     },
+    {
+      text: '/repo/src/retry.ts:12',
+      expected: {
+        path: '/repo/src/retry.ts',
+        lines: { start: 12, end: 12 },
+      },
+    },
   ])('reads $text as a file', ({ text, expected }) => {
     expect(parseFileReference(text)).toEqual({ text, ...expected })
   })
 
   it.each([
     { name: 'a command', text: 'mise run test' },
-    { name: 'an absolute path', text: '/etc/hosts' },
+    { name: 'a URL without a scheme', text: '//example.com/retry.ts' },
     { name: 'a home path', text: '~/notes.md' },
     { name: 'a parent segment', text: 'src/../retry.ts' },
     { name: 'a URL', text: 'https://example.com' },
@@ -33,6 +41,37 @@ describe('parseFileReference', () => {
     { name: 'a column', text: 'src/retry.ts:12:4' },
   ])('does not read $name as a file', ({ text }) => {
     expect(parseFileReference(text)).toEqual(null)
+  })
+})
+
+describe('parseFileLink', () => {
+  const lines = { start: 12, end: 20 }
+
+  it.each([
+    {
+      link: 'src/retry.ts#L12',
+      expected: {
+        text: 'src/retry.ts:12',
+        path: 'src/retry.ts',
+        lines: { start: 12, end: 12 },
+      },
+    },
+    {
+      link: 'src/retry.ts#L12-L20',
+      expected: { text: 'src/retry.ts:12-20', path: 'src/retry.ts', lines },
+    },
+    {
+      link: 'my notes.md:12-20',
+      expected: { text: 'my notes.md:12-20', path: 'my notes.md', lines },
+    },
+    { link: 'https://example.com/retry.ts', expected: null },
+    { link: '?session=fixture-session', expected: null },
+    { link: '#L12', expected: null },
+    { link: '~/notes.md', expected: null },
+    { link: '../retry.ts', expected: null },
+    { link: 'docs/guide.md#usage', expected: null },
+  ])('reads $link', ({ link, expected }) => {
+    expect(parseFileLink(link)).toEqual(expected)
   })
 })
 
