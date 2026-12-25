@@ -13,7 +13,6 @@ import {
   getCommandPaletteModifierLabel,
   getCommandPaletteShortcut,
 } from '#command-palette-shortcut'
-import { openTqTask } from '#components/command-palette-actions'
 import { CommandPaletteActionsMenu } from '#components/command-palette-actions-menu'
 import { CommandPaletteChip } from '#components/command-palette-chip'
 import { CommandPaletteHints } from '#components/command-palette-hints'
@@ -273,14 +272,7 @@ export function CommandPalette({
           } else if (event.key === 'Enter') {
             event.preventDefault()
             const item = items[activeIndex]
-            if (modKey && item?.type === 'session') {
-              onOpenSessionBeside(item.session.id)
-            } else if (modKey && item?.type === 'task') {
-              openTqTask(item.task.id)
-              onClose()
-            } else {
-              activate(item)
-            }
+            if (!(modKey && menu.runModEnter(item ?? null))) activate(item)
           } else if (event.key === 'ArrowRight') {
             const input = inputRef.current
             if (

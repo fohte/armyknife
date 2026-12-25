@@ -3,14 +3,6 @@ import type { PaletteItem } from '#command-palette-model'
 // `modEnter` marks the action that ⌘↵ (Ctrl+↵) runs.
 export type PaletteAction = { id: string; label: string; modEnter?: boolean }
 
-export function openTqTask(id: string) {
-  window.open(
-    `https://tq.fohte.net/tasks/${encodeURIComponent(id)}`,
-    '_blank',
-    'noopener,noreferrer',
-  )
-}
-
 export function getCommandPaletteActions(
   item: PaletteItem | null,
   canRestart = false,

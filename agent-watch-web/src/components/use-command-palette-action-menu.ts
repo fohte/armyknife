@@ -3,12 +3,12 @@ import { useState } from 'react'
 import type { PaletteItem } from '#command-palette-model'
 import {
   getCommandPaletteActions,
-  openTqTask,
   type PaletteAction,
 } from '#components/command-palette-actions'
 import { useCopySessionId } from '#components/use-copy-session-id'
 import { useRestartCapability } from '#components/use-restart-capability'
 import type { SessionOperation } from '#session-operation-types'
+import { tqTaskHref } from '#tq-task-href'
 import type { Session } from '#types'
 
 export type CommandPaletteActionHandlers = {
@@ -54,44 +54,45 @@ export function useCommandPaletteActionMenu({
     setActiveIndex(0)
   }
 
-  function run(action: PaletteAction | undefined) {
-    if (action === undefined || item === null) return
+  function run(action: PaletteAction | undefined, target = item) {
+    if (action === undefined || target === null) return
     switch (action.id) {
       case 'open':
-        if (item.type === 'session') handlers.onOpenSession(item.session.id)
+        if (target.type === 'session') handlers.onOpenSession(target.session.id)
         close()
         return
       case 'open-beside':
-        if (item.type === 'session') {
-          handlers.onOpenSessionBeside(item.session.id)
+        if (target.type === 'session') {
+          handlers.onOpenSessionBeside(target.session.id)
         }
         close()
         return
       case 'later':
-        if (item.type === 'session') handlers.onLater(item.session.id)
+        if (target.type === 'session') handlers.onLater(target.session.id)
         close()
         return
       case 'copy':
         copySessionId()
         return
       case 'terminal':
-        if (item.type === 'session') {
-          handlers.onOpenInTerminal(item.session.id)
+        if (target.type === 'session') {
+          handlers.onOpenInTerminal(target.session.id)
         }
         return
       case 'close':
-        if (item.type === 'session') handlers.onCloseSession(item.session.id)
+        if (target.type === 'session')
+          handlers.onCloseSession(target.session.id)
         close()
         return
       case 'restart':
-        if (item.type === 'session') onConfirmRestart(item.session)
+        if (target.type === 'session') onConfirmRestart(target.session)
         close()
         return
       case 'restart-when-idle':
-        if (item.type === 'session') {
+        if (target.type === 'session') {
           handlers.onRestartSession({
             type: 'restart',
-            sessionId: item.session.id,
+            sessionId: target.session.id,
             mode: 'whenIdle',
           })
         }
@@ -99,18 +100,34 @@ export function useCommandPaletteActionMenu({
         handlers.onClose()
         return
       case 'destination':
-        onShowSessions(item)
+        onShowSessions(target)
         close()
         return
       case 'open-tq':
-        if (item.type === 'task') openTqTask(item.task.id)
+        if (target.type === 'task') {
+          window.open(
+            tqTaskHref(target.task.id),
+            '_blank',
+            'noopener,noreferrer',
+          )
+        }
         close()
         handlers.onClose()
         return
       case 'command':
-        if (item.type === 'command') handlers.onRunCommand(item)
+        if (target.type === 'command') handlers.onRunCommand(target)
         close()
     }
+  }
+
+  // ⌘↵ (Ctrl+↵), on the menu's row or on a row of the list.
+  function runModEnter(target: PaletteItem | null) {
+    const action = getCommandPaletteActions(target).find(
+      (action) => action.modEnter === true,
+    )
+    if (action === undefined) return false
+    run(action, target)
+    return true
   }
 
   // Keys the menu does not take, such as Tab, stay with the palette.
@@ -123,10 +140,7 @@ export function useCommandPaletteActionMenu({
     } else if (key === 'ArrowUp' || (ctrlKey && key === 'p')) {
       setActiveIndex((index) => Math.max(0, index - 1))
     } else if (key === 'Enter') {
-      const modAction = modKey
-        ? actions.find((action) => action.modEnter === true)
-        : undefined
-      run(modAction ?? actions[activeIndex])
+      if (!(modKey && runModEnter(item))) run(actions[activeIndex])
     } else if (key !== 'ArrowRight') {
       return false
     }
@@ -142,6 +156,7 @@ export function useCommandPaletteActionMenu({
     close,
     hover: setActiveIndex,
     run,
+    runModEnter,
     handleKey,
   }
 }
