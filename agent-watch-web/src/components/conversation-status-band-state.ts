@@ -104,7 +104,6 @@ export function getConversationStatusBandState({
     session.category === 'waiting' && session.activityStatus === 'waiting'
   const isWorking =
     session.category === 'in_progress' &&
-    !isWaitingForBackgroundTasks &&
     (session.activityStatus === 'working' || session.activityStatus == null)
 
   if (isCompacting && !(isWorking && activeTool !== undefined)) {
