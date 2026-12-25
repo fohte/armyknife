@@ -16,7 +16,7 @@ const wholeGithubUrlPattern = new RegExp(`^${githubUrlSource}$`, 'i')
 const taskUrlSource = String.raw`https://tq\.fohte\.net/tasks/(\d{1,9})${urlEnd}`
 const taskUrlPattern = new RegExp(taskUrlSource, 'gi')
 const wholeTaskUrlPattern = new RegExp(`^${taskUrlSource}$`, 'i')
-// Only what tq accepts: one malformed ID fails the lookup of all of them.
+// The UUID format that tq accepts.
 const taskIdSource =
   '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 const taskIdUrlSource = String.raw`https://tq\.fohte\.net/tasks/(${taskIdSource})${urlEnd}`
