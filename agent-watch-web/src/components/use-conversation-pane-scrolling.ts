@@ -74,7 +74,7 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     linkedMessageLookupPending,
     linkedMessageLookupFailed,
     linkedMessage,
-    messages: scrollMessages,
+    messages,
     scrollRef: conversationScroll.scrollRef,
   })
   useConversationCommandOutputHighlight({
