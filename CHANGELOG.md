@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.1257](https://github.com/fohte/armyknife/compare/v0.1.1256...v0.1.1257) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** show approval and plan outcomes ([#3154](https://github.com/fohte/armyknife/issues/3154)) ([4985b36](https://github.com/fohte/armyknife/commit/4985b36883e566c8061da4ae3aac0362d7006861))
+* **watch-web:** use form fields for New session ([#3159](https://github.com/fohte/armyknife/issues/3159)) ([f47b780](https://github.com/fohte/armyknife/commit/f47b780ee0c2a9552b75e8b8b68ab406dc6a24bd))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show filter dialog focus ([#3158](https://github.com/fohte/armyknife/issues/3158)) ([01513c0](https://github.com/fohte/armyknife/commit/01513c0b6a9f60c2233aec58e6bccf2df49bd336))
+
 ## [0.1.1256](https://github.com/fohte/armyknife/compare/v0.1.1255...v0.1.1256) (2026-12-25)
 
 
