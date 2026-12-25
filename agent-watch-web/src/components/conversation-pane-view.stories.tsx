@@ -107,13 +107,15 @@ const callbacks = {
 function StorySessionLinks({
   children,
   sessions,
+  isMobile,
 }: {
   children: ReactNode
   sessions: readonly Session[]
+  isMobile: boolean
 }) {
   const targets = useSessionLinkTargets(sessions)
   return (
-    <MarkdownSessionLinksProvider sessions={targets}>
+    <MarkdownSessionLinksProvider sessions={targets} isMobile={isMobile}>
       {children}
     </MarkdownSessionLinksProvider>
   )
@@ -134,7 +136,10 @@ const meta = {
   decorators: [
     (Story, context) => (
       <div style={{ width: '100%', height: '900px', display: 'flex' }}>
-        <StorySessionLinks sessions={context.args.sessions ?? []}>
+        <StorySessionLinks
+          sessions={context.args.sessions ?? []}
+          isMobile={context.args.isMobile ?? false}
+        >
           <Story />
         </StorySessionLinks>
       </div>
@@ -1474,4 +1479,35 @@ export const IPhoneQuestionAnswerIsTyped: Story = {
     defaultTypingIn: 'card',
   },
   decorators: [iPhoneAboveKeyboardDecorator],
+}
+
+export const PeerMessagesInARowOnIPhone: Story = {
+  name: 'Peer messages in a row on an iPhone sit 8px apart before a user message',
+  args: {
+    isMobile: true,
+    sessions: [{ ...session, id: 'peer-session', title: 'Build verification' }],
+    messages: [
+      {
+        type: 'peer',
+        direction: 'to',
+        session_id: 'peer-session',
+        content: [{ type: 'text', text: 'Please check the sample step.' }],
+      },
+      {
+        type: 'peer',
+        direction: 'from',
+        session_id: 'peer-session',
+        content: [{ type: 'text', text: 'The sample step passed.' }],
+      },
+      {
+        type: 'peer',
+        direction: 'to',
+        failed: true,
+        session_id: 'peer-session',
+        content: [{ type: 'text', text: 'Please check the sample output.' }],
+      },
+      { type: 'user', text: 'Show the sample result.' },
+    ],
+  },
+  decorators: [iPhoneViewportDecorator],
 }

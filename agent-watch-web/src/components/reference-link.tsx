@@ -50,7 +50,6 @@ export type ReferenceLinkProps = ReferenceLinkText & {
   // Phones have no hover, so a tap shows the card in a bottom sheet.
   sheet?: boolean | undefined
   open?: boolean | undefined
-  anchorTitle?: string | undefined
 }
 
 // Set where a reference is shown but cannot be pressed, such as inside a button.
@@ -116,7 +115,6 @@ export function ReferenceLink(props: ReferenceLinkProps) {
       ref={anchorRef}
       className="reference-link"
       href={href}
-      title={props.anchorTitle}
       aria-expanded={expanded}
       {...target}
       onClick={(event) => {

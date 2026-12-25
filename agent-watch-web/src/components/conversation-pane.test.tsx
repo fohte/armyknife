@@ -8593,7 +8593,7 @@ it('links known session IDs in user, rich user, and assistant messages', () => {
       `?session=${linkedSession.id}&screen=conversation`,
       `?session=${linkedSession.id}&screen=conversation`,
     ],
-    selectedIds: [linkedSession.id, linkedSession.id, linkedSession.id],
+    selectedIds: [linkedSession.id],
   }
   const getActual = () => ({
     messageClasses: links.map((link) => link.closest('article')?.className),
@@ -8747,7 +8747,7 @@ it('renders compact boundaries as a distinct conversation event', () => {
   })
 })
 
-it('shows peer images and supports keyboard navigation', () => {
+it('shows peer images and files once a message is opened', () => {
   const linkedSession: Session = {
     ...session,
     id: 'fictional-peer-session',
@@ -8799,21 +8799,16 @@ it('shows peer images and supports keyboard navigation', () => {
       '.chat-peer-message-from .reference-link',
     ),
   )
-  const fromContent = requireElement(
-    container.querySelector<HTMLElement>(
-      '.chat-peer-message-from .chat-peer-content',
-    ),
-  )
-  const toContent = requireElement(
-    container.querySelector<HTMLElement>(
-      '.chat-peer-message-to .chat-peer-content',
-    ),
-  )
+  for (const toggle of container.querySelectorAll<HTMLButtonElement>(
+    '.chat-peer-toggle',
+  )) {
+    act(() => {
+      toggle.click()
+    })
+  }
   act(() => {
-    toContent.click()
+    peerLink.click()
   })
-  dispatchKeyInAct(fromContent, 'Enter')
-  dispatchKeyInAct(toContent, ' ')
 
   const snapshot = () => ({
     sessionLinkHref: peerLink.getAttribute('href'),
@@ -8842,20 +8837,20 @@ it('shows peer images and supports keyboard navigation', () => {
     items: [
       {
         className: 'chat-peer-message chat-peer-message-to',
-        text: 'TOSENTBuild verificationPlease check the fictional output.画像はもうありません',
+        text: 'ToBuild verificationPlease check the fictional output.▾Please check the fictional output.画像はもうありません',
         imageSources: [],
         unavailableImageText: '画像はもうありません',
         fileNames: [],
       },
       {
         className: 'chat-peer-message chat-peer-message-from',
-        text: 'FROMBuild verificationThe fictional output passed.fixture-peer-layout.html',
+        text: 'FromBuild verificationThe fictional output passed.▾The fictional output passed.fixture-peer-layout.html',
         imageSources: ['/api/images/fixture-peer-image.png'],
         unavailableImageText: undefined,
         fileNames: ['fixture-peer-layout.html'],
       },
     ],
-    selectedIds: [linkedSession.id, linkedSession.id, linkedSession.id],
+    selectedIds: [linkedSession.id],
   }
   expect(snapshot()).toEqual(expected)
 })
@@ -8964,7 +8959,7 @@ it('refreshes peer session labels when the linked session title changes', () => 
     [linkedSession],
   )
   const labelBeforeRefresh = requireElement(
-    container.querySelector<HTMLElement>('.chat-peer-label'),
+    container.querySelector<HTMLElement>('.chat-peer-partner'),
   ).textContent
 
   renderView(
@@ -8980,11 +8975,12 @@ it('refreshes peer session labels when the linked session title changes', () => 
 
   const snapshot = () => ({
     labelBeforeRefresh,
-    labelAfterRefresh: container.querySelector('.chat-peer-label')?.textContent,
+    labelAfterRefresh:
+      container.querySelector('.chat-peer-partner')?.textContent,
   })
   expect(snapshot()).toEqual({
-    labelBeforeRefresh: 'FROMEarlier task name',
-    labelAfterRefresh: 'FROMUpdated task name',
+    labelBeforeRefresh: 'Earlier task name',
+    labelAfterRefresh: 'Updated task name',
   })
 })
 
@@ -10652,11 +10648,12 @@ it('accepts classified messages and the active tool from messages endpoint', asy
   })
   expect(
     await waitForState(
-      () =>
-        container.querySelector('.chat-peer-file')?.textContent ===
-        'fixture-peer-layout.html',
+      () => container.querySelector('.chat-peer-toggle') !== null,
     ),
   ).toBe(true)
+  act(() => {
+    container.querySelector<HTMLButtonElement>('.chat-peer-toggle')?.click()
+  })
 
   const snapshot = () => ({
     workingStatus: container.querySelector('.conversation-status-band-label')
@@ -10684,7 +10681,7 @@ it('accepts classified messages and the active tool from messages endpoint', asy
     workingStatus: 'Working · 30s',
     activeTool: 'Bash  cargo test',
     peerMessage:
-      'FROMFixture peer session (ended)A fictional peer update.fixture-peer-layout.html',
+      'FromFixture peer sessionA fictional peer update.▾A fictional peer update.fixture-peer-layout.html',
     peerImage: '/api/images/fixture-peer-image.png',
     peerFile: 'fixture-peer-layout.html',
     event: [{ text: 'A fictional event was blocked.', failed: 'true' }],

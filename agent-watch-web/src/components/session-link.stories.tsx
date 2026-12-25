@@ -1,5 +1,6 @@
-import type { Meta, StoryObj } from '@storybook/react-vite'
+import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
+import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 import { SessionLink } from '#components/session-link'
 import type { ReferenceEntry } from '#reference-store'
 import {
@@ -39,6 +40,14 @@ const closedSession: Session = {
   pullRequest: null,
 }
 
+function listed(target: SessionLinkTarget): Decorator {
+  return (Story) => (
+    <MarkdownSessionLinksProvider sessions={[target]}>
+      <Story />
+    </MarkdownSessionLinksProvider>
+  )
+}
+
 // A reference in text to a session the list does not show.
 function textReference(
   lookup: ReferenceEntry<Session>,
@@ -70,9 +79,10 @@ const meta = {
   component: SessionLink,
   args: {
     children: session.id,
-    session,
+    sessionId: session.id,
     titled: true,
   },
+  decorators: [listed(session)],
 } satisfies Meta<typeof SessionLink>
 
 export default meta
@@ -83,22 +93,22 @@ export const AwaitsAnswer: Story = {
 }
 
 export const Working: Story = {
-  args: { session: { ...session, category: 'in_progress', kind: null } },
+  decorators: [listed({ ...session, category: 'in_progress', kind: null })],
   name: 'A working session has blue dots',
 }
 
 export const Failed: Story = {
-  args: { session: { ...session, kind: 'Error' } },
+  decorators: [listed({ ...session, kind: 'Error' })],
   name: 'A failed session has a red exclamation mark',
 }
 
 export const Stopped: Story = {
-  args: { session: { ...session, kind: 'Stopped' } },
+  decorators: [listed({ ...session, kind: 'Stopped' })],
   name: 'A stopped session has a plain gray bubble',
 }
 
 export const Untitled: Story = {
-  args: { session: { ...session, title: '' } },
+  decorators: [listed({ ...session, title: '' })],
   name: 'A session without a title shows the start of its ID',
 }
 
@@ -118,21 +128,19 @@ export const SheetIsOpen: Story = {
 }
 
 export const LongRepositoryOwner: Story = {
-  args: {
-    open: true,
-    session: {
+  args: { open: true },
+  decorators: [
+    listed({
       ...session,
       repo: 'an-extraordinarily-long-owner-name-for-the-hover-card/repository-name',
-    },
-  },
+    }),
+  ],
   name: 'The open card shortens a long repository owner',
 }
 
 export const SessionHasNoTask: Story = {
-  args: {
-    open: true,
-    session: { ...session, task: null, repo: '' },
-  },
+  args: { open: true },
+  decorators: [listed({ ...session, task: null, repo: '' })],
   name: 'The card of a session without a task starts with its ID',
 }
 

@@ -115,15 +115,6 @@ describe('commands in conversation messages', () => {
       },
     },
     {
-      name: 'a peer message',
-      message: {
-        type: 'peer',
-        direction: 'from',
-        session_id: 'other-session',
-        content: [{ type: 'text', text: TEXT }],
-      },
-    },
-    {
       name: 'a subagent report',
       message: {
         type: 'subagent_report',

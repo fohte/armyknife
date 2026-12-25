@@ -1,30 +1,37 @@
 import '#index.css'
 
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
+import { renderConversationMessage } from '#components/conversation-message'
+import { ConversationPaneView } from '#components/conversation-pane-view'
+import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
 import { PeerMessage } from '#components/peer-message'
 import { longPeerSessionTitle } from '#components/peer-message-fixtures.test'
+import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
 import { getImageLightboxState } from '#image-lightbox-state.test'
-import type { ChatItem, SessionLinkTarget } from '#types'
+import type { ReferenceEntry } from '#reference-store'
+import {
+  createReferencedSessionStore,
+  ReferencedSessionsContext,
+} from '#referenced-sessions'
+import type { ChatItem, Session, SessionLinkTarget } from '#types'
+
+type PeerItem = Extract<ChatItem, { type: 'peer' }>
 
 let container: HTMLDivElement
 let root: Root | null = null
 
-function imageAttributes() {
-  const image = container.querySelector('img')
-  return {
-    loading: image?.getAttribute('loading'),
-    decoding: image?.getAttribute('decoding'),
-  }
-}
-
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.resolve(new Response('{}'))),
+  )
   container = document.createElement('div')
   document.body.append(container)
 })
@@ -33,476 +40,518 @@ afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
   container.remove()
+  window.localStorage.clear()
   vi.unstubAllGlobals()
 })
 
-it('shows the send time in the peer card header', () => {
-  root = createRoot(container)
-  const timestamp = '2026-06-01T12:00:00Z'
-  const now = new Date(2026, 5, 2, 0, 3)
-  const localTime = formatMessageTime(timestamp, now) ?? 'invalid timestamp'
+function render(children: ReactNode) {
+  root ??= createRoot(container)
   act(() => {
-    root?.render(
-      <PeerMessage
-        message={{
-          type: 'peer',
-          direction: 'to',
-          session_id: 'fixture-peer-session',
-          session_title: 'Fixture peer',
-          timestamp,
-          content: [{ type: 'text', text: 'A fictional peer message.' }],
-        }}
-        onSelectSession={() => undefined}
-        now={now}
-      />,
-    )
+    root?.render(children)
   })
+}
 
-  const getActual = () => ({
-    label: container.querySelector('.chat-peer-label')?.textContent ?? null,
-    time: container.querySelector('time')?.textContent ?? null,
-    dateTime: container.querySelector('time')?.getAttribute('dateTime') ?? null,
-  })
-  expect(getActual()).toEqual({
-    label: `TOSENTFixture peer (ended)${localTime}`,
-    time: localTime,
-    dateTime: timestamp,
-  })
-})
+function requireElement<T extends Element>(element: T | null): T {
+  if (element === null) throw new Error('Expected element was not rendered')
+  return element
+}
 
-const linkedLongSession: SessionLinkTarget = {
-  id: 'fixture-linked-peer-session',
-  title: longPeerSessionTitle,
+const linkedSession: SessionLinkTarget = {
+  id: 'fixture-peer-session',
+  title: 'Build verification',
   task: null,
   repo: 'example/project',
 }
 
+const sessionId = '44444444-4444-4444-8444-444444444444'
+
+function peer(overrides: Partial<PeerItem> = {}): PeerItem {
+  return {
+    type: 'peer',
+    direction: 'from',
+    session_id: linkedSession.id,
+    content: [{ type: 'text', text: 'A fictional peer message.' }],
+    ...overrides,
+  }
+}
+
+function renderPeer(
+  message: PeerItem,
+  {
+    sessions = [linkedSession],
+    isMobile = false,
+    onSelectSession = () => undefined,
+    now,
+  }: {
+    sessions?: readonly SessionLinkTarget[]
+    isMobile?: boolean
+    onSelectSession?: (id: string) => void
+    now?: Date
+  } = {},
+) {
+  render(
+    <MarkdownSessionLinksProvider
+      sessions={sessions}
+      isMobile={isMobile}
+      onSelectSession={onSelectSession}
+    >
+      <PeerMessage message={message} {...(now === undefined ? {} : { now })} />
+    </MarkdownSessionLinksProvider>,
+  )
+}
+
+function toggle() {
+  return requireElement(
+    container.querySelector<HTMLButtonElement>('.chat-peer-toggle'),
+  )
+}
+
+async function pressToggle() {
+  await act(async () => userEvent.click(toggle()))
+}
+
+const textOf = (selector: string) =>
+  container.querySelector(selector)?.textContent ?? null
+
+function shown() {
+  return {
+    direction: textOf('.chat-peer-direction'),
+    partner: textOf('.chat-peer-partner'),
+    firstLine: textOf('.chat-peer-first'),
+    toggle: toggle().textContent,
+    label: toggle().getAttribute('aria-label'),
+    expanded: toggle().getAttribute('aria-expanded'),
+    body: textOf('.chat-peer-content'),
+  }
+}
+
+const timestamp = '2026-06-01T12:00:00Z'
+const now = new Date(2026, 5, 2, 0, 3)
+const time = formatMessageTime(timestamp, now) ?? 'invalid timestamp'
+
 it.each([
   {
-    name: 'linked destination',
-    direction: 'to',
-    sessionId: linkedLongSession.id,
-    sessions: [linkedLongSession],
-    sessionTitle: undefined,
-    expectedTitle: longPeerSessionTitle,
-    expectedLabelHeight: 32,
+    name: 'a sent message',
+    message: peer({ direction: 'to', timestamp }),
+    expected: {
+      direction: 'To',
+      toggle: `${time}▸`,
+      label: `Show the full message, ${time}`,
+    },
   },
   {
-    name: 'untracked destination',
-    direction: 'to',
-    sessionId: 'fixture-untracked-peer-session',
-    sessions: [],
-    sessionTitle: longPeerSessionTitle,
-    expectedTitle: `${longPeerSessionTitle} (ended)`,
-    expectedLabelHeight: 32,
+    name: 'a received message',
+    message: peer({ timestamp }),
+    expected: {
+      direction: 'From',
+      toggle: `${time}▸`,
+      label: `Show the full message, ${time}`,
+    },
   },
   {
-    name: 'incoming source',
-    direction: 'from',
-    sessionId: linkedLongSession.id,
-    sessions: [linkedLongSession],
-    sessionTitle: undefined,
-    expectedTitle: longPeerSessionTitle,
-    expectedLabelHeight: 31,
+    name: 'a message that was not sent',
+    message: peer({ direction: 'to', timestamp, failed: true }),
+    expected: {
+      direction: 'To',
+      toggle: `Failed${time}▸`,
+      label: `Show the full message, Failed, ${time}`,
+    },
   },
-] as const)(
-  'keeps a long peer session name on one line for a $name at 390px',
-  ({
-    direction,
-    sessionId,
-    sessions,
-    sessionTitle,
-    expectedTitle,
-    expectedLabelHeight,
-  }) => {
-    container.style.width = '390px'
-    root = createRoot(container)
-    const timestamp = '2026-06-01T12:00:00Z'
-    act(() => {
-      root?.render(
-        <MarkdownSessionLinksProvider sessions={sessions}>
-          <PeerMessage
-            message={{
-              type: 'peer',
-              direction,
-              session_id: sessionId,
-              ...(sessionTitle === undefined
-                ? {}
-                : { session_title: sessionTitle }),
-              timestamp,
-              content: [{ type: 'text', text: 'A fictional peer message.' }],
-            }}
-            onSelectSession={() => undefined}
-            now={new Date(2026, 5, 2, 0, 3)}
-          />
-        </MarkdownSessionLinksProvider>,
-      )
-    })
+])('folds $name into one row', ({ message, expected }) => {
+  renderPeer(message, { now })
 
-    const label = container.querySelector<HTMLElement>('.chat-peer-label')
-    const name = label?.querySelector<HTMLElement>(
-      '.reference-link, .chat-peer-session-name',
-    )
-    const time = label?.querySelector('time')
-    const labelBounds = label?.getBoundingClientRect()
-    const timeBounds = time?.getBoundingClientRect()
-    const nameStyles =
-      name === null || name === undefined ? null : getComputedStyle(name)
-
-    const getLayoutState = () => ({
-      labelHeight:
-        labelBounds === undefined ? null : Math.round(labelBounds.height),
-      nameEllipsized:
-        name !== null &&
-        name !== undefined &&
-        nameStyles !== null &&
-        nameStyles.textOverflow === 'ellipsis' &&
-        nameStyles.whiteSpace === 'nowrap' &&
-        name.scrollWidth > name.clientWidth,
-      nameTitle: name?.getAttribute('title') ?? null,
-      timeVisible:
-        timeBounds !== undefined &&
-        labelBounds !== undefined &&
-        timeBounds.width > 0 &&
-        timeBounds.left >= labelBounds.left &&
-        timeBounds.right <= labelBounds.right,
-    })
-    expect(getLayoutState()).toEqual({
-      labelHeight: expectedLabelHeight,
-      nameEllipsized: true,
-      nameTitle: expectedTitle,
-      timeVisible: true,
-    })
-  },
-)
-
-it('shows a failed result with its destination and message body', () => {
-  root = createRoot(container)
-  act(() => {
-    root?.render(
-      <PeerMessage
-        message={{
-          type: 'peer',
-          direction: 'to',
-          session_id: 'fixture-target-session',
-          content: [{ type: 'text', text: 'A fictional request body.' }],
-          failed: true,
-        }}
-        onSelectSession={() => undefined}
-      />,
-    )
+  expect(shown()).toEqual({
+    ...expected,
+    partner: 'Build verification',
+    firstLine: 'A fictional peer message.',
+    expanded: 'false',
+    body: null,
   })
+})
+
+it('opens the full message and closes it again', async () => {
+  renderPeer(
+    peer({ content: [{ type: 'text', text: 'First line.\n\nSecond line.' }] }),
+  )
+  const state = () => ({
+    expanded: toggle().getAttribute('aria-expanded'),
+    toggle: toggle().textContent,
+    firstLine: textOf('.chat-peer-first'),
+    paragraphs: Array.from(
+      container.querySelectorAll('.chat-peer-content p'),
+      (paragraph) => paragraph.textContent,
+    ),
+  })
+
+  await pressToggle()
+  const opened = state()
+  await pressToggle()
+
+  const getActual = () => ({ opened, closed: state() })
+  expect(getActual()).toEqual({
+    opened: {
+      expanded: 'true',
+      toggle: '▾',
+      firstLine: 'First line.',
+      paragraphs: ['First line.', 'Second line.'],
+    },
+    closed: {
+      expanded: 'false',
+      toggle: '▸',
+      firstLine: 'First line.',
+      paragraphs: [],
+    },
+  })
+})
+
+it.each<{
+  name: string
+  content: PeerItem['content']
+  expected: { text: string; bold: string | null }
+}>([
+  {
+    name: 'skipping tag lines and empty lines, without the heading marks',
+    content: [
+      {
+        type: 'text',
+        text: '<sample-report>\n\n## Build **result**\n\nDone.\n</sample-report>',
+      },
+    ],
+    expected: { text: 'Build result', bold: 'result' },
+  },
+  {
+    name: 'keeping block syntax other than headings as text',
+    content: [{ type: 'text', text: '1. Check the sample' }],
+    expected: { text: '1. Check the sample', bold: null },
+  },
+  {
+    name: 'left empty for a message without text',
+    content: [{ type: 'file', name: 'fixture-peer-layout.html' }],
+    expected: { text: '', bold: null },
+  },
+])('shows the first line $name', ({ content, expected }) => {
+  renderPeer(peer({ content }))
 
   const getActual = () => ({
-    className: container.querySelector('article')?.className,
-    failed: container.querySelector('article')?.getAttribute('data-failed'),
-    label: container.querySelector('.chat-peer-label')?.textContent,
-    body: container.querySelector('.chat-peer-content')?.textContent,
+    text: textOf('.chat-peer-first'),
+    bold: textOf('.chat-peer-first strong'),
+  })
+  expect(getActual()).toEqual(expected)
+})
+
+it('opens the partner session from its link, not from the message', async () => {
+  const onSelectSession = vi.fn<(id: string) => void>()
+  renderPeer(peer(), { onSelectSession })
+  await pressToggle()
+
+  await act(async () =>
+    userEvent.click(
+      requireElement(container.querySelector('.chat-peer-first')),
+    ),
+  )
+  await act(async () =>
+    userEvent.click(
+      requireElement(container.querySelector('.chat-peer-content')),
+    ),
+  )
+  const beforeLink = onSelectSession.mock.calls.length
+  await act(async () =>
+    userEvent.click(
+      requireElement(container.querySelector('.chat-peer-partner a')),
+    ),
+  )
+
+  const getActual = () => ({
+    beforeLink,
+    selected: onSelectSession.mock.calls,
   })
   expect(getActual()).toEqual({
-    className: 'chat-peer-message chat-peer-message-to',
-    failed: 'true',
-    label: 'TOFAILEDfixture-target-session (ended)',
-    body: 'A fictional request body.',
+    beforeLink: 0,
+    selected: [[linkedSession.id]],
   })
 })
 
-it('loads peer images lazily and decodes them asynchronously', () => {
-  root = createRoot(container)
-  act(() => {
-    root?.render(
-      <PeerMessage
-        message={{
-          type: 'peer',
-          direction: 'from',
-          session_id: 'unknown',
-          content: [
-            {
-              type: 'image',
-              source: 'data:image/png;base64,AA==',
-              available: true,
-            },
-          ],
-        }}
-        onSelectSession={() => undefined}
-      />,
-    )
-  })
+it('shows the partner card in a sheet on a phone', async () => {
+  const onSelectSession = vi.fn<(id: string) => void>()
+  renderPeer(peer(), { isMobile: true, onSelectSession })
 
-  expect(imageAttributes()).toEqual({ loading: 'lazy', decoding: 'async' })
-})
-
-it('opens a peer image in the modal lightbox', async () => {
-  root = createRoot(container)
-  act(() => {
-    root?.render(
-      <PeerMessage
-        message={{
-          type: 'peer',
-          direction: 'from',
-          session_id: 'unknown',
-          content: [
-            {
-              type: 'image',
-              source: 'data:image/png;base64,AA==',
-              available: true,
-            },
-          ],
-        }}
-        onSelectSession={() => undefined}
-      />,
-    )
-  })
-
-  const enlarge = container.querySelector<HTMLButtonElement>(
-    'button[aria-label="Enlarge Attached image"]',
+  await act(async () =>
+    userEvent.click(
+      requireElement(container.querySelector('.chat-peer-partner a')),
+    ),
   )
-  if (enlarge === null) throw new Error('Expected the peer image button')
-  await act(async () => userEvent.click(enlarge))
 
-  expect(getImageLightboxState()).toEqual({
-    open: true,
-    isModal: true,
-    imageAlt: 'Attached image',
+  const getActual = () => ({
+    sheetOpen: document.querySelector('.reference-sheet') !== null,
+    selected: onSelectSession.mock.calls,
+  })
+  expect(getActual()).toEqual({ sheetOpen: true, selected: [] })
+})
+
+function renderUnlisted(
+  message: PeerItem,
+  lookup: ReferenceEntry<Session> | undefined,
+) {
+  const request = vi.fn<(ids: readonly string[]) => void>()
+  render(
+    <ReferencedSessionsContext.Provider
+      value={{
+        store: {
+          ...createReferencedSessionStore(),
+          get: () => lookup,
+          request,
+        },
+        open: () => undefined,
+      }}
+    >
+      <MarkdownSessionLinksProvider sessions={[]}>
+        <PeerMessage message={message} />
+      </MarkdownSessionLinksProvider>
+    </ReferencedSessionsContext.Provider>,
+  )
+  return {
+    partner: textOf('.chat-peer-partner'),
+    state:
+      container
+        .querySelector('.chat-peer-partner svg')
+        ?.getAttribute('aria-label') ?? null,
+    requested: request.mock.calls.flatMap(([ids]) => ids),
+  }
+}
+
+it.each<{
+  name: string
+  message: PeerItem
+  lookup: ReferenceEntry<Session> | undefined
+  expected: ReturnType<typeof renderUnlisted>
+}>([
+  {
+    name: 'the sent title while the session is looked up',
+    message: peer({ session_id: sessionId, session_title: 'Sample partner' }),
+    lookup: { status: 'loading' },
+    expected: {
+      partner: 'Sample partner',
+      state: 'Session',
+      requested: [sessionId],
+    },
+  },
+  {
+    name: 'the start of the ID after a failed lookup without a title',
+    message: peer({ session_id: sessionId }),
+    lookup: { status: 'failed' },
+    expected: {
+      partner: '44444444',
+      state: 'Session',
+      requested: [sessionId],
+    },
+  },
+  {
+    name: 'the sent title as text for a session with no record',
+    message: peer({ session_id: sessionId, session_title: 'Sample partner' }),
+    lookup: { status: 'missing' },
+    expected: {
+      partner: 'Sample partner',
+      state: null,
+      requested: [sessionId],
+    },
+  },
+  {
+    name: 'the whole ID as text for a session with no record or title',
+    message: peer({ session_id: sessionId }),
+    lookup: { status: 'missing' },
+    expected: { partner: sessionId, state: null, requested: [sessionId] },
+  },
+  {
+    name: 'armyknife without a lookup',
+    message: peer({ session_id: 'unknown' }),
+    lookup: undefined,
+    expected: { partner: 'armyknife', state: null, requested: [] },
+  },
+])('names the partner with $name', ({ message, lookup, expected }) => {
+  expect(renderUnlisted(message, lookup)).toEqual(expected)
+})
+
+it('keeps a failed message to an ended session within 390px', () => {
+  container.style.width = '390px'
+  renderPeer(peer({ direction: 'to', failed: true, timestamp }), {
+    sessions: [
+      {
+        ...linkedSession,
+        title: longPeerSessionTitle,
+        isEnded: true,
+        endedAt: null,
+      },
+    ],
+    isMobile: true,
+    now,
+  })
+
+  const row = requireElement(container.querySelector('.chat-peer-row'))
+  const partner = requireElement(
+    container.querySelector<HTMLElement>('.chat-peer-partner'),
+  )
+  const button = toggle()
+  const getActual = () => ({
+    state: partner.querySelector('svg')?.getAttribute('aria-label'),
+    rowHeight: Math.round(row.getBoundingClientRect().height),
+    titleEllipsized: partner.scrollWidth > partner.clientWidth,
+    toggle: button.textContent,
+    toggleClipped: button.scrollWidth > button.clientWidth,
+    toggleInside:
+      button.getBoundingClientRect().right <= row.getBoundingClientRect().right,
+  })
+  expect(getActual()).toEqual({
+    state: 'Closed',
+    rowHeight: 44,
+    titleEllipsized: true,
+    toggle: `Failed${time}▸`,
+    toggleClipped: false,
+    toggleInside: true,
   })
 })
 
 it.each([
-  { key: 'Enter', input: '{Enter}' },
-  { key: 'Space', input: '{Space}' },
-])(
-  'opens a peer image with $key without selecting its session',
-  async ({ input }) => {
-    root = createRoot(container)
-    const onSelectSession = vi.fn<(id: string) => void>()
-    act(() => {
-      root?.render(
-        <MarkdownSessionLinksProvider
-          sessions={[{ id: 'fixture-peer-session', repo: '', task: null }]}
-        >
-          <PeerMessage
-            message={{
-              type: 'peer',
-              direction: 'from',
-              session_id: 'fixture-peer-session',
-              content: [
-                {
-                  type: 'image',
-                  source: 'data:image/png;base64,AA==',
-                  available: true,
-                },
-              ],
-            }}
-            onSelectSession={onSelectSession}
-          />
-        </MarkdownSessionLinksProvider>,
-      )
-    })
-
-    const enlarge = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Enlarge Attached image"]',
-    )
-    if (enlarge === null) throw new Error('Expected the peer image button')
-    enlarge.focus()
-    await act(async () => userEvent.keyboard(input))
-
-    const getActual = () => ({
-      lightbox: getImageLightboxState(),
-      selectedIds: onSelectSession.mock.calls.map(([id]) => id),
-    })
-    expect(getActual()).toEqual({
-      lightbox: {
-        open: true,
-        isModal: true,
-        imageAlt: 'Attached image',
-      },
-      selectedIds: [],
-    })
-  },
-)
-
-it.each([
-  {
-    sessionId: 'fixture-untracked-session',
-    sessionTitle: undefined,
-    direction: 'to',
-    label: 'TOSENTfixture-untracked-session (ended)',
-  },
-  {
-    sessionId: 'fixture-parent-session',
-    sessionTitle: 'Fixture parent',
-    direction: 'from',
-    label: 'FROMFixture parent (ended)',
-  },
-  {
-    sessionId: 'unknown',
-    sessionTitle: undefined,
-    direction: 'from',
-    label: 'FROMarmyknife',
-  },
-] as const)(
-  'shows $label without a session card',
-  ({ sessionId, sessionTitle, direction, label }) => {
-    root = createRoot(container)
-    const onSelectSession = vi.fn<(id: string) => void>()
-    const message = {
-      type: 'peer',
-      direction,
-      session_id: sessionId,
-      ...(sessionTitle === undefined ? {} : { session_title: sessionTitle }),
-      content: [{ type: 'text', text: 'A fictional peer message.' }],
-    } satisfies Extract<ChatItem, { type: 'peer' }>
-
-    act(() => {
-      root?.render(
-        <PeerMessage message={message} onSelectSession={onSelectSession} />,
-      )
-    })
-
-    act(() => {
-      container
-        .querySelector('.chat-peer-content')
-        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-
-    const getActual = () => ({
-      label: container.querySelector('.chat-peer-label')?.textContent ?? null,
-      linkCount: container.querySelectorAll('.reference-link').length,
-      card: document.querySelector('.reference-card')?.textContent ?? null,
-      contentRole:
-        container.querySelector('.chat-peer-content')?.getAttribute('role') ??
-        null,
-      contentClass: container.querySelector('.chat-peer-content')?.className,
-      selectedIds: onSelectSession.mock.calls.map(([id]) => id),
-    })
-    expect(getActual()).toEqual({
-      label,
-      linkCount: 0,
-      card: null,
-      contentRole: null,
-      contentClass: 'chat-peer-content chat-peer-content-unavailable',
-      selectedIds: [],
-    })
-  },
-)
-
-it('keeps Markdown block spacing inside peer messages', () => {
-  root = createRoot(container)
-  act(() => {
-    root?.render(
-      <PeerMessage
-        message={{
-          type: 'peer',
-          direction: 'from',
-          session_id: 'unknown',
-          content: [
-            {
-              type: 'text',
-              text: `<delegation-update>\nA summary.\n\n- First item\n- Second item\n</delegation-update>`,
-            },
-          ],
-        }}
+  { name: 'a desktop', isMobile: false, expected: [0, 0, 14] },
+  { name: 'a phone', isMobile: true, expected: [8, 8, 14] },
+])('spaces consecutive peer messages on $name', ({ isMobile, expected }) => {
+  render(
+    <MarkdownSessionLinksProvider
+      sessions={[linkedSession]}
+      isMobile={isMobile}
+    >
+      <ConversationPaneView
+        session={sessionWaitingForCritReview('fixture-session')}
+        messages={[
+          peer({ direction: 'to' }),
+          peer(),
+          peer({ direction: 'to' }),
+          { type: 'user', text: 'Check the sample result.' },
+        ]}
+        actions={null}
+        loading={false}
+        error={null}
+        onAction={() => Promise.resolve(true)}
         onSelectSession={() => undefined}
-      />,
-    )
-  })
+        isMobile={isMobile}
+      />
+    </MarkdownSessionLinksProvider>,
+  )
 
-  const markdown = container.querySelector('.chat-peer-text')
-  if (!(markdown instanceof HTMLElement)) {
-    throw new Error('Expected peer Markdown content to render')
+  const gaps = Array.from(
+    container.querySelectorAll('.chat-peer-message'),
+    (row) =>
+      Math.round(
+        requireElement(row.nextElementSibling).getBoundingClientRect().top -
+          row.getBoundingClientRect().bottom,
+      ),
+  )
+  expect(gaps).toEqual(expected)
+})
+
+const image = {
+  type: 'image',
+  source: 'data:image/png;base64,AA==',
+  available: true,
+} as const
+
+it('loads an opened image lazily and enlarges it', async () => {
+  renderPeer(peer({ content: [image] }))
+  await pressToggle()
+  const attributes = () => {
+    const element = container.querySelector('img')
+    return {
+      loading: element?.getAttribute('loading'),
+      decoding: element?.getAttribute('decoding'),
+    }
   }
-  const blocks = Array.from(markdown.children)
-  const paragraph = markdown.querySelector('p')
-  if (paragraph === null) throw new Error('Expected a Markdown paragraph')
-  const blockGaps = blocks.slice(1).map((block, index) => {
-    const previous = blocks[index]
-    if (previous === undefined) throw new Error('Expected a preceding block')
-    return Math.round(
-      block.getBoundingClientRect().top -
-        previous.getBoundingClientRect().bottom,
-    )
+
+  await act(async () =>
+    userEvent.click(
+      requireElement(
+        container.querySelector('button[aria-label="Enlarge Attached image"]'),
+      ),
+    ),
+  )
+
+  const getActual = () => ({
+    attributes: attributes(),
+    lightbox: getImageLightboxState(),
   })
+  expect(getActual()).toEqual({
+    attributes: { loading: 'lazy', decoding: 'async' },
+    lightbox: { open: true, isModal: true, imageAlt: 'Attached image' },
+  })
+})
+
+it('keeps Markdown block spacing in an opened message', async () => {
+  renderPeer(
+    peer({
+      content: [
+        {
+          type: 'text',
+          text: '<delegation-update>\nA summary.\n\n- First item\n- Second item\n</delegation-update>',
+        },
+      ],
+    }),
+  )
+  await pressToggle()
+
+  const markdown = requireElement(
+    container.querySelector<HTMLElement>('.chat-peer-text'),
+  )
+  const blocks = Array.from(markdown.children)
+  const blockGaps = blocks
+    .slice(1)
+    .map((block, index) =>
+      Math.round(
+        block.getBoundingClientRect().top -
+          requireElement(blocks[index] ?? null).getBoundingClientRect().bottom,
+      ),
+    )
 
   const getActual = () => ({
     blockGaps,
     blockTags: blocks.map((block) => block.tagName),
-    markdownWhiteSpace: getComputedStyle(markdown).whiteSpace,
-    paragraphWhiteSpace: getComputedStyle(paragraph).whiteSpace,
   })
   expect(getActual()).toEqual({
     blockGaps: [12, 12],
     blockTags: ['H2', 'P', 'UL'],
-    markdownWhiteSpace: 'normal',
-    paragraphWhiteSpace: 'pre-line',
   })
 })
 
-const mentionedSession: SessionLinkTarget = {
-  id: '44444444-4444-4444-8444-444444444444',
-  title: 'Inspect an example workflow',
-  task: null,
-  repo: 'example/project',
-}
+it('offers no command to run in an opened message', async () => {
+  render(
+    <MarkdownCommandContextProvider
+      sessionId="sample-session"
+      sessionTitle="Sample"
+    >
+      {renderConversationMessage({
+        actions: null,
+        actionsReady: true,
+        isMobile: false,
+        message: peer({
+          content: [
+            {
+              type: 'text',
+              text: '```sh\necho sample\n```\n\nRun `! echo inline`.',
+            },
+          ],
+        }),
+        pendingAction: null,
+        openInTerminalStatus: null,
+        onAction: () => Promise.resolve(true),
+        onOpenInTerminal: () => undefined,
+        onSelectSession: () => undefined,
+        sessionEngine: 'claude',
+        sessionId: 'sample-session',
+      })}
+    </MarkdownCommandContextProvider>,
+  )
+  await pressToggle()
 
-function renderPeerMentioningSession({ isMobile }: { isMobile: boolean }) {
-  const onSelectPeer = vi.fn<(id: string) => void>()
-  root = createRoot(container)
-  act(() => {
-    root?.render(
-      <MarkdownSessionLinksProvider
-        sessions={[linkedLongSession, mentionedSession]}
-        isMobile={isMobile}
-      >
-        <PeerMessage
-          message={{
-            type: 'peer',
-            direction: 'from',
-            session_id: linkedLongSession.id,
-            content: [{ type: 'text', text: `See ${mentionedSession.id}.` }],
-          }}
-          onSelectSession={onSelectPeer}
-        />
-      </MarkdownSessionLinksProvider>,
-    )
+  const getActual = () => ({
+    run: container.querySelectorAll('.code-block-run-button').length,
+    inline: container.querySelectorAll('.command-code').length,
   })
-  const link = container.querySelector('.chat-peer-content a.reference-link')
-  if (link === null) throw new Error('Expected a session link in the message')
-  return { link, onSelectPeer }
-}
-
-it.each([
-  { name: 'Enter', key: '{Enter}' },
-  { name: 'Space', key: ' ' },
-])(
-  'does not open the peer when $name is pressed in a sheet from its message',
-  async ({ key }) => {
-    const { link, onSelectPeer } = renderPeerMentioningSession({
-      isMobile: true,
-    })
-    await act(async () => userEvent.click(link))
-
-    await act(async () => userEvent.keyboard(key))
-
-    const getActual = () => ({
-      opened: onSelectPeer.mock.calls,
-      sheetOpen: document.querySelector('.reference-sheet') !== null,
-    })
-    expect(getActual()).toEqual({ opened: [], sheetOpen: true })
-  },
-)
-
-it('does not open the peer when a hover card from its message is clicked', async () => {
-  const { link, onSelectPeer } = renderPeerMentioningSession({
-    isMobile: false,
-  })
-  await act(async () => {
-    await userEvent.hover(link)
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  })
-  const card = document.querySelector('.reference-card')
-  if (card === null) throw new Error('Expected the hover card')
-
-  await act(async () => userEvent.click(card))
-
-  expect(onSelectPeer.mock.calls).toEqual([])
+  expect(getActual()).toEqual({ run: 0, inline: 0 })
 })
