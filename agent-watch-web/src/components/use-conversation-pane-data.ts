@@ -79,7 +79,6 @@ export function useConversationPaneData({
   const [error, setError] = useState<string | null>(null)
   const { failedMessageId: failedLinkedMessageId, settleLookup } =
     useLinkedMessageLookupFailure(sessionId, dropLinkedMessageJump)
-  const isJump = dropLinkedMessageJump !== undefined
   const currentSessionId = useRef(sessionId)
   currentSessionId.current = sessionId
   const linkRequest = `${String(linkedMessageRequestId)} ${String(linkedMessageId)}`
@@ -256,7 +255,6 @@ export function useConversationPaneData({
         requestedLinkedMessageRequestId: linkedMessageRequestId,
         loadedConversation,
         pendingPromptIdsQuery,
-        keepWindowOnFailure: isJump,
         isCurrent: () =>
           requestGeneration.current === generation &&
           currentSessionId.current === sessionId &&
@@ -352,8 +350,7 @@ export function useConversationPaneData({
       if (
         messagesResult.isOk() &&
         messagesResult.value.epochReset === true &&
-        (linkedRefresh.kind === 'unchanged' ||
-          linkedRefresh.messageResult.isErr())
+        linkedRefresh.kind === 'unchanged'
       ) {
         exitLinkedWindow()
       }
@@ -383,7 +380,6 @@ export function useConversationPaneData({
     refreshLinkedMessageWindow,
     linkedMessageId,
     linkedMessageRequestId,
-    isJump,
     sessionId,
     settleLookup,
     updateConversation,
