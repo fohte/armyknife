@@ -1,5 +1,8 @@
 import '#index.css'
 import '#components/conversation-status-band.css'
+import '#components/inbox-filter.css'
+import '#components/inbox-filter-mobile.css'
+import '#components/inbox-filter-saved-views.css'
 import '#components/nav-session-list.css'
 
 import { Button } from '@fohte/ui/button'
@@ -133,7 +136,74 @@ const selectedSessionRow = (
   </Button>
 )
 
+const focusBright = 'rgb(82, 82, 91)'
+const codeResting = 'rgb(139, 139, 148)'
+const codeFocused = 'rgb(212, 212, 216)'
+
+const filterField = (className: string) => (
+  <Button variant="plain" className={`inbox-filter-field${className}`}>
+    <span>Project</span>
+    <code>project:</code>
+  </Button>
+)
+
+const highlightedViewRow = (
+  <div className="inbox-filter-dialog">
+    <ul className="inbox-filter-views">
+      <li className="inbox-filter-view is-highlighted">
+        <Button variant="plain" className="inbox-filter-view-select">
+          Sample view
+        </Button>
+        <Button variant="plain" className="inbox-filter-view-delete">
+          ×
+        </Button>
+      </li>
+    </ul>
+  </div>
+)
+
 const edgeButtons = [
+  {
+    name: 'selected filter field',
+    layout: 'desktop',
+    content: (
+      <div className="inbox-filter-dialog">{filterField(' is-selected')}</div>
+    ),
+    litSelector: 'button',
+    resting: active,
+    litBackground: focusBright,
+    restingCode: codeResting,
+    litCode: codeFocused,
+  },
+  {
+    name: 'unselected filter field',
+    layout: 'desktop',
+    content: <div className="inbox-filter-dialog">{filterField('')}</div>,
+    litSelector: 'button',
+    resting: transparent,
+    litBackground: focusBright,
+    restingCode: codeResting,
+    litCode: codeFocused,
+  },
+  {
+    name: 'highlighted saved view row',
+    layout: 'desktop',
+    content: highlightedViewRow,
+    litSelector: '.inbox-filter-view',
+    resting: active,
+    litBackground: focusBright,
+  },
+  {
+    name: 'filter field on a phone',
+    layout: 'mobile',
+    content: (
+      <div className="inbox-filter-mobile-dialog">{filterField('')}</div>
+    ),
+    litSelector: 'button',
+    resting: transparent,
+    restingCode: codeResting,
+    litCode: codeResting,
+  },
   {
     name: 'selected session row',
     layout: 'desktop',
@@ -198,7 +268,12 @@ function renderEdgeButton({
       await Promise.all(
         lit.getAnimations().map((animation) => animation.finished),
       )
-      return { outline, background: getComputedStyle(lit).backgroundColor }
+      const code = lit.querySelector('code')
+      return {
+        outline,
+        background: getComputedStyle(lit).backgroundColor,
+        code: code === null ? undefined : getComputedStyle(code).color,
+      }
     },
   }
 }
@@ -217,9 +292,17 @@ it.each(edgeButtons)(
       return { before, focused, hovered: await readStyle() }
     }
 
-    const lit = { outline: 'none', background: active }
+    const lit = {
+      outline: 'none',
+      background: edgeButton.litBackground ?? active,
+      code: edgeButton.litCode,
+    }
     expect(await readAroundTab()).toEqual({
-      before: { outline: 'none', background: edgeButton.resting },
+      before: {
+        outline: 'none',
+        background: edgeButton.resting,
+        code: edgeButton.restingCode,
+      },
       focused: lit,
       hovered: lit,
     })
@@ -244,9 +327,34 @@ it.each(edgeButtons)(
       focused: true,
       outline: 'none',
       background: edgeButton.resting,
+      code: edgeButton.restingCode,
     })
   },
 )
+
+it('outlines the delete button of a saved view without lighting up its row', async () => {
+  const [, deleteButton] = renderButtons(highlightedViewRow)
+  const row = container.querySelector<HTMLElement>('.inbox-filter-view')
+  if (deleteButton === undefined || row === null) {
+    throw new Error('Expected the saved view row to render')
+  }
+
+  const readAfterTabbingToDelete = async () => {
+    await act(async () => userEvent.tab())
+    await act(async () => userEvent.tab())
+    return {
+      focused: document.activeElement === deleteButton,
+      outline: await readOutline(deleteButton),
+      rowBackground: getComputedStyle(row).backgroundColor,
+    }
+  }
+
+  expect(await readAfterTabbingToDelete()).toEqual({
+    focused: true,
+    outline: ring,
+    rowBackground: active,
+  })
+})
 
 it('shows no outline after a mouse click, even when the click moves focus', async () => {
   const targetRef = createRef<HTMLButtonElement>()
