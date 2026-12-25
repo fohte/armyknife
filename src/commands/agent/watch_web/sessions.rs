@@ -3487,6 +3487,10 @@ mod tests {
     }
 
     /// `waitingItems` holding one untitled item that started with the fixture's last conversation.
+    fn one_background_task() -> serde_json::Value {
+        serde_json::json!({ "backgroundTasks": 1, "subagents": 0 })
+    }
+
     fn waiting_since_last_activity(kind: &str) -> serde_json::Value {
         serde_json::json!([{ "kind": kind, "since": "1970-01-01T00:16:40Z" }])
     }
@@ -5102,6 +5106,7 @@ mod tests {
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
         expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
+        expected["sessions"][0]["runningTaskCounts"] = one_background_task();
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -5156,6 +5161,7 @@ mod tests {
         expected["sessions"][0]["activityStatus"] =
             serde_json::json!(if is_waiting { "waiting" } else { "working" });
         expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
+        expected["sessions"][0]["runningTaskCounts"] = one_background_task();
         if is_waiting {
             expected["sessions"][0]["waitingReason"] =
                 serde_json::json!("The synthetic task is complete.");
@@ -5196,7 +5202,7 @@ mod tests {
         );
         source.web_states[0].later_until = None;
 
-        let expected = expected_response(
+        let mut expected = expected_response(
             "in_progress",
             None,
             true,
@@ -5216,6 +5222,9 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        if has_background_task {
+            expected["sessions"][0]["runningTaskCounts"] = one_background_task();
+        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -5297,6 +5306,7 @@ mod tests {
             serde_json::json!("waiting for an external build");
         if has_background_task {
             expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
+            expected["sessions"][0]["runningTaskCounts"] = one_background_task();
         }
         if let Some(agent_wait) = agent_wait {
             expected["sessions"][0]["agentWait"] = agent_wait;
@@ -5495,6 +5505,7 @@ mod tests {
             "url": "https://crit.example/review/1"
         }]);
         expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Review");
+        expected["sessions"][0]["runningTaskCounts"] = one_background_task();
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
