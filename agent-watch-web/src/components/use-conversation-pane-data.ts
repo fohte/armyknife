@@ -279,6 +279,7 @@ export function useConversationPaneData({
         linkedRefresh.kind === 'lookup' && !linkSuperseded()
           ? linkedRefresh
           : null,
+        linkRequest,
       )
       let refreshedConversation: ConversationResponse | null = null
       if (messagesResult.isOk()) {
