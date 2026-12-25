@@ -303,15 +303,10 @@ pub struct HookEffort {
 }
 
 impl HookInput {
-    /// ID returned when a Bash command is launched as a background task.
+    /// ID returned when a Bash command becomes a background task, whether it was
+    /// launched as one or moved there on timeout.
     pub fn launched_background_task_id(&self) -> Option<&str> {
-        if self.engine != Engine::Claude
-            || self.tool_name.as_deref() != Some("Bash")
-            || !self
-                .tool_input
-                .as_ref()
-                .is_some_and(|tool| tool.run_in_background)
-        {
+        if self.engine != Engine::Claude || self.tool_name.as_deref() != Some("Bash") {
             return None;
         }
 
@@ -321,8 +316,8 @@ impl HookInput {
             .as_str()
     }
 
-    /// IDs of Bash background tasks (`run_in_background: true`) that Claude
-    /// Code's task registry reports as still in flight or scheduled, per
+    /// IDs of Bash background tasks that Claude Code's task registry reports
+    /// as still in flight or scheduled, per
     /// `background_tasks` (see its doc comment). Filtered to
     /// `type == "shell"` since `background_tasks` also covers Task-tool
     /// subagents (tracked separately via `pending_agent_task_ids`) and other
@@ -371,8 +366,6 @@ pub struct ToolInput {
     pub file_path: Option<String>,
     /// Pattern for Grep/Glob tools
     pub pattern: Option<String>,
-    /// Whether a Bash command was launched without waiting for completion.
-    pub run_in_background: bool,
     /// Original arguments retained for watch-web permission inspection.
     pub raw: serde_json::Value,
 }
@@ -388,10 +381,6 @@ impl<'de> Deserialize<'de> for ToolInput {
             skill: field("skill"),
             file_path: field("file_path"),
             pattern: field("pattern"),
-            run_in_background: value
-                .get("run_in_background")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false),
             raw: value,
         })
     }
@@ -510,7 +499,6 @@ mod tests {
             skill: None,
             file_path: file_path.map(str::to_string),
             pattern: pattern.map(str::to_string),
-            run_in_background: false,
             raw: serde_json::Value::Object(raw),
         }
     }
@@ -526,7 +514,6 @@ mod tests {
             skill: None,
             file_path: None,
             pattern: None,
-            run_in_background: true,
             raw: serde_json::json!({
                 "command": "sample-command",
                 "run_in_background": true,
@@ -542,7 +529,6 @@ mod tests {
             skill: None,
             file_path: None,
             pattern: None,
-            run_in_background: false,
             raw: serde_json::json!("raw arguments"),
         }
     )]
@@ -553,7 +539,6 @@ mod tests {
             skill: None,
             file_path: None,
             pattern: None,
-            run_in_background: false,
             raw: serde_json::json!(["a", "b"]),
         }
     )]
@@ -565,7 +550,6 @@ mod tests {
             skill: None,
             file_path: None,
             pattern: None,
-            run_in_background: false,
             raw: serde_json::json!({
                 "command": ["a", "b"],
                 "file_path": 1,

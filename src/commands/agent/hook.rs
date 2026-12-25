@@ -1780,11 +1780,11 @@ fn should_notify(event: HookEvent, has_pending_bg_tasks: bool, config: &Config) 
 /// Both engines route it through a delayed worker because another handler can
 /// resolve the request before the engine shows the user approval UI.
 ///
-/// Accepted trade-off: a bg shell that never exits (e.g. a dev server
-/// started with `run_in_background: true`) keeps `has_pending_bg_tasks` true
-/// for as long as it runs, suppressing every Stop notification for that
-/// session until the process ends -- consistent with how `display_status`,
-/// `auto_pause`, and `auto_compact` all treat the same field.
+/// Accepted trade-off: a bg shell that never exits (e.g. a dev server)
+/// keeps `has_pending_bg_tasks` true for as long as it runs, suppressing
+/// every Stop notification for that session until the process ends --
+/// consistent with how `display_status`, `auto_pause`, and `auto_compact`
+/// all treat the same field.
 fn is_notifiable_event(event: HookEvent, has_pending_bg_tasks: bool) -> bool {
     match event {
         HookEvent::Stop => !has_pending_bg_tasks,
@@ -5696,8 +5696,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn post_tool_use_registers_background_bash_task() {
+    #[rstest]
+    #[case::requested_in_background(
+        r#"{"session_id":"task-sess-3","cwd":"/tmp/test","tool_name":"Bash","tool_input":{"command":"sample-command","run_in_background":true},"tool_response":{"backgroundTaskId":"task-id"}}"#
+    )]
+    #[case::moved_to_background_on_timeout(
+        r#"{"session_id":"task-sess-3","cwd":"/tmp/test","tool_name":"Bash","tool_input":{"command":"sample-command"},"tool_response":{"backgroundTaskId":"task-id","timedOutAfterMs":120000}}"#
+    )]
+    fn post_tool_use_registers_background_bash_task(#[case] input: &str) {
         let temp_dir = tempfile::TempDir::new().expect("temp dir");
         let sessions_dir = temp_dir.path();
 
@@ -5705,10 +5711,7 @@ mod tests {
         existing.session_id = "task-sess-3".to_string();
         store::save_session_to(sessions_dir, &existing).expect("save");
 
-        let input: HookInput = serde_json::from_str(
-            r#"{"session_id":"task-sess-3","cwd":"/tmp/test","tool_name":"Bash","tool_input":{"command":"sample-command","run_in_background":true},"tool_response":{"backgroundTaskId":"task-id"}}"#,
-        )
-        .expect("valid JSON");
+        let input: HookInput = serde_json::from_str(input).expect("valid JSON");
 
         process_hook_event_impl(
             HookEvent::PostToolUse,

@@ -45,7 +45,7 @@ agent:
       - example-review
 ```
 
-For `a agent bg run`, the detached worker uses this setting directly. To remind about Claude Code Bash commands launched with `run_in_background`, add the following hook alongside the existing Bash `PostToolUse` task recorder:
+For `a agent bg run`, the detached worker uses this setting directly. To remind about Claude Code Bash background tasks, including commands moved to the background when they time out, add the following hook alongside the existing Bash `PostToolUse` task recorder:
 
 ```json
 {
@@ -67,6 +67,6 @@ The Claude Code hook `timeout` is in seconds; this example sets it to 1500 secon
 
 A pending background task keeps the session active even after the main agent loop stops. `a agent list` and the tmux window status show a background state; the `a agent watch` TASKS tree marks the session as waiting. For Claude Code sessions, pending work suppresses Stop notifications and auto-compaction. Armyknife also avoids auto-pausing the session or treating it as idle during merged-session cleanup.
 
-A reserved when-idle restart in [watch-web](watch-web.md) also waits for pending tasks, except a `crit` or `crit-approval` review started directly by `a agent bg run`, which survives the restart. It still waits while any other task is pending, including a review started through `a agent bg auto` or Claude Code's `run_in_background`.
+A reserved when-idle restart in [watch-web](watch-web.md) also waits for pending tasks, except a `crit` or `crit-approval` review started directly by `a agent bg run`, which survives the restart. It still waits while any other task is pending, including a review started through `a agent bg auto` or Claude Code's background Bash.
 
 `a agent clean` preserves a worktree that contains active work unless `--force` is used. A long-lived process, such as a development server, remains active until it exits. See [sessions](./sessions.md) for session close safeguards, [status and requests](./status-and-requests.md) for user-facing status behavior, [delegation](./delegation.md) for parent-session notifications, and [vibe mode](./vibe-mode.md) for vibe-specific behavior.

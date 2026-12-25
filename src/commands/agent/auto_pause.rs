@@ -27,8 +27,8 @@ pub enum PauseDecision {
     /// Session is Stopped but the timeout has not elapsed yet.
     NotYetElapsed,
     /// Session is Stopped but has at least one background task in flight --
-    /// either a Bash `run_in_background: true` command or a Task-tool
-    /// subagent launched the same way -- that has not yet reported
+    /// either a background Bash command or a Task-tool subagent launched
+    /// in the background -- that has not yet reported
     /// completion. The Stop hook fires synthetically right after the launch,
     /// so a Stopped status here does not mean the user is idle.
     BgTaskPending,
