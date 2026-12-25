@@ -7902,8 +7902,16 @@ function conversationServer(conversation: {
   olderLength?: number
   // Positions of tool summaries, all with the same content.
   toolSummaries?: number[]
+  // Messages that stand at these positions instead.
+  rows?: Partial<Record<number, ChatItem>>
 }) {
-  const { engine, own, unidentified = [], toolSummaries = [] } = conversation
+  const {
+    engine,
+    own,
+    unidentified = [],
+    toolSummaries = [],
+    rows = {},
+  } = conversation
   const id = (position: number) => `fixture-message-${String(position)}`
   // The messages in `[first, end)` of a conversation of `length` messages, as
   // counted from `head`.
@@ -7924,6 +7932,8 @@ function conversationServer(conversation: {
       Array.from({ length: end - first }, (_, offset): ChatItem => {
         const position = first + offset
         const text = `Message ${String(position)}.`
+        const row = rows[position]
+        if (row !== undefined) return row
         if (unidentified.includes(position)) return { type: 'narration', text }
         if (toolSummaries.includes(position)) {
           return {
@@ -8295,7 +8305,8 @@ it.each([
         engine: 'claude',
         own: [304],
         latestLength: 305,
-        aroundLength: 305,
+        // Grown between the two pages, so that their ends do not tell it.
+        aroundLength: 306,
         pagesLength: 305,
         unidentified: [205],
         ...(olderLength === undefined ? {} : { olderLength }),
@@ -8328,6 +8339,115 @@ it.each([
       ids: fixtureMessageIds([first, 204], [206, 304]),
       gap: null,
       unidentified: 1,
+    })
+  },
+)
+
+const timestampedRow: ChatItem = {
+  type: 'narration',
+  text: 'Checking the fixture.',
+  timestamp: '2020-01-01T10:20:00.000Z',
+}
+const untimedRow: ChatItem = {
+  type: 'event',
+  kind: 'hook',
+  text: 'Fixture hook ran.',
+  failed: false,
+}
+
+it.each([
+  {
+    row: 'a timestamped row',
+    message: timestampedRow,
+    selector: '.chat-narration-message',
+    aroundLength: 305,
+  },
+  {
+    row: 'a timestamped row of a conversation that grew between the pages',
+    message: timestampedRow,
+    selector: '.chat-narration-message',
+    aroundLength: 306,
+  },
+  {
+    row: 'a row without a timestamp',
+    message: untimedRow,
+    selector: '.chat-event',
+    aroundLength: 305,
+  },
+])(
+  'shows $row that alone overlaps the latest messages once',
+  async ({ message, selector, aroundLength }) => {
+    keepGapUnread()
+    // Position 205 both ends the linked page and heads the latest one.
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [304],
+        latestLength: 305,
+        aroundLength,
+        rows: { 205: message },
+      }),
+      'fixture-message-185',
+      'fixture-message-304',
+    )
+    await waitForState(() =>
+      highlightedMessageIds().includes('fixture-message-185'),
+    )
+
+    const actual = () => ({
+      ...loadedMessages(),
+      rows: container.querySelectorAll(selector).length,
+    })
+    expect(actual()).toEqual({
+      ids: fixtureMessageIds([165, 204], [206, 304]),
+      gap: null,
+      rows: 1,
+    })
+  },
+)
+
+it.each([
+  {
+    rows: 'identical rows without a timestamp',
+    message: untimedRow,
+    positions: [80, 200],
+    selector: '.chat-event',
+    ids: fixtureMessageIds([40, 79], [201, 299]),
+  },
+  {
+    rows: 'a row that the latest messages hold twice',
+    message: timestampedRow,
+    positions: [80, 200, 210],
+    selector: '.chat-narration-message',
+    ids: fixtureMessageIds([40, 79], [201, 209], [211, 299]),
+  },
+])(
+  'keeps the unread messages between $rows',
+  async ({ message, positions, selector, ids }) => {
+    keepGapUnread()
+    await renderLatestOwnMessage(
+      conversationServer({
+        engine: 'claude',
+        own: [299],
+        rows: Object.fromEntries(
+          positions.map((position) => [position, message]),
+        ),
+      }),
+      'fixture-message-60',
+      'fixture-message-299',
+    )
+    await waitForState(() =>
+      highlightedMessageIds().includes('fixture-message-60'),
+    )
+
+    const actual = () => ({
+      ...loadedMessages(),
+      rows: container.querySelectorAll(selector).length,
+    })
+    expect(actual()).toEqual({
+      ids,
+      gap: '119 messages not loaded',
+      rows: positions.length,
     })
   },
 )
