@@ -6,6 +6,7 @@ import { flushSync } from 'react-dom'
 
 import { isImeKey } from '#components/compose-keys'
 import { DirectorySearch } from '#components/directory-search'
+import { formatDirectoryName } from '#components/format-directory-name'
 import { useDismissableLayer } from '#components/use-dismissable-layer'
 import type { SessionDirectory } from '#new-session-api'
 import type { NewSessionState } from '#use-new-session'
@@ -82,7 +83,7 @@ export function DirectoryField({
         >
           <Folder aria-hidden="true" size={15} />
           <span className="directory-field-path is-monospace">
-            {directory.path.split('/').filter(Boolean).slice(-2).join('/')}
+            {formatDirectoryName(directory.path)}
           </span>
           <span className="directory-field-change">Change</span>
         </button>

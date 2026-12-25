@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 
+import { formatDirectoryName } from '#components/format-directory-name'
 import { formatLastUsed } from '#components/format-last-used'
 import type { SessionDirectory } from '#new-session-api'
 
@@ -81,7 +82,6 @@ export function SessionDirectoryList({
               <h2>{label}</h2>
               {options.map((directory) => {
                 const index = directories.indexOf(directory)
-                const title = directory.path.split('/').filter(Boolean).at(-1)
                 const lastUsed =
                   directory.source === 'recent' &&
                   directory.lastUsedAt !== undefined
@@ -111,19 +111,19 @@ export function SessionDirectoryList({
                     role="option"
                     type="button"
                   >
-                    <span className="session-directory-option-title-row">
+                    <span className="session-directory-option-label">
                       <span className="session-directory-option-title">
-                        {title ?? directory.path}
-                      </span>
-                      {lastUsed === null ? null : (
-                        <span className="session-directory-option-when">
-                          {lastUsed}
+                        {formatDirectoryName(directory.path)}
+                      </span>{' '}
+                      {isMobile ? null : (
+                        <span className="session-directory-option-path is-monospace">
+                          {directory.path}
                         </span>
                       )}
                     </span>
-                    {isMobile ? null : (
-                      <span className="session-directory-option-path is-monospace">
-                        {directory.path}
+                    {lastUsed === null ? null : (
+                      <span className="session-directory-option-when">
+                        {lastUsed}
                       </span>
                     )}
                     {showEnterKey && activeIndex === index ? (
