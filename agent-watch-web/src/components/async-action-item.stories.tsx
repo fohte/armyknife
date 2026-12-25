@@ -1284,6 +1284,17 @@ export const PrDraftConflictShowsCompareOnIPhone: Story = {
   parameters: { viewport: { defaultViewport: 'mobile2' } },
 }
 
+const untilDoneSet: AsyncAction = {
+  id: 89,
+  kind: 'until_done',
+  sessionId: 'example-session-1',
+  sessionTitle: 'Review the example rollout',
+  sessionLabel: 'tq-58 · 2 sessions',
+  untilDoneTarget: 'PR #12 is merged',
+  status: 'untilDoneSet',
+  createdAt: 1_800_000_000_000,
+}
+
 const untilDoneResumed: AsyncAction = {
   id: 90,
   kind: 'until_done',
@@ -1303,6 +1314,25 @@ const untilDoneFailed: AsyncAction = {
   status: 'untilDoneFailed',
   error: 'The example request was closed without merging.',
   createdAt: 1_800_000_000_000,
+}
+
+export const UntilDoneSetToast: Story = {
+  name: 'The toast names the saved wait and counts its sessions.',
+  args: {
+    action: untilDoneSet,
+    form: 'toast',
+    onOpenSession: () => undefined,
+  },
+}
+
+export const UntilDoneSetActivity: Story = {
+  name: 'Activity links the saved wait to the session it was set on.',
+  args: {
+    action: untilDoneSet,
+    form: 'row',
+    time: '14:20',
+    onOpenSession: () => undefined,
+  },
 }
 
 export const UntilDoneResumedToast: Story = {

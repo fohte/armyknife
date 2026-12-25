@@ -39,6 +39,9 @@ export function useRecordUntilDoneActions({
           kind: record.kind,
           sessionId: record.sessionId,
           sessionTitle: record.sessionTitle,
+          ...(record.sessionLabel === undefined
+            ? {}
+            : { sessionLabel: record.sessionLabel }),
           ...(record.untilDoneTarget === undefined
             ? {}
             : { untilDoneTarget: record.untilDoneTarget }),
@@ -54,14 +57,14 @@ export function useRecordUntilDoneActions({
       setActions((current) => [...recordedActions, ...current])
       if (options?.showToast !== true) return
 
-      const resumedActionIds = recordedActions
-        .filter((action) => action.status === 'untilDoneResumed')
+      const leavingActionIds = recordedActions
+        .filter((action) => action.status !== 'untilDoneFailed')
         .map((action) => action.id)
       setToastIds((current) => [
         ...recordedActions.map((action) => action.id),
         ...current,
       ])
-      for (const id of resumedActionIds) {
+      for (const id of leavingActionIds) {
         const timer = setTimeout(() => {
           dismissToast(id)
         }, autoDismissMs)

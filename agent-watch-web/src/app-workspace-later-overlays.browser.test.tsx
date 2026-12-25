@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
 import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
+import type { SavedWait } from '#components/wait-condition-text'
 import type { Session } from '#types'
 import { useWaitPalette } from '#use-wait-palette'
 
@@ -35,7 +36,7 @@ const session: Session = {
 const sessions = [session]
 const recentSessionIds: string[] = []
 
-const onSubmit = vi.fn<(targets: readonly string[]) => void>()
+const onSubmit = vi.fn<(targets: readonly string[], saved: SavedWait) => void>()
 const onClose = vi.fn<() => void>()
 const noop = () => undefined
 
@@ -175,7 +176,15 @@ it('sends only the pull request set to approved with the approval prefix', async
         'PR · waits until it is merged',
       ],
     },
-    submitted: [[[`approved:${firstUrl}`, secondUrl]]],
+    submitted: [
+      [
+        [`approved:${firstUrl}`, secondUrl],
+        {
+          conditions: 'PR #821 is approved and PR #822 is merged',
+          sessions: 'tq-52 · 1 session',
+        },
+      ],
+    ],
   })
 })
 
@@ -249,7 +258,12 @@ it('changes and submits the condition from the keyboard', async () => {
     },
     onEscapeFromTrigger: inSearch,
     onEscapeFromMenu: inSearch,
-    submitted: [[[`approved:${firstUrl}`]]],
+    submitted: [
+      [
+        [`approved:${firstUrl}`],
+        { conditions: 'PR #821 is approved', sessions: 'tq-52 · 1 session' },
+      ],
+    ],
   })
 })
 

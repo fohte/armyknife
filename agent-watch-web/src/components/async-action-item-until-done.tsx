@@ -19,6 +19,7 @@ export function AsyncActionItemUntilDone({
   onDetails,
 }: AsyncActionItemUntilDoneProps) {
   const { title } = copyAsyncAction(action)
+  const sessionLabel = action.sessionLabel ?? action.sessionTitle
   const isFailed = action.status === 'untilDoneFailed'
   const hasOutcome =
     action.status === 'untilDoneResumed' || action.status === 'untilDoneFailed'
@@ -30,16 +31,16 @@ export function AsyncActionItemUntilDone({
       </div>
       {form === 'row' && onOpenSession !== undefined ? (
         <button
-          aria-label={`Open session: ${action.sessionTitle}`}
+          aria-label={`Open session: ${sessionLabel}`}
           className="async-action-session-link async-action-session--until-done"
           type="button"
           onClick={onOpenSession}
         >
-          {action.sessionTitle}
+          {sessionLabel}
         </button>
       ) : (
         <span className="async-action-session async-action-session--until-done">
-          {action.sessionTitle}
+          {sessionLabel}
         </span>
       )}
       {action.message !== undefined ? <span>{action.message}</span> : null}
