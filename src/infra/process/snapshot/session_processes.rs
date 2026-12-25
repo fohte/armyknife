@@ -326,6 +326,27 @@ mod tests {
         &[],
         &[21, 22],
     )]
+    #[case::agent_with_an_unexpected_name_started_by_armyknife(
+        indoc! {"
+            20 1 20 /opt/tools/a
+            21 20 20 node
+            22 21 20 node
+        "},
+        21,
+        &[],
+        &[],
+        &[21, 22],
+    )]
+    #[case::agent_given_the_id_of_another_session(
+        indoc! {"
+            20 1 20 claude
+            21 20 20 node
+        "},
+        20,
+        &[(20, "t")],
+        &[],
+        &[20, 21],
+    )]
     #[case::shared_app_server(
         indoc! {"
             20 1 20 codex
