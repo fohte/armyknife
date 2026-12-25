@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1256](https://github.com/fohte/armyknife/compare/v0.1.1255...v0.1.1256) (2026-12-25)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show focus on edge buttons ([#3152](https://github.com/fohte/armyknife/issues/3152)) ([f59b47a](https://github.com/fohte/armyknife/commit/f59b47a4c3feb0ae855c8f593da1c7b92386b0ca))
+
 ## [0.1.1255](https://github.com/fohte/armyknife/compare/v0.1.1254...v0.1.1255) (2026-12-25)
 
 
