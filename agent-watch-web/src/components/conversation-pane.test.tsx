@@ -8717,19 +8717,15 @@ it.each([
 )
 
 // Back to latest shows only away from the bottom, and these conversations are
-// too short to scroll. A new child makes the button measure again without a
-// scroll event, which would load more messages.
+// too short to scroll. Without the scroll event the pane keeps following the
+// latest and moves back down on any resize.
 async function clickBackToLatest() {
   const scroll = requireElement(
     container.querySelector<HTMLDivElement>('.conversation-scroll'),
   )
   mockScrollDimensions(scroll, 1000, 100)
-  await act(async () => {
-    const child = document.createElement('span')
-    scroll.append(child)
-    child.remove()
-    await Promise.resolve()
-  })
+  // Not near the top, where scrolling loads older messages.
+  scrollToPosition(scroll, 500)
   await act(async () =>
     userEvent.click(
       requireElement(

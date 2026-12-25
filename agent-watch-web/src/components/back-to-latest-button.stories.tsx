@@ -29,7 +29,6 @@ const iPhoneDecorator: Decorator = (Story) => (
 const meta = {
   component: BackToLatestButton,
   args: { onClick: () => undefined },
-  decorators: [desktopDecorator],
 } satisfies Meta<typeof BackToLatestButton>
 
 export default meta
@@ -37,6 +36,7 @@ type Story = StoryObj<typeof meta>
 
 export const AwayFromLatest: Story = {
   name: 'A small square arrow sits at the bottom right of the conversation',
+  decorators: [desktopDecorator],
 }
 
 export const IPhoneAwayFromLatest: Story = {

@@ -3085,18 +3085,16 @@ it.each([{ mobile: false }, { mobile: true }])(
           ?.textContent ?? null,
     }
 
-    // Back to latest shows only away from the bottom. A new child makes it
-    // measure the mocked position without a scroll event.
+    // Back to latest shows only away from the bottom. Without the scroll event
+    // the pane keeps following the latest and moves back down on any resize.
     Object.defineProperties(scrollRoot, {
       scrollHeight: { configurable: true, value: 1000 },
       clientHeight: { configurable: true, value: 100 },
-      scrollTop: { configurable: true, writable: true, value: 0 },
+      // Not near the top, where scrolling loads older messages.
+      scrollTop: { configurable: true, writable: true, value: 500 },
     })
-    await act(async () => {
-      const child = document.createElement('span')
-      scrollRoot.append(child)
-      child.remove()
-      await Promise.resolve()
+    act(() => {
+      scrollRoot.dispatchEvent(new Event('scroll'))
     })
     clickButton('.conversation-back-to-latest')
     await flushAppUpdates()

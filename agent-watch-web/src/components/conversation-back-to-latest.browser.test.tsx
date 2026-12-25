@@ -156,6 +156,16 @@ it('does not show in a conversation too short to scroll', async () => {
   expect(shown()).toEqual(false)
 })
 
+it('does not show at the bottom of a window opened from a link', async () => {
+  await render({ linkedWindow: true })
+  await scrollUp(300)
+  const above = shown()
+  await scrollUp(0)
+
+  const actual = () => ({ above, atBottom: shown() })
+  expect(actual()).toEqual({ above: true, atBottom: false })
+})
+
 it.each([
   {
     name: 'a reply arrives',
