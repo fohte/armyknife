@@ -70,7 +70,7 @@ retry_fetch() {
   for delay in 1 2 4 8 16 0; do
     status=0
     output=$("$@" 2>&1) || status=$?
-    if ((delay == 0)) || ! grep -Eq 'HttpStatusError: .* failed with status 5[0-9]{2}|TransportError: ' <<< "$output"; then
+    if ((delay == 0)) || ! grep -Eq 'HttpStatusError: .* failed with status 5[0-9]{2}|TransportError: |IoError: (request or response body error|error decoding response body)' <<< "$output"; then
       printf '%s\n' "$output"
       return "$status"
     fi
