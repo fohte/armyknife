@@ -43,7 +43,7 @@ pub use snapshot::{
 };
 pub(crate) use snapshot::{
     WorktreeProcessInspection, current_caller_pane_pid, inspect_worktree_processes,
-    parse_lsof_cwd_output,
+    is_histdb_query, parse_lsof_cwd_output, terminal_pids,
 };
 
 pub(crate) fn new_command(program: impl AsRef<OsStr>) -> Command {

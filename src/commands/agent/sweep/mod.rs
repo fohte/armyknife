@@ -30,7 +30,8 @@
 //! Stopped or Paused sessions after their linked-worktree pull request merges,
 //! and another saves a message for the sessions whose registered wait is over.
 //! The last retries recent notifications that could not be delivered, waking
-//! the session when it is Paused.
+//! the session when it is Paused. Separately, it closes the tmux panes left with
+//! an idle shell that no session can be resumed into.
 
 use std::future::Future;
 use std::path::Path;
@@ -70,6 +71,7 @@ mod service;
 mod settled_waits;
 mod tmpdir_cleanup;
 mod undelivered_redelivery;
+mod unused_panes;
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct SweepArgs {
@@ -278,6 +280,7 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
             &mut |warning| eprintln!("{warning}"),
         );
     }
+    let unused_panes = unused_panes::run(&sessions_dir, args.dry_run);
     let agent_tmpdir_cleanup = recover_sweep_pass(
         tmpdir_cleanup::remove_stale_agent_tmpdirs(Path::new("/tmp"), &sessions_dir, args.dry_run),
         "agent.sweep.agent_tmpdir_cleanup_failed",
@@ -321,6 +324,8 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         dead_sessions_paused,
         redelivery_started,
         deferred_stop_notifications,
+        unused_panes_closed = unused_panes.closed,
+        unused_panes_would_close = unused_panes.would_close,
         timeout = %timeout_str,
         dry_run = args.dry_run,
     );
@@ -342,10 +347,11 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         || review_markers_cleared > 0
         || dead_sessions_paused > 0
         || deferred_stop_notifications > 0
+        || unused_panes.closed > 0
         || args.dry_run
     {
         eprintln!(
-            "[armyknife] agent sweep: scanned={} paused={} dead_sessions_paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} waits_resumed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} bg_task_dirs_removed={} bg_task_dirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
+            "[armyknife] agent sweep: scanned={} paused={} dead_sessions_paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} waits_resumed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} bg_task_dirs_removed={} bg_task_dirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} unused_panes_closed={} unused_panes_would_close={} signaled={} waiting={} active={} (timeout={})",
             report.scanned,
             report.paused,
             dead_sessions_paused,
@@ -362,6 +368,8 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
             review_markers_cleared,
             redelivery_started,
             deferred_stop_notifications,
+            unused_panes.closed,
+            unused_panes.would_close,
             report.signaled,
             report.waiting,
             report.active,
