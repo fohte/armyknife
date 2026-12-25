@@ -15,7 +15,6 @@ const meta = {
     isLoading: false,
     onActiveIndexChange: () => undefined,
     onSelect: () => undefined,
-    showEnterKey: true,
     now: new Date('2026-05-06T12:00:00Z'),
   },
   decorators: [
@@ -52,7 +51,7 @@ export const DirectoryLoading: Story = {
 
 export const IPhoneDirectories: Story = {
   name: 'The iPhone directory list hides paths and keeps recent timestamps',
-  args: { isMobile: true, showEnterKey: false },
+  args: { isMobile: true },
 }
 
 export const UnevenNamesAndPaths: Story = {
@@ -81,7 +80,7 @@ export const UnevenNamesAndPaths: Story = {
 }
 
 export const PathDoesNotFit: Story = {
-  name: 'A path too long for one line is cut off before the timestamp and the Enter key',
+  name: 'A path too long for one line is cut off before the timestamp',
   args: {
     directories: [
       {
