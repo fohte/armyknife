@@ -27,7 +27,7 @@ type RefreshLinkedMessageWindowOptions = {
   isCurrent: () => boolean
 }
 
-type LinkedMessageWindowRefresh =
+export type LinkedMessageWindowRefresh =
   | { kind: 'unchanged' }
   | {
       kind: 'lookup'
@@ -243,7 +243,11 @@ export function useLinkedMessageWindow({
       if (
         linkedWindowRef.current &&
         (requestedLinkedMessageId === null ||
-          requestedLinkedMessageId === linkedWindowMessageIdRef.current)
+          (requestedLinkedMessageId === linkedWindowMessageIdRef.current &&
+            // A full window drops its oldest messages while pages are read.
+            windowConversationRef.current?.messages.some((message) =>
+              messageHasId(message, requestedLinkedMessageId),
+            ) === true))
       ) {
         return { kind: 'unchanged' }
       }

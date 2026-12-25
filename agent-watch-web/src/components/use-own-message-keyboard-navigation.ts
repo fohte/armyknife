@@ -12,6 +12,8 @@ export type UnloadedOwnMessages = {
   query: (direction: 'before' | 'after', acrossGap: boolean) => string | null
   open: (messageId: string) => void
   opening: boolean
+  // A link from outside is opening, and takes the place of a key press.
+  linkOpening: boolean
   setError: (message: string) => void
 }
 
@@ -92,6 +94,8 @@ export function useOwnMessageKeyboardNavigation({
       loadedCandidate: HTMLElement | undefined,
     ) => {
       fetching = true
+      const superseded = () =>
+        disposed || unloadedRef.current?.linkOpening === true
       void requestJson(
         `/api/sessions/${encodeURIComponent(source.sessionId)}/own-message?${query}`,
         isOwnMessageResponse,
@@ -99,7 +103,7 @@ export function useOwnMessageKeyboardNavigation({
         ({ messageId }) => {
           fetching = false
           const scrollContainer = scrollRef.current
-          if (disposed || scrollContainer === null) return
+          if (superseded() || scrollContainer === null) return
           if (messageId === null) {
             // The server does not count queued messages, which may be past a gap.
             if (loadedCandidate?.isConnected === true) moveTo(loadedCandidate)
@@ -117,7 +121,7 @@ export function useOwnMessageKeyboardNavigation({
         },
         (requestError) => {
           fetching = false
-          if (!disposed) source.setError(requestError.message)
+          if (!superseded()) source.setError(requestError.message)
         },
       )
     }
@@ -152,7 +156,10 @@ export function useOwnMessageKeyboardNavigation({
 
       const scrollContainer = scrollRef.current
       const source = unloadedRef.current
-      if (scrollContainer === null || fetching || source?.opening === true) {
+      if (scrollContainer === null) return
+      if (fetching || source?.opening === true) {
+        // Ignored, but the browser must not scroll in its place.
+        event.preventDefault()
         return
       }
       const ownMessages = ownMessagesIn(scrollContainer)
@@ -199,14 +206,17 @@ export function useOwnMessageKeyboardNavigation({
             ? Node.DOCUMENT_POSITION_PRECEDING
             : Node.DOCUMENT_POSITION_FOLLOWING)) !==
         0
-      // Without an own message on screen, the screen is where the move starts.
+      // Without an own message on screen, the screen is where the move starts,
+      // and a gap that is wholly on it lies either way.
+      const isAheadOfScreen = ({ top, bottom }: DOMRect) =>
+        up
+          ? top < viewportTop || bottom < viewportBottom
+          : bottom > viewportBottom || top > viewportTop
       const gapAhead =
         gap !== null &&
         (reference !== undefined
           ? isAhead(gap, reference)
-          : up
-            ? gap.getBoundingClientRect().top < viewportTop
-            : gap.getBoundingClientRect().bottom > viewportBottom)
+          : isAheadOfScreen(gap.getBoundingClientRect()))
 
       if (message !== undefined && !(gapAhead && isAhead(message, gap))) {
         event.preventDefault()

@@ -29,6 +29,8 @@ export type LinkedConversationMessage = {
   id: string
   onConsumed: () => void
   requestId?: number
+  // Set on a keyboard jump, which is dropped when its message cannot be fetched.
+  onLookupFailed?: () => void
 }
 
 type UseConversationMessageHighlightOptions = {

@@ -281,7 +281,8 @@ export function ConversationPane({
           if (linkedMessageLookupFailed) linkedMessage?.onConsumed()
           ownMessageJump.open(messageId)
         },
-        opening: ownMessageJump.opening && !linkedMessageLookupFailed,
+        opening: ownMessageJump.opening,
+        linkOpening: linkedMessage !== null && !linkedMessageLookupFailed,
         setError: setPaneError,
       }}
       linkedMessageMissing={linkedMessageMissing}
@@ -311,7 +312,10 @@ export function ConversationPane({
       gapLoadingCount={loadingNewerCount}
       onLoadNewer={loadNewer}
       linkedWindow={linkedWindow}
-      onBackToLatest={exitLinkedWindow}
+      onBackToLatest={() => {
+        ownMessageJump.cancel()
+        exitLinkedWindow()
+      }}
       {...(displayedConversation.messageImageSources === undefined
         ? {}
         : { messageImageSources: displayedConversation.messageImageSources })}

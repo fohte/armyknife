@@ -84,6 +84,9 @@ export function useOwnMessageJump(
     },
     [sessionId],
   )
+  const cancel = useCallback(() => {
+    setJump(null)
+  }, [])
   const jumpMessage = useMemo(
     () =>
       jump === null || jump.sessionId !== sessionId
@@ -91,16 +94,16 @@ export function useOwnMessageJump(
         : {
             id: jump.id,
             requestId: jump.requestId,
-            onConsumed: () => {
-              setJump(null)
-            },
+            onConsumed: cancel,
+            onLookupFailed: cancel,
           },
-    [jump, sessionId],
+    [cancel, jump, sessionId],
   )
 
   return {
     linkedMessage: linkedMessage ?? jumpMessage,
     open,
+    cancel,
     opening: linkedMessage === null && jumpMessage !== null,
   }
 }
