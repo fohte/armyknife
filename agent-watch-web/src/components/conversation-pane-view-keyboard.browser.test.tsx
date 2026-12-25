@@ -274,6 +274,8 @@ async function openItem() {
 
 it('keeps the conversation and the reply while it is typed, then shows the rest as it was', async () => {
   const two = [sampleTodo(session, 1), sampleTodo(session, 2)]
+  // Pressing a row of the list takes the height of the whole screen.
+  container.style.height = '844px'
   await render({ pendingDescendantCards: two })
   await openItem()
   const before = shown()

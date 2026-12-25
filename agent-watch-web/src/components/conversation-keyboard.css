@@ -5,7 +5,9 @@
   padding-top: env(safe-area-inset-top);
 }
 
-.conversation-pane[data-keyboard] > :is(.conversation-header, .update-notice),
+/* `[data-mobile]` outranks the phone header's `display`. */
+.conversation-pane[data-keyboard][data-mobile]
+  > :is(.conversation-header, .update-notice),
 .conversation-pane[data-keyboard] .session-view-tabs,
 .conversation-pane[data-keyboard]
   .conversation-pane-body
