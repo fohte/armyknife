@@ -22,12 +22,11 @@ export function transcriptEnd(response: ConversationResponse): number {
 // cards, may stand at another position in each page.
 function contentKey(message: Messages[number]): string | undefined {
   const identifiable =
-    message.type === 'subagent_report' ||
-    ((message.type === 'assistant' ||
+    (message.type === 'assistant' ||
       message.type === 'narration' ||
       message.type === 'tool_summary' ||
       message.type === 'peer') &&
-      message.timestamp !== undefined)
+    message.timestamp !== undefined
   return identifiable ? JSON.stringify(message) : undefined
 }
 

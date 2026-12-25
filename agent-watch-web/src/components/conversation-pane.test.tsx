@@ -8415,6 +8415,18 @@ it.each([
     ids: fixtureMessageIds([40, 79], [201, 299]),
   },
   {
+    rows: 'two reports of a subagent with the same text',
+    message: {
+      type: 'subagent_report',
+      agent_id: 'fixture-agent-id',
+      agent_name: 'general-purpose',
+      text: 'The fictional task is complete.',
+    } satisfies ChatItem,
+    positions: [80, 200],
+    selector: '.chat-tool-summary',
+    ids: fixtureMessageIds([40, 79], [201, 299]),
+  },
+  {
     rows: 'a row that the latest messages hold twice',
     message: timestampedRow,
     positions: [80, 200, 210],
