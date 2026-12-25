@@ -1,7 +1,7 @@
 import '#index.css'
 
 import { Button } from '@fohte/ui/button'
-import { act } from 'react'
+import { act, createRef, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -77,4 +77,75 @@ it('marks a command that ran in the success theme color', () => {
   if (icon === null) throw new Error('Expected the command icon to render')
 
   expect(getComputedStyle(icon).color).toBe('rgb(74, 222, 128)')
+})
+
+async function readOutline(element: HTMLElement) {
+  // Non-plain buttons use `transition-all`, so wait for the final values.
+  await Promise.all(
+    element.getAnimations().map((animation) => animation.finished),
+  )
+  const style = getComputedStyle(element)
+  return style.outlineStyle === 'none'
+    ? 'none'
+    : `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor} offset ${style.outlineOffset}`
+}
+
+function renderButtons(children: ReactNode) {
+  root = createRoot(container)
+  act(() => {
+    root?.render(children)
+  })
+  return [...container.querySelectorAll('button')]
+}
+
+const ring = 'solid 2px rgb(161, 161, 170) offset 2px'
+
+it.each([
+  { name: 'plain', variant: 'plain', className: '', expected: ring },
+  { name: 'bordered', variant: 'default', className: '', expected: ring },
+  {
+    name: 'session row',
+    variant: 'plain',
+    className: 'session-row',
+    expected: 'solid 2px rgb(96, 165, 250) offset -2px',
+  },
+] as const)(
+  'outlines a $name button only while the keyboard focuses it',
+  async ({ variant, className, expected }) => {
+    const [button] = renderButtons(
+      <Button variant={variant} className={className}>
+        More
+      </Button>,
+    )
+    if (button === undefined) throw new Error('Expected the button to render')
+
+    expect(await readOutline(button)).toBe('none')
+    await act(async () => userEvent.tab())
+    expect(await readOutline(button)).toBe(expected)
+  },
+)
+
+it('shows no outline after a mouse click, even when the click moves focus', async () => {
+  const targetRef = createRef<HTMLButtonElement>()
+  const [clickedButton, movingButton, targetButton] = renderButtons(
+    <>
+      <Button>Stay</Button>
+      <Button onClick={() => targetRef.current?.focus()}>Move</Button>
+      <Button ref={targetRef}>Target</Button>
+    </>,
+  )
+  if (
+    clickedButton === undefined ||
+    movingButton === undefined ||
+    targetButton === undefined
+  ) {
+    throw new Error('Expected all buttons to render')
+  }
+
+  await act(async () => userEvent.click(clickedButton))
+  expect(document.activeElement).toBe(clickedButton)
+  expect(await readOutline(clickedButton)).toBe('none')
+  await act(async () => userEvent.click(movingButton))
+  expect(document.activeElement).toBe(targetButton)
+  expect(await readOutline(targetButton)).toBe('none')
 })
