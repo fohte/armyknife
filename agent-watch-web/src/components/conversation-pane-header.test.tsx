@@ -2083,12 +2083,14 @@ it('shows the current CI reason without retry after checks stop passing', async 
 
   const snapshot = () => ({
     status: container.querySelector('.merge-band-heading strong')?.textContent,
+    reason: container.querySelector('.merge-band-reason')?.textContent,
     detail: container.querySelector('.merge-band-detail')?.textContent,
     retry: container.querySelector('.merge-band-action')?.textContent ?? null,
   })
   expect(snapshot()).toEqual({
     status: 'Merge failed',
-    detail: '#42 CI failed',
+    reason: 'CI failed',
+    detail: 'example-org/example-repo#42 Untitled pull request',
     retry: null,
   })
 })

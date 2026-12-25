@@ -19,7 +19,6 @@ type PullRequestMergeButtonProps = {
   placement: 'band' | 'row' | 'item'
   unavailableReason?: string
   title?: string
-  canRetry?: boolean
   onMerge?: () => void
   onRetry?: () => void
 }
@@ -40,7 +39,6 @@ export function PullRequestMergeButton({
   placement,
   unavailableReason,
   title,
-  canRetry = true,
   onMerge,
   onRetry,
 }: PullRequestMergeButtonProps) {
@@ -60,14 +58,6 @@ export function PullRequestMergeButton({
       </span>
     )
   }
-  if (status === 'mergeFailed' && !canRetry) {
-    return (
-      <span className={`${className} is-mergeFailed`} role="status">
-        {statusLabels.mergeFailed}
-      </span>
-    )
-  }
-
   const ariaRepo = pullRequestRepo === undefined ? '' : ` in ${pullRequestRepo}`
   const disabled = status === 'merging' || status === 'queued'
   const bandActionClass = inRow

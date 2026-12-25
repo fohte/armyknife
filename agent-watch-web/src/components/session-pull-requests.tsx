@@ -103,7 +103,6 @@ export function mergeEntryStatus(
 export function RowMergeButton({
   pullRequest,
   status,
-  canRetry,
   isMobile,
   placement = 'row',
   mergeError,
@@ -112,7 +111,6 @@ export function RowMergeButton({
 }: Omit<PullRequestMergeProps, 'mergeStatus' | 'canRetryMerge'> & {
   pullRequest: PullRequest
   status: ReturnType<typeof mergeEntryStatus>
-  canRetry: boolean
   isMobile: boolean
   placement?: 'row' | 'item'
 }) {
@@ -127,7 +125,6 @@ export function RowMergeButton({
         ? {}
         : { pullRequestRepo: `${pullRequest.owner}/${pullRequest.repo}` })}
       unavailableReason={pullRequestRowMergeReason(pullRequest)}
-      canRetry={canRetry}
       onMerge={() => {
         onMerge?.(pullRequest)
       }}
@@ -181,7 +178,6 @@ export function SessionPullRequestRows({
               <RowMergeButton
                 pullRequest={pullRequest}
                 status={status}
-                canRetry={canRetry}
                 isMobile={isMobile}
                 {...mergeActions}
               />

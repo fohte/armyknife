@@ -4,7 +4,6 @@
   flex: 0 0 auto;
   flex-direction: column;
   gap: 6px;
-  margin-bottom: 8px;
   padding: 10px max(24px, calc((100% - 712px) / 2));
   box-sizing: border-box;
   border-top: 1px solid var(--aw-border);
@@ -26,8 +25,10 @@
 }
 
 .merge-band-copy {
-  display: grid;
+  display: flex;
   min-width: 0;
+  flex: 1;
+  flex-direction: column;
 }
 
 .merge-band-heading {
@@ -36,9 +37,11 @@
   align-items: center;
   gap: 8px;
   font-size: 13px;
+  white-space: nowrap;
 }
 
 .merge-band-heading strong {
+  flex: none;
   color: var(--aw-text-primary);
   font-weight: 700;
 }
@@ -50,24 +53,21 @@
   background: var(--aw-color-success);
 }
 
+.merge-band-reason {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--aw-text-body);
+  text-overflow: ellipsis;
+}
+
 .merge-band-detail {
   overflow: hidden;
-  margin: 0;
-  padding-left: 14px;
-  color: var(--aw-text-muted);
-  font-size: 11.5px;
+  /* Keeps the link's focus outline inside the clipped box without changing the row height. */
+  margin: -4px 0;
+  padding: 4px 0 4px 15px;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.merge-band-link {
-  color: inherit;
-  text-decoration: underline dotted var(--aw-text-muted);
-  text-underline-offset: 4px;
-}
-
-.merge-band-number {
-  font-family: var(--font-mono);
 }
 
 .merge-band-row.is-merging .merge-band-dot,
@@ -85,7 +85,7 @@
 
 .merge-band.is-mobile {
   gap: 8px;
-  padding: 10px 12px;
+  padding: 10px 14px;
 }
 
 .merge-band.is-mobile .merge-band-row {
@@ -97,14 +97,13 @@
 }
 
 .merge-band.is-mobile .merge-band-detail {
-  max-width: 100%;
   /* Makes room for the link's tap target inside the clipped box without changing the row height. */
   margin-block: -12px;
   padding-block: 12px;
-  font-size: 12.5px;
+  font-size: 14px;
 }
 
-.merge-band.is-mobile .merge-band-link {
+.merge-band.is-mobile .reference-link {
   padding-block: 12px;
 }
 
