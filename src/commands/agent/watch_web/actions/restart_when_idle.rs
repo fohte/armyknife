@@ -18,14 +18,16 @@ pub(super) fn should_restart_when_idle_except_codex(session: &Session) -> bool {
     is_idle_except_codex(session) && super::super::session_restart::can_restart(session)
 }
 
-/// Whether the agent has nothing left to do, for restarts and held messages alike.
-fn is_idle_except_codex(session: &Session) -> bool {
-    matches!(
-        session.status,
-        SessionStatus::Stopped | SessionStatus::Paused
-    ) && !session.has_pending_bg_tasks()
+/// Whether a held message may go out. Background tasks and subagents don't hold it back.
+fn accepts_held_message_except_codex(session: &Session) -> bool {
+    session.has_turn_ended()
         && !session.has_pending_permission_requests()
         && !session.sweep_signaled
+}
+
+/// Whether the agent has nothing left to do, so a restart loses no work.
+fn is_idle_except_codex(session: &Session) -> bool {
+    accepts_held_message_except_codex(session) && !session.has_pending_bg_tasks()
 }
 
 #[cfg(test)]

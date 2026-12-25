@@ -1,4 +1,4 @@
-//! Watch-web messages the server keeps until the session is idle.
+//! Watch-web messages the server keeps until the turn ends.
 
 use std::path::Path;
 

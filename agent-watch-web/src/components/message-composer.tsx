@@ -44,7 +44,7 @@ type MessageComposerProps = {
   onPasteFiles: (files: File[]) => void
   onRemoveAttachment: (id: string) => void
   onSend: () => void
-  // Passed while the session works, to offer holding the message until idle.
+  // Passed while a turn runs, to offer holding the message until it ends.
   onSendWhenIdle?: () => void
   onInterrupt: () => void
   // Counts up when text is put back into the draft from outside.
