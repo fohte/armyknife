@@ -37,7 +37,6 @@ export function InboxItemMergeView({
         placement="item"
         pullRequest={pullRequest}
         status={mergeEntryStatus(pullRequest, mergeStatus, canRetry)}
-        canRetry={canRetry}
         isMobile={isMobile}
         mergeError={() => error}
         onMerge={onMerge}
