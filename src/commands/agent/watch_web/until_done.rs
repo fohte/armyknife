@@ -597,6 +597,13 @@ mod tests {
             Ok(false)
         }
 
+        fn claude_turn_status(
+            &self,
+            _session_id: &str,
+        ) -> Option<crate::commands::agent::claude_registry::TurnStatus> {
+            None
+        }
+
         fn interrupt_codex(&self, _thread_id: &str) -> anyhow::Result<()> {
             Ok(())
         }
