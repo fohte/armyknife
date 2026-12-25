@@ -632,6 +632,29 @@ mod tests {
     }
 
     #[rstest]
+    fn expired_paused_session_keeps_a_pane_whose_shell_has_exited(
+        expired_paused_session: ExpiredPausedSession,
+    ) {
+        let session_id = expired_paused_session.session.session_id.clone();
+        let pane_state = CachedSessionPaneState::new(|_: Option<&str>| {
+            Ok(vec![crate::infra::tmux::PaneProcessInfo {
+                pane_id: "%1".to_string(),
+                pane_pid: None,
+                session_id: Some(session_id.clone()),
+            }])
+        });
+        let sessions_dir = &expired_paused_session.test_session_dir.sessions_dir;
+
+        let (changed, _) =
+            cleanup_and_stored_session_ids(sessions_dir, &pane_state, expired_paused_session.now);
+
+        assert_eq!(
+            (changed, stored_archived_at(sessions_dir, &session_id)),
+            (false, None),
+        );
+    }
+
+    #[rstest]
     #[case::same_session_pane(Some(true), Some(true), false)]
     #[case::pane_is_missing(Some(false), Some(false), true)]
     #[case::pane_is_reused(Some(true), Some(false), true)]

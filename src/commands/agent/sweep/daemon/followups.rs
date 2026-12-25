@@ -12,8 +12,8 @@ use tokio::sync::mpsc;
 use super::super::dead_sessions::{self, Liveness};
 use super::super::pause::{RETRY_AFTER, after};
 use super::super::{
-    crit_cleanup, leftover_processes, review_marker_cleanup, settled_waits, tmpdir_cleanup,
-    undelivered_redelivery, with_live_probe,
+    crit_cleanup, leftover_processes, pane_release, review_marker_cleanup, settled_waits,
+    tmpdir_cleanup, undelivered_redelivery, with_live_probe,
 };
 use super::jobs::{Jobs, Pass};
 use super::subscriptions::Subscriptions;
@@ -26,6 +26,7 @@ use crate::infra::process::is_process_alive;
 use crate::shared::config::Config;
 use crate::shared::human_in_the_loop::review_marker_holders;
 
+mod pane_releases;
 mod pull_requests;
 mod wait_checks;
 
@@ -92,6 +93,7 @@ impl Followups {
                 Pass::LeftoverProcesses,
                 seen.status == SessionStatus::Paused,
             ),
+            (Pass::PaneRelease, seen.status == SessionStatus::Paused),
             (Pass::Redelivery, seen.redeliverable),
         ] {
             if concerned {
@@ -156,9 +158,11 @@ impl Followups {
             // Processes that are still exiting are not left over.
             self.jobs
                 .reschedule(Pass::LeftoverProcesses, id, after(now, EXIT_GRACE));
+            self.jobs.run_at(Pass::PaneRelease, id, Some(now));
         } else if !paused && was_paused {
             self.jobs.forget(Pass::LeftoverProcesses, id);
             self.jobs.run_at(Pass::LeftoverProcesses, id, Some(now));
+            self.jobs.forget(Pass::PaneRelease, id);
         }
         let can_now_receive = seen.redeliverable
             && !before.is_some_and(|before| before.redeliverable && before.status == seen.status);
@@ -269,6 +273,7 @@ impl Followups {
         self.close_merged_sessions(now, config).await;
         self.check_waits(now).await;
         self.record_leftover_processes(now);
+        self.release_panes(&pane_release::LivePaneHost, now, config);
         // Runs last so it sees the sessions the other passes changed.
         self.redeliver(now);
     }
@@ -592,6 +597,7 @@ mod tests {
             Pass::MergedClose,
             Pass::WaitCheck,
             Pass::LeftoverProcesses,
+            Pass::PaneRelease,
             Pass::Redelivery,
         ]
         .into_iter()
@@ -616,7 +622,12 @@ mod tests {
     #[case::paused(
         Some(stopped()),
         with_status(SessionStatus::Paused),
-        vec![Pass::MergedClose, Pass::LeftoverProcesses, Pass::Redelivery]
+        vec![
+            Pass::MergedClose,
+            Pass::LeftoverProcesses,
+            Pass::PaneRelease,
+            Pass::Redelivery,
+        ]
     )]
     #[case::resumed(
         Some(with_status(SessionStatus::Paused)),
@@ -683,7 +694,12 @@ mod tests {
     )]
     #[case::paused(
         with_status(SessionStatus::Paused),
-        vec![Pass::MergedClose, Pass::LeftoverProcesses, Pass::Redelivery]
+        vec![
+            Pass::MergedClose,
+            Pass::LeftoverProcesses,
+            Pass::PaneRelease,
+            Pass::Redelivery,
+        ]
     )]
     fn restored_session_has_only_what_the_startup_pass_left_to_do(
         #[case] session: Session,
@@ -813,6 +829,21 @@ mod tests {
         followups.observe(&changed, true, now);
 
         assert_eq!(followups.next_deadline(), after(now, delay));
+    }
+
+    #[rstest]
+    fn resumed_session_is_no_longer_waiting_to_have_its_pane_released() {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        let now = Utc::now();
+        followups.observe(&with_status(SessionStatus::Paused), true, now);
+
+        followups.observe(&with_status(SessionStatus::Running), true, now);
+
+        assert_eq!(
+            followups.jobs.take_due(Pass::PaneRelease, now),
+            Vec::<String>::new()
+        );
     }
 
     #[rstest]

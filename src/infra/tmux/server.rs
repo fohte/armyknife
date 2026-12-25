@@ -6,6 +6,10 @@ use super::{Result, TmuxError};
 
 mod pane_process;
 
+pub(crate) use pane_process::{
+    PaneState, keep_dead_pane_for_socket, list_pane_states_for_socket,
+    unset_keep_dead_pane_for_socket,
+};
 pub use pane_process::{
     get_pane_current_command_for_socket, is_pane_dead_for_socket, respawn_pane_for_socket,
 };
