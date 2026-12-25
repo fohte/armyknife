@@ -1,4 +1,5 @@
-//! Messages kept until the session is idle: saving, delivering, and cancelling them.
+//! Messages kept until the session is idle: saving, delivering, and cancelling them. Also
+//! "Send now", which covers the messages already handed to the agent too.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,11 +13,13 @@ use tokio::sync::OwnedMutexGuard;
 use super::super::super::store::{self, WatchWebPromptHold, WatchWebQueuedPrompt, held_prompts};
 use super::super::super::types::{Engine, Session, SessionStatus};
 use super::super::attachments;
-use super::super::messages::{queued_prompt, queued_prompt_delivery};
+use super::super::messages::{self as conversation, queued_prompt, queued_prompt_delivery};
+use super::interrupt::{Interruption, interrupt_running_turn};
 use super::messages::{self, lock_session_action};
 use super::{
-    ActionRuntime, ActionState, ApiError, PendingSessionResumes, Success, delivery_record,
-    load_session, queued_prompts, resolve_sessions_dir, restart_when_idle, run_blocking,
+    ActionRuntime, ActionState, ApiError, PendingSessionResumes, Success, codex_rush,
+    delivery_record, load_session, queued_prompts, resolve_sessions_dir, restart_when_idle,
+    run_blocking,
 };
 
 /// Saves a message for later and starts idle processing, since an already idle session may emit
@@ -162,7 +165,10 @@ async fn send(
         None
     };
     let send_session = session.clone();
-    let result = run_blocking(move || runtime.send_message(&send_session, &content)).await;
+    let result = run_blocking(move || {
+        codex_rush::send_message(runtime.as_ref(), &send_session, Some(&message_id), &content)
+    })
+    .await;
     if result.is_err()
         && let Some(attempt_id) = pending_attempt
     {
@@ -185,17 +191,10 @@ async fn settle(
     let delivered = run_blocking({
         let sessions_dir = sessions_dir.clone();
         move || {
-            let delivered = prompt.message_id.as_deref().is_some_and(|message_id| {
-                queued_prompt_delivery::transcript_has_id_marker(&session, message_id)
-                    .unwrap_or_else(|error| {
-                        tracing::warn!(
-                            session_id = %session.session_id,
-                            error = %format!("{error:#}"),
-                            "failed to check the transcript for a held watch-web message"
-                        );
-                        false
-                    })
-            });
+            let delivered = prompt
+                .message_id
+                .as_deref()
+                .is_some_and(|message_id| transcript_shows(&session, message_id));
             held_prompts::finish(&sessions_dir, &session.session_id, id, delivered)?;
             Ok(delivered)
         }
@@ -205,6 +204,44 @@ async fn settle(
         record_delivery(sessions_dir, &session_id, id, None, sent_at).await;
     }
     Ok(())
+}
+
+/// Keeps a sent message whose delivery failed after its requester had gone, so that the text is
+/// not lost: as undelivered, unless the transcript shows that the agent received it.
+pub(super) async fn keep_abandoned(
+    sessions_dir: PathBuf,
+    session: Session,
+    id: i64,
+    message_id: String,
+    sent_at: DateTime<Utc>,
+) -> Result<(), ApiError> {
+    let session_id = session.session_id.clone();
+    let delivered = run_blocking({
+        let sessions_dir = sessions_dir.clone();
+        move || {
+            let delivered = transcript_shows(&session, &message_id);
+            if !delivered {
+                held_prompts::mark_undelivered(&sessions_dir, &session.session_id, id)?;
+            }
+            Ok(delivered)
+        }
+    })
+    .await?;
+    if delivered {
+        record_delivery(sessions_dir, &session_id, id, None, sent_at).await;
+    }
+    Ok(())
+}
+
+fn transcript_shows(session: &Session, message_id: &str) -> bool {
+    queued_prompt_delivery::transcript_has_id_marker(session, message_id).unwrap_or_else(|error| {
+        tracing::warn!(
+            session_id = %session.session_id,
+            error = %format!("{error:#}"),
+            "failed to check the transcript for a watch-web message"
+        );
+        false
+    })
 }
 
 async fn record_delivery(
@@ -249,30 +286,116 @@ pub(super) async fn send_now(
     State(state): State<ActionState>,
     RoutePath((id, message_id)): RoutePath<(String, String)>,
 ) -> Result<Json<Success>, ApiError> {
-    let guard = lock_session_action(&state.session_action_locks, &id).await;
-    let session = load_session(state.clone(), id).await?;
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    let (_, mut prompt) = load_for_send_now(&state, &sessions_dir, &id, &message_id).await?;
+    if prompt.hold == Some(WatchWebPromptHold::Held) {
+        let guard = lock_session_action(&state.session_action_locks, &id).await;
+        let session;
+        (session, prompt) = load_for_send_now(&state, &sessions_dir, &id, &message_id).await?;
+        if prompt.hold == Some(WatchWebPromptHold::Held) {
+            let delivered = deliver(
+                sessions_dir,
+                state.runtime,
+                state.resume_pending,
+                session,
+                prompt,
+                guard,
+            )
+            .await?;
+            if !delivered {
+                return Err(not_held());
+            }
+            return Ok(Json(Success::new()));
+        }
+    }
+    // Outside the session action lock, which a Codex sender holds until its message is read.
+    interrupt_for_queued(&state, sessions_dir, id, message_id, &prompt).await?;
+    Ok(Json(Success::new()))
+}
+
+async fn load_for_send_now(
+    state: &ActionState,
+    sessions_dir: &std::path::Path,
+    id: &str,
+    message_id: &str,
+) -> Result<(Session, WatchWebQueuedPrompt), ApiError> {
+    let session = load_session(state.clone(), id.to_owned()).await?;
     if session.status == SessionStatus::Ended {
         return Err(ApiError::conflict("session has ended"));
     }
     if session.sweep_signaled {
         return Err(ApiError::conflict("session is being stopped"));
     }
-    let sessions_dir =
-        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-    let prompt = find(sessions_dir.clone(), session.session_id.clone(), message_id).await?;
-    let delivered = deliver(
-        sessions_dir,
-        state.runtime,
-        state.resume_pending,
-        session,
-        prompt,
-        guard,
+    let prompt = find(
+        sessions_dir.to_path_buf(),
+        session.session_id.clone(),
+        message_id.to_owned(),
     )
     .await?;
-    if !delivered {
+    Ok((session, prompt))
+}
+
+/// Stops the running turn, so that a message already handed to the agent is read at once. Stops
+/// nothing for a message that was read.
+async fn interrupt_for_queued(
+    state: &ActionState,
+    sessions_dir: PathBuf,
+    id: String,
+    message_id: String,
+    prompt: &WatchWebQueuedPrompt,
+) -> Result<(), ApiError> {
+    if prompt.action_event_kind.is_some()
+        || matches!(
+            prompt.hold,
+            Some(WatchWebPromptHold::Undelivered | WatchWebPromptHold::Cancelled)
+        )
+    {
         return Err(not_held());
     }
-    Ok(Json(Success::new()))
+    let loaders = state.message_loaders.clone();
+    let queued = run_blocking({
+        let id = id.clone();
+        let message_id = message_id.clone();
+        move || {
+            conversation::queued_message_undelivered(
+                &id,
+                |id| store::load_session_from(&sessions_dir, id),
+                |id| store::watch_web_user_marker_from(&sessions_dir, id),
+                &loaders,
+                &message_id,
+            )
+        }
+    })
+    .await?;
+    match queued {
+        None => return Ok(()),
+        Some(true) => return Err(not_held()),
+        Some(false) => {}
+    }
+    // Reading the conversation takes a while, so the status is read after it.
+    let session = load_session(state.clone(), id).await?;
+    if session.status == SessionStatus::WaitingInput {
+        return Err(ApiError::conflict("session is waiting for an answer"));
+    }
+    let deliveries = state.runtime.codex_deliveries();
+    let rushed = if session.engine == Engine::Codex && session.status == SessionStatus::Running {
+        let rushed = deliveries.rush(&session.session_id, &message_id);
+        Some(rushed.ok_or_else(|| {
+            ApiError::conflict(
+                "cannot send now because watch-web restarted; the agent will still read the message",
+            )
+        })?)
+    } else {
+        None
+    };
+    let interruption = interrupt_running_turn(state, &session).await;
+    if !matches!(interruption, Ok(Interruption::Stopped))
+        && let Some(rushed) = rushed
+    {
+        deliveries.unrush(&rushed);
+    }
+    interruption.map(|_| ())
 }
 
 /// Takes a held message back. Repeating the request returns the same message again.

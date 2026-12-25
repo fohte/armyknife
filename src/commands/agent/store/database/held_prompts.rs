@@ -123,6 +123,16 @@ pub(crate) fn give_up(sessions_dir: &Path, session_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Keeps a sent message whose delivery failed, so that it can be sent again or discarded.
+pub(crate) fn mark_undelivered(sessions_dir: &Path, session_id: &str, id: i64) -> Result<()> {
+    connection(sessions_dir, session_id)?.execute(
+        "UPDATE watch_web_queued_prompt SET hold_state = 'undelivered'
+         WHERE session_id = ?1 AND id = ?2 AND hold_state IS NULL",
+        params![session_id, id],
+    )?;
+    Ok(())
+}
+
 /// Sessions with a message still to deliver or to settle.
 pub(crate) fn pending_session_ids(sessions_dir: &Path) -> Result<Vec<String>> {
     if !sessions_dir.exists() {

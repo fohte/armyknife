@@ -40,7 +40,9 @@ mod subagent_reports;
 mod transcript_path;
 mod withdrawal;
 
-pub(super) use self::conversation::conversation_contains_markdown_source;
+pub(super) use self::conversation::{
+    conversation_contains_markdown_source, queued_message_undelivered,
+};
 use self::conversation::{
     load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,
 };
