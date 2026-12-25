@@ -150,10 +150,39 @@
       .inbox-filter-field,
       .inbox-filter-view-select,
       .inbox-filter-view-delete
+    ),
+  button.session-info-row,
+  .session-info-dots,
+  .syntax-code-block-actions button,
+  .command-frame button,
+  .session-task-links,
+  .file-view-button,
+  .wait-palette-tab,
+  .review-draft-switcher-current,
+  .review-draft-switcher-step,
+  .review-draft-switcher-option,
+  .async-action-dismiss,
+  .update-notice-dismiss,
+  .inbox-item-pane-back
+):focus-visible {
+  outline: none !important;
+  background-color: var(--aw-bg-active) !important;
+}
+
+/* White buttons also need light text on that background. The row of the phone
+   Inbox clips the buttons below it, except the centered discard button. */
+:is(
+  .code-block-cancel-button,
+  .command-frame-cancel,
+  .session-list-item:has(.inbox-row-swipe-actions)
+    :is(
+      .async-action-controls button:not(.async-action-discard),
+      .inbox-item-close-failure button
     )
 ):focus-visible {
   outline: none !important;
   background-color: var(--aw-bg-active) !important;
+  color: var(--aw-text-primary) !important;
 }
 
 /* The status band toggle lies over the row's text, which its background would

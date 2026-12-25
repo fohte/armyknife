@@ -1,9 +1,16 @@
 import '#index.css'
+import '#components/async-action-item.css'
+import '#components/command-frame.css'
 import '#components/conversation-status-band.css'
 import '#components/inbox-filter.css'
 import '#components/inbox-filter-mobile.css'
 import '#components/inbox-filter-saved-views.css'
+import '#components/inbox-item-row.css'
 import '#components/nav-session-list.css'
+import '#components/review-draft-switcher.css'
+import '#components/session-info.css'
+import '#components/session-task-links.css'
+import '#components/syntax-code-block.css'
 import '#components/wait-palette.css'
 import '#components/wait-palette-mobile.css'
 
@@ -218,7 +225,45 @@ const highlightedViewRow = (
   </div>
 )
 
-const edgeButtons = [
+const white = 'rgb(250, 250, 250)'
+const whiteButton = {
+  resting: white,
+  restingText: 'rgb(10, 10, 10)',
+  litText: white,
+}
+
+const phoneInboxRow = (children: ReactNode) => (
+  <ul>
+    <li className="session-list-item">
+      <div className="inbox-row-swipe-actions" />
+      {children}
+    </li>
+  </ul>
+)
+
+const phoneCloseControls = phoneInboxRow(
+  <div className="async-action-controls">
+    <button type="button">Close and keep worktree</button>
+    <button type="button" className="async-action-discard">
+      Discard changes…
+    </button>
+  </div>,
+)
+
+interface EdgeButton {
+  name: string
+  layout: string
+  content: ReactNode
+  litSelector: string
+  resting: string
+  litBackground?: string
+  restingCode?: string
+  litCode?: string
+  restingText?: string
+  litText?: string
+}
+
+const edgeButtons: EdgeButton[] = [
   {
     name: 'selected filter field',
     layout: 'desktop',
@@ -297,13 +342,120 @@ const edgeButtons = [
     litSelector: '.conversation-status-band-row',
     resting: transparent,
   },
+  {
+    name: 'session info row',
+    layout: 'desktop',
+    content: (
+      <button type="button" className="session-info-row">
+        Sample task
+      </button>
+    ),
+    litSelector: 'button',
+    resting: transparent,
+  },
+  {
+    name: 'code block button',
+    layout: 'desktop',
+    content: (
+      <div className="syntax-code-block-actions">
+        <button type="button">Copy</button>
+      </div>
+    ),
+    litSelector: 'button',
+    resting: transparent,
+  },
+  {
+    name: 'command frame button',
+    layout: 'desktop',
+    content: (
+      <div className="command-frame">
+        <button type="button">Run</button>
+      </div>
+    ),
+    litSelector: 'button',
+    resting: transparent,
+  },
+  {
+    name: 'linked task count',
+    layout: 'desktop',
+    content: (
+      <button type="button" className="session-task-links">
+        +1
+      </button>
+    ),
+    litSelector: 'button',
+    resting: transparent,
+  },
+  {
+    name: 'selected review draft option',
+    layout: 'desktop',
+    content: (
+      <button
+        type="button"
+        className="review-draft-switcher-option"
+        role="option"
+        aria-selected="true"
+      >
+        Sample draft
+      </button>
+    ),
+    litSelector: 'button',
+    resting: 'rgb(42, 42, 46)',
+  },
+  {
+    name: 'code block Cancel button',
+    layout: 'desktop',
+    content: (
+      <div className="syntax-code-block-actions">
+        <button type="button" className="code-block-cancel-button">
+          Cancel
+        </button>
+      </div>
+    ),
+    litSelector: 'button',
+    ...whiteButton,
+  },
+  {
+    name: 'command frame Cancel button',
+    layout: 'desktop',
+    content: (
+      <div className="command-frame">
+        <button type="button" className="command-frame-cancel">
+          Cancel
+        </button>
+      </div>
+    ),
+    litSelector: 'button',
+    ...whiteButton,
+  },
+  {
+    name: 'close confirmation below a phone Inbox row',
+    layout: 'mobile',
+    content: phoneCloseControls,
+    litSelector: 'button',
+    ...whiteButton,
+  },
+  {
+    name: 'close failure Retry below a phone Inbox row',
+    layout: 'mobile',
+    content: phoneInboxRow(
+      <div className="inbox-item-close-failure">
+        <button type="button">Retry</button>
+      </div>,
+    ),
+    litSelector: 'button',
+    resting: transparent,
+    restingText: white,
+    litText: white,
+  },
 ]
 
 function renderEdgeButton({
   layout,
   content,
   litSelector,
-}: (typeof edgeButtons)[number]) {
+  restingText,
+}: EdgeButton) {
   container.dataset['layout'] = layout
   const [button] = renderButtons(content)
   const lit = container.querySelector<HTMLElement>(litSelector)
@@ -329,6 +481,8 @@ function renderEdgeButton({
         outline,
         background: getComputedStyle(lit).backgroundColor,
         code: code === null ? undefined : getComputedStyle(code).color,
+        text:
+          restingText === undefined ? undefined : getComputedStyle(lit).color,
       }
     },
   }
@@ -352,12 +506,14 @@ it.each(edgeButtons)(
       outline: 'none',
       background: edgeButton.litBackground ?? active,
       code: edgeButton.litCode,
+      text: edgeButton.litText,
     }
     expect(await readAroundTab()).toEqual({
       before: {
         outline: 'none',
         background: edgeButton.resting,
         code: edgeButton.restingCode,
+        text: edgeButton.restingText,
       },
       focused: lit,
       hovered: lit,
@@ -384,9 +540,34 @@ it.each(edgeButtons)(
       outline: 'none',
       background: edgeButton.resting,
       code: edgeButton.restingCode,
+      text: edgeButton.restingText,
     })
   },
 )
+
+it('outlines the discard button below a phone Inbox row without lighting it up', async () => {
+  container.dataset['layout'] = 'mobile'
+  const [, discardButton] = renderButtons(phoneCloseControls)
+  if (discardButton === undefined) {
+    throw new Error('Expected the close confirmation to render')
+  }
+
+  const readAfterTabbingToDiscard = async () => {
+    await act(async () => userEvent.tab())
+    await act(async () => userEvent.tab())
+    return {
+      focused: document.activeElement === discardButton,
+      outline: await readOutline(discardButton),
+      background: getComputedStyle(discardButton).backgroundColor,
+    }
+  }
+
+  expect(await readAfterTabbingToDiscard()).toEqual({
+    focused: true,
+    outline: ring,
+    background: transparent,
+  })
+})
 
 it('outlines the delete button of a saved view without lighting up its row', async () => {
   const [, deleteButton] = renderButtons(highlightedViewRow)
