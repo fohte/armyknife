@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -49,6 +49,13 @@ pub(super) fn process(parent_pid: u32, argv: &[&str]) -> Option<ProcessInfo> {
     })
 }
 
+fn wake_locks(database: &Path) -> Result<Vec<String>> {
+    Ok(rusqlite::Connection::open(database)?
+        .prepare("SELECT key FROM session_store_meta WHERE key LIKE 'wake-lock:%'")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// How the shell and tmux respond to a release.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Behavior {
@@ -60,6 +67,7 @@ pub(super) enum Behavior {
     PaneRespawnedBeforeSetting,
     SettingFails,
     SignalFails,
+    WaitFails,
 }
 
 #[derive(Default)]
@@ -76,6 +84,10 @@ pub(in crate::commands::agent::sweep) struct FakeHost {
     pub(super) actions: RefCell<Vec<String>>,
     /// The settings each pane holds.
     pub(super) settings: RefCell<BTreeMap<String, String>>,
+    /// The session store in which to look for wake locks.
+    pub(super) database: Option<PathBuf>,
+    /// The wake locks held when the shell was signalled.
+    pub(super) locks_at_hang_up: RefCell<Vec<String>>,
 }
 
 impl FakeHost {
@@ -174,6 +186,9 @@ impl PaneHost for FakeHost {
             return Err(anyhow!("fixture signal failure"));
         }
         self.actions.borrow_mut().push(format!("hang up {pid}"));
+        if let Some(database) = &self.database {
+            *self.locks_at_hang_up.borrow_mut() = wake_locks(database)?;
+        }
         for pane in self.panes.borrow_mut().values_mut() {
             if pane.pid != Some(pid) {
                 continue;
@@ -191,6 +206,9 @@ impl PaneHost for FakeHost {
     }
 
     fn wait_for_exit(&self, _: u32, _: &str) -> Result<bool> {
+        if self.behavior == Behavior::WaitFails {
+            return Err(anyhow!("fixture wait failure"));
+        }
         Ok(self.behavior != Behavior::ShellIgnoresHangup)
     }
 

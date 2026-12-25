@@ -312,22 +312,24 @@ fn end_shell(host: &impl PaneHost, session_id: &str, shell: &Shell) -> Result<Ou
     let exited = host
         .hang_up(shell.pid, &shell.start_token)
         .and_then(|()| host.wait_for_exit(shell.pid, &shell.start_token));
-    if matches!(exited, Ok(true)) {
-        // tmux can still name the exited shell for a moment before it marks the
-        // pane dead, and removing the settings then would close the pane.
-        let pane = host.panes(socket_path)?.remove(pane_id);
-        if pane.is_some_and(|pane| pane.dead || pane.pid == Some(shell.pid)) {
-            tracing::info!(
-                event = "agent.sweep.pane_released",
-                session = %session_id,
-                pane_id = %pane_id,
-            );
-            return Ok(Outcome::Released);
-        }
+    // The settings stay on the shell even when it has not exited, as the pane
+    // would close if it exited without them. Only a respawned pane loses them,
+    // as it can be running an agent.
+    let respawned = host
+        .panes(socket_path)?
+        .get(pane_id)
+        .is_some_and(|pane| !pane.dead && pane.pid.is_some_and(|pid| pid != shell.pid));
+    if respawned {
+        host.unset_keep_dead_pane(socket_path, pane_id)?;
     }
-    // A live pane must not keep the settings, as it can be running an agent.
-    host.unset_keep_dead_pane(socket_path, pane_id)?;
-    exited?;
+    if exited? && !respawned {
+        tracing::info!(
+            event = "agent.sweep.pane_released",
+            session = %session_id,
+            pane_id = %pane_id,
+        );
+        return Ok(Outcome::Released);
+    }
     tracing::warn!(
         event = "agent.sweep.pane_not_released",
         session = %session_id,

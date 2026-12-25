@@ -35,7 +35,7 @@ A pane is released only when all of these hold:
 - the terminal holds nothing but that shell and its `sqlite3` history query; any other process, including a nested shell, keeps the pane
 - no tmux client shows the pane's window
 
-A pane is also kept when the processes on its terminal cannot be listed, as on systems other than macOS and Linux. Sessions that were already `Paused` when armyknife was updated to release panes keep their shells until they next leave `Paused`. A shell that has not exited five seconds after SIGHUP is left running.
+A pane is also kept when the processes on its terminal cannot be listed, as on systems other than macOS and Linux. Sessions that were already `Paused` when armyknife was updated to release panes keep their shells until they next leave `Paused`. A shell that has not exited five seconds after SIGHUP is tried again later, and if it exits in the meantime, its pane stays dead like a released one.
 
 ## Leftover processes
 

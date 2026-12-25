@@ -195,30 +195,49 @@ fn leaves_a_session_that_is_not_paused(case: Case) {
 }
 
 #[rstest]
-#[case::shell_ignores_hangup(Behavior::ShellIgnoresHangup, &["keep", "hang up", "unset"])]
-#[case::signal_fails(Behavior::SignalFails, &["keep", "unset"])]
-#[case::setting_fails(Behavior::SettingFails, &["unset"])]
-#[case::respawned_before_hangup(Behavior::PaneRespawnedBeforeHangup, &["keep", "hang up", "unset"])]
-#[case::respawned_before_setting(Behavior::PaneRespawnedBeforeSetting, &[])]
-fn leaves_no_setting_on_a_pane_that_did_not_die(
+#[case::shell_ignores_hangup(Behavior::ShellIgnoresHangup, &["keep", "hang up"], &[PANE_ID])]
+#[case::signal_fails(Behavior::SignalFails, &["keep"], &[PANE_ID])]
+#[case::wait_fails(Behavior::WaitFails, &["keep", "hang up"], &[PANE_ID])]
+#[case::setting_fails(Behavior::SettingFails, &["unset"], &[])]
+#[case::respawned_before_hangup(
+    Behavior::PaneRespawnedBeforeHangup,
+    &["keep", "hang up", "unset"],
+    &[]
+)]
+#[case::respawned_before_setting(Behavior::PaneRespawnedBeforeSetting, &[], &[])]
+fn leaves_settings_only_on_a_shell_that_can_still_exit(
     mut case: Case,
     #[case] behavior: Behavior,
-    #[case] expected: &[&str],
+    #[case] actions: &[&str],
+    #[case] settings: &[&str],
 ) {
     case.host.behavior = behavior;
 
     let outcomes = case.release(false);
 
-    let expected = expected
+    let actions = actions
         .iter()
         .map(|action| match *action {
             "hang up" => format!("{action} {SHELL}"),
             _ => format!("{action} {PANE_ID}"),
         })
         .collect();
+    let settings = settings.iter().map(|pane| pane.to_string()).collect();
     assert_eq!(
         (outcomes, case.changes()),
-        (outcome(Outcome::Kept), (expected, vec![])),
+        (outcome(Outcome::Kept), (actions, settings)),
+    );
+}
+
+#[rstest]
+fn holds_the_wake_lock_while_ending_the_shell(mut case: Case) {
+    case.host.database = Some(case.dir.path().join("sessions.db"));
+
+    case.release(false);
+
+    assert_eq!(
+        case.host.locks_at_hang_up.take(),
+        vec![format!("wake-lock:{SESSION_ID}")],
     );
 }
 
