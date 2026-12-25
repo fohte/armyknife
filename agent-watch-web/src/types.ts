@@ -151,6 +151,8 @@ export type Session = {
   // What the session waits on by itself (`a agent status set --until`), while it is stopped on it.
   agentWait?: { targets: UntilDoneTarget[] }
   waitingItems?: WaitingItem[]
+  // Still waited for, but not to be listed.
+  unlistedWaitingItems?: WaitingItem[]
 }
 
 export type SessionTreeNode = {

@@ -118,6 +118,16 @@ function askedQuestion(requestId?: string): ChatItem {
   }
 }
 
+function waitingFor(
+  waiting: Omit<NonNullable<Session['waitingItems']>[number], 'since'>,
+): Session {
+  return {
+    ...session('a', []),
+    kind: waiting.kind,
+    waitingItems: [{ since: '2020-01-01T00:00:00.000Z', ...waiting }],
+  }
+}
+
 function reviewSession(document: boolean): Session {
   const since = '2020-01-01T00:00:00.000Z'
   return {
@@ -506,11 +516,57 @@ it.each([
     after: session('a', [], 'in_progress'),
     next: itemScreen('Check b 1', '1 of 1'),
   },
+  {
+    name: 'a proposal answered elsewhere',
+    before: waitingFor({ kind: 'Proposal', seq: 1, title: 'Pick a sample' }),
+    after: session('a', [], 'in_progress'),
+    next: itemScreen('Check b 1', '1 of 1'),
+  },
+  {
+    name: 'a permission approved elsewhere',
+    before: waitingFor({
+      kind: 'Approve',
+      requestId: 'sample-request',
+      tool: 'Bash',
+    }),
+    after: session('a', [], 'in_progress'),
+    next: itemScreen('Check b 1', '1 of 1'),
+  },
 ])('opens the next item after $name', async ({ before, after, next }) => {
   await render([before, session('b', [1])])
   await publish([after, session('b', [1])])
 
   expect(readScreen()).toEqual(next)
+})
+
+it.each([
+  {
+    name: 'a review still waiting while its session resumed',
+    before: reviewSession(false),
+    title: 'crit のレビュー',
+  },
+  {
+    name: 'a to-do folded while it is open',
+    before: session('a', [1]),
+    title: 'Check a 1',
+  },
+])('keeps $name until it is settled', async ({ before, title }) => {
+  await render([before, session('b', [1])])
+  await publish([
+    {
+      ...session('a', [], 'in_progress'),
+      unlistedWaitingItems: before.waitingItems ?? [],
+    },
+    session('b', [1]),
+  ])
+  const unlisted = readScreen()
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  const screens = () => ({ unlisted, settled: readScreen() })
+  expect(screens()).toEqual({
+    unlisted: itemScreen(title, null),
+    settled: itemScreen('Check b 1', '1 of 1'),
+  })
 })
 
 it('waits for the answer to succeed before leaving an item put off elsewhere', async () => {

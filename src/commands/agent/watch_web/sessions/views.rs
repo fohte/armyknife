@@ -295,6 +295,21 @@ pub(super) async fn session_views<S: SessionSource>(
                     })
                 })
                 .unwrap_or_default();
+            let unlisted_waiting_items = permission_requests
+                .as_ref()
+                .map(|_| {
+                    unlisted_waiting_items(
+                        session,
+                        display_status,
+                        last_conversation_activity_at,
+                        snapshot
+                            .folded_todo_waiting_items
+                            .get(&session.session_id)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default(),
+                    )
+                })
+                .unwrap_or_default();
             let work_type_view = snapshot
                 .work_type_views_by_id
                 .get(&session.session_id)
@@ -402,6 +417,7 @@ pub(super) async fn session_views<S: SessionSource>(
                     .map(|document| document.id.clone())
                     .collect(),
                 waiting_items,
+                unlisted_waiting_items,
                 rev: session_revisions
                     .get(&session.session_id)
                     .copied()

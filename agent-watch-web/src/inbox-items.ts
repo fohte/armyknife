@@ -38,19 +38,28 @@ function buildInboxItems(session: Session): InboxItem[] {
 }
 
 function waitingInboxItems(session: Session): InboxItem[] {
-  return session.category === 'needs_action' ? allWaitingItems(session) : []
+  return session.category === 'needs_action'
+    ? keyedItems(session, session.waitingItems ?? [])
+    : []
 }
 
 // Whether the session still waits for the item, listed or not. Not for `Merge`
 // items, which always yield false.
 export function stillWaitsFor(session: Session, key: string) {
-  return allWaitingItems(session).some((item) => item.key === key)
+  return keyedItems(session, [
+    // First, so that an item keeps the key it was listed with.
+    ...(session.waitingItems ?? []),
+    ...(session.unlistedWaitingItems ?? []),
+  ]).some((item) => item.key === key)
 }
 
-function allWaitingItems(session: Session): InboxItem[] {
+function keyedItems(
+  session: Session,
+  waitingItems: readonly WaitingItem[],
+): InboxItem[] {
   const seen = new Map<string, number>()
   return (
-    (session.waitingItems ?? [])
+    waitingItems
       // A stopped session has nothing to answer.
       .filter((waiting) => waiting.kind !== 'Stopped')
       .map((waiting) => {
