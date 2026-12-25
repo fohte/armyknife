@@ -1004,6 +1004,11 @@ it.each([
       if (movesFocus) other.focus()
     })
     await render({ linkedWindow: true, onBackToLatest })
+    // Back to latest shows only away from the bottom.
+    act(() => {
+      find('.conversation-scroll').scrollTop = 0
+    })
+    await nextFrames()
     await focus(message)
     const held = await tap(find('.conversation-back-to-latest'))
 

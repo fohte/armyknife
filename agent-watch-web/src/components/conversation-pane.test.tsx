@@ -852,6 +852,10 @@ function mockAssistantMessageLayout(scroll: HTMLDivElement) {
   )
 }
 
+function isLinkedWindowOpen() {
+  return container.querySelector('[data-linked-window]') !== null
+}
+
 function scrollToPosition(scroll: HTMLDivElement, scrollTop: number) {
   act(() => {
     scroll.scrollTop = scrollTop
@@ -3144,7 +3148,7 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector('[data-message-id="fixture-window-tail-0"]') !==
         null,
   )
@@ -3160,7 +3164,7 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
   )
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') === null &&
+      !isLinkedWindowOpen() &&
       container.querySelector(
         '[data-message-id="fixture-first-linked-message"]',
       ) === null &&
@@ -3188,7 +3192,7 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
   )
 
   const snapshot = () => ({
-    backToLatest: container.querySelector('.conversation-back-to-latest'),
+    linkedWindowOpen: isLinkedWindowOpen(),
     linkedWindowMessageCount: container.querySelectorAll(
       '[data-message-id="fixture-first-linked-message"]',
     ).length,
@@ -3211,7 +3215,7 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
     alert: container.querySelector('[role="alert"]')?.textContent ?? null,
   })
   expect(snapshot()).toEqual({
-    backToLatest: null,
+    linkedWindowOpen: false,
     linkedWindowMessageCount: 0,
     latestMessages: {
       count: 100,
@@ -4345,7 +4349,7 @@ it('refreshes an existing latest message while a linked window is open', async (
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector('[data-message-id="fixture-refresh-latest-99"]')
         ?.textContent === 'Latest message 99.',
   )
@@ -4465,7 +4469,7 @@ it('drops a linked window when the normal latest poll resets its epoch', async (
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector(
         '[data-message-id="fixture-epoch-poll-latest-message"]',
       ) !== null,
@@ -4475,7 +4479,7 @@ it('drops a linked window when the normal latest poll resets its epoch', async (
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') === null &&
+      !isLinkedWindowOpen() &&
       container.querySelector(
         '[data-message-id="fixture-epoch-poll-linked-message"]',
       ) === null &&
@@ -4493,13 +4497,12 @@ it('drops a linked window when the normal latest poll resets its epoch', async (
       container.querySelector(
         '[data-message-id="fixture-epoch-poll-latest-message"]',
       ) !== null,
-    backToLatestVisible:
-      container.querySelector('.conversation-back-to-latest') !== null,
+    linkedWindowOpen: isLinkedWindowOpen(),
   })
   expect(snapshot()).toEqual({
     linkedWindowVisible: false,
     latestMessageVisible: true,
-    backToLatestVisible: false,
+    linkedWindowOpen: false,
   })
 })
 
@@ -4605,9 +4608,7 @@ it('updates latest-side status and proposal state while a linked window is open'
   act(() => {
     renderConversation(0)
   })
-  await waitForState(
-    () => container.querySelector('.conversation-back-to-latest') !== null,
-  )
+  await waitForState(() => isLinkedWindowOpen())
 
   act(() => {
     renderConversation(1)
@@ -4769,8 +4770,7 @@ it('keeps the loaded latest range ahead of the gap as it grows', async () => {
   )
 
   const snapshot = () => ({
-    backToLatestVisible:
-      container.querySelector('.conversation-back-to-latest') !== null,
+    linkedWindowOpen: isLinkedWindowOpen(),
     gapVisible: container.querySelector('.conversation-message-gap') !== null,
     firstLatestCount: container.querySelectorAll(
       '[data-message-id="fixture-growing-latest-0"]',
@@ -4783,7 +4783,7 @@ it('keeps the loaded latest range ahead of the gap as it grows', async () => {
     ).length,
   })
   expect(snapshot()).toEqual({
-    backToLatestVisible: true,
+    linkedWindowOpen: true,
     gapVisible: true,
     firstLatestCount: 1,
     lastLatestCount: 1,
@@ -4875,7 +4875,7 @@ it('places a queued message after the latest range while a linked window is open
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector(
         '[data-message-id="fixture-queued-latest-message"]',
       ) !== null,
@@ -4996,7 +4996,7 @@ it('applies an optimistic answer to a question in the latest range', async () =>
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector('.chat-question-card') !== null,
   )
   setTextareaValue(
@@ -5138,7 +5138,7 @@ it('drops the linked window when loading its gap resets the epoch', async () => 
   scrollMessageGapIntoView()
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') === null &&
+      !isLinkedWindowOpen() &&
       container.querySelector(
         '[data-message-id="fixture-epoch-linked-message"]',
       ) === null,
@@ -5153,8 +5153,7 @@ it('drops the linked window when loading its gap resets the epoch', async () => 
     latestMessageVisible:
       container.querySelector('[data-message-id="fixture-rebased-latest"]') !==
       null,
-    backToLatestVisible:
-      container.querySelector('.conversation-back-to-latest') !== null,
+    linkedWindowOpen: isLinkedWindowOpen(),
   })
   expect(snapshot()).toEqual({
     messageRequestPaths: [
@@ -5164,7 +5163,7 @@ it('drops the linked window when loading its gap resets the epoch', async () => 
     ],
     linkedAnchorVisible: false,
     latestMessageVisible: true,
-    backToLatestVisible: false,
+    linkedWindowOpen: false,
   })
 })
 
@@ -5273,7 +5272,7 @@ it('loads older linked-window messages with the positive start cursor', async ()
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector(
         '[data-message-id="fixture-positive-start-linked-message"]',
       ) !== null,
@@ -5306,15 +5305,14 @@ it('loads older linked-window messages with the positive start cursor', async ()
         )
         ?.textContent.replace('Copy link', ''),
     ],
-    backToLatestVisible:
-      container.querySelector('.conversation-back-to-latest') !== null,
+    linkedWindowOpen: isLinkedWindowOpen(),
   })
   expect(snapshot()).toEqual({
     olderPageRequests: [
       '/api/sessions/sample-session/messages?before=10&limit=100&epoch=fixture-positive-start-around-epoch&olderCursor=fixture-positive-start-around-cursor',
     ],
     linkedMessages: ['An older linked-window message.', 'The linked message.'],
-    backToLatestVisible: true,
+    linkedWindowOpen: true,
   })
 })
 
@@ -5429,11 +5427,7 @@ it('refreshes the normal latest conversation after the message link is consumed'
     )
   })
   await waitForState(() => messageRequestPaths.length === 3)
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.conversation-back-to-latest')
-      ?.click()
-  })
+  await clickBackToLatest()
   await waitForState(
     () =>
       container.querySelector(
@@ -5448,8 +5442,7 @@ it('refreshes the normal latest conversation after the message link is consumed'
       container.querySelector(
         '[data-message-id="fixture-consumed-polled-message"]',
       ) !== null,
-    backToLatestVisible:
-      container.querySelector('.conversation-back-to-latest') !== null,
+    linkedWindowOpen: isLinkedWindowOpen(),
   })
   expect(snapshot()).toEqual({
     messageRequestPaths: [
@@ -5459,7 +5452,7 @@ it('refreshes the normal latest conversation after the message link is consumed'
     ],
     consumedLinkedMessageIds: ['fixture-consumed-linked-message'],
     refreshedLatestMessageVisible: true,
-    backToLatestVisible: false,
+    linkedWindowOpen: false,
   })
 })
 
@@ -5569,7 +5562,7 @@ it('confirms a linked-window message from the normal latest conversation', async
   })
   await waitForState(
     () =>
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       container.querySelector('[data-testid="pending-message-operations"]')
         ?.textContent === '',
   )
@@ -5701,7 +5694,7 @@ it('confirms a message sent in a linked window from the latest refresh', async (
       '.conversation-composer textarea',
     )
     return (
-      container.querySelector('.conversation-back-to-latest') !== null &&
+      isLinkedWindowOpen() &&
       composer instanceof HTMLTextAreaElement &&
       !composer.disabled
     )
@@ -9144,13 +9137,22 @@ it.each([
   },
 )
 
+// Back to latest shows only away from the bottom, and these conversations are
+// too short to scroll. Without the scroll event the pane keeps following the
+// latest and moves back down on any resize.
 async function clickBackToLatest() {
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  mockScrollDimensions(scroll, 1000, 100)
+  // Not near the top, where scrolling loads older messages.
+  scrollToPosition(scroll, 500)
   await act(async () =>
     userEvent.click(
       requireElement(
-        Array.from(container.querySelectorAll('button')).find(
-          (button) => button.textContent === 'Back to latest ↓',
-        ) ?? null,
+        container.querySelector<HTMLButtonElement>(
+          '.conversation-back-to-latest',
+        ),
       ),
     ),
   )
