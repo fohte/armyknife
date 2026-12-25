@@ -117,7 +117,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use chrono::{DateTime, TimeZone, Utc};
-    use indoc::indoc;
+    use indoc::{formatdoc, indoc};
     use rstest::rstest;
 
     use super::super::ProcessResult;
@@ -256,8 +256,9 @@ mod tests {
         }
 
         fn sent_text(&self, message_id: &str) -> String {
-            let content =
-                format!("Fixture request.\n<!-- armyknife-queued-prompt-id:{message_id} -->");
+            let content = formatdoc! {"
+                Fixture request.
+                <!-- armyknife-queued-prompt-id:{message_id} -->"};
             prefix_message(&self.marker, &content)
         }
 
@@ -268,14 +269,13 @@ mod tests {
             prompt_id: Option<&str>,
             delivers: bool,
         ) -> ProcessResult {
-            let prompt = format!(
-                indoc! {"
+            let prompt = formatdoc! {"
                     Another Claude session sent a message:
                     {}
 
-                    Fixture notice."},
+                    Fixture notice.",
                 self.sent_text(message_id)
-            );
+            };
             let input: HookInput = serde_json::from_value(serde_json::json!({
                 "session_id": "test-123",
                 "cwd": "/fixture/project",
@@ -388,6 +388,21 @@ mod tests {
                 true,
                 ProcessResult::PromptCancelled
             ),
+        );
+    }
+
+    #[rstest]
+    fn message_cancelled_before_it_is_sent_again_is_not_sent() {
+        let batch = Batch::new();
+        let id = batch.send("fixture-last", 4);
+        batch.submit("fixture-cancelled", Some("fixture-turn-1"), true);
+        batch.cancel(id);
+
+        let result = batch.submit("fixture-last", Some("fixture-turn-2"), true);
+
+        assert_eq!(
+            (result, batch.sends()),
+            (ProcessResult::PromptCancelled, Vec::new()),
         );
     }
 
