@@ -141,18 +141,19 @@ pub(in crate::commands::agent::watch_web) fn target_views(
                     condition: fallback.condition,
                 };
             };
-            let id = match blocker.kind {
-                SessionBlockerKind::TqTask => blocker.references.first(),
-                SessionBlockerKind::GithubIssue | SessionBlockerKind::GithubPullRequest => {
-                    blocker.url.as_ref()
+            let (id, reference) = match blocker.kind {
+                // The target can be the task's internal ID; people know the task by its number.
+                SessionBlockerKind::TqTask => {
+                    (blocker.references.first(), blocker.references.get(1))
                 }
-            }
-            .map(String::as_str)
-            .unwrap_or(target);
+                SessionBlockerKind::GithubIssue | SessionBlockerKind::GithubPullRequest => {
+                    (blocker.url.as_ref(), None)
+                }
+            };
             store::WatchWebUntilDoneTarget {
-                id: id.to_owned(),
+                id: id.unwrap_or(target).clone(),
                 kind: blocker_kind(blocker.kind).to_owned(),
-                reference: target.clone(),
+                reference: reference.unwrap_or(target).clone(),
                 title: blocker.title.clone(),
                 url: blocker.url.clone(),
                 state: blocker_state(blocker.state).to_owned(),

@@ -276,6 +276,34 @@ const taskTarget: UntilDoneTarget = {
 }
 const taskLink =
   '<a class="chat-event-target" href="https://tq.fohte.net/tasks/fixture-task-58" title="58"><span class="chat-event-reference">tq-58</span> Announce the release</a>'
+const taskTitleLink =
+  '<a class="chat-event-target" href="https://tq.fohte.net/tasks/fixture-task-58" title="Announce the release">Announce the release</a>'
+
+it.each([
+  { saved: 'task number', reference: '58', link: taskLink },
+  { saved: 'internal ID', reference: 'fixture-task-58', link: taskTitleLink },
+])(
+  'renders the result line of a tq task saved with its $saved',
+  ({ reference, link }) => {
+    const text = 'Announce the release was completed · resumed'
+    const markup = renderConversationCardMarkup({
+      type: 'event',
+      kind: 'armyknife',
+      text,
+      failed: false,
+      untilDoneResult: {
+        outcome: 'resumed',
+        taskId: 'fixture-wait-58',
+        targets: [{ ...taskTarget, reference, state: 'resolved' }],
+        occurredAt: '2030-05-02T10:00:00.000Z',
+      },
+    })
+
+    expect(markup).toBe(
+      `<div class="chat-event" data-kind="armyknife" data-until-done="true" title="${text}"><span class="chat-event-text">${link}<span> was completed · resumed</span></span></div>`,
+    )
+  },
+)
 
 it.each([
   {
@@ -301,8 +329,7 @@ it.each([
   {
     name: 'tq task wait saved with the internal ID',
     targets: [{ ...taskTarget, reference: 'fixture-task-58' }],
-    expected:
-      '<a class="chat-event-target" href="https://tq.fohte.net/tasks/fixture-task-58" title="Announce the release">Announce the release</a> is closed',
+    expected: `${taskTitleLink} is closed`,
   },
   {
     name: 'tq task that could not be looked up',

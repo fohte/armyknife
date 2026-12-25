@@ -1329,8 +1329,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn target_ids_use_the_canonical_task_id_when_saved_by_number() {
+    #[rstest]
+    #[case::saved_by_number("17")]
+    #[case::saved_by_id("canonical-task-id")]
+    fn task_target_views_carry_the_task_id_and_number(#[case] target: &str) {
         assert_eq!(
             target_views(
                 &[SessionBlockerView {
@@ -1341,7 +1343,7 @@ mod tests {
                     condition: None,
                     references: vec!["canonical-task-id".to_owned(), "17".to_owned()],
                 }],
-                &["17".to_owned()],
+                &[target.to_owned()],
             ),
             vec![store::WatchWebUntilDoneTarget {
                 id: "canonical-task-id".to_owned(),
