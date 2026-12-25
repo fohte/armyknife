@@ -120,8 +120,7 @@ const severityOrder = ['error', 'unavailable', 'disabled', 'empty'] as const
 
 // The 5h row shows what the 5h window still allows, so only healthy accounts
 // with a 5h value count. The 7d row counts issue accounts as fully used, except
-// accounts with no data yet, which stay out. The 5h row is null when some
-// account has no 5h window and no healthy account has or may have one.
+// accounts with no data yet, which stay out.
 export function buildProxyPool(
   accounts: CliproxyApiAccount[],
   nowSeconds: number,
@@ -168,6 +167,7 @@ export function buildProxyPool(
   const issues = poolAccounts.flatMap(({ issue }) =>
     issue === null ? [] : [issue],
   )
+  // Unknown windows alone never hide the 5h row; one must be known to be absent.
   const hidesFiveHour =
     accounts.some((account) => account.quota.fiveHour === null) &&
     poolAccounts.every(
