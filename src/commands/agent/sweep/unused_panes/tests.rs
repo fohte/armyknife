@@ -178,7 +178,8 @@ fn closes_a_pane_that_nothing_needs(
     #[case] kind: Kind,
 ) {
     let mut world = idle(session_id);
-    // Where the session was resumed. It is in use, so it stays.
+    // `%2` is where `resumed_in_another_pane` resumed the session. It is viewed,
+    // so it is never closed.
     let resumed = PaneState {
         viewed: true,
         ..pane(1, session_id)
@@ -286,6 +287,22 @@ fn run_something_else_than_a_shell(world: &mut World) {
     world.processes = Some(vec![(SHELL, process(1, &["nvim"]))]);
 }
 
+fn use_sqlite(world: &mut World) {
+    if let Some(processes) = &mut world.processes {
+        processes.push((7102, process(SHELL, &["sqlite3", "fixture.db"])));
+    }
+}
+
+fn query_history_outside_the_shell(world: &mut World) {
+    if let Some(processes) = &mut world.processes {
+        processes.push((7102, process(7999, &["sqlite3", "-batch", "-noheader"])));
+    }
+}
+
+fn list_no_process(world: &mut World) {
+    world.processes = Some(vec![]);
+}
+
 fn respawn(world: &mut World) {
     edit_pane(world, |pane| pane.pid = Some(7200));
     world.processes = Some(vec![(7200, process(1, &["-zsh"]))]);
@@ -300,6 +317,9 @@ fn respawn(world: &mut World) {
 #[case::unlistable_processes(hide_processes)]
 #[case::unreadable_process(hide_a_process)]
 #[case::not_a_shell(run_something_else_than_a_shell)]
+#[case::interactive_sqlite(use_sqlite)]
+#[case::history_query_of_another_process(query_history_outside_the_shell)]
+#[case::shell_not_listed(list_no_process)]
 fn keeps_a_pane_in_use(store_dir: TempDir, #[case] change: fn(&mut World)) {
     let mut world = idle(None);
     change(&mut world);

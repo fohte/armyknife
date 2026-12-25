@@ -4,8 +4,8 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-/// Returns their PIDs, only the first 64 on macOS. Fails on systems other than
-/// macOS and Linux.
+/// Returns the PIDs of the processes whose controlling terminal is `tty`, at most
+/// 64 on macOS. Fails on systems other than macOS and Linux.
 pub(crate) fn terminal_pids(tty: &Path) -> io::Result<Vec<u32>> {
     pids_of_device(std::fs::metadata(tty)?.rdev())
 }
