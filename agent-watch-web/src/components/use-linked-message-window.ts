@@ -369,45 +369,37 @@ export function useLinkedMessageWindow({
     [exitLinkedWindow, pageLimit, sessionId, setLoading, setWindow],
   )
 
-  // Where `loadNewer` reads from.
-  const newerPosition = useCallback(
-    () => ({
-      from: newerCursorStartRef.current + newerMessagesRef.current.length,
-      epoch: linkedWindowEpochRef.current,
-    }),
-    [],
-  )
-
-  const { loadNewer, loadWindowOlder } = useLinkedMessageWindowPagination({
-    sessionId,
-    pageLimit,
-    conversationSessionId,
-    windowConversationRef,
-    newerMessagesRef,
-    newerMessageImageSourcesRef,
-    newerStartRef,
-    newerCursorStartRef,
-    latestCursorStartRef,
-    linkedWindowDisplayOffsetRef,
-    linkedWindowRef,
-    linkedWindowEpochRef,
-    linkedWindowOlderEpochRef,
-    linkedWindowOlderCursorRef,
-    newerRequestGeneration,
-    olderRequestGeneration,
-    loadingNewerRef,
-    loadingWindowOlderRef,
-    setLoadingNewer,
-    setLoadingNewerCount,
-    setLoadingWindowOlder,
-    setNewerStart,
-    setWindow,
-    setGapMessages,
-    clearErrors,
-    setError,
-    exitLinkedWindow,
-    shiftDisplayOffset,
-  })
+  const { loadNewer, loadWindowOlder, newerPosition } =
+    useLinkedMessageWindowPagination({
+      sessionId,
+      pageLimit,
+      conversationSessionId,
+      windowConversationRef,
+      newerMessagesRef,
+      newerMessageImageSourcesRef,
+      newerStartRef,
+      newerCursorStartRef,
+      latestCursorStartRef,
+      linkedWindowDisplayOffsetRef,
+      linkedWindowRef,
+      linkedWindowEpochRef,
+      linkedWindowOlderEpochRef,
+      linkedWindowOlderCursorRef,
+      newerRequestGeneration,
+      olderRequestGeneration,
+      loadingNewerRef,
+      loadingWindowOlderRef,
+      setLoadingNewer,
+      setLoadingNewerCount,
+      setLoadingWindowOlder,
+      setNewerStart,
+      setWindow,
+      setGapMessages,
+      clearErrors,
+      setError,
+      exitLinkedWindow,
+      shiftDisplayOffset,
+    })
 
   useEffect(() => {
     exitLinkedWindow()

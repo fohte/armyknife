@@ -86,10 +86,18 @@ export function useLinkedMessageWindowPagination({
   exitLinkedWindow,
   shiftDisplayOffset,
 }: UseLinkedMessageWindowPaginationOptions) {
+  // Where `loadNewer` reads from.
+  const newerPosition = useCallback(
+    () => ({
+      from: newerCursorStartRef.current + newerMessagesRef.current.length,
+      epoch: linkedWindowEpochRef.current,
+    }),
+    [newerCursorStartRef, newerMessagesRef, linkedWindowEpochRef],
+  )
+
   const loadNewer = useCallback(() => {
     if (!linkedWindowRef.current || loadingNewerRef.current) return
-    const requestedEpoch = linkedWindowEpochRef.current
-    const from = newerCursorStartRef.current + newerMessagesRef.current.length
+    const { from, epoch: requestedEpoch } = newerPosition()
     if (from >= latestCursorStartRef.current) return
     loadingNewerRef.current = true
     setLoadingNewer(true)
@@ -213,13 +221,13 @@ export function useLinkedMessageWindowPagination({
     exitLinkedWindow,
     latestCursorStartRef,
     linkedWindowDisplayOffsetRef,
-    linkedWindowEpochRef,
     linkedWindowOlderCursorRef,
     linkedWindowRef,
     loadingNewerRef,
     newerCursorStartRef,
     newerMessageImageSourcesRef,
     newerMessagesRef,
+    newerPosition,
     newerRequestGeneration,
     newerStartRef,
     pageLimit,
@@ -356,5 +364,5 @@ export function useLinkedMessageWindowPagination({
     windowConversationRef,
   ])
 
-  return { loadNewer, loadWindowOlder }
+  return { loadNewer, loadWindowOlder, newerPosition }
 }
