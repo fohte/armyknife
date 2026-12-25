@@ -478,7 +478,42 @@ it('opens the first item and moves to the next one once the answered item leaves
   expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
 })
 
-it('waits for the answer to succeed before leaving an item that already left the list', async () => {
+it('leaves a settled item without waiting for the answer to it', async () => {
+  respondToOperation = () => new Promise(() => undefined)
+  await render([session('a', [1]), session('b', [1])])
+  await click('Mark done')
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
+})
+
+it.each([
+  {
+    name: 'a to-do done while its session still waits',
+    before: session('a', [1, 2]),
+    after: session('a', [2]),
+    next: itemScreen('Check a 2', '1 of 2'),
+  },
+  {
+    name: 'a question answered while its session resumed',
+    before: askingSession('sample-request'),
+    after: session('a', [], 'in_progress'),
+    next: itemScreen('Check b 1', '1 of 1'),
+  },
+  {
+    name: 'a review finished while its session resumed',
+    before: reviewSession(false),
+    after: session('a', [], 'in_progress'),
+    next: itemScreen('Check b 1', '1 of 1'),
+  },
+])('opens the next item after $name', async ({ before, after, next }) => {
+  await render([before, session('b', [1])])
+  await publish([after, session('b', [1])])
+
+  expect(readScreen()).toEqual(next)
+})
+
+it('waits for the answer to succeed before leaving an item put off elsewhere', async () => {
   let succeed: () => void = () => undefined
   respondToOperation = () =>
     new Promise((resolve) => {
@@ -488,19 +523,22 @@ it('waits for the answer to succeed before leaving an item that already left the
     })
   await render([session('a', [1]), session('b', [1])])
   await click('Mark done')
-  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  await publish([session('a', [1], 'later'), session('b', [1])])
   const sending = readScreen()
   succeed()
   await settle()
 
-  expect(sending).toEqual(itemScreen('Check a 1', null))
-  expect(readScreen()).toEqual(itemScreen('Check b 1', '1 of 1'))
+  const screens = () => ({ sending, sent: readScreen() })
+  expect(screens()).toEqual({
+    sending: itemScreen('Check a 1', null),
+    sent: itemScreen('Check b 1', '1 of 1'),
+  })
 })
 
 it.each([
   {
     name: 'that left the list',
-    after: [session('a', [], 'in_progress'), session('b', [1])],
+    after: [session('a', [1], 'in_progress'), session('b', [1])],
     position: null,
   },
   {
@@ -547,9 +585,9 @@ it('does not carry a failure over to another item of the session', async () => {
   expect(readFailure()).toEqual(expectedOther)
 })
 
-it('keeps an item that left for another reason until moving on from it', async () => {
+it('keeps an item that left the list unsettled until moving on from it', async () => {
   await render([session('a', [1]), session('b', [1])])
-  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  await publish([session('a', [1], 'in_progress'), session('b', [1])])
   const left = readScreen()
   await press('j')
 
@@ -1248,7 +1286,7 @@ it('keeps an answered card on screen while its item is still listed', async () =
   })
 })
 
-it('shows a pull request to merge without a card, and keeps it once merged elsewhere', async () => {
+it('shows a pull request to merge without a card, and keeps it once no longer ready', async () => {
   await render([mergeSession()])
   const opened = readMergeItem()
   await clickRow('item')
@@ -1446,7 +1484,7 @@ it('retries a failed merge from the item', async () => {
   })
 })
 
-it("shows a merge pressed in another session's conversation, and stays on it", async () => {
+it("shows a merge pressed in another session's conversation, then moves on", async () => {
   const succeed = deferMerge()
   await render([newestMergeSession(), otherMergingSession()])
   await mergeFromOtherConversation()
@@ -1458,13 +1496,13 @@ it("shows a merge pressed in another session's conversation, and stays on it", a
   const screens = () => ({
     merging,
     merged,
-    left: readMergeControls(),
+    next: readScreen(),
     operations,
   })
   expect(screens()).toEqual({
     merging: mergeControls('Merging…', '1 of 2'),
     merged: mergeControls('✓ Merged', '1 of 2'),
-    left: mergeControls('✓ Merged', null),
+    next: itemScreen('Check p 1', '1 of 1'),
     operations: [mergeRequest('p')],
   })
 })
@@ -1652,12 +1690,14 @@ it.each([
   },
 )
 
+it('opens the next item once the pull request is merged elsewhere', async () => {
+  await render([newestMergeSession(), session('a', [1])])
+  await publish([mergeSession(false, { state: 'Merged' }), session('a', [1])])
+
+  expect(readScreen()).toEqual(itemScreen('Check a 1', '1 of 1'))
+})
+
 it.each([
-  {
-    name: 'merged elsewhere',
-    after: () => mergeSession(false, { state: 'Merged' }),
-    merge: '✓ Merged',
-  },
   {
     name: 'now in conflict',
     after: () => mergeSession(false, { mergeable: 'CONFLICTING' }),

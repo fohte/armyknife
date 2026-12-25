@@ -38,7 +38,15 @@ function buildInboxItems(session: Session): InboxItem[] {
 }
 
 function waitingInboxItems(session: Session): InboxItem[] {
-  if (session.category !== 'needs_action') return []
+  return session.category === 'needs_action' ? allWaitingItems(session) : []
+}
+
+// Whether the session still waits for the item, listed or not.
+export function stillWaitsFor(session: Session, key: string) {
+  return allWaitingItems(session).some((item) => item.key === key)
+}
+
+function allWaitingItems(session: Session): InboxItem[] {
   const seen = new Map<string, number>()
   return (
     (session.waitingItems ?? [])
