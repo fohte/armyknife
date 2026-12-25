@@ -54,7 +54,8 @@ const statusLabels: Record<ConversationStatusBandState['kind'], string> = {
   later: 'Later',
 }
 
-// A band without a mark has the dot of a running turn.
+// A band absent here has the dot of a running turn, which `is-warning` turns
+// into a yellow square.
 const statusMarks: Partial<
   Record<ConversationStatusBandState['kind'], ConversationStatusBandMark>
 > = {

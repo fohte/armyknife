@@ -14,7 +14,7 @@ import type {
   UntilDoneTarget,
 } from '#types'
 
-// The mark the session list shows for the session.
+// What the band shows in place of the dot of a running turn.
 export type ConversationStatusBandMark =
   'waiting' | 'needs-action' | 'error' | 'later' | 'done'
 

@@ -375,7 +375,20 @@ const statusCases: StatusCase[] = [
     expected: null,
   },
   {
-    name: 'Later with a subagent left and no background wait',
+    name: 'Later waiting on background work before the tasks are listed',
+    input: {
+      session: {
+        ...session,
+        category: 'later',
+        activityStatus: 'stopped',
+        waitingForBackgroundTasks: true,
+        preview: 'Sample preview',
+      },
+    },
+    expected: { kind: 'later', detail: 'Sample preview' },
+  },
+  {
+    name: 'Later with a task left and no background wait',
     input: {
       session: {
         ...session,
