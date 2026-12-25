@@ -378,6 +378,12 @@ where
         Ok(receiver_pid) => receiver_pid,
         Err(error) => {
             if requester_gone() {
+                // Nobody receives the returned error.
+                tracing::warn!(
+                    session_id = %session.session_id,
+                    error = %error.message,
+                    "failed to send a watch-web message after its request was dropped"
+                );
                 if let Err(keep_error) = super::held_prompts::keep_abandoned(
                     sessions_dir,
                     session.clone(),

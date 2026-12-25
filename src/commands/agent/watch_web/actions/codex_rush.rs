@@ -1,5 +1,5 @@
-//! Interrupting a Codex turn drops every message it has not read, so their senders, which are
-//! still waiting for them to be read, send them again.
+//! "Send now" interrupts a Codex turn, which drops every message it has not read, so their
+//! senders, still waiting for them to be read, send them again. Other interrupts do not.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -140,5 +140,31 @@ pub(super) fn send_message(
         if !(dropped && registration.take_rush()) {
             return result;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::CodexDeliveries;
+
+    #[rstest]
+    fn rush_marks_every_waiting_sender_of_the_session_only() {
+        let deliveries = CodexDeliveries::default();
+        let queued = deliveries.register("sample-session", Some("sample-message"));
+        let without_id = deliveries.register("sample-session", None);
+        let other = deliveries.register("other-session", Some("sample-message"));
+
+        deliveries.rush("sample-session", "sample-message");
+
+        assert_eq!(
+            (
+                queued.take_rush(),
+                without_id.take_rush(),
+                other.take_rush()
+            ),
+            (true, true, false),
+        );
     }
 }
