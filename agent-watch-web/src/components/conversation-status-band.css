@@ -250,6 +250,11 @@
   display: none;
 }
 
+.conversation-status-band-tasks summary .conversation-status-band-counts {
+  flex: none;
+  font-size: inherit;
+}
+
 .conversation-status-band-tasks ul {
   position: absolute;
   right: 0;
@@ -305,10 +310,25 @@
   font-size: 12.5px;
 }
 
+.conversation-status-band.is-mobile .conversation-status-band-tasks-chevron {
+  display: none;
+}
+
+/* The phone button stacks the two counts. */
 .conversation-status-band.is-mobile
   .conversation-status-band-tasks
   summary
-  span {
+  .conversation-status-band-counts {
+  flex-direction: column;
+  gap: 0;
+  line-height: 1.25;
+}
+
+.conversation-status-band.is-mobile
+  .conversation-status-band-tasks
+  summary
+  .conversation-status-band-counts
+  > [aria-hidden] {
   display: none;
 }
 
@@ -393,7 +413,20 @@
     font-size: 12.5px;
   }
 
-  .conversation-status-band-tasks summary span {
+  .conversation-status-band-tasks-chevron {
+    display: none;
+  }
+
+  .conversation-status-band-tasks summary .conversation-status-band-counts {
+    flex-direction: column;
+    gap: 0;
+    line-height: 1.25;
+  }
+
+  .conversation-status-band-tasks
+    summary
+    .conversation-status-band-counts
+    > [aria-hidden] {
     display: none;
   }
 

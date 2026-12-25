@@ -199,3 +199,7 @@ export function groupRunningWork(
       : [{ label: `${name} (${String(tasks.length)})`, tasks }]
   })
 }
+
+export function namedRunningWork(groups: readonly RunningWorkGroup[]) {
+  return groups.map(({ label }) => label).join(' · ')
+}

@@ -50,7 +50,17 @@ const waitingItem = `${link}·Waiting for merge`
 const mergedItem = `${link}·Merged`
 const taskRow = 'Run the sample server · 1m 2s'
 const everything = 'Show everything this session waits for'
-const tasksOnly = 'Show background tasks'
+const tasksOnly = 'Show what is running'
+const subagent: BackgroundTask = {
+  id: 'fixture-subagent',
+  description: 'Survey the sample retry rules',
+  elapsedSeconds: 150,
+  kind: 'subagent',
+}
+const bothKinds = [...tasks, subagent]
+const subagentRow = 'Survey the sample retry rules · 2m 30s'
+const bothCounts = 'Background tasks (1) · Subagents (1)'
+const bothHeads = ['Background tasks (1)', 'Subagents (1)']
 
 function render({
   targets,
@@ -226,6 +236,91 @@ it.each([
   render(props)
 
   expect(snapshot()).toEqual(expected)
+})
+
+it.each([
+  {
+    name: 'only a subagent, one target, opened',
+    props: {
+      targets: [pending],
+      backgroundTasks: [subagent],
+      defaultExpanded: true,
+    },
+    expected: {
+      ...closed,
+      head: ['Waiting for merge·Resumes automatically·Subagents (1)'],
+      next: [link],
+      toggle: tasksOnly,
+      tasks: [subagentRow],
+      below: [],
+    },
+  },
+  {
+    name: 'both kinds, one target, closed',
+    props: { targets: [pending], backgroundTasks: bothKinds },
+    expected: {
+      ...closed,
+      head: [`Waiting for merge·Resumes automatically·${bothCounts}`],
+      next: [link],
+      toggle: tasksOnly,
+      below: [],
+    },
+  },
+  {
+    name: 'both kinds, one target, opened',
+    props: {
+      targets: [pending],
+      backgroundTasks: bothKinds,
+      defaultExpanded: true,
+    },
+    expected: {
+      ...closed,
+      head: [`Waiting for merge·Resumes automatically·${bothCounts}`],
+      next: [link],
+      toggle: tasksOnly,
+      tasksHead: bothHeads,
+      tasks: [taskRow, subagentRow],
+      below: [],
+    },
+  },
+  {
+    name: 'both kinds, one target on mobile, closed',
+    props: { targets: [pending], backgroundTasks: bothKinds, isMobile: true },
+    expected: {
+      ...closed,
+      head: ['Waiting for merge'],
+      next: [link],
+      toggle: tasksOnly,
+      below: [bothCounts],
+    },
+  },
+  {
+    name: 'both kinds, two targets on mobile, opened',
+    props: {
+      targets: [merged, pending],
+      backgroundTasks: bothKinds,
+      isMobile: true,
+      defaultExpanded: true,
+    },
+    expected: {
+      head: ['Waiting·1 of 2 done'],
+      next: [],
+      toggle: everything,
+      targets: [`${link}Merged`, `${link}Waiting for merge`],
+      tasksHead: bothHeads,
+      tasks: [taskRow, subagentRow],
+      foot: ['Resumes automatically when all are done'],
+      below: [bothCounts],
+    },
+  },
+])('counts the running work by kind: $name', ({ props, expected }) => {
+  render(props)
+
+  const withBelow = () => ({
+    ...snapshot(),
+    below: texts('.waiting-targets-band-task-count.is-below'),
+  })
+  expect(withBelow()).toEqual(expected)
 })
 
 it('drops the toggle of one target when the last background task ends', () => {

@@ -1,6 +1,6 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
@@ -1352,13 +1352,7 @@ it.each([
       backgroundTasks: runningWork,
       restartPending: false,
     },
-    expected: [
-      '',
-      'Background tasks (3)',
-      '·',
-      'Rebuild the sample index · 2m 8s',
-      '▸',
-    ],
+    expected: ['', 'Background tasks (2)', '·', 'Subagents (1)', '▸'],
   },
   {
     name: 'running work without a pending restart',
@@ -1508,5 +1502,178 @@ it.each([
         (dot) => getComputedStyle(dot).color,
       ),
     ).toEqual(expected)
+  },
+)
+
+const reason = 'Waiting for the sample check'
+const bothCounts = 'Background tasks (2) · Subagents (1)'
+const backgroundList = [
+  'Background tasks (2)',
+  'Rebuild the sample index·2m 8s',
+  'Check the sample bundle·1m 2s',
+]
+const subagentList = ['Subagents (1)', 'Survey the sample retry rules·2m 30s']
+
+it.each([
+  {
+    name: 'a reason and nothing running',
+    props: { detail: reason, backgroundTasks: [], isMobile: false },
+    expected: {
+      line: ['', 'Waiting', '·', reason, '▸'],
+      below: [],
+      opened: [reason],
+    },
+  },
+  {
+    name: 'a reason and only a subagent',
+    props: { detail: reason, backgroundTasks: subagentOnly, isMobile: false },
+    expected: {
+      line: ['', 'Waiting', '·', reason, '·', 'Subagents (1)', '▸'],
+      below: [],
+      opened: [reason, ...subagentList],
+    },
+  },
+  {
+    name: 'a reason and both kinds',
+    props: { detail: reason, backgroundTasks: runningWork, isMobile: false },
+    expected: {
+      line: ['', 'Waiting', '·', reason, '·', bothCounts, '▸'],
+      below: [],
+      opened: [reason, ...backgroundList, ...subagentList],
+    },
+  },
+  {
+    name: 'a reason and only background tasks on a phone',
+    props: { detail: reason, backgroundTasks, isMobile: true },
+    expected: {
+      line: ['', 'Waiting', '·', reason, '·', 'Background tasks (2)', '▸'],
+      below: [],
+      opened: [reason, ...backgroundList],
+    },
+  },
+  {
+    name: 'a reason and both kinds on a phone',
+    props: { detail: reason, backgroundTasks: runningWork, isMobile: true },
+    expected: {
+      line: ['', 'Waiting', '·', reason, '▸'],
+      below: [bothCounts],
+      opened: [reason, ...backgroundList, ...subagentList],
+    },
+  },
+  {
+    name: 'no reason and only a subagent',
+    props: { detail: null, backgroundTasks: subagentOnly, isMobile: false },
+    expected: {
+      line: ['', 'Waiting', '·', 'Subagents (1)', '▸'],
+      below: [],
+      opened: subagentList,
+    },
+  },
+  {
+    name: 'no reason and both kinds on a phone',
+    props: { detail: null, backgroundTasks: runningWork, isMobile: true },
+    expected: {
+      line: ['', 'Waiting', '·', 'Background tasks (2)·Subagents (1)', '▸'],
+      below: [],
+      opened: [...backgroundList, ...subagentList],
+    },
+  },
+])('counts what runs next to $name', async ({ props, expected }) => {
+  const { detail, ...rest } = props
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{ kind: 'waiting', detail }}
+        elapsedSeconds={0}
+        activeTool={undefined}
+        {...rest}
+      />,
+    )
+  })
+  const texts = (selector: string) =>
+    Array.from(
+      container.querySelectorAll(selector),
+      (element) => element.textContent,
+    )
+  const line = firstLine()
+  const below = texts('.conversation-status-band-counts-below')
+
+  await userEvent.click(page.getByRole('button'))
+
+  const snapshot = () => ({
+    line,
+    below,
+    opened: texts('[aria-label="Full status details"] :is(p, li)'),
+  })
+  expect(snapshot()).toEqual(expected)
+})
+
+it('cuts a long reason rather than the counts', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{ kind: 'waiting', detail: 'sample reason '.repeat(40) }}
+        elapsedSeconds={0}
+        activeTool={undefined}
+        backgroundTasks={runningWork}
+      />,
+    )
+  })
+
+  const isCut = (selector: string) => {
+    const element = container.querySelector(selector)
+    return element === null ? null : element.scrollWidth > element.clientWidth
+  }
+  const snapshot = () => ({
+    reason: isCut('.conversation-status-band-inline-detail'),
+    counts: isCut('.conversation-status-band-reason-counts'),
+  })
+  expect(snapshot()).toEqual({ reason: true, counts: false })
+})
+
+it.each(
+  (['crit-review', 'draft-review', 'question', 'permission'] as const).flatMap(
+    (kind) => [
+      { kind, isMobile: false, width: 1024, lines: 1 },
+      { kind, isMobile: true, width: 390, lines: 2 },
+    ],
+  ),
+)(
+  'counts both kinds on the $kind button at $width px',
+  async ({ kind, isMobile, width, lines }) => {
+    const { innerWidth, innerHeight } = window
+    onTestFinished(() => page.viewport(innerWidth, innerHeight))
+    await page.viewport(width, 844)
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationStatusBand
+          state={{ kind, detail: 'sample detail' }}
+          elapsedSeconds={0}
+          activeTool={undefined}
+          backgroundTasks={runningWork}
+          isMobile={isMobile}
+        />,
+      )
+    })
+
+    const summary = container.querySelector('summary')
+    const labels = Array.from(
+      summary?.querySelectorAll(
+        '.conversation-status-band-counts > :not([aria-hidden])',
+      ) ?? [],
+    )
+    const snapshot = () => ({
+      labels: labels.map((label) => label.textContent),
+      lines: new Set(
+        labels.map((label) => Math.round(label.getBoundingClientRect().top)),
+      ).size,
+    })
+    expect(snapshot()).toEqual({
+      labels: ['Background tasks (2)', 'Subagents (1)'],
+      lines,
+    })
   },
 )

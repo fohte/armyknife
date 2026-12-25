@@ -38,10 +38,18 @@ type Story = StoryObj<typeof meta>
 
 export const TheTurnRunsACommand: Story = {
   name: 'The running command is listed above the counted work',
-  args: { command: 'Bash  cargo test --package fictional' },
+  args: { lead: 'Bash  cargo test --package fictional' },
+  decorators: [
+    // The command is monospace only inside the working band.
+    (Story) => (
+      <div className="conversation-status-band--working">
+        <Story />
+      </div>
+    ),
+  ],
 }
 
 export const BetweenTurns: Story = {
   name: 'Between turns, only the counted work is listed',
-  args: { command: null },
+  args: { lead: null },
 }

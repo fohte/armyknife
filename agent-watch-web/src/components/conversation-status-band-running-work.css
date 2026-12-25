@@ -37,7 +37,7 @@
   list-style: none;
 }
 
-.conversation-status-band-running-command {
+.conversation-status-band--working .conversation-status-band-running-lead {
   overflow: hidden;
   font-family: var(--font-mono);
   text-overflow: ellipsis;
@@ -74,9 +74,66 @@
   font-size: 12.5px;
 }
 
+/* Counts that follow a reason stay whole, so the reason is what gets cut. */
+.conversation-status-band-reason-counts {
+  flex: none;
+  color: var(--aw-text-body);
+  font-size: 12px;
+}
+
+.conversation-status-band-separator:has(
+  + .conversation-status-band-reason-counts
+) {
+  color: var(--aw-text-disabled);
+}
+
+/* Only the phone layout puts the counts on a line of their own. */
+.conversation-status-band-counts-below {
+  padding: 0 12px 10px 36px;
+  margin: -6px 0 0;
+  color: var(--aw-text-body);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* A wait lists what runs under its whole reason, aligned with the label. */
+.conversation-status-band--waiting .conversation-status-band-running-work {
+  padding-top: 0;
+  padding-left: max(46px, calc((100% - 712px) / 2 + 22px));
+}
+
+.conversation-status-band--waiting .conversation-status-band-running-lead {
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+/* Leaves room between the underlines of wrapped links. */
+.conversation-status-band--waiting
+  .conversation-status-band-running-lead:has(a) {
+  line-height: 1.8;
+}
+
+.conversation-status-band--waiting
+  .conversation-status-band-running-work
+  li
+  > span:first-child {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.conversation-status-band.conversation-status-band--waiting.is-mobile
+  .conversation-status-band-running-work {
+  padding: 0 12px 10px 36px;
+}
+
 @media (max-width: 640px) {
   .conversation-status-band .conversation-status-band-running-work {
     padding: 2px 12px 10px 27px;
     font-size: 12.5px;
+  }
+
+  .conversation-status-band.conversation-status-band--waiting
+    .conversation-status-band-running-work {
+    padding: 0 12px 10px 36px;
   }
 }
