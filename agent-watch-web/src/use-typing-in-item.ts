@@ -20,20 +20,8 @@ export function markItemInputsSent(count: number) {
   sentInputs = Math.max(sentInputs, count)
 }
 
-// The content of a settled item whose keyboard a tap closed. The item is kept
-// as if typed in while this is shown, so that what the tap opened stays.
-let held: Element | null = null
-
-export function holdItem(shown: Element | null) {
-  held = shown
-}
-
-export function releaseItem() {
-  held = null
-}
-
 function readTyping() {
-  if (!pressing && !hasFocus() && held?.isConnected !== true) return 'none'
+  if (!pressing && !hasFocus()) return 'none'
   return inputs > sentInputs ? 'typed' : 'focused'
 }
 
@@ -55,31 +43,22 @@ function subscribe(onChange: () => void) {
   const leave = () => {
     window.setTimeout(onChange)
   }
-  // Typing again keeps the item by itself.
-  const enter = () => {
-    if (hasFocus()) releaseItem()
-  }
   document.addEventListener('input', input, true)
   document.addEventListener('mousedown', press, true)
   document.addEventListener('mouseup', release, true)
-  document.addEventListener('focusin', enter, true)
   document.addEventListener('focusout', leave, true)
   return () => {
     pressing = false
-    releaseItem()
     document.removeEventListener('input', input, true)
     document.removeEventListener('mousedown', press, true)
     document.removeEventListener('mouseup', release, true)
-    document.removeEventListener('focusin', enter, true)
     document.removeEventListener('focusout', leave, true)
   }
 }
 
-// Whether the Inbox item is in use (`none` if not): a text field of it has the
-// focus, or had it as a press still lasting began, or the item is held
-// (`holdItem`). If so, `typed` says it was typed in since the latest successful
-// send. Swapping it then would send the next keys to another item, or take away
-// what a tap opened.
+// Whether a text field of the Inbox item has the focus (`none` if not), and if
+// so whether it was typed in since the latest successful send (`typed`).
+// Swapping the item then would send the next keys to another one.
 export function useTypingInItem() {
   return useSyncExternalStore(subscribe, readTyping)
 }

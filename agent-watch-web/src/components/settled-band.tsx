@@ -6,7 +6,6 @@ import { Check, X } from 'lucide-react'
 import { formatMessageTime } from '#components/message-time'
 import type { SettledOutcome } from '#components/settled-outcome'
 import { keepFieldFocused } from '#components/use-pending-cards-layout'
-import { releaseItem } from '#use-typing-in-item'
 
 // Says above the reply box how the item being typed in was settled, and moves on
 // from it.
@@ -44,8 +43,6 @@ export function SettledBand({
           // button under the pointer on a phone.
           onMouseDown={keepFieldFocused}
           onClick={() => {
-            // With no field to leave, the end of this press moves on.
-            releaseItem()
             // Leaving the field moves on, and `keepFieldFocused` holds the
             // focus there through the press.
             if (document.activeElement instanceof HTMLElement) {

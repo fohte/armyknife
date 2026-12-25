@@ -2756,39 +2756,30 @@ describe('on a phone', () => {
     await settle()
   }
 
-  it.each([
-    {
-      name: 'Next item is pressed',
-      leave: () => tap(button('Next item')),
-    },
-    {
-      name: 'a field focused again is left',
-      leave: async () => {
-        await focus(replyField)
-        await blur()
-      },
-    },
-  ])(
-    'keeps a settled item after a tap closes the keyboard, until $name',
-    async ({ leave }) => {
-      await render([session('a', [1]), session('b', [1])])
-      await clickRow('item')
-      await focus(replyField)
-      await publish([session('a', [], 'in_progress'), session('b', [1])])
-      await tap(element('.inbox-item-pane-meta'))
-      const tapped = {
-        ...readShell(),
-        typing: document.activeElement === replyBox(),
-      }
-      await leave()
+  it('does what a button tapped in a settled item does, then moves on', async () => {
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue()
+    replyText = '```sh\necho reply\n```'
+    await render([session('a', [1]), session('b', [1])])
+    await clickRow('item')
+    await focus(replyField)
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+    const typing = readShell()
+    await tap(element('.inbox-item-pane-reply .syntax-code-block-copy-button'))
 
-      const screens = () => ({ tapped, left: readShell() })
-      expect(screens()).toEqual({
-        tapped: { screen: 'item', item: 'Check a 1', typing: false },
-        left: { screen: 'item', item: 'Check b 1' },
-      })
-    },
-  )
+    const actual = () => ({
+      typing,
+      copied: writeText.mock.calls,
+      left: readShell(),
+    })
+    expect(actual()).toEqual({
+      typing: { screen: 'item', item: 'Check a 1' },
+      copied: [['echo reply\n']],
+      left: { screen: 'item', item: 'Check b 1' },
+    })
+    writeText.mockRestore()
+  })
 
   it('returns to the list after merging the last item', async () => {
     respondToOperation = () => Promise.resolve(json({ result: 'merged' }))

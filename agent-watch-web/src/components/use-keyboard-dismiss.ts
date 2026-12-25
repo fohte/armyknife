@@ -10,7 +10,6 @@ import {
   keepFieldFocused,
 } from '#components/use-pending-cards-layout'
 import { isEditableElement } from '#mobile-layout'
-import { holdItem } from '#use-typing-in-item'
 
 // Where a downward swipe scrolls until the finger reaches the reply box, and
 // where a tap closes the keyboard.
@@ -188,14 +187,8 @@ export function useKeyboardDismiss(isMobile: boolean) {
     },
     onClickCapture(event: MouseEvent) {
       const field = dismissedBy(event)
-      // The press on another field has moved the focus to it already.
-      if (field === null || document.activeElement !== field) return
+      if (field === null) return
       dismissTaps.add(event.nativeEvent)
-      // A settled item is swapped once nothing in it has the focus, which would
-      // take away what the tap opens in it.
-      if (event.currentTarget.matches('[data-settled]')) {
-        holdItem(event.currentTarget.querySelector('.inbox-item-pane-scroll'))
-      }
       // Before what the tap does: what it opens gives the focus back, once
       // closed, to whatever has it now.
       field.blur()
