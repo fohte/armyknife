@@ -3486,11 +3486,11 @@ mod tests {
         expected
     }
 
-    /// `waitingItems` holding one untitled item that started with the fixture's last conversation.
     fn one_background_task() -> serde_json::Value {
         serde_json::json!({ "backgroundTasks": 1, "subagents": 0 })
     }
 
+    /// `waitingItems` holding one untitled item that started with the fixture's last conversation.
     fn waiting_since_last_activity(kind: &str) -> serde_json::Value {
         serde_json::json!([{ "kind": kind, "since": "1970-01-01T00:16:40Z" }])
     }
