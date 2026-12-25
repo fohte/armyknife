@@ -7,6 +7,7 @@ import {
 import { isConversationResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
 import {
+  cutWindow,
   latestHeadPosition,
   sharedHeadPosition,
 } from '#components/linked-message-window-position'
@@ -138,6 +139,18 @@ export function useLinkedMessageWindowPagination({
         }
         const latestSide = conversationRef.current
         const assumedHead = latestCursorStartRef.current
+        const sharedHead = sharedHeadPosition(response, latestSide)
+        const windowPage = windowConversationRef.current
+        // Messages without an id overlap the window unnoticed until here.
+        if (
+          windowPage !== null &&
+          sharedHead !== undefined &&
+          sharedHead < newerCursorStartRef.current
+        ) {
+          const cut = cutWindow(windowPage, sharedHead)
+          setWindow(cut)
+          newerCursorStartRef.current = cut.start + cut.messages.length
+        }
         // A shared message tells where the latest side starts, which may also
         // drop messages already read into the gap. Without one, the position
         // only moves further, so that no message is skipped.
@@ -147,7 +160,7 @@ export function useLinkedMessageWindowPagination({
             ? assumedHead
             : Math.max(
                 newerCursorStartRef.current,
-                sharedHeadPosition(response, latestSide) ??
+                sharedHead ??
                   Math.max(
                     assumedHead,
                     latestHeadPosition(response, latestSide, assumedHead),

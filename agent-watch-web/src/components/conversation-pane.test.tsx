@@ -7896,8 +7896,10 @@ function conversationServer(conversation: {
   latestLength?: number
   aroundLength?: number
   pagesLength?: number
+  // Positions of the messages that carry no id.
+  unidentified?: number[]
 }) {
-  const { engine, own } = conversation
+  const { engine, own, unidentified = [] } = conversation
   const id = (position: number) => `fixture-message-${String(position)}`
   // The messages in `[first, end)` of a conversation of `length` messages, as
   // counted from `head`.
@@ -7917,10 +7919,12 @@ function conversationServer(conversation: {
     messagesResponse(
       Array.from({ length: end - first }, (_, offset): ChatItem => {
         const position = first + offset
+        const text = `Message ${String(position)}.`
+        if (unidentified.includes(position)) return { type: 'narration', text }
         return {
           type: own.includes(position) ? 'user' : 'assistant',
           id: id(position),
-          text: `Message ${String(position)}.`,
+          text,
         }
       }),
       [],
@@ -8184,22 +8188,46 @@ it('joins the messages of a Claude session that overlap the latest ones', async 
   })
 })
 
+// Reads the gap a page at a time, as scrolling to it does.
+async function readGapToEnd() {
+  for (let page = 0; page < 3 && loadedMessages().gap !== null; page += 1) {
+    const before = renderedMessageIds().length
+    scrollMessageGapIntoView()
+    await waitForState(
+      () =>
+        loadedMessages().gap === null || renderedMessageIds().length !== before,
+    )
+  }
+}
+
 it.each([
   {
-    longer: 'the latest page',
+    conversation: 'the latest page is longer',
+    linked: 60,
     latestLength: 310,
     aroundLength: 300,
+    first: 40,
     last: 309,
   },
   {
-    longer: 'the linked page',
+    conversation: 'the linked page is longer',
+    linked: 60,
     latestLength: 300,
     aroundLength: 310,
+    first: 40,
     last: 299,
   },
+  {
+    conversation: 'the latest page has grown past a linked page next to it',
+    linked: 185,
+    latestLength: 310,
+    aroundLength: 300,
+    first: 165,
+    last: 309,
+  },
 ])(
-  'reads the gap without losing or repeating messages when $longer is longer',
-  async ({ latestLength, aroundLength, last }) => {
+  'reads the gap without losing or repeating messages when $conversation',
+  async ({ linked, latestLength, aroundLength, first, last }) => {
     await renderLatestOwnMessage(
       conversationServer({
         engine: 'claude',
@@ -8208,25 +8236,52 @@ it.each([
         aroundLength,
         pagesLength: 310,
       }),
-      'fixture-message-60',
+      `fixture-message-${String(linked)}`,
       `fixture-message-${String(last)}`,
     )
     await waitForState(() =>
-      highlightedMessageIds().includes('fixture-message-60'),
+      highlightedMessageIds().includes(`fixture-message-${String(linked)}`),
     )
 
-    for (let page = 0; page < 3 && loadedMessages().gap !== null; page += 1) {
-      const before = renderedMessageIds().length
-      scrollMessageGapIntoView()
-      await waitForState(() => renderedMessageIds().length !== before)
-    }
+    await readGapToEnd()
 
     expect(loadedMessages()).toEqual({
-      ids: fixtureMessageIds([40, last]),
+      ids: fixtureMessageIds([first, last]),
       gap: null,
     })
   },
 )
+
+it('drops an overlap without any id once a page tells where it is', async () => {
+  // Message 205 both ends the linked page and heads the latest one.
+  await renderLatestOwnMessage(
+    conversationServer({
+      engine: 'claude',
+      own: [304],
+      latestLength: 305,
+      aroundLength: 305,
+      pagesLength: 305,
+      unidentified: [205],
+    }),
+    'fixture-message-185',
+    'fixture-message-304',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-185'),
+  )
+
+  await readGapToEnd()
+
+  const actual = () => ({
+    ...loadedMessages(),
+    unidentified: container.querySelectorAll('.chat-narration-message').length,
+  })
+  expect(actual()).toEqual({
+    ids: fixtureMessageIds([165, 204], [206, 304]),
+    gap: null,
+    unidentified: 1,
+  })
+})
 
 it.each([
   {
