@@ -163,6 +163,23 @@
   background-color: var(--aw-bg-active) !important;
 }
 
+/* The selected and highlighted items of the desktop filter dialog already use
+   `--aw-bg-active`, so focus needs a brighter background. */
+.inbox-filter-dialog
+  :is(.inbox-filter-field, .inbox-filter-view-select):focus-visible {
+  outline: none;
+}
+
+.inbox-filter-dialog .inbox-filter-field:focus-visible,
+.inbox-filter-dialog
+  .inbox-filter-view:has(> .inbox-filter-view-select:focus-visible) {
+  background-color: #52525b;
+}
+
+.inbox-filter-dialog .inbox-filter-field:focus-visible code {
+  color: var(--aw-text-body);
+}
+
 .agent-watch-shell [data-slot='button'][class~='text-muted-foreground']:hover {
   color: var(--aw-text-body);
 }
