@@ -27,7 +27,8 @@ export function useBackToLatestKeyboard({
         !event.metaKey ||
         event.altKey ||
         event.ctrlKey ||
-        event.shiftKey
+        event.shiftKey ||
+        document.querySelector('[aria-modal="true"]') !== null
       ) {
         return
       }

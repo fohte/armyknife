@@ -147,7 +147,6 @@ async function press(
   return event
 }
 
-// What a key press did, told apart from what was on screen before it.
 async function outcome(
   onBackToLatest: ReturnType<typeof vi.fn>,
   pressKey: () => Promise<KeyboardEvent>,
@@ -241,6 +240,19 @@ it.each([
 
   expect(
     await outcome(onBackToLatest, () => press(window, key, options)),
+  ).toEqual({ ...leftToTheBrowser, distanceFromBottom: distance })
+})
+
+it('leaves Cmd+Down to an open modal', async () => {
+  const onBackToLatest = await render(olderRange)
+  await scrollUp()
+  const distance = distanceFromBottom()
+  const modal = document.createElement('div')
+  modal.setAttribute('aria-modal', 'true')
+  container.append(modal)
+
+  expect(
+    await outcome(onBackToLatest, () => press(window, 'ArrowDown')),
   ).toEqual({ ...leftToTheBrowser, distanceFromBottom: distance })
 })
 
