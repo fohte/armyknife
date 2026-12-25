@@ -9,6 +9,7 @@ use anyhow::Result;
 use super::super::super::types::{Engine, Session, TmuxInfo, resolve_session_option_with};
 use super::CommandResult;
 use super::bang_commands::CommandControl;
+use super::codex_rush::CodexDeliveries;
 use super::resume::{RetryResumeError, RetryResumeOutcome};
 use crate::commands::agent::claude_registry::TurnStatus;
 use crate::shared::config::Config;
@@ -26,6 +27,7 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
         check_generation: &mut dyn FnMut() -> std::result::Result<bool, RetryResumeError>,
     ) -> std::result::Result<RetryResumeOutcome, RetryResumeError>;
     fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>>;
+    fn codex_deliveries(&self) -> &CodexDeliveries;
     fn execute_command(
         &self,
         cwd: &Path,
@@ -70,6 +72,9 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
 }
 
 pub(in crate::commands::agent::watch_web) struct LiveActionRuntime;
+
+// Shared by every instance, so that "Send now" sees the deliveries of all senders.
+static LIVE_CODEX_DELIVERIES: CodexDeliveries = CodexDeliveries::new();
 
 impl ActionRuntime for LiveActionRuntime {
     fn include_pending_status(&self, session: &mut Session) {
@@ -179,6 +184,10 @@ impl ActionRuntime for LiveActionRuntime {
 
     fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>> {
         super::messages::send_live_message(session, content)
+    }
+
+    fn codex_deliveries(&self) -> &CodexDeliveries {
+        &LIVE_CODEX_DELIVERIES
     }
 
     fn rewind_session(
