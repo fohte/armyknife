@@ -2046,6 +2046,31 @@ it('starts with the settings picked from the iPhone selects', async () => {
   })
 })
 
+it('sends no effort for a chosen model whose default effort is unknown', async () => {
+  await renderPanel({
+    initial: {
+      selectedDirectory,
+      selections: {
+        claude: { model: 'fixture-model-comet', effort: null },
+        codex: { model: null, effort: null },
+      },
+    },
+    modelOptions: {
+      ...exampleModelOptions,
+      models: exampleModelOptions.models.map((model) => ({
+        ...model,
+        defaultEffort: null,
+      })),
+    },
+  })
+
+  await act(async () => key('{Enter}'))
+
+  expect(start.mock.calls).toEqual([
+    [{ ...startRequest(), model: 'fixture-model-comet' }],
+  ])
+})
+
 // Gives the form a height its long message overflows.
 function shrinkScroller() {
   const scroller = requireElement('.new-session-panel-body')
