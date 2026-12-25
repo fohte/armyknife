@@ -242,7 +242,7 @@ it('restores a message once when a failed Cancel is retried after another', asyn
     succeeded: succeeded(),
     draft: replyField().value,
     attachments: Array.from(
-      document.querySelectorAll('.attachment-preview-item span'),
+      document.querySelectorAll('.composer-attachment-name'),
       (element) => element.textContent,
     ),
   })
@@ -325,7 +325,7 @@ it('puts a cancelled message back before the draft', async () => {
     focused: document.activeElement === textarea,
     cursor: textarea.selectionStart,
     attachments: Array.from(
-      document.querySelectorAll('.attachment-preview-item span'),
+      document.querySelectorAll('.composer-attachment-name'),
       (element) => element.textContent,
     ),
   })
