@@ -5213,6 +5213,43 @@ it('returns to the previous screen after closing a new-session form from Inbox',
   })
 })
 
+it('closes the session info when the new session form opens', async () => {
+  vi.stubGlobal(
+    'fetch',
+    createSessionLaunchFetcher(jsonResponse({ launchId: 'launch-fixture' })),
+  )
+  selectFromUrl('session-review')
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-review', 'Review the retry policy', 'later')],
+  })
+  act(() => {
+    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
+  })
+  act(() => {
+    dispatchKey(window, '.', { metaKey: true })
+  })
+  const openBefore = container.querySelector('.session-info') !== null
+
+  clickButton('[aria-label="New session"]')
+  await waitForDirectoryResults()
+  await act(async () => {
+    await changeHistory('back')
+  })
+
+  const snapshot = () => ({
+    openBefore,
+    formOpen: container.querySelector('.new-session-view') !== null,
+    openAfter: container.querySelector('.session-info') !== null,
+  })
+  expect(snapshot()).toEqual({
+    openBefore: true,
+    formOpen: false,
+    openAfter: false,
+  })
+})
+
 it('clears a directly loaded new-session form without leaving the page', () => {
   window.history.replaceState(null, '', '/?newSession=form')
   renderApp()

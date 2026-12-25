@@ -159,9 +159,7 @@ export const SessionRow = memo(function SessionRow({
           .join(' · ')
       : null
   const waitingReasonPreview =
-    session.category === 'waiting' && density === 'full'
-      ? session.waitingReason
-      : null
+    session.category === 'waiting' ? session.waitingReason : null
   const livePreview =
     critReviewReason ?? waitingReasonPreview ?? session.preview ?? null
   const primaryPreview = untilDonePreview ?? livePreview
@@ -173,7 +171,6 @@ export const SessionRow = memo(function SessionRow({
   const rowPreview = [primaryPreview, todoLaterPreview]
     .filter((part): part is string => part !== null && part.length > 0)
     .join(' · ')
-  const showPreview = density === 'full'
   const showMetaLine =
     showRole ||
     session.engine !== undefined ||
@@ -204,7 +201,7 @@ export const SessionRow = memo(function SessionRow({
             />
           ) : null}
         </span>
-        {showPreview && rowPreview.length > 0 ? (
+        {!isCompact && rowPreview.length > 0 ? (
           <span
             className="session-preview"
             data-until-done-outcome={
