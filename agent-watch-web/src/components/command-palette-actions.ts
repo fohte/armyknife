@@ -1,4 +1,5 @@
 import type { PaletteItem } from '#command-palette-model'
+import type { useCopySessionId } from '#components/use-copy-session-id'
 
 // `modEnter` marks the action that ⌘↵ (Ctrl+↵) runs.
 export type PaletteAction = { id: string; label: string; modEnter?: boolean }
@@ -33,4 +34,26 @@ export function getCommandPaletteActions(
       ? [{ id: 'open-tq', label: 'Open in tq', modEnter: true }]
       : []),
   ]
+}
+
+export function getPaletteActionState(
+  action: PaletteAction,
+  item: PaletteItem,
+  pendingFocusSessionId: string | null,
+  copyStatus: ReturnType<typeof useCopySessionId>['status'],
+): { label: string; busy: boolean } {
+  if (
+    action.id === 'terminal' &&
+    item.type === 'session' &&
+    pendingFocusSessionId === item.session.id
+  ) {
+    return { label: 'Opening terminal…', busy: true }
+  }
+  if (action.id === 'copy' && copyStatus === 'copied') {
+    return { label: 'Copied', busy: false }
+  }
+  if (action.id === 'copy' && copyStatus === 'failed') {
+    return { label: 'Copy failed', busy: false }
+  }
+  return { label: action.label, busy: false }
 }

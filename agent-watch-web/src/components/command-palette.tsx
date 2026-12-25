@@ -14,6 +14,7 @@ import {
   getCommandPaletteShortcut,
 } from '#command-palette-shortcut'
 import { CommandPaletteActionsMenu } from '#components/command-palette-actions-menu'
+import { CommandPaletteActionsSheet } from '#components/command-palette-actions-sheet'
 import { CommandPaletteChip } from '#components/command-palette-chip'
 import { CommandPaletteHints } from '#components/command-palette-hints'
 import { CommandPaletteResults } from '#components/command-palette-results'
@@ -31,6 +32,7 @@ type CommandPaletteProps = CommandPaletteActionHandlers & {
   initialQuery?: string
   initialScope?: PaletteScope
   initialActionItemId?: string
+  initialSheetItemId?: string
   initialPickedItemId?: string
   mobile?: boolean
   pendingFocusSessionId?: string | null
@@ -57,6 +59,7 @@ export function CommandPalette({
   initialQuery = '',
   initialScope = 'all',
   initialActionItemId,
+  initialSheetItemId,
   initialPickedItemId,
   mobile = false,
   pendingFocusSessionId = null,
@@ -99,7 +102,11 @@ export function CommandPalette({
   const shortcut = getCommandPaletteShortcut(navigator.platform)
   const modifierLabel = getCommandPaletteModifierLabel(shortcut)
   const menu = useCommandPaletteActionMenu({
-    initialItem: items.find((item) => item.id === initialActionItemId) ?? null,
+    initialItem:
+      items.find(
+        (item) => item.id === (initialSheetItemId ?? initialActionItemId),
+      ) ?? null,
+    initialSheet: initialSheetItemId !== undefined,
     onShowSessions: activate,
     onConfirmRestart: setRestartConfirmationSession,
     handlers: {
@@ -142,11 +149,13 @@ export function CommandPalette({
   // The list stays behind the actions menu, so its selection follows the menu's
   // row when a live update reorders the list.
   useEffect(() => {
+    // The sheet only highlights its row, so that the hints stay as they were.
+    if (menu.sheet) return
     const index = groups
       .flatMap((group) => group.items)
       .findIndex((item) => item.id === menu.item?.id)
     if (index >= 0) setActiveIndex(index)
-  }, [groups, menu.item])
+  }, [groups, menu.item, menu.sheet])
 
   useEffect(() => {
     document
@@ -360,7 +369,11 @@ export function CommandPalette({
         >
           <CommandPaletteResults
             groups={groups}
-            activeIndex={activeIndex}
+            activeIndex={
+              menu.sheet
+                ? items.findIndex((item) => item.id === menu.item?.id)
+                : activeIndex
+            }
             onHover={(index) => {
               if (menu.item === null) setActiveIndex(index)
             }}
@@ -368,15 +381,22 @@ export function CommandPalette({
               if (menu.item === null) activate(item)
               else menu.close()
             }}
+            onLongPress={
+              mobile
+                ? (item) => {
+                    menu.open(item, true)
+                  }
+                : undefined
+            }
           />
         </div>
         <CommandPaletteHints
-          actionsOpen={menu.item !== null}
+          actionsOpen={menu.item !== null && !menu.sheet}
           selectedType={items[activeIndex]?.type}
           picked={picked !== null}
           modifierLabel={modifierLabel}
         />
-        {menu.item === null ? null : (
+        {menu.item === null || menu.sheet ? null : (
           <CommandPaletteActionsMenu
             item={menu.item}
             actions={menu.actions}
@@ -389,6 +409,17 @@ export function CommandPalette({
           />
         )}
       </section>
+      {/* Outside the dialog, so that its keys do not move the list. */}
+      {menu.item === null || !menu.sheet ? null : (
+        <CommandPaletteActionsSheet
+          item={menu.item}
+          actions={menu.actions}
+          pendingFocusSessionId={pendingFocusSessionId}
+          copyStatus={menu.copyStatus}
+          onSelect={menu.run}
+          onCancel={menu.close}
+        />
+      )}
     </div>
   )
 }

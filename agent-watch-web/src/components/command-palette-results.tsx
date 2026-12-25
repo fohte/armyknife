@@ -6,12 +6,14 @@ import {
   itemSubtitle,
 } from '#components/command-palette-item'
 import { SessionRow } from '#components/session-row'
+import { useLongPress } from '#components/use-long-press'
 
 type CommandPaletteResultsProps = {
   groups: readonly PaletteGroup[]
   activeIndex?: number
   onHover: (index: number) => void
   onSelect: (item: PaletteItem) => void
+  onLongPress?: ((item: PaletteItem) => void) | undefined
 }
 
 export function CommandPaletteResults({
@@ -19,7 +21,9 @@ export function CommandPaletteResults({
   activeIndex = 0,
   onHover,
   onSelect,
+  onLongPress,
 }: CommandPaletteResultsProps) {
+  const longPress = useLongPress(onLongPress)
   if (groups.length === 0) {
     return <p className="command-palette-empty">No results found</p>
   }
@@ -36,9 +40,11 @@ export function CommandPaletteResults({
             aria-selected={active}
             className={`command-palette-item${item.type === 'session' ? ' session-row' : ''}`}
             data-palette-active={active ? 'true' : 'false'}
+            data-long-press={onLongPress === undefined ? undefined : ''}
             data-tone={itemColor(item)}
+            {...longPress.handlers(item)}
             onClick={() => {
-              onSelect(item)
+              if (!longPress.consumeClick()) onSelect(item)
             }}
             onMouseMove={() => {
               onHover(index)
