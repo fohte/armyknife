@@ -17,7 +17,7 @@ use super::{auto, output, worker};
 use crate::commands::agent::bg::undelivered;
 use crate::commands::agent::bg::worker_record::{WorkerRecord, WorkerRecordData};
 use crate::commands::agent::peer::notify;
-use crate::shared::command;
+use crate::shared::{command, redaction};
 use supervisor::{Event, WorkerEffects};
 
 trait WorkerDependencies {
@@ -347,7 +347,7 @@ fn register_task_with_sync(
     command_pid: u32,
     sync_window_status: impl FnOnce(&str),
 ) -> Result<()> {
-    let command = bg_tasks::redact_command_arguments(&[
+    let command = redaction::redact_command_arguments(&[
         "/bin/sh".to_owned(),
         "-c".to_owned(),
         args.command.clone(),

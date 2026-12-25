@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::super::{bg_tasks, store, types::SessionStatus, window_status};
 use crate::infra::process;
 use crate::shared::env_var::EnvVars;
+use crate::shared::redaction;
 
 use super::output;
 
@@ -52,7 +53,7 @@ pub fn run(args: &RunArgs) -> Result<()> {
         .iter()
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
-    let command = bg_tasks::redact_command_arguments(&command);
+    let command = redaction::redact_command_arguments(&command);
     bg_tasks::register(&session_id, &task_id, &description, &command, &stdout_path)?;
     guard.mark_task_registered();
     window_status::sync_window_status_for_session(&session_id);

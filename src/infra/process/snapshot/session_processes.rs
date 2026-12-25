@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::super::identity::process_started_at;
 use super::ProcessSnapshot;
 use super::environ::session_id_env;
-use crate::commands::agent::bg_tasks::redact_command_arguments;
+use crate::shared::redaction::redact_command_arguments;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SessionProcess {
@@ -156,6 +156,34 @@ mod tests {
         #[case] expected: &str,
     ) {
         assert_eq!(reported_command(command_line, "sample-name"), expected);
+    }
+
+    #[rstest]
+    fn reports_each_process_with_its_filtered_command() {
+        let snapshot = ProcessSnapshot::from_ps_outputs_with_groups(
+            "20 1 20 node\n",
+            "20 node server.js SAMPLE_VALUE=sample\n",
+        );
+
+        let found = snapshot
+            .session_processes(
+                |_| Ok(Some("s".to_string())),
+                &HashMap::new(),
+                |_| Some(DateTime::UNIX_EPOCH),
+            )
+            .expect("processes");
+
+        assert_eq!(
+            found,
+            HashMap::from([(
+                "s".to_string(),
+                vec![SessionProcess {
+                    pid: 20,
+                    started_at: DateTime::UNIX_EPOCH,
+                    command: "node server.js".to_string(),
+                }],
+            )]),
+        );
     }
 
     #[rstest]
