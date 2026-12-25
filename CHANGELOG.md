@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.1271](https://github.com/fohte/armyknife/compare/v0.1.1270...v0.1.1271) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** go to the latest message with ⌘↓ ([#3217](https://github.com/fohte/armyknife/issues/3217)) ([13fecb7](https://github.com/fohte/armyknife/commit/13fecb7621b33b15701106dd897354ff2ab7f328))
+
+
+### Bug Fixes
+
+* **watch-web:** highlight the message reached by ⌥↑ / ⌥↓ ([#3223](https://github.com/fohte/armyknife/issues/3223)) ([793a2d3](https://github.com/fohte/armyknife/commit/793a2d3b3a85f2d0cf3c9ce3268772a8d9fad51a))
+* **watch-web:** show rows once when opening old messages ([#3218](https://github.com/fohte/armyknife/issues/3218)) ([4479c1c](https://github.com/fohte/armyknife/commit/4479c1cb14dd6901ba8d64ccaef238d3beeeb828))
+
 ## [0.1.1270](https://github.com/fohte/armyknife/compare/v0.1.1269...v0.1.1270) (2026-12-25)
 
 
