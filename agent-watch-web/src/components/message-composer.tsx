@@ -44,7 +44,11 @@ type MessageComposerProps = {
   onPasteFiles: (files: File[]) => void
   onRemoveAttachment: (id: string) => void
   onSend: () => void
+  // Passed while the session works, to offer holding the message until idle.
+  onSendWhenIdle?: () => void
   onInterrupt: () => void
+  // Counts up when text is put back into the draft from outside.
+  restoreSignal?: number
 }
 
 type ComposerAttachment = AttachmentPreview
@@ -71,7 +75,9 @@ export function MessageComposer({
   onPasteFiles,
   onRemoveAttachment,
   onSend,
+  onSendWhenIdle,
   onInterrupt,
+  restoreSignal = 0,
 }: MessageComposerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const isComposingRef = useRef(false)
@@ -143,15 +149,27 @@ export function MessageComposer({
     skillCompletion.textareaRef,
   ])
 
-  const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault()
+  useLayoutEffect(() => {
+    const textarea = skillCompletion.textareaRef.current
+    // The phone keyboard stays closed.
+    if (restoreSignal === 0 || textarea === null || isMobile) return
+    textarea.focus()
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length)
+  }, [isMobile, restoreSignal, skillCompletion.textareaRef])
+
+  const submit = (send: () => void) => {
     if (isComposingRef.current) {
       discardCompositionDraftRef.current = true
       discardNextCompositionChangeRef.current = draft
     }
-    onSend()
+    send()
     // Sending from the phone closes its keyboard.
     if (isMobile) skillCompletion.textareaRef.current?.blur()
+  }
+
+  const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    submit(onSend)
   }
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -199,19 +217,40 @@ export function MessageComposer({
         isMobile={isMobile}
         isBusy={isProcessingAttachments}
         trailingAction={
-          isMobile && canInterrupt ? (
-            <Button
-              className="mobile-interrupt-button"
-              type="button"
-              variant="plain"
-              aria-label={isInterrupting ? 'Interrupting…' : 'Interrupt'}
-              aria-busy={isInterrupting}
-              disabled={isInterrupting}
-              onClick={onInterrupt}
-            >
-              <CircleStop aria-hidden="true" size={18} />
-            </Button>
-          ) : null
+          <>
+            {isMobile && canInterrupt ? (
+              <Button
+                className="mobile-interrupt-button"
+                type="button"
+                variant="plain"
+                aria-label={isInterrupting ? 'Interrupting…' : 'Interrupt'}
+                aria-busy={isInterrupting}
+                disabled={isInterrupting}
+                onClick={onInterrupt}
+              >
+                <CircleStop aria-hidden="true" size={18} />
+              </Button>
+            ) : null}
+            {onSendWhenIdle === undefined ? null : (
+              <Button
+                className="composer-when-idle-button"
+                type="button"
+                variant="plain"
+                disabled={sendState !== 'on'}
+                onClick={() => {
+                  submit(onSendWhenIdle)
+                }}
+              >
+                {isMobile ? (
+                  'When idle'
+                ) : (
+                  <>
+                    Send when idle <kbd aria-hidden="true">⌘↵</kbd>
+                  </>
+                )}
+              </Button>
+            )}
+          </>
         }
       >
         <textarea

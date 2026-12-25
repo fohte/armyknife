@@ -184,6 +184,8 @@ export function AsyncActionFeedbackProvider({
           outcome.status === 'cancelledCommand' ||
           outcome.status === 'reviewDocumentActionSucceeded' ||
           outcome.status === 'untilDoneResumed' ||
+          outcome.status === 'messageSent' ||
+          outcome.status === 'messageCancelled' ||
           outcome.status === 'launched' ||
           outcome.status === 'restartedAll' ||
           outcome.status === 'canceledAllRestarts' ||

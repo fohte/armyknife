@@ -2,11 +2,12 @@ import {
   useConversationMessageElements,
   type UseConversationMessageElementsOptions,
 } from '#components/use-conversation-message-elements'
+import { useHeldPromptActions } from '#components/use-held-prompt-actions'
 import { useUndeliveredPromptActions } from '#components/use-undelivered-prompt-actions'
 
 type UseConversationPaneMessageElementsOptions = Omit<
   UseConversationMessageElementsOptions,
-  'sessionId' | 'undeliveredPromptActions'
+  'sessionId' | 'undeliveredPromptActions' | 'heldPrompt'
 > & {
   sessionId: string
   sessionTitle: string
@@ -44,10 +45,16 @@ export function useConversationPaneMessagePages({
     onResume,
     onRefresh,
   })
+  const heldPrompt = useHeldPromptActions({
+    sessionId,
+    sessionTitle,
+    onRefresh,
+  })
   const messageElementOptions = {
     ...options,
     sessionId,
     undeliveredPromptActions,
+    heldPrompt,
   }
   const conversationElements = useConversationMessageElements({
     ...messageElementOptions,

@@ -106,6 +106,7 @@ function ReplyField() {
     interrupt,
     updateDraft: () => undefined,
     sendMessage: () => Promise.resolve(),
+    canSendWhenIdle: false,
   })
   return <textarea aria-label="Reply" onKeyDown={onKeyDown} />
 }

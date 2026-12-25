@@ -64,6 +64,43 @@
   text-align: right;
 }
 
+/* Send now and Cancel in the name row of a message waiting for idle. */
+.chat-from:has(> .chat-held-actions) {
+  gap: 6px;
+}
+
+.chat-held-actions {
+  display: flex;
+  margin-left: 8px;
+  gap: 6px;
+}
+
+.chat-held-actions button {
+  min-height: 24px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--aw-text-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.chat-held-actions .chat-held-cancel {
+  color: var(--aw-text-muted);
+}
+
+.chat-held-actions button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.chat-user-group[data-mobile='true'] .chat-held-actions button {
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
 .chat-rewind-menu {
   position: relative;
 }

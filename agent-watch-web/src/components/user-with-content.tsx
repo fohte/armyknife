@@ -10,6 +10,7 @@ import { MarkdownMessage } from '#components/markdown-message'
 import { MessageActions } from '#components/message-actions'
 import { formatMessageTime } from '#components/message-time'
 import { ownMessageFirstLine } from '#components/own-message-first-line'
+import type { HeldPromptProps } from '#components/use-held-prompt-actions'
 import type { ChatItem, RewindMode, Session, UserContentPart } from '#types'
 
 type UserMessage = Extract<
@@ -89,6 +90,7 @@ export function UserWithContent({
   conversationIndex,
   undelivered,
   isMobile = false,
+  held,
 }: {
   message: UserMessage
   sessionId?: string | undefined
@@ -110,6 +112,7 @@ export function UserWithContent({
   conversationIndex?: number
   undelivered?: UndeliveredMessageProps
   isMobile?: boolean
+  held?: HeldPromptProps
 }) {
   const undeliveredState = undelivered?.state ?? 'no'
   const undeliveredCount = undelivered?.count ?? 1
@@ -130,22 +133,29 @@ export function UserWithContent({
     .map((part) => part.text)
     .join('\n')
   const queued = message.type === 'queued_user'
+  // Held by the server until the session is idle.
+  const waits =
+    message.type === 'queued_user' &&
+    message.whenIdle === true &&
+    message.undelivered !== true
   const isOwnMessage = queued || message.from == null || message.from === ''
   // The server sends the result of a command as a message of the user.
   const commandResult =
-    isOwnMessage && content.every((part) => part.type === 'text')
+    isOwnMessage && !waits && content.every((part) => part.type === 'text')
       ? parseCommandResult(draftText)
       : null
   // Sent, but not read by the agent yet.
   const unread = queued && message.undelivered !== true
   const time = formatMessageTime(message.timestamp, now)
-  const label = queued
-    ? unread
-      ? 'You · Queued'
-      : 'You'
-    : message.from != null && message.from !== ''
-      ? `From ${message.from}`
-      : 'You'
+  const label = waits
+    ? 'You · Sends when idle'
+    : queued
+      ? unread
+        ? 'You · Queued'
+        : 'You'
+      : message.from != null && message.from !== ''
+        ? `From ${message.from}`
+        : 'You'
   const messageId = 'id' in message ? message.id : undefined
   // The id of a queued prompt stays when the message is delivered.
   const textId = message.queuedPromptId ?? messageId
@@ -195,6 +205,25 @@ export function UserWithContent({
       {commandResult === null ? (
         <div className="chat-from">
           {label}
+          {waits && held !== undefined ? (
+            <span className="chat-held-actions">
+              <button
+                type="button"
+                disabled={held.busy}
+                onClick={held.onSendNow}
+              >
+                Send now
+              </button>
+              <button
+                className="chat-held-cancel"
+                type="button"
+                disabled={held.busy}
+                onClick={held.onCancel}
+              >
+                Cancel
+              </button>
+            </span>
+          ) : null}
           {time !== null && !unread && (
             <>
               {' · '}

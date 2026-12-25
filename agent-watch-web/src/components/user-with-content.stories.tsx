@@ -532,3 +532,61 @@ export const PreviousDayUserMessageShowsItsDate: Story = {
     <UserWithContent {...args} now={new Date(2030, 8, 12, 12)} />
   ),
 }
+
+const waitingMessage = {
+  type: 'queued_user' as const,
+  queuedPromptId: 'held-fixture',
+  whenIdle: true,
+  content: [
+    { type: 'text' as const, text: 'Update the example notes afterwards.' },
+  ],
+}
+
+const waitingMessageWithAttachments = {
+  ...waitingMessage,
+  content: [
+    ...waitingMessage.content,
+    { type: 'image' as const, source: largeImageSource, available: true },
+    { type: 'file' as const, name: 'example-notes.txt' },
+  ],
+}
+
+const held = {
+  busy: false,
+  onSendNow: () => undefined,
+  onCancel: () => undefined,
+}
+
+export const MessageWaitsForIdle: Story = {
+  name: 'A message waiting for idle offers Send now and Cancel',
+  args: { message: waitingMessage, held },
+}
+
+export const MessageWithAttachmentsWaitsForIdle: Story = {
+  name: 'A message waiting for idle keeps its image and file in the frame',
+  args: { message: waitingMessageWithAttachments, held },
+}
+
+export const WaitingMessageButtonsAreDisabled: Story = {
+  name: 'The buttons of a waiting message are disabled while one of them runs',
+  args: { message: waitingMessage, held: { ...held, busy: true } },
+}
+
+export const PhoneMessageWaitsForIdle: Story = {
+  name: 'An iPhone message waiting for idle has tall Send now and Cancel',
+  args: { message: waitingMessage, held, isMobile: true },
+}
+
+export const PhoneMessageWithAttachmentsWaitsForIdle: Story = {
+  name: 'An iPhone message waiting for idle keeps its attachments in the frame',
+  args: { message: waitingMessageWithAttachments, held, isMobile: true },
+}
+
+export const PhoneWaitingMessageButtonsAreDisabled: Story = {
+  name: 'The buttons of a waiting iPhone message are disabled',
+  args: {
+    message: waitingMessage,
+    held: { ...held, busy: true },
+    isMobile: true,
+  },
+}

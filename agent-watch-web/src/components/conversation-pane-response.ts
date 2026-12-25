@@ -192,6 +192,9 @@ function isChatItem(value: unknown): value is ChatItem {
         (value['type'] !== 'queued_user' ||
           value['undelivered'] === undefined ||
           typeof value['undelivered'] === 'boolean') &&
+        (value['type'] !== 'queued_user' ||
+          value['whenIdle'] === undefined ||
+          typeof value['whenIdle'] === 'boolean') &&
         (value['type'] !== 'user_with_content' ||
           value['rewindId'] === undefined ||
           typeof value['rewindId'] === 'string') &&

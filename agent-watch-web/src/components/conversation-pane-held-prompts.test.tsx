@@ -1,0 +1,253 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
+
+import { AsyncActionFeedbackProvider } from '#async-action-feedback'
+import { ConversationPane } from '#components/conversation-pane'
+import { clearSessionAttachments } from '#components/use-composer-message'
+import { SessionOperationProvider } from '#session-operation-context'
+import type { ChatItem, Session, SessionActions } from '#types'
+
+const session: Session = {
+  id: 'held-session',
+  category: 'needs_action',
+  isPaused: false,
+  kind: null,
+  title: 'Sample task',
+  preview: null,
+  elapsedSeconds: 0,
+  unread: false,
+  task: null,
+  repo: 'example/service',
+  project: 'sample project',
+  parent: null,
+  ancestorSessionIds: [],
+  pullRequest: null,
+  activityStatus: 'working',
+}
+
+const actions: SessionActions = {
+  message: true,
+  answerQuestion: false,
+  permission: { approve: false, reject: false },
+  interrupt: false,
+  openInTerminal: true,
+  rewind: false,
+}
+
+const heldMessage: ChatItem = {
+  type: 'queued_user',
+  content: [{ type: 'text', text: 'Held text' }],
+  queuedPromptId: 'held-prompt',
+  whenIdle: true,
+}
+
+class SilentEventSource {
+  addEventListener() {}
+  removeEventListener() {}
+  close() {}
+}
+
+let container: HTMLDivElement
+let root: Root | null = null
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('EventSource', SilentEventSource)
+  window.localStorage.clear()
+  container = document.createElement('div')
+  document.body.append(container)
+})
+
+afterEach(() => {
+  act(() => root?.unmount())
+  root = null
+  clearSessionAttachments(session.id)
+  container.remove()
+  vi.unstubAllGlobals()
+})
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+async function waitFor(condition: () => boolean) {
+  const deadline = Date.now() + 1000
+  while (!condition() && Date.now() < deadline) {
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 10))
+    })
+  }
+}
+
+function find(selector: string): Element {
+  const element = document.querySelector(selector)
+  if (element === null) throw new Error(`${selector} was not rendered`)
+  return element
+}
+
+function replyField(): HTMLTextAreaElement {
+  const field = document.querySelector('textarea')
+  if (field === null) throw new Error('textarea was not rendered')
+  return field
+}
+
+// Renders the conversation, with `respond` answering the POST requests.
+async function renderPane(
+  messages: () => ChatItem[],
+  respond: (url: string, body: unknown) => Response,
+) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((input, init) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (init?.method === 'POST') {
+        const body: unknown =
+          typeof init.body === 'string' ? JSON.parse(init.body) : null
+        return Promise.resolve(respond(url, body))
+      }
+      if (url.includes('/messages?')) {
+        const current = messages()
+        return Promise.resolve(
+          jsonResponse({
+            messages: current,
+            backgroundTasks: [],
+            start: 0,
+            total: current.length,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+          }),
+        )
+      }
+      return Promise.resolve(
+        jsonResponse(url.endsWith('/actions') ? actions : {}),
+      )
+    }),
+  )
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <SessionOperationProvider>
+          <ConversationPane
+            session={session}
+            shouldSkipSessionTreeFetch
+            initialSessionTree={[]}
+            refreshKey={0}
+            sessionTreeRefreshKey={0}
+            onSelectSession={() => undefined}
+          />
+        </SessionOperationProvider>
+      </AsyncActionFeedbackProvider>,
+    ),
+  )
+  await waitFor(() => document.querySelector('textarea:enabled') !== null)
+}
+
+it.each([
+  {
+    name: '⌘↵ holds the message until the session is idle',
+    keys: '{Meta>}{Enter}{/Meta}',
+    body: { content: 'A message', whenIdle: true },
+  },
+  {
+    name: '↵ sends the message at once',
+    keys: '{Enter}',
+    body: { content: 'A message' },
+  },
+])('$name while the session works', async ({ keys, body }) => {
+  const posted: unknown[] = []
+  await renderPane(
+    () => [],
+    (_url, requestBody) => {
+      posted.push(requestBody)
+      return jsonResponse({ ok: true, queuedPromptId: 'sent-prompt' })
+    },
+  )
+
+  await act(async () => userEvent.fill(replyField(), 'A message'))
+  await act(async () => userEvent.keyboard(keys))
+  await waitFor(() => posted.length === 1)
+
+  expect(posted).toEqual([
+    { ...body, messageId: expect.any(String) as unknown },
+  ])
+})
+
+it('puts a cancelled message back before the draft', async () => {
+  let cancelled = false
+  await renderPane(
+    () => (cancelled ? [] : [heldMessage]),
+    () => {
+      cancelled = true
+      return jsonResponse({
+        ok: true,
+        content: 'Held text',
+        attachments: [
+          {
+            name: 'example-notes.txt',
+            mimeType: 'text/plain',
+            size: 4,
+            data: window.btoa('note'),
+          },
+        ],
+      })
+    },
+  )
+  await waitFor(
+    () => document.querySelector('.chat-held-actions button') !== null,
+  )
+  await act(async () => userEvent.fill(replyField(), 'Draft text'))
+
+  await act(async () => userEvent.click(find('.chat-held-cancel')))
+  await waitFor(() => document.querySelector('.chat-held-actions') === null)
+
+  const textarea = replyField()
+  const snapshot = () => ({
+    draft: textarea.value,
+    focused: document.activeElement === textarea,
+    cursor: textarea.selectionStart,
+    attachments: Array.from(
+      document.querySelectorAll('.attachment-preview-item span'),
+      (element) => element.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    draft: 'Held text\n\nDraft text',
+    focused: true,
+    cursor: 'Held text\n\nDraft text'.length,
+    attachments: ['example-notes.txt'],
+  })
+})
+
+it('offers no retry for a message that is no longer held', async () => {
+  await renderPane(
+    () => [heldMessage],
+    () => jsonResponse({ error: 'queued prompt is not held' }, 409),
+  )
+  await waitFor(
+    () => document.querySelector('.chat-held-actions button') !== null,
+  )
+
+  await act(async () => userEvent.click(find('.chat-held-actions button')))
+  await waitFor(() => document.querySelector('.async-action-error') !== null)
+
+  const toast = find('.async-action-item--toast')
+  const snapshot = () => ({
+    title: toast.querySelector('strong')?.textContent,
+    error: toast.querySelector('.async-action-error')?.textContent,
+    buttons: Array.from(
+      toast.querySelectorAll('button'),
+      (button) => button.textContent,
+    ).filter((text) => text === 'Retry'),
+  })
+  expect(snapshot()).toEqual({
+    title: 'Could not send message',
+    error: 'The message was already sent or cancelled.',
+    buttons: [],
+  })
+})

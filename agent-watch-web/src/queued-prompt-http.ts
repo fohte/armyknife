@@ -3,7 +3,7 @@ import { requestPostJson } from '#session-operation-http'
 export function postQueuedPromptAction<T>(
   sessionId: string,
   messageId: string,
-  action: 'resend' | 'discard',
+  action: 'resend' | 'discard' | 'send-now' | 'cancel',
   validate: (value: unknown) => value is T,
   signal?: AbortSignal,
 ) {

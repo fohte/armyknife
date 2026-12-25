@@ -70,6 +70,7 @@ export type SessionOperation =
       attachments?: unknown[]
       queuedPromptId?: string
       messageCountBefore?: number
+      whenIdle?: boolean
     }
   | {
       type: 'command_preview' | 'command_execute'
