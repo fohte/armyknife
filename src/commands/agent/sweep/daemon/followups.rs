@@ -621,7 +621,7 @@ mod tests {
     #[case::resumed(
         Some(with_status(SessionStatus::Paused)),
         with_status(SessionStatus::Running),
-        vec![Pass::LeftoverProcesses, Pass::Redelivery]
+        vec![Pass::DeadSession, Pass::LeftoverProcesses, Pass::Redelivery]
     )]
     #[case::wait_target_observed(Some(waiting()), with_observed_target(waiting()), vec![])]
     #[case::ended(Some(stopped()), with_status(SessionStatus::Ended), vec![Pass::Tmpdir])]

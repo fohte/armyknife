@@ -117,8 +117,15 @@ mod tests {
             .env("CODEX_SESSION_ID", "sample-codex")
             .env("SAMPLE_TOKEN", "sample-secret")
             .stdin(Stdio::piped())
-            .stdout(Stdio::null());
+            .stdout(Stdio::piped());
         let mut child = command.spawn().expect("spawn test binary");
+        // `spawn` can return before the environment of the new image is in place.
+        child
+            .stdout
+            .as_mut()
+            .expect("piped stdout")
+            .read_exact(&mut [0])
+            .expect("output of the test binary");
 
         let ids = session_id_env(child.id());
         drop(child.stdin.take());
