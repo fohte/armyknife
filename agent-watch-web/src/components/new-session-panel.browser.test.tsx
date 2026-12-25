@@ -1999,6 +1999,11 @@ const unlistedDefaultOptions = {
   ...exampleModelOptions,
   defaultModel: 'fixture-model-nova',
 }
+const unknownDefaultOptions = {
+  ...exampleModelOptions,
+  defaultModel: null,
+  defaultEffort: null,
+}
 
 it.each([
   {
@@ -2051,6 +2056,28 @@ it.each([
     options: ['Default'],
     after: ['Claude Code', 'Comet', 'Default', 'off'],
     selection: ['fixture-model-comet', null],
+  },
+  {
+    name: 'the Default model when the default is unknown',
+    modelOptions: unknownDefaultOptions,
+    claude: { model: 'fixture-model-comet', effort: null },
+    setting: 'Model',
+    choice: 'Default',
+    before: ['Claude Code', 'Comet', 'high (default)', 'off'],
+    options: ['Default', 'Orbit', 'Comet'],
+    after: ['Claude Code', 'Default', 'Default', 'off'],
+    selection: [null, null],
+  },
+  {
+    name: 'the Default effort when the default is unknown',
+    modelOptions: unknownDefaultOptions,
+    claude: { model: null, effort: 'high' },
+    setting: 'Effort',
+    choice: 'Default',
+    before: ['Claude Code', 'Default', 'high', 'off'],
+    options: ['Default', 'low', 'high'],
+    after: ['Claude Code', 'Default', 'Default', 'off'],
+    selection: [null, null],
   },
 ])('lists and stores $name', async (testCase) => {
   await renderPanel({
