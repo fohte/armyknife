@@ -51,6 +51,7 @@ export function useReferenceLinks() {
     taskNumbers,
     githubReferences,
     cardKeys,
+    tasksById,
     onSelectSession,
     isMobile,
   } = useMarkdownSessionLinks()
@@ -61,6 +62,7 @@ export function useReferenceLinks() {
     taskNumbers,
     githubReferences,
     cardKeys,
+    tasksById,
     writerId,
     asWritten,
   }

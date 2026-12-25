@@ -9,10 +9,15 @@ import {
   findTaskUrlNumbers,
   referenceOfUrl,
   sessionIdSource,
+  type TasksById,
   toTaskNumber,
 } from '#components/markdown-reference-urls'
 
-export { githubReferenceOfUrl } from '#components/markdown-reference-urls'
+export {
+  findTaskUrlIds,
+  githubReferenceOfUrl,
+  type TasksById,
+} from '#components/markdown-reference-urls'
 
 export type Reference =
   | { kind: 'session'; sessionId: string }
@@ -34,6 +39,8 @@ type ReferenceScope = {
   // The task numbers and lowercased GitHub references that become links.
   taskNumbers?: ReadonlySet<string> | undefined
   githubReferences?: ReadonlySet<string> | undefined
+  // For the task URLs that have a UUID. One whose number is unknown stays a link.
+  tasksById?: TasksById | undefined
   // The keys of the proposals and to-dos that become links.
   cardKeys?: ReadonlySet<string> | undefined
   // The session that wrote the text. Null when unknown.
@@ -329,7 +336,7 @@ export function remarkLinkReferences(scope: ReferenceScope) {
     // Null for a link that stays as it is.
     const replaceLink = (node: MarkdownNode): MarkdownNode[] | null => {
       const url = node.url ?? ''
-      const target = referenceOfUrl(url, scope.writerId)
+      const target = referenceOfUrl(url, scope.writerId, scope.tasksById)
       if (target === null) return null
       const { text, names } = target
       const reference = wholeReference(text, scope)

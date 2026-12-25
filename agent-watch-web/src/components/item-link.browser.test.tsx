@@ -69,14 +69,17 @@ function stubReferences(responses: {
   tasks?: Response[]
   taskSessions?: (Response | Promise<Response>)[]
   github?: Response[]
+  taskIds?: Response[]
 }) {
   const fetcher = vi.fn<typeof fetch>((_, init) => {
     const body = typeof init?.body === 'string' ? init.body : ''
     const kind = body.startsWith('{"taskSessions"')
       ? 'taskSessions'
-      : body.startsWith('{"tasks"')
-        ? 'tasks'
-        : 'github'
+      : body.startsWith('{"taskIds"')
+        ? 'taskIds'
+        : body.startsWith('{"tasks"')
+          ? 'tasks'
+          : 'github'
     const response = responses[kind]?.shift()
     return Promise.resolve(response ?? new Response(null, { status: 500 }))
   })
@@ -189,6 +192,53 @@ it('gives the first mention in a message its title and keeps code as written', a
     link(taskUrl, 'TQ-2048', 'To do'),
     link(taskUrl, 'tq-2048', null),
   ])
+})
+
+it('shows a task URL with a UUID as the bare reference, asking again after a failure', async () => {
+  const taskId = '0198c0de-0000-7000-8000-00000000000a'
+  const taskIdUrl = `https://tq.fohte.net/tasks/${taskId}`
+  stubReferences({
+    taskIds: [
+      new Response(null, { status: 500 }),
+      answer({
+        taskIds: { found: [{ id: taskId, number: 2048 }], failed: [] },
+      }),
+    ],
+    tasks: [answer({ tasks: { found: [task], failed: [] } })],
+  })
+  const items = createReferencedItemStores()
+  // A new key shows the message again.
+  const show = async (key: string) => {
+    act(() => {
+      root.render(
+        <ReferencedItemsContext.Provider value={items}>
+          <MarkdownSessionLinksProvider sessions={[]}>
+            <MarkdownMessage key={key}>{taskIdUrl}</MarkdownMessage>
+          </MarkdownSessionLinksProvider>
+        </ReferencedItemsContext.Provider>,
+      )
+    })
+    await settle()
+  }
+
+  await show('first')
+  const before = links()
+  await show('again')
+
+  const getActual = () => ({ before, after: links() })
+  expect(getActual()).toEqual({
+    before: [
+      { href: taskIdUrl, text: taskIdUrl, state: null, target: '_blank' },
+    ],
+    after: [
+      {
+        href: taskUrl,
+        text: `tq-2048${task.title}`,
+        state: 'To do',
+        target: '_blank',
+      },
+    ],
+  })
 })
 
 const reference = 'sample-org/example-service#2061'

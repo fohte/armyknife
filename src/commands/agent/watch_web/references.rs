@@ -21,7 +21,7 @@ use self::cache::{AnswerCache, Lookup};
 use self::cards::CardReference;
 use self::github::GithubReference;
 use self::task_sessions::{TaskSessionIds, TaskSessions};
-use self::tasks::TaskReference;
+use self::tasks::{TaskNumber, TaskReference};
 use super::sessions::{ReferencedSessions, SessionView};
 use crate::commands::agent::store::WatchWebReadStore;
 
@@ -34,6 +34,10 @@ struct ReferencesRequest {
     /// tq task numbers.
     #[serde(default)]
     tasks: Vec<u32>,
+    /// tq task UUIDs whose numbers are wanted. Apart from `tasks` so that a failure here
+    /// leaves the answers for numbers alone.
+    #[serde(default, rename = "taskIds")]
+    task_ids: Vec<String>,
     /// tq task numbers whose linked sessions are wanted. Apart from `tasks` because each
     /// number costs one `tq` run.
     #[serde(default, rename = "taskSessions")]
@@ -55,6 +59,8 @@ struct ReferencesResponse {
     sessions: Vec<SessionView>,
     files: Vec<files::FoundFile>,
     tasks: Lookup<u32, TaskReference>,
+    #[serde(rename = "taskIds")]
+    task_ids: Lookup<String, TaskNumber>,
     #[serde(rename = "taskSessions")]
     task_sessions: Lookup<u32, TaskSessions<SessionView>>,
     github: Lookup<String, GithubReference>,
@@ -65,6 +71,7 @@ struct ReferencesResponse {
 struct References {
     sessions: ReferencedSessions,
     tasks: Arc<AnswerCache<u32, TaskReference>>,
+    task_ids: Arc<AnswerCache<String, TaskNumber>>,
     task_sessions: Arc<AnswerCache<u32, TaskSessionIds>>,
     github: Arc<AnswerCache<String, GithubReference>>,
     read_store: WatchWebReadStore,
@@ -76,6 +83,7 @@ pub(super) fn router(sessions: ReferencedSessions, read_store: WatchWebReadStore
         .with_state(References {
             sessions,
             tasks: Arc::default(),
+            task_ids: Arc::default(),
             task_sessions: Arc::default(),
             github: Arc::default(),
             read_store: read_store.clone(),
@@ -90,12 +98,15 @@ async fn references(
 ) -> Result<Json<ReferencesResponse>, StatusCode> {
     let wait = request.wait;
     let referenced = &state.sessions;
-    let (sessions, files, tasks, task_sessions, github, cards) = tokio::join!(
+    let (sessions, files, tasks, task_ids, task_sessions, github, cards) = tokio::join!(
         state.sessions.lookup(&request.sessions, request.wait),
         files::lookup(state.read_store.clone(), request.files),
         state
             .tasks
             .lookup(&request.tasks, request.wait, tasks::fetch),
+        state
+            .task_ids
+            .lookup(&request.task_ids, request.wait, tasks::fetch_numbers),
         task_sessions::lookup(
             &state.task_sessions,
             &request.task_sessions,
@@ -113,6 +124,7 @@ async fn references(
         sessions: sessions?,
         files: files?,
         tasks,
+        task_ids,
         task_sessions: task_sessions?,
         github,
         cards: cards?,

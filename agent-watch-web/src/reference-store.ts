@@ -42,6 +42,7 @@ export function createReferenceStore<T>({
   const answeredAt = new Map<string, number>()
   const refreshing = new Set<string>()
   let linkableKeys: ReadonlySet<string> = new Set()
+  let foundValues: ReadonlyMap<string, T> = new Map()
   let batch: string[] = []
   let batchNumber = 0
   // The batch that each key waits for, so that an older answer cannot replace a
@@ -57,6 +58,15 @@ export function createReferenceStore<T>({
       next.some((key) => !linkableKeys.has(key))
     ) {
       linkableKeys = new Set(next)
+    }
+    const found = Array.from(entries).flatMap(([key, entry]) =>
+      entry.status === 'found' ? [[key, entry.value] as const] : [],
+    )
+    if (
+      found.length !== foundValues.size ||
+      found.some(([key, value]) => foundValues.get(key) !== value)
+    ) {
+      foundValues = new Map(found)
     }
     for (const listener of listeners) listener()
   }
@@ -196,6 +206,8 @@ export function createReferenceStore<T>({
     // The keys to show as links: every one looked up, except those with no
     // record.
     linkableKeys: () => linkableKeys,
+    // What has been found, by key.
+    foundValues: () => foundValues,
     // Resolves with the first answer, without waiting for `complete`, or with
     // null when there is nothing to show.
     load: (reference: string) => {
@@ -229,6 +241,7 @@ export function createReferenceStore<T>({
 
 const subscribeToNothing = () => () => undefined
 const noKeys: ReadonlySet<string> = new Set()
+const noValues: ReadonlyMap<string, never> = new Map()
 
 export function useReference<T>(
   store: Pick<ReferenceStore<T>, 'subscribe' | 'get'> | undefined,
@@ -236,6 +249,17 @@ export function useReference<T>(
 ) {
   const getSnapshot = () =>
     reference === null ? undefined : store?.get(reference)
+  return useSyncExternalStore(
+    store?.subscribe ?? subscribeToNothing,
+    getSnapshot,
+    getSnapshot,
+  )
+}
+
+export function useReferenceValues<T>(
+  store: ReferenceStore<T> | undefined,
+): ReadonlyMap<string, T> {
+  const getSnapshot = () => store?.foundValues() ?? noValues
   return useSyncExternalStore(
     store?.subscribe ?? subscribeToNothing,
     getSnapshot,

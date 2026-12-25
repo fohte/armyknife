@@ -4,6 +4,7 @@ import type { MarkdownNode } from '#components/markdown-message-types'
 import {
   findCardKeys,
   findTaskNumbers,
+  findTaskUrlIds,
   leadingCardKey,
   referenceFromUrl,
   remarkLinkReferences,
@@ -184,6 +185,10 @@ const replacement = linkNode(
   textNode('Example-Org/sample#12'),
 )
 
+const taskId = '0198c0de-0000-7000-8000-00000000000a'
+const taskIdUrl = `https://tq.fohte.net/tasks/${taskId}`
+const missingTaskId = '0198c0de-0000-7000-8000-00000000000b'
+
 function transform(
   node: MarkdownNode,
   { asWritten = false, writerId = null as string | null } = {},
@@ -194,6 +199,11 @@ function transform(
   }
   remarkLinkReferences({
     ...itemScope,
+    tasksById: new Map([
+      [taskId, { number: 12 }],
+      // A number whose task the lookup of details does not have.
+      [missingTaskId, { number: 999 }],
+    ]),
     cardKeys: new Set([`${firstId}/proposal-4`, `${firstId}/todo-2`]),
     asWritten,
     writerId,
@@ -620,6 +630,73 @@ it('marks a task linked after it was written bare as repeated', () => {
 
 it('finds the tasks that only URLs name', () => {
   expect(findTaskNumbers(`${taskUrl} ${taskUrl}/pages/1`)).toEqual(['12'])
+})
+
+it.each([
+  { url: taskIdUrl, label: taskIdUrl },
+  { url: taskIdUrl.toUpperCase(), label: 'task #12' },
+  { url: taskIdUrl, label: 'tq-12 のタスク (12)' },
+])(
+  'replaces a link to a task UUID labeled $label with the reference',
+  ({ url, label }) => {
+    expect(transform(linkNode(url, textNode(label)))).toEqual([
+      referenceNode('tq-12'),
+    ])
+  },
+)
+
+it('keeps a label that says more before the reference of a task UUID', () => {
+  expect(transform(linkNode(taskIdUrl, textNode('the plan')))).toEqual([
+    textNode('the plan'),
+    textNode(' '),
+    referenceNode('tq-12'),
+  ])
+})
+
+it.each([
+  `${taskIdUrl}/pages/1`,
+  `${taskIdUrl}#comment-1`,
+  `${taskIdUrl}?tab=pages`,
+  `https://tq.fohte.net/tasks/${missingTaskId}`,
+  'https://tq.fohte.net/tasks/0198c0de-0000-7000-8000-00000000000c',
+])('leaves a link to %s as it is', (url) => {
+  const node = linkNode(url, textNode('12'))
+
+  expect(transform(node)).toEqual([node])
+})
+
+it('marks a task written by number and then by UUID as repeated', () => {
+  const tree = {
+    type: 'root',
+    children: [textNode('tq-12 '), linkNode(taskIdUrl, textNode(taskIdUrl))],
+  }
+
+  remarkLinkReferences({
+    ...itemScope,
+    tasksById: new Map([[taskId, { number: 12 }]]),
+  })(tree)
+
+  expect(tree).toEqual({
+    type: 'root',
+    children: [
+      referenceNode('tq-12'),
+      textNode(' '),
+      linkNode('https://watch-reference.invalid/!tq-12', textNode('tq-12')),
+    ],
+  })
+})
+
+it('finds the task UUIDs that tq accepts in URLs, lowercased', () => {
+  expect(
+    findTaskUrlIds(
+      [
+        taskIdUrl.toUpperCase(),
+        `${taskIdUrl}/pages/1`,
+        'https://tq.fohte.net/tasks/0198c0de-0000-0000-8000-00000000000a',
+        'https://tq.fohte.net/tasks/12',
+      ].join(' '),
+    ),
+  ).toEqual([taskId])
 })
 
 it('finds the cards that only URLs name', () => {
