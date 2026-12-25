@@ -26,16 +26,20 @@ export type CommandPaletteActionHandlers = {
 
 export function useCommandPaletteActionMenu({
   initialItem,
+  initialSheet,
   onShowSessions,
   onConfirmRestart,
   handlers,
 }: {
   initialItem: PaletteItem | null
+  initialSheet: boolean
   onShowSessions: (item: PaletteItem) => void
   onConfirmRestart: (session: Session) => void
   handlers: CommandPaletteActionHandlers
 }) {
   const [item, setItem] = useState(initialItem)
+  // Whether the actions are in the phone's bottom sheet instead of the menu.
+  const [sheet, setSheet] = useState(initialSheet)
   const [activeIndex, setActiveIndex] = useState(0)
   const canRestart = useRestartCapability(
     item?.type === 'session' ? item.session.id : null,
@@ -49,8 +53,9 @@ export function useCommandPaletteActionMenu({
     setItem(null)
   }
 
-  function open(next: PaletteItem) {
+  function open(next: PaletteItem, asSheet = false) {
     setItem(next)
+    setSheet(asSheet)
     setActiveIndex(0)
   }
 
@@ -149,6 +154,7 @@ export function useCommandPaletteActionMenu({
 
   return {
     item,
+    sheet: item !== null && sheet,
     actions,
     activeIndex,
     copyStatus,

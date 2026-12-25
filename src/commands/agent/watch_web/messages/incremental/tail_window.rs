@@ -1,7 +1,9 @@
 use anyhow::Result;
 use std::time::Instant;
 
-use super::super::cache::{MessageCache, TailWindowParserState, TranscriptFingerprint};
+use super::super::cache::{
+    IncrementalTranscriptParser, MessageCache, TailWindowParserState, TranscriptFingerprint,
+};
 use super::super::items::is_pending_card;
 use super::super::log_tail_window_fallback;
 use super::super::parser;
@@ -10,6 +12,34 @@ use super::super::proposals::ProposalItem;
 use super::super::{ConversationResponse, Engine, TranscriptInput, open_seekable_transcript};
 use super::{TranscriptRangeContext, cached_tail_window_message_limit, render_claude_parser};
 use crate::commands::agent::store::AgentTodo;
+
+/// Whether the parser that refreshes reuse already reads back to `epoch`.
+pub(in crate::commands::agent::watch_web::messages) fn cached_parser_covers_epoch(
+    session_id: &str,
+    input: &TranscriptInput<'_>,
+    epoch: &str,
+    cache: &MessageCache,
+) -> Result<bool> {
+    let parser_slot = cache.transcript_parser_slot(session_id);
+    let cached = parser_slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    Ok(
+        match cached
+            .as_ref()
+            .map(|entry| (&entry.parser, &entry.tail_window))
+        {
+            Some((IncrementalTranscriptParser::Claude(parser), Some(state))) => {
+                render_tail_window_parser(parser, state, input)?
+                    .0
+                    .epoch_anchor_is_present(epoch)
+            }
+            // A parser without a tail window holds the whole conversation.
+            Some((IncrementalTranscriptParser::Claude(_), None)) => true,
+            _ => false,
+        },
+    )
+}
 
 pub(in crate::commands::agent::watch_web::messages) fn parse_initial_or_full<'a>(
     session_id: &str,

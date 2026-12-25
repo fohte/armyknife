@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use super::support::{
     Success, load_session, load_session_start_generation, require_tmux, resolve_current_session_id,
-    resolve_sessions_dir, run_blocking, send_claude_escape,
+    resolve_sessions_dir, run_blocking,
 };
-use super::{ActionState, ApiError, restart};
+use super::{ActionState, ApiError, interrupt as turn_interrupt, restart};
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, SessionStatus};
 
@@ -212,27 +212,12 @@ pub(super) async fn interrupt(
     if session.status == SessionStatus::Ended {
         return Err(ApiError::conflict("session has ended"));
     }
-    if session.status != SessionStatus::Running {
-        return Err(ApiError::conflict("session is not running"));
-    }
-    let _guard = state
-        .interrupt_locks
-        .try_acquire(&session.session_id)
-        .await
-        .ok_or_else(|| ApiError::conflict("interrupt is already in progress"))?;
-
-    let runtime = state.runtime;
-    match session.engine {
-        Engine::Codex => {
-            let thread_id = session.session_id;
-            run_blocking(move || runtime.interrupt_codex(&thread_id)).await?;
-        }
-        Engine::Claude => {
-            let tmux_info = require_tmux(&session)?;
-            send_claude_escape(runtime, tmux_info).await?;
+    match turn_interrupt::interrupt_running_turn(&state, &session).await? {
+        turn_interrupt::Interruption::Stopped => Ok(Json(Success::new())),
+        turn_interrupt::Interruption::NotRunning => {
+            Err(ApiError::conflict("session is not running"))
         }
     }
-    Ok(Json(Success::new()))
 }
 
 pub(super) async fn focus(

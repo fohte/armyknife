@@ -15,6 +15,7 @@ use super::{
 
 mod tail_window;
 
+pub(super) use tail_window::cached_parser_covers_epoch;
 pub(super) use tail_window::filter_after_tail_window;
 pub(super) use tail_window::parse_initial_or_full;
 

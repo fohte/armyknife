@@ -9,17 +9,20 @@ use crate::commands::agent::user_turn::is_ask_user_question;
 use super::cache::{MessageCacheKey, MessageCacheRecords};
 use super::file_attachments::merge_stored_files;
 use super::incremental::{
-    TranscriptRangeContext, filter_after_tail_window, parse_initial_or_full,
-    parse_initial_or_full_for_range,
+    TranscriptRangeContext, cached_parser_covers_epoch, filter_after_tail_window,
+    parse_initial_or_full, parse_initial_or_full_for_range,
 };
 use super::pending_permissions::{collect_pending_permission_cards, permission_denied_cards};
 use super::proposals::proposal_chat_item;
 use super::questions::attach_question_request_if_present;
 use super::routes::RouteLoaders;
 use super::session_titles::{parent_session, resolve_peer_session_titles};
-use super::subagent_reports;
 use super::transcript_path::archived_codex_transcript_path;
 use super::{ChatItem, ConversationResponse, TranscriptInput, cache, command_source, parser};
+
+mod cached;
+
+use cached::CachedRefresh;
 
 struct ConversationLoadOptions<'a> {
     tail_window_limit: Option<usize>,
@@ -227,54 +230,29 @@ fn load_conversation_with_tail_window_from(
             permission_denials: permission_denials.clone(),
         },
     )?;
-    if let Some(mut cached) = loaders.message_cache.get(session_id, &cache_key)? {
-        cached.conversation.initial_epoch =
-            options.tail_window_limit.is_some() && session.engine == Engine::Claude;
-        let elapsed = cached.cached_at.elapsed().as_secs();
-        for task in &mut cached.conversation.background_tasks {
-            task.elapsed_seconds = task.elapsed_seconds.saturating_add(elapsed);
-        }
-        cache::refresh_image_availability(&mut cached.conversation);
-        if let Some(path) = session.transcript_path.as_deref() {
-            subagent_reports::add_descriptions(path, &mut cached.conversation.messages);
-        }
-        attach_question_request_if_present(
-            &mut cached.conversation.messages,
-            main_permission_request_id.as_deref(),
-            main_permission_data.as_ref(),
-        );
-        supplement_skill_suggestions(&mut cached.conversation, &session, loaders);
-        resolve_peer_session_titles(&mut cached.conversation.messages, &mut load_session)?;
-        cached.conversation.update_metadata();
-        cached.conversation.confirmed_queued_prompt_ids = confirmed_queued_prompt_message_ids(
-            &queued_prompts,
-            &cached.resolved_queued_prompt_ids,
-        );
-        super::queued_prompt_delivery::apply_to_messages(
-            &mut cached.conversation.messages,
-            &queued_prompts,
-            &undelivered_prompt_ids,
-            &cached.resolved_queued_prompt_ids,
-        );
-        cached
-            .conversation
-            .background_tasks
-            .extend(loaders.background_tasks(session_id)?);
-        cached.conversation.pending_cards = super::pending_cards::own_pending_cards(
-            session_id,
-            &super::super::sessions::cached_session_display_name(&session),
-            &cached.conversation.messages,
-            &proposal_items,
-            &todos,
-        );
-        if options.mark_resolved_queued_prompts {
-            cache::mark_resolved_queued_prompts(
-                loaders,
-                session_id,
-                &cached.resolved_queued_prompt_ids,
-            );
-        }
-        return Ok(Some(cached.conversation));
+    let mut range = options.range;
+    // Codex always reads the whole transcript, so a second cache would only hold a copy.
+    let mut message_cache = if range.require_full_history && session.engine == Engine::Claude {
+        &loaders.full_history_message_cache
+    } else {
+        &loaders.message_cache
+    };
+    let initial_epoch = options.tail_window_limit.is_some() && session.engine == Engine::Claude;
+    let cached_refresh = CachedRefresh {
+        session_id,
+        session: &session,
+        loaders,
+        initial_epoch,
+        mark_resolved_queued_prompts: options.mark_resolved_queued_prompts,
+        permission_request_id: main_permission_request_id.as_deref(),
+        permission_data: main_permission_data.as_ref(),
+        queued_prompts: &queued_prompts,
+        undelivered_prompt_ids: &undelivered_prompt_ids,
+        proposal_items: &proposal_items,
+        todos: &todos,
+    };
+    if let Some(cached) = message_cache.get(session_id, &cache_key)? {
+        return cached_refresh.apply(cached, &mut load_session).map(Some);
     }
 
     let pending_permissions = collect_pending_permission_cards(
@@ -307,14 +285,29 @@ fn load_conversation_with_tail_window_from(
         .union(&session.pending_agent_task_ids)
         .cloned()
         .collect::<Vec<_>>();
-    let parsed = if options.range.requested_epoch.is_none() && !options.range.require_full_history {
+    // An older page from before what refreshes read, such as one of a linked
+    // message, must not grow or replace the parser they reuse.
+    if session.engine == Engine::Claude
+        && range.older_page_limit.is_some()
+        && let Some(epoch) = range.requested_epoch
+        && !cached_parser_covers_epoch(session_id, &transcript_input, epoch, message_cache)?
+    {
+        message_cache = &loaders.full_history_message_cache;
+        // The request that opened the linked message may have left it here.
+        if let Some(cached) = message_cache.get(session_id, &cache_key)? {
+            return cached_refresh.apply(cached, &mut load_session).map(Some);
+        }
+        range.require_full_history = true;
+        range.older_page_limit = None;
+    }
+    let parsed = if range.requested_epoch.is_none() && !range.require_full_history {
         parse_initial_or_full(
             session_id,
             transcript_input,
             options.tail_window_limit,
             &pending_task_ids,
             cache_key.transcript_fingerprint.clone(),
-            &loaders.message_cache,
+            message_cache,
         )
     } else {
         parse_initial_or_full_for_range(
@@ -323,8 +316,8 @@ fn load_conversation_with_tail_window_from(
             options.tail_window_limit,
             &pending_task_ids,
             cache_key.transcript_fingerprint.clone(),
-            &loaders.message_cache,
-            options.range,
+            message_cache,
+            range,
         )
     }?;
     let (mut conversation, resolved_queued_prompt_ids, used_tail_window) = parsed;
@@ -377,8 +370,7 @@ fn load_conversation_with_tail_window_from(
             .iter()
             .any(|proposal| proposal.answer.is_none() && proposal.resolved_at.is_none());
     }
-    conversation.initial_epoch =
-        options.tail_window_limit.is_some() && session.engine == Engine::Claude;
+    conversation.initial_epoch = initial_epoch;
 
     conversation.pending_cards = super::pending_cards::own_pending_cards(
         session_id,
@@ -394,7 +386,7 @@ fn load_conversation_with_tail_window_from(
         cache::mark_resolved_queued_prompts(loaders, session_id, &resolved_queued_prompt_ids);
     }
     if !used_tail_window {
-        loaders.message_cache.insert(
+        message_cache.insert(
             session_id,
             cache_key,
             conversation.clone(),

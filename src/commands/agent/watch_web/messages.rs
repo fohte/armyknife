@@ -1358,7 +1358,11 @@ mod tests {
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         );
-        let message_cache = loaders.message_cache.clone();
+        let message_cache = if use_codex_transcript {
+            loaders.message_cache.clone()
+        } else {
+            loaders.full_history_message_cache.clone()
+        };
         let router = routes_with_proposals_and_peer_out_messages(
             move |id| Ok((id == "fixture-session").then(|| session.clone())),
             |_| Ok(None),
@@ -4609,68 +4613,116 @@ mod tests {
     #[rstest]
     #[case::unbounded_history("")]
     #[case::numeric_older_page("?limit=100&before=100")]
+    #[case::around_message("?around=fixture-old-message-60")]
+    #[case::older_page_of_linked_message("?olderCursor={old_epoch}&limit=20&epoch={old_epoch}")]
+    #[case::bounded_epoch_page_outside_tail("?from=10&limit=100&epoch={old_epoch}")]
+    #[case::older_page_before_position(
+        "?before=50&limit=20&epoch={tail_epoch}&olderCursor={tail_epoch}"
+    )]
     #[tokio::test]
-    async fn cached_tail_window_falls_back_for_full_history_requests(#[case] query: &str) {
+    async fn full_history_requests_keep_the_tail_window_parser(#[case] query: &str) {
         let directory = tempfile::tempdir().unwrap();
         let transcript_path = directory.path().join("transcript.jsonl");
         let compressed_path = directory.path().join("transcript.jsonl.zst");
-        let mut records = vec![json!({
-            "type": "system",
-            "padding": "x".repeat(5 * 1024 * 1024),
-        })];
-        let mut parent_uuid = None;
-        for index in 0..120 {
-            let uuid = format!("fixture-message-{index}");
-            records.push(json!({
+        let record = |uuid: &str, parent_uuid: Option<&str>| {
+            json!({
                 "type": "user",
                 "uuid": uuid,
                 "parentUuid": parent_uuid,
                 "timestamp": "2026-01-01T00:00:01Z",
-                "message": {"content": format!("Fixture request {index}.")},
-            }));
-            parent_uuid = Some(uuid);
+                "message": {"content": format!("Request {uuid}.")},
+            })
+            .to_string()
+        };
+        let mut records = Vec::new();
+        let mut parent_uuid: Option<String> = None;
+        for (group, padding) in [("old", 5 * 1024 * 1024), ("current", 0)] {
+            for index in 0..120 {
+                let uuid = format!("fixture-{group}-message-{index}");
+                records.push(record(&uuid, parent_uuid.as_deref()));
+                parent_uuid = Some(uuid);
+            }
+            records.push(json!({"fixturePadding": "x".repeat(padding)}).to_string());
         }
-        let transcript = records
-            .iter()
-            .map(serde_json::Value::to_string)
-            .collect::<Vec<_>>()
-            .join("\n")
-            + "\n";
-        std::fs::write(&transcript_path, &transcript).unwrap();
-        std::fs::write(
-            &compressed_path,
-            zstd::stream::encode_all(transcript.as_bytes(), 0).unwrap(),
-        )
-        .unwrap();
+        let write_transcript = |records: &[String]| {
+            let transcript = format!("{}\n", records.join("\n"));
+            std::fs::write(&transcript_path, &transcript).unwrap();
+            std::fs::write(
+                &compressed_path,
+                zstd::stream::encode_all(transcript.as_bytes(), 0).unwrap(),
+            )
+            .unwrap();
+        };
+        write_transcript(&records);
 
         let make_router = |path: &Path| {
             let mut session = stored_session();
             session.transcript_path = Some(path.to_path_buf());
-            let cache = MessageCache::default();
-            let mut loaders = empty_route_loaders();
-            loaders.message_cache = cache.clone();
+            let loaders = empty_route_loaders();
+            let caches = (
+                loaders.message_cache.clone(),
+                loaders.full_history_message_cache.clone(),
+            );
             let router = routes_with_proposals_and_peer_out_messages(
                 move |_| Ok(Some(session.clone())),
                 |_| Ok(None),
                 loaders,
             );
-            (router, cache)
+            (router, caches)
         };
         let (full_router, _) = make_router(&compressed_path);
-        let (tail_router, tail_cache) = make_router(&transcript_path);
+        let (tail_router, (tail_cache, full_history_cache)) = make_router(&transcript_path);
+        let parser_state = |cache: &MessageCache| {
+            cache
+                .transcript_parser_slot("fixture-session")
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|entry| (entry.last_change, entry.tail_window.is_some()))
+        };
+
         let initial = message_response_with_query(&tail_router, "?limit=100").await;
-        let full_response = message_response_with_query(&full_router, query).await;
-        let tail_response = message_response_with_query(&tail_router, query).await;
-        let tail_window_cached = tail_cache
-            .transcript_parser_slot("fixture-session")
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|entry| entry.tail_window.is_some());
+        let tail_epoch = initial.2["epoch"].as_str().unwrap();
+        let around =
+            message_response_with_query(&full_router, "?around=fixture-old-message-60").await;
+        message_response_with_query(&tail_router, "?around=fixture-old-message-60").await;
+        let query = query
+            .replace("{old_epoch}", around.2["epoch"].as_str().unwrap())
+            .replace("{tail_epoch}", tail_epoch);
+        let full_first = message_response_with_query(&full_router, &query).await;
+        let tail_first = message_response_with_query(&tail_router, &query).await;
+        let tail_parser_after_request =
+            parser_state(&tail_cache).map(|(_, tail_window)| tail_window);
+        // Assembling the conversation again would turn this into `Unchanged`.
+        let full_history_parser_after_request = parser_state(&full_history_cache);
+
+        records.push(record("fixture-appended-message", parent_uuid.as_deref()));
+        write_transcript(&records);
+        let full_second = message_response_with_query(&full_router, &query).await;
+        let tail_second = message_response_with_query(&tail_router, &query).await;
+        let refresh_query = format!("?from={}&epoch={tail_epoch}", initial.2["start"]);
+        let full_refresh = message_response_with_query(&full_router, &refresh_query).await;
+        let tail_refresh = message_response_with_query(&tail_router, &refresh_query).await;
 
         assert_eq!(
-            (initial.0, tail_response, tail_window_cached),
-            (StatusCode::OK, full_response, Some(false)),
+            (
+                tail_first,
+                tail_second,
+                tail_refresh,
+                tail_parser_after_request,
+                full_history_parser_after_request,
+                parser_state(&full_history_cache),
+                parser_state(&tail_cache),
+            ),
+            (
+                full_first,
+                full_second,
+                full_refresh,
+                Some(true),
+                Some((TranscriptChange::Rewritten, false)),
+                Some((TranscriptChange::Appended, false)),
+                Some((TranscriptChange::Appended, true)),
+            ),
         );
     }
 
@@ -4762,10 +4814,13 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn older_epoch_pages_expand_geometrically_for_stale_cursors(
+    async fn older_epoch_pages_expand_geometrically_after_appends(
         #[with(1_000)] older_page_fixture: OlderPageFixture,
     ) {
         let OlderPageFixture {
+            transcript,
+            transcript_path,
+            compressed_path,
             full_router,
             tail_router,
             tail_cache,
@@ -4773,18 +4828,31 @@ mod tests {
         } = older_page_fixture;
         let full_initial = message_response_with_query(&full_router, "?limit=100").await;
         let tail_initial = message_response_with_query(&tail_router, "?limit=100").await;
-        let mut full_page = full_initial.clone();
-        for _ in 0..4 {
-            let epoch = full_page.2["epoch"].as_str().unwrap();
-            let cursor = full_page.2["olderCursor"].as_str().unwrap();
-            let query = format!("?limit=100&epoch={epoch}&olderCursor={cursor}");
-            full_page = message_response_with_query(&full_router, &query).await;
+
+        // Appends move the start of the cached window further from the end.
+        let mut updated_transcript = transcript;
+        for index in 1_000..1_600 {
+            let appended = json!({
+                "type": "user",
+                "uuid": format!("fixture-message-{index}"),
+                "parentUuid": format!("fixture-message-{}", index - 1),
+                "timestamp": "2026-01-01T00:00:02Z",
+                "message": {"content": format!("Fixture request {index}.")},
+            });
+            updated_transcript.push_str(&format!("{appended}\n"));
         }
-        let epoch = full_page.2["epoch"].as_str().unwrap();
-        let cursor = full_page.2["olderCursor"].as_str().unwrap();
-        let stale_query = format!("?limit=100&epoch={epoch}&olderCursor={cursor}");
-        let expected_page = message_response_with_query(&full_router, &stale_query).await;
-        let actual_page = message_response_with_query(&tail_router, &stale_query).await;
+        std::fs::write(&transcript_path, &updated_transcript).unwrap();
+        std::fs::write(
+            &compressed_path,
+            zstd::stream::encode_all(updated_transcript.as_bytes(), 0).unwrap(),
+        )
+        .unwrap();
+
+        let epoch = tail_initial.2["epoch"].as_str().unwrap();
+        let cursor = tail_initial.2["olderCursor"].as_str().unwrap();
+        let older_query = format!("?limit=100&epoch={epoch}&olderCursor={cursor}");
+        let expected_page = message_response_with_query(&full_router, &older_query).await;
+        let actual_page = message_response_with_query(&tail_router, &older_query).await;
         let cached_limit = tail_cache
             .transcript_parser_slot("fixture-session")
             .lock()
@@ -4797,6 +4865,32 @@ mod tests {
             (tail_initial, actual_page, cached_limit),
             (full_initial, expected_page, Some(800)),
         );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn older_epoch_page_without_a_refresh_parser_leaves_none(
+        older_page_fixture: OlderPageFixture,
+    ) {
+        let OlderPageFixture {
+            full_router,
+            tail_router,
+            tail_cache,
+            ..
+        } = older_page_fixture;
+        let full_initial = message_response_with_query(&full_router, "?limit=100").await;
+        let epoch = full_initial.2["epoch"].as_str().unwrap();
+        let cursor = full_initial.2["olderCursor"].as_str().unwrap();
+        let older_query = format!("?limit=100&epoch={epoch}&olderCursor={cursor}");
+        let expected_page = message_response_with_query(&full_router, &older_query).await;
+        let actual_page = message_response_with_query(&tail_router, &older_query).await;
+        let refresh_parser_cached = tail_cache
+            .transcript_parser_slot("fixture-session")
+            .lock()
+            .unwrap()
+            .is_some();
+
+        assert_eq!((actual_page, refresh_parser_cached), (expected_page, false),);
     }
 
     #[rstest]

@@ -12,7 +12,10 @@ function copyWithExecCommand(text: string): boolean {
   textarea.style.opacity = '0'
   textarea.style.left = '0'
   textarea.style.top = '0'
-  document.body.append(textarea)
+  // A modal's focus trap takes the focus back from a textarea outside it.
+  const host =
+    previouslyFocused?.closest('[aria-modal="true"]') ?? document.body
+  host.append(textarea)
   textarea.select()
   textarea.setSelectionRange(0, text.length)
 

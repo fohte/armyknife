@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1265](https://github.com/fohte/armyknife/compare/v0.1.1264...v0.1.1265) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** remove the Board screen ([#3197](https://github.com/fohte/armyknife/issues/3197)) ([ecbdbce](https://github.com/fohte/armyknife/commit/ecbdbceebbc68ab2ff95132460e9b1972fa93035))
+
+
+### Bug Fixes
+
+* **watch-web:** keep refreshes light after opening a linked message ([#3199](https://github.com/fohte/armyknife/issues/3199)) ([d1f70b0](https://github.com/fohte/armyknife/commit/d1f70b0852f8231caa177c150e6e7dd584144a95))
+
 ## [0.1.1264](https://github.com/fohte/armyknife/compare/v0.1.1263...v0.1.1264) (2026-12-25)
 
 

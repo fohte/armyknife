@@ -10,6 +10,7 @@ use super::super::super::types::{Engine, Session, TmuxInfo, resolve_session_opti
 use super::CommandResult;
 use super::bang_commands::CommandControl;
 use super::resume::{RetryResumeError, RetryResumeOutcome};
+use crate::commands::agent::claude_registry::TurnStatus;
 use crate::shared::config::Config;
 
 pub(in crate::commands::agent::watch_web) trait ActionRuntime:
@@ -48,6 +49,7 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
         tmux_info: &TmuxInfo,
         current_command: &str,
     ) -> Result<bool>;
+    fn claude_turn_status(&self, session_id: &str) -> Option<TurnStatus>;
     fn interrupt_codex(&self, thread_id: &str) -> Result<()>;
     fn focus(&self, tmux_info: &TmuxInfo) -> Result<()>;
     fn close_session<'a>(
@@ -277,6 +279,10 @@ impl ActionRuntime for LiveActionRuntime {
             &["Escape"],
         )
         .map_err(anyhow::Error::from)
+    }
+
+    fn claude_turn_status(&self, session_id: &str) -> Option<TurnStatus> {
+        crate::commands::agent::claude_registry::turn_status(session_id)
     }
 
     fn interrupt_codex(&self, thread_id: &str) -> Result<()> {

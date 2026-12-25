@@ -143,6 +143,7 @@
   .chat-question-choices [data-slot='button'],
   .web-ui-pane-full-screen,
   .session-row-actions-menu > button,
+  .command-palette-actions-sheet-menu > button,
   .inbox-sort-option,
   .later-menu-option,
   .inbox-filter-mobile-dialog

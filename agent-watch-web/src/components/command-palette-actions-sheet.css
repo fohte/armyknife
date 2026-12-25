@@ -1,0 +1,53 @@
+/* Beats the bottom padding every mobile sheet has. */
+.mobile-sheet.command-palette-actions-sheet {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 0 max(30px, env(safe-area-inset-bottom));
+  outline: none;
+}
+
+/* Nothing shrinks, so that a low screen scrolls the sheet instead. */
+.command-palette-actions-sheet > * {
+  flex: none;
+}
+
+.command-palette-actions-sheet-target {
+  overflow: hidden;
+  padding: 0 16px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-palette-actions-sheet-menu {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--aw-border);
+}
+
+.command-palette-actions-sheet button {
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--aw-text-primary);
+  cursor: pointer;
+  font: inherit;
+}
+
+.command-palette-actions-sheet .command-palette-actions-sheet-menu button {
+  min-height: 48px;
+  font-size: 15px;
+  text-align: left;
+}
+
+.command-palette-actions-sheet-cancel {
+  padding: 10px 16px 0;
+}
+
+.command-palette-actions-sheet .command-palette-actions-sheet-cancel button {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--aw-border-control);
+  font-size: 13px;
+}
