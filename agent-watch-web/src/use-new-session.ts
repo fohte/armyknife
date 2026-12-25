@@ -270,9 +270,9 @@ export function useNewSession(active: boolean) {
     [engine, retryFailedModelOptionsFor],
   )
 
-  const chooseDirectory = useCallback((directory: SessionDirectory | null) => {
+  const chooseDirectory = useCallback((directory: SessionDirectory) => {
     setSelectedDirectory(directory)
-    if (directory !== null) setDirectoryQuery('')
+    setDirectoryQuery('')
     setLaunchError(null)
   }, [])
 

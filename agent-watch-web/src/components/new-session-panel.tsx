@@ -205,7 +205,8 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
             {...(now === undefined ? {} : { now })}
             onOpenChange={setIsChangingDirectory}
             onSelect={(directory) => {
-              // Focus first, as choosing removes the focused search input.
+              // iOS shows the keyboard only for focus moved while the tap is
+              // handled.
               inputRef.current?.focus()
               chooseDirectory(directory)
             }}
