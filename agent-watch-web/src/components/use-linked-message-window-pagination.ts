@@ -141,7 +141,8 @@ export function useLinkedMessageWindowPagination({
         const assumedHead = latestCursorStartRef.current
         const sharedHead = sharedHeadPosition(response, latestSide)
         const windowPage = windowConversationRef.current
-        // Messages without an id overlap the window unnoticed until here.
+        // An overlap of rows that only their positions tell apart stays unnoticed
+        // until here if the conversation grew between the two pages.
         if (
           windowPage !== null &&
           sharedHead !== undefined &&
