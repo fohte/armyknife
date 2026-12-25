@@ -272,11 +272,6 @@ html[data-agent-watch-desktop='true']
   background: var(--aw-bg-pressed);
 }
 
-.session-row:focus-visible {
-  outline: 2px solid var(--aw-color-working);
-  outline-offset: -2px;
-}
-
 .inbox-footer {
   display: flex;
   min-height: 32px;

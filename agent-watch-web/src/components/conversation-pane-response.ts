@@ -1,3 +1,4 @@
+import { hasValidOptionalSettledPermissions } from '#components/conversation-pane-response/settled-permissions'
 import {
   hasValidOptionalUntilDoneTargets,
   isUntilDoneTarget,
@@ -438,6 +439,7 @@ export function isConversationResponse(
     isRecord(value) &&
     Array.isArray(value['messages']) &&
     value['messages'].every(isChatItem) &&
+    hasValidOptionalSettledPermissions(value) &&
     (value['pendingDescendantCards'] === undefined ||
       (Array.isArray(value['pendingDescendantCards']) &&
         value['pendingDescendantCards'].every(isPendingCard))) &&

@@ -43,12 +43,13 @@ pub(crate) use database::watch_web_restart_when_idle as watch_web_restart_when_i
 pub(crate) use database::{
     AgentProposal, PermissionDeniedOperation, PermissionDeniedResolution, PermissionRequestData,
     PermissionRequestDecision, PermissionRequestResolution, PermissionRequestWait,
-    PermissionRequestWaiter, SessionLock, SessionStoreChanges, WakeLock, WatchWebActionEventData,
-    WatchWebActionEventKind, WatchWebPeerOutMessage, WatchWebQueuedAttachment,
-    WatchWebQueuedPrompt, WatchWebSessionState, WatchWebTargetCondition, WatchWebWaitTarget,
-    WatchWebWaitTargetKind, permission_request_data, permission_request_data_for_agents,
-    resolve_permission_request, resolve_permission_request_with_answers,
-    resolve_permission_requests_with_answers, serialize_session,
+    PermissionRequestWaiter, RanTool, SessionLock, SessionStoreChanges, SettledPermissionRequest,
+    WakeLock, WatchWebActionEventData, WatchWebActionEventKind, WatchWebPeerOutMessage,
+    WatchWebQueuedAttachment, WatchWebQueuedPrompt, WatchWebSessionState, WatchWebTargetCondition,
+    WatchWebWaitTarget, WatchWebWaitTargetKind, permission_request_data,
+    permission_request_data_for_agents, resolve_permission_request,
+    resolve_permission_request_with_answers, resolve_permission_requests_with_answers,
+    serialize_session,
 };
 pub(crate) use database::{AgentTodo, TodoResolution};
 pub(crate) use database::{

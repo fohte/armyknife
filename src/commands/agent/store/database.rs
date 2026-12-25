@@ -65,8 +65,8 @@ pub(crate) use permission_denied::{
 };
 pub(crate) use permission_requests::{
     PermissionRequestData, PermissionRequestDecision, PermissionRequestResolution,
-    PermissionRequestWait, PermissionRequestWaiter, permission_request_data,
-    permission_request_data_for_agents, resolve_permission_request,
+    PermissionRequestWait, PermissionRequestWaiter, RanTool, SettledPermissionRequest,
+    permission_request_data, permission_request_data_for_agents, resolve_permission_request,
     resolve_permission_request_with_answers, resolve_permission_requests_with_answers,
 };
 #[cfg(test)]
@@ -347,13 +347,18 @@ impl SessionLock {
         )
     }
 
-    pub(crate) fn remove_permission_request(&self, request_id: &str) -> Result<()> {
+    pub(crate) fn close_permission_request(
+        &self,
+        request_id: &str,
+        ran: Option<&RanTool<'_>>,
+    ) -> Result<()> {
         self.ensure_transaction()?;
-        self.connection.execute(
-            "DELETE FROM permission_request_decision WHERE session_id = ?1 AND request_id = ?2",
-            params![self.session_id, request_id],
-        )?;
-        Ok(())
+        permission_requests::close_permission_request(
+            &self.connection,
+            &self.session_id,
+            request_id,
+            ran,
+        )
     }
 
     pub(crate) fn queue_watch_web_compacting(&self, is_compacting: bool) {

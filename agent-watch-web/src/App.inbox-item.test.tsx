@@ -5,7 +5,12 @@ import { userEvent } from 'vitest/browser'
 
 import { App } from '#App'
 import type { ReferencedCard } from '#referenced-items'
-import type { ChatItem, Session, SessionsResponse } from '#types'
+import type {
+  ChatItem,
+  Session,
+  SessionsResponse,
+  SettledPermission,
+} from '#types'
 
 const capturedFeed = vi.hoisted(() => ({
   onSessions: null as
@@ -51,6 +56,7 @@ let cardRecords: readonly ReferencedCard[]
 // Whether the web can approve and reject permission requests.
 let offersPermission: boolean
 let chatMessages: readonly ChatItem[]
+let settledPermissions: readonly SettledPermission[]
 let replyText: string
 
 const nativeMatchMedia = window.matchMedia.bind(window)
@@ -227,6 +233,7 @@ function conversation(sessionId: string) {
       item,
     })),
     backgroundTasks: [],
+    settledPermissions,
     start: 0,
     total: chatMessages.length + 1,
     hasUnansweredProposal: false,
@@ -491,6 +498,7 @@ beforeEach(() => {
   cardRecords = []
   offersPermission = false
   chatMessages = []
+  settledPermissions = []
   replyText = 'First reply'
   window.history.replaceState(null, '', '/')
   window.localStorage.clear()
@@ -892,6 +900,86 @@ it.each([
     })
   },
 )
+
+function settledPermission(
+  outcome: SettledPermission['outcome'],
+): SettledPermission {
+  return { requestId: 'sample-request', outcome, settledAt: resolvedAt }
+}
+
+function waitingPermission(kind: 'Approve' | 'Plan'): Session {
+  return waitingFor({
+    kind,
+    requestId: 'sample-request',
+    title: 'Run the sample script',
+  })
+}
+
+function readSettledPermission() {
+  return {
+    ...readSettled(),
+    cross: element('.settled-band-result svg').classList.contains('lucide-x'),
+  }
+}
+
+it.each([
+  {
+    kind: 'Approve',
+    result: 'approved',
+    rowKind: 'Approved',
+    cross: false,
+  },
+  { kind: 'Plan', result: 'rejected', rowKind: 'Rejected', cross: true },
+  { kind: 'Approve', result: 'no answer', rowKind: 'No answer', cross: true },
+] as const)(
+  'says that $kind ended as $result',
+  async ({ kind, result, rowKind, cross }) => {
+    cardSeqs = []
+    await render([waitingPermission(kind), session('b', [1])])
+    await focus(replyField)
+    settledPermissions = [settledPermission(result)]
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+    expect(readSettledPermission()).toEqual({
+      ...settledScreen('Run the sample script'),
+      band: `${kind} · ${result} Jan 1, 2020 10:20`,
+      rowKind,
+      counts: ['1', '1'],
+      cross,
+    })
+  },
+)
+
+// The band while only an earlier request has a result, once its own result
+// arrives, and after that drops out.
+async function bandsOfSettledApproval() {
+  cardSeqs = []
+  await render([waitingPermission('Approve'), session('b', [1])])
+  await focus(replyField)
+  const settledSessions = [session('a', [], 'in_progress'), session('b', [1])]
+  const earlier = {
+    ...settledPermission('rejected'),
+    requestId: 'earlier-request',
+  }
+  settledPermissions = [earlier]
+  await publish(settledSessions)
+  const unknown = readSettled().band
+  settledPermissions = [earlier, settledPermission('approved')]
+  await publish(settledSessions)
+  const recorded = readSettled().band
+  settledPermissions = []
+  await publish(settledSessions)
+
+  return { unknown, recorded, afterwards: readSettled().band }
+}
+
+it('keeps the first recorded result of an approval', async () => {
+  expect(await bandsOfSettledApproval()).toEqual({
+    unknown: 'Approve · answered now',
+    recorded: 'Approve · approved Jan 1, 2020 10:20',
+    afterwards: 'Approve · approved Jan 1, 2020 10:20',
+  })
+})
 
 it.each([
   {

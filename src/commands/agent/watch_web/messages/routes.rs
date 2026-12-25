@@ -15,7 +15,8 @@ use tokio::sync::watch;
 
 use crate::commands::agent::store::{
     AgentFile, AgentProposal, AgentTodo, PermissionDeniedOperation, PermissionRequestData,
-    WatchWebPeerOutMessage, WatchWebQueuedPrompt, WatchWebUntilDoneResult,
+    SettledPermissionRequest, WatchWebPeerOutMessage, WatchWebQueuedPrompt,
+    WatchWebUntilDoneResult,
 };
 use crate::commands::agent::types::{Engine, Session};
 
@@ -41,6 +42,8 @@ type PendingDescendantCardsLoader =
     Arc<dyn Fn(&[String]) -> Result<HashMap<String, PendingSessionCards>> + Send + Sync>;
 pub(super) type PermissionRequestDataLoader =
     Arc<dyn Fn(&str, &str) -> Result<Option<PermissionRequestData>> + Send + Sync>;
+pub(super) type SettledPermissionRequestLoader =
+    Arc<dyn Fn(&str) -> Result<Vec<SettledPermissionRequest>> + Send + Sync>;
 pub(super) type PermissionDeniedLoader =
     Arc<dyn Fn(&str) -> Result<Vec<PermissionDeniedOperation>> + Send + Sync>;
 pub(super) type AgentFileLoader = Arc<dyn Fn(&str) -> Result<Vec<AgentFile>> + Send + Sync>;
@@ -87,6 +90,7 @@ pub(in crate::commands::agent::watch_web) struct RouteLoaders {
     pub(super) todos: TodoLoader,
     pending_descendant_cards: Option<PendingDescendantCardsLoader>,
     pub(super) permission_request_data: PermissionRequestDataLoader,
+    pub(super) settled_permission_requests: SettledPermissionRequestLoader,
     pub(super) permission_denials: PermissionDeniedLoader,
     pub(super) agent_files: AgentFileLoader,
     pub(super) agent_file_storage_root: AgentFileStorageRootLoader,
@@ -145,6 +149,7 @@ impl RouteLoaders {
             todos: Arc::new(|_| Ok(Vec::new())),
             pending_descendant_cards: None,
             permission_request_data: Arc::new(|_, _| Ok(None)),
+            settled_permission_requests: Arc::new(|_| Ok(Vec::new())),
             permission_denials: Arc::new(|_| Ok(Vec::new())),
             agent_files: Arc::new(|_| Ok(Vec::new())),
             agent_file_storage_root: Arc::new(|| None),
@@ -216,6 +221,14 @@ impl RouteLoaders {
         + 'static,
     ) -> Self {
         self.permission_request_data = Arc::new(load_permission_request_data);
+        self
+    }
+
+    pub(in crate::commands::agent::watch_web) fn with_settled_permission_request_loader(
+        mut self,
+        load_requests: impl Fn(&str) -> Result<Vec<SettledPermissionRequest>> + Send + Sync + 'static,
+    ) -> Self {
+        self.settled_permission_requests = Arc::new(load_requests);
         self
     }
 

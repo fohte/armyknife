@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.1256](https://github.com/fohte/armyknife/compare/v0.1.1255...v0.1.1256) (2026-12-25)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show focus on edge buttons ([#3152](https://github.com/fohte/armyknife/issues/3152)) ([f59b47a](https://github.com/fohte/armyknife/commit/f59b47a4c3feb0ae855c8f593da1c7b92386b0ca))
+
+## [0.1.1255](https://github.com/fohte/armyknife/compare/v0.1.1254...v0.1.1255) (2026-12-25)
+
+
+### Features
+
+* **agent/sweep:** keep sessions whose servers are in use ([#3150](https://github.com/fohte/armyknife/issues/3150)) ([78c70aa](https://github.com/fohte/armyknife/commit/78c70aadb564a678ec6151a9978b32f44caa5618))
+* **watch-web:** show settlement while typing ([#3148](https://github.com/fohte/armyknife/issues/3148)) ([d8ebd4e](https://github.com/fohte/armyknife/commit/d8ebd4ea952143ee3c1ec48355237fd0943de432))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show a focus outline on keyboard-focused buttons ([#3149](https://github.com/fohte/armyknife/issues/3149)) ([676fc9e](https://github.com/fohte/armyknife/commit/676fc9e2f87dd679ef27f840f70aa9950a2448b8))
+* **agent:** keep the shell in paused panes ([#3151](https://github.com/fohte/armyknife/issues/3151)) ([1bc51dc](https://github.com/fohte/armyknife/commit/1bc51dc90bb26c982f9f38af97d37a829fd0c58b))
+
 ## [0.1.1254](https://github.com/fohte/armyknife/compare/v0.1.1253...v0.1.1254) (2026-12-25)
 
 

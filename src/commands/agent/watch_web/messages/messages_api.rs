@@ -17,12 +17,13 @@ use super::conversation::{
 use super::pending_cards::{PendingCard, descendant_pending_cards};
 use super::range::MessageRange;
 use super::routes::MessagesRouteState;
-use crate::commands::agent::store::WatchWebTargetCondition;
+use crate::commands::agent::store::{SettledPermissionRequest, WatchWebTargetCondition};
 
 type LoadedConversationData = (
     super::ConversationResponse,
     Option<crate::commands::agent::vibe::VibeState>,
     Vec<PendingCard>,
+    Vec<SettledPermissionRequest>,
 );
 
 #[derive(Deserialize)]
@@ -179,11 +180,18 @@ pub(super) async fn get_messages(
                 })
                 .collect();
         }
-        Ok(Some((conversation, vibe_mode, pending_cards)))
+        // Read on every request, as the cached conversation does not follow these.
+        let settled_permissions = (loaders.settled_permission_requests)(&session_id)?;
+        Ok(Some((
+            conversation,
+            vibe_mode,
+            pending_cards,
+            settled_permissions,
+        )))
     })
     .await
     {
-        Ok(Ok(Some((mut conversation, vibe_mode, pending_cards)))) => {
+        Ok(Ok(Some((mut conversation, vibe_mode, pending_cards, settled_permissions)))) => {
             if let Some(message_id) = around.as_deref() {
                 if !super::around::apply(&mut conversation, message_id) {
                     return super::around::not_found_response();
@@ -195,6 +203,7 @@ pub(super) async fn get_messages(
                 conversation: &conversation,
                 vibe_mode,
                 pending_descendant_cards: pending_cards,
+                settled_permissions,
             }) {
                 Ok(body) => (
                     StatusCode::OK,
@@ -584,4 +593,6 @@ struct ConversationApiResponse<'a> {
     vibe_mode: Option<crate::commands::agent::vibe::VibeState>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pending_descendant_cards: Vec<PendingCard>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    settled_permissions: Vec<SettledPermissionRequest>,
 }

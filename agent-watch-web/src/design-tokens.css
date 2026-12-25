@@ -118,6 +118,51 @@
   outline-offset: 2px;
 }
 
+/* The ring is clipped on buttons that touch an edge, so they light up instead.
+   `!important` wins over the selected, hover and iPhone styles. */
+:is(
+  .session-row,
+  .later-collapsed-row,
+  .done-toggle,
+  .view-switch-button,
+  .nav-row-button,
+  .nav-fold-button,
+  .inbox-row-swipe-actions > button,
+  .pending-card-row-trigger,
+  .pending-cards-line,
+  .pending-cards-back,
+  .merge-band-line,
+  .waiting-targets-band-toggle,
+  .conversation-load-older,
+  .mobile-conversation-back,
+  .chat-question-choices [data-slot='button'],
+  .web-ui-pane-full-screen,
+  .session-row-actions-menu > button,
+  .inbox-sort-option,
+  .later-menu-option,
+  .inbox-filter-mobile-dialog
+    :is(
+      .inbox-filter-field,
+      .inbox-filter-view-select,
+      .inbox-filter-view-delete
+    )
+):focus-visible {
+  outline: none !important;
+  background-color: var(--aw-bg-active) !important;
+}
+
+/* The status band toggle lies over the row's text, which its background would
+   hide, so the row lights up instead. */
+.conversation-status-band-toggle:focus-visible {
+  outline: none !important;
+}
+
+.conversation-status-band-row:has(
+  > .conversation-status-band-toggle:focus-visible
+) {
+  background-color: var(--aw-bg-active) !important;
+}
+
 .agent-watch-shell [data-slot='button'][class~='text-muted-foreground']:hover {
   color: var(--aw-text-body);
 }
