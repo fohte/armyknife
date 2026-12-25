@@ -7956,7 +7956,8 @@ it('moves on from a message opened while the read after the earlier move was run
     () => highlightedMessageIds().includes('fixture-own-10') && reads === 2,
   )
   dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
-  // The second move starts and finishes in one React update.
+  // The second move's read ends in the same React update as this one, so
+  // `loading` never renders as true.
   await held.resolve(ownMessagePage(100, 'The latest message.', 0, 0))
   await waitForState(() => highlightedMessageIds().includes('fixture-own-3'))
   const earlier = highlightedMessageIds()
