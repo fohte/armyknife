@@ -208,20 +208,27 @@ it('leaves the top edge of the iPhone textarea tappable at rest', async () => {
 })
 
 it.each([
-  { name: 'desktop', isMobile: false },
-  { name: 'iPhone', isMobile: true },
-])('shows no focus ring after mouse use: $name', async ({ isMobile }) => {
-  const [trigger] = await renderComposer(isMobile, 1)
-  if (trigger === undefined) throw new Error('Expected an image trigger')
+  { name: 'desktop', isMobile: false, focused: true },
+  // The phone composer cancels presses outside its text field to keep the
+  // keyboard open, so the image never takes the focus.
+  { name: 'iPhone', isMobile: true, focused: false },
+])(
+  'shows no focus ring after mouse use: $name',
+  async ({ isMobile, focused }) => {
+    const [trigger] = await renderComposer(isMobile, 1)
+    if (trigger === undefined) throw new Error('Expected an image trigger')
 
-  await act(async () => userEvent.click(trigger))
-  await act(async () =>
-    userEvent.click(page.getByRole('button', { name: 'Close image preview' })),
-  )
+    await act(async () => userEvent.click(trigger))
+    await act(async () =>
+      userEvent.click(
+        page.getByRole('button', { name: 'Close image preview' }),
+      ),
+    )
 
-  const snapshot = () => ({
-    focused: document.activeElement === trigger,
-    outline: readOutline(trigger),
-  })
-  expect(snapshot()).toEqual({ focused: true, outline: 'none' })
-})
+    const snapshot = () => ({
+      focused: document.activeElement === trigger,
+      outline: readOutline(trigger),
+    })
+    expect(snapshot()).toEqual({ focused, outline: 'none' })
+  },
+)

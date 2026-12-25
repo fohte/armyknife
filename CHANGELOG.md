@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.1.1258](https://github.com/fohte/armyknife/compare/v0.1.1257...v0.1.1258) (2026-12-25)
+
+
+### Features
+
+* **agent/sweep:** close unused shell panes ([#3166](https://github.com/fohte/armyknife/issues/3166)) ([113d17d](https://github.com/fohte/armyknife/commit/113d17d964b66e5ecaa5dfdcb89f4d5b91061d6b))
+* **watch-web:** keep only the conversation and input while typing on phones ([#3170](https://github.com/fohte/armyknife/issues/3170)) ([4603280](https://github.com/fohte/armyknife/commit/4603280ef17f8c8c9aeb0f789d38816fad83ca23))
+* **watch-web:** notify on setting Later until ([#3167](https://github.com/fohte/armyknife/issues/3167)) ([9e0e77f](https://github.com/fohte/armyknife/commit/9e0e77f46442ab0d2a09b5cbd2ea85025f21943c))
+* **watch-web:** remove Board nav row, ⇧B, and switch command ([#3176](https://github.com/fohte/armyknife/issues/3176)) ([15d3d82](https://github.com/fohte/armyknife/commit/15d3d824885e3b5de1e41915b64c6eee43d5ef49))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** align the empty Activity text with the design ([#3163](https://github.com/fohte/armyknife/issues/3163)) ([b8e8e8d](https://github.com/fohte/armyknife/commit/b8e8e8d679d9d25cd8e98bf909a527dfa98bc4b5))
+* **agent-watch-web:** brighten counts on a focused saved view ([#3171](https://github.com/fohte/armyknife/issues/3171)) ([867f2d8](https://github.com/fohte/armyknife/commit/867f2d84b6f7275a715168e819951fc61947af5c))
+* **agent-watch-web:** mark the phone Inbox ☰ button on failed actions ([#3165](https://github.com/fohte/armyknife/issues/3165)) ([46f3eb1](https://github.com/fohte/armyknife/commit/46f3eb10d7abf515558c0edcb8c1d3e7203b00a9))
+* **agent-watch-web:** remove Paused from the Done row on Board ([#3164](https://github.com/fohte/armyknife/issues/3164)) ([a5a8e1a](https://github.com/fohte/armyknife/commit/a5a8e1a3342eb8f9e5ba559d6b4c83ed21c2aa1d))
+* **agent-watch-web:** restore the frame around the iPhone reply box ([#3162](https://github.com/fohte/armyknife/issues/3162)) ([2bf19b6](https://github.com/fohte/armyknife/commit/2bf19b6b33aa81411eb8eb4aaed128a7e179a64c))
+* **agent-watch-web:** show focus on plain buttons ([#3168](https://github.com/fohte/armyknife/issues/3168)) ([26a1997](https://github.com/fohte/armyknife/commit/26a1997bc1a847e117285952f0b1a595b714f334))
+* **agent-watch-web:** show keyboard focus on edge buttons with a background ([#3173](https://github.com/fohte/armyknife/issues/3173)) ([10f9ed5](https://github.com/fohte/armyknife/commit/10f9ed5a877d446ed54b3a8a20412239e9c330e7))
+* **agent-watch-web:** show the whole focus ring around attached images ([#3175](https://github.com/fohte/armyknife/issues/3175)) ([48866db](https://github.com/fohte/armyknife/commit/48866dbce78bf2c311184cddb95e7f622bd4d1e0))
+* **agent-watch-web:** split running counts by kind ([#3172](https://github.com/fohte/armyknife/issues/3172)) ([8de23fc](https://github.com/fohte/armyknife/commit/8de23fcfb3fe8f812a6598b1d0ef14ee7ec34581))
+* **watch-web:** align New session directory rows ([#3177](https://github.com/fohte/armyknife/issues/3177)) ([960f197](https://github.com/fohte/armyknife/commit/960f19783c87cbacfd994f7cbaade65ff508a75a))
+* **watch-web:** show what Later until waits for ([#3169](https://github.com/fohte/armyknife/issues/3169)) ([ecd21ec](https://github.com/fohte/armyknife/commit/ecd21ec216d4ad84c1e2a3a98a88ca85e898f52d))
+
 ## [0.1.1257](https://github.com/fohte/armyknife/compare/v0.1.1256...v0.1.1257) (2026-12-25)
 
 
