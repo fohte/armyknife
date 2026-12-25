@@ -8546,24 +8546,22 @@ async function failOwnMessageJumpFromWindow({
     }
     if (!failing || !url.includes('/messages?from=')) return undefined
     if (latestFails) return Promise.resolve(jsonResponse({}, 500))
-    // Reported once, to the request that still carries the old epoch.
-    if (epochReset && url.includes(`epoch=${unloadedOwnEpoch}`)) {
-      return Promise.resolve(
-        jsonResponse(
-          messagesResponse(
-            [{ type: 'user', id: 'fixture-rewound', text: 'Rewound.' }],
-            [],
-            {
-              start: 0,
-              total: 1,
-              epoch: 'fixture-rewound-epoch',
-              epochReset: true,
-            },
-          ),
+    if (!epochReset) return undefined
+    return Promise.resolve(
+      jsonResponse(
+        messagesResponse(
+          [{ type: 'user', id: 'fixture-rewound', text: 'Rewound.' }],
+          [],
+          {
+            start: 0,
+            total: 1,
+            epoch: 'fixture-rewound-epoch',
+            // Reported to the request that still carries the old epoch.
+            epochReset: url.includes(`epoch=${unloadedOwnEpoch}`),
+          },
         ),
-      )
-    }
-    return undefined
+      ),
+    )
   })
   dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
   await waitForState(() => highlightedMessageIds().includes('fixture-own-10'))
@@ -8633,7 +8631,7 @@ it.each([
     expect(actual()).toEqual({
       failed: {
         ids: ['fixture-own-10', 'fixture-reply-11', 'fixture-own-100'],
-        gap: '89 messages not loaded',
+        gap: '88 messages not loaded',
         scrollTop: 400,
         alert: 'Request failed (500)',
       },
