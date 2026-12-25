@@ -9,6 +9,7 @@ import {
   ownNeighbor,
 } from '#components/own-message-list'
 import { OwnMessageLoading } from '#components/own-message-loading'
+import { useAwayFromLatest } from '#components/use-away-from-latest'
 import {
   isOwnMessageElement,
   ownMessageKeyOf,
@@ -266,17 +267,20 @@ export function ConversationOwnMessageBand({
   hidden,
   source,
   move,
+  moveDownToLatest,
 }: {
   scrollRef: { current: HTMLDivElement | null }
   hidden: boolean
   source?: OwnMessageSource | undefined
   move: ReturnType<typeof useOwnMessageMove>
+  moveDownToLatest: () => boolean
 }) {
   const { message, origin } = useBandMessage(
     scrollRef,
     source,
     move.subscribeMoves,
   )
+  const away = useAwayFromLatest(scrollRef)
   const [waitingForList, setWaitingForList] = useState(false)
   const { subscribeWaiting } = move
   useEffect(() => subscribeWaiting(setWaitingForList), [subscribeWaiting])
@@ -295,12 +299,13 @@ export function ConversationOwnMessageBand({
       (target) => {
         move.moveTo(target)
       },
+      up ? undefined : moveDownToLatest,
     )
   }
   // While a message is opening, ↑ and ↓ count from it.
-  const from = move.openingMessage() ?? origin
+  const opening = move.openingMessage()
   const hasNone = (up: boolean) =>
-    source !== undefined && ownNeighbor(source, from, up) === null
+    source !== undefined && ownNeighbor(source, opening ?? origin, up) === null
 
   return (
     <>
@@ -308,7 +313,8 @@ export function ConversationOwnMessageBand({
         time={message.time}
         text={message.text}
         previousDisabled={hasNone(true)}
-        nextDisabled={hasNone(false)}
+        // ↓ leads to the latest after your last message.
+        nextDisabled={opening === null ? !away : hasNone(false)}
         onWheel={(event) => {
           const scroll = scrollRef.current
           // Ctrl with the wheel zooms the page.

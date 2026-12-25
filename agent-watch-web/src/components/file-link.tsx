@@ -2,7 +2,7 @@ import { type ReactNode, useContext, useEffect } from 'react'
 
 import { FileLinkView } from '#components/file-link-view'
 import { useMarkdownSessionLinks } from '#components/markdown-session-links'
-import type { FileReference } from '#file-reference'
+import { type FileReference, fileReference } from '#file-reference'
 import { useReference } from '#reference-store'
 import {
   fileKey,
@@ -14,9 +14,12 @@ import {
 // then.
 export function FileLink({
   reference,
+  prefix,
   children,
 }: {
   reference: FileReference
+  // Shown before the link once there is one.
+  prefix?: ReactNode
   children: ReactNode
 }) {
   const files = useContext(ReferencedFilesContext)
@@ -26,27 +29,45 @@ export function FileLink({
   useEffect(() => {
     if (key !== null) files?.request(key)
   }, [files, key])
-  const found = useReference(files?.lookup, key)?.status === 'found'
-  const content = useReference(files?.contents, key)
-  if (!found || files === null || scope === null || key === null) {
+  const found = useReference(files?.lookup, key)
+  // The path as shown, which also reads the file, so that every way of writing
+  // one reference shares its content and its excerpt.
+  const path = found?.status === 'found' ? found.value : null
+  const contentKey =
+    scope === null || path === null ? null : fileKey(scope.sessionId, path)
+  const content = useReference(files?.contents, contentKey)
+  if (
+    files === null ||
+    scope === null ||
+    path === null ||
+    contentKey === null
+  ) {
     return <>{children}</>
   }
-  const expanded = scope.openText === reference.text
+  const shown = fileReference(path, reference.lines)
+  const expanded = scope.openText === shown.text
 
-  return (
+  const link = (
     <FileLinkView
-      reference={reference}
+      reference={shown}
       content={content}
       expanded={expanded}
       onOpen={() => {
         // On a phone the button in the sheet reads the file, so it keeps an
         // open excerpt open.
-        scope.show(expanded && !isMobile ? null : reference)
+        scope.show(expanded && !isMobile ? null : shown)
       }}
       onShowCard={() => {
-        files.contents.load(key)
+        files.contents.load(contentKey)
       }}
       sheet={isMobile}
     />
+  )
+  return prefix === undefined ? (
+    link
+  ) : (
+    <>
+      {prefix} {link}
+    </>
   )
 }

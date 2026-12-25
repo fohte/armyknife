@@ -9,7 +9,7 @@ type UseConversationPaneKeyboardOptions = {
   interrupt: () => void
   updateDraft: (draft: string) => void
   sendMessage: (options?: { whenIdle: boolean }) => Promise<unknown>
-  // Whether ⌘↵ holds the message until the session is idle.
+  // Whether ⌘↵ holds the message until the turn ends.
   canSendWhenIdle: boolean
 }
 

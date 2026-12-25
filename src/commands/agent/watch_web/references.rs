@@ -53,7 +53,7 @@ struct ReferencesRequest {
 #[derive(Serialize)]
 struct ReferencesResponse {
     sessions: Vec<SessionView>,
-    files: Vec<files::FileReference>,
+    files: Vec<files::FoundFile>,
     tasks: Lookup<u32, TaskReference>,
     #[serde(rename = "taskSessions")]
     task_sessions: Lookup<u32, TaskSessions<SessionView>>,

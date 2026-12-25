@@ -26,6 +26,7 @@ const session: Session = {
   ancestorSessionIds: [],
   pullRequest: null,
   activityStatus: 'working',
+  isTurnRunning: true,
 }
 
 const actions: SessionActions = {
@@ -102,6 +103,7 @@ function replyField(): HTMLTextAreaElement {
 async function renderPane(
   messages: () => ChatItem[],
   respond: (url: string, body: unknown) => Response | Promise<Response>,
+  shownSession: Session = session,
 ) {
   vi.stubGlobal(
     'fetch',
@@ -139,7 +141,7 @@ async function renderPane(
             <SessionOperationProvider>
               <ConversationPane
                 key={paneKey}
-                session={session}
+                session={shownSession}
                 shouldSkipSessionTreeFetch
                 initialSessionTree={[]}
                 refreshKey={0}
@@ -286,6 +288,32 @@ it.each([
   expect(posted).toEqual([
     { ...body, messageId: expect.any(String) as unknown },
   ])
+})
+
+it('offers only an immediate send once the turn has ended', async () => {
+  const posted: unknown[] = []
+  await renderPane(
+    () => [],
+    (_url, requestBody) => {
+      posted.push(requestBody)
+      return jsonResponse({ ok: true, queuedPromptId: 'sent-prompt' })
+    },
+    // Background tasks keep the session working after its turn.
+    { ...session, isTurnRunning: false },
+  )
+
+  await act(async () => userEvent.fill(replyField(), 'A message'))
+  const button = document.querySelector('.composer-when-idle-button')
+  await act(async () => userEvent.keyboard('{Meta>}{Enter}{/Meta}'))
+  await waitFor(() => posted.length === 1)
+
+  const snapshot = () => ({ button, posted })
+  expect(snapshot()).toEqual({
+    button: null,
+    posted: [
+      { content: 'A message', messageId: expect.any(String) as unknown },
+    ],
+  })
 })
 
 it('puts a cancelled message back before the draft', async () => {

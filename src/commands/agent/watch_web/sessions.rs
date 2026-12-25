@@ -241,6 +241,8 @@ pub(super) struct SessionView {
     is_closed: bool,
     #[serde(skip_serializing_if = "is_false")]
     is_sweep_signaled: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    is_turn_running: bool,
     activity_status: SessionActivityStatus,
     waiting_reason: Option<String>,
     waiting_for_background_tasks: bool,
@@ -2082,6 +2084,7 @@ mod tests {
             },
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
         expected["sessions"][0]["unread"] = serde_json::json!(false);
         expected["sessions"][0]["untilDoneNeedsAction"] = serde_json::json!(true);
         expected["sessions"][0]["untilDoneResult"] = serde_json::json!({
@@ -2283,6 +2286,7 @@ mod tests {
             vibe_mode["ancestorSessionId"] = serde_json::json!(ancestor_session_id);
         }
         expected["sessions"][0]["vibeMode"] = vibe_mode;
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -2313,7 +2317,7 @@ mod tests {
                 Utc.timestamp_opt(responded_at, 0).unwrap(),
             );
         }
-        let expected = expected_response(
+        let mut expected = expected_response(
             "in_progress",
             None,
             false,
@@ -2333,6 +2337,7 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -2385,6 +2390,7 @@ mod tests {
             "mode": "inherited",
             "ancestorSessionId": "parent-session",
         });
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -2416,6 +2422,7 @@ mod tests {
             },
         );
         expected["sessions"][0]["launchId"] = serde_json::json!("launch-fixture");
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -2563,6 +2570,7 @@ mod tests {
             },
         );
         expected["sessions"][0]["restartWhenIdle"] = serde_json::json!(true);
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3967,6 +3975,7 @@ mod tests {
             },
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
         expected["sessions"][0]["preview"] = serde_json::json!("Check the sample page");
         expected["sessions"][0]["webUis"] = serde_json::json!([{
             "name": "crit",
@@ -4035,6 +4044,7 @@ mod tests {
             ]);
             expected["sessions"][0]["unlistedWaitingItems"] = waiting_since_last_activity("Review");
         }
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4389,6 +4399,7 @@ mod tests {
             },
         );
         expected["sessions"][0]["hasSessionTree"] = serde_json::json!(true);
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4422,16 +4433,26 @@ mod tests {
             },
         );
         expected["sessions"][0]["isCompacting"] = serde_json::json!(true);
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(actual, (StatusCode::OK, expected));
     }
 
     #[rstest]
+    #[case::turn_running(SessionStatus::Running, false)]
+    #[case::only_background_task_left(SessionStatus::Stopped, true)]
     #[tokio::test]
-    async fn unanswered_proposal_moves_a_running_session_to_needs_action(
+    async fn unanswered_proposal_moves_a_working_session_to_needs_action(
         mut source: TestSessionSource,
+        #[case] status: SessionStatus,
+        #[case] has_background_task: bool,
     ) {
-        source.sessions[0].status = SessionStatus::Running;
+        source.sessions[0].status = status;
+        if has_background_task {
+            source.sessions[0]
+                .pending_bg_task_ids
+                .insert("fixture-task-id".to_string());
+        }
         source.web_states[0].later_until = None;
         source
             .unanswered_proposal_titles
@@ -4461,6 +4482,11 @@ mod tests {
         expected["sessions"][0]["preview"] = serde_json::json!("Sample proposal");
         expected["sessions"][0]["waitingItems"] =
             serde_json::json!([stored_waiting_item("Proposal", "Sample proposal")]);
+        if has_background_task {
+            expected["sessions"][0]["runningTaskCounts"] = one_background_task();
+        } else {
+            expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
+        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4497,6 +4523,7 @@ mod tests {
             },
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
         expected["sessions"][0]["preview"] = serde_json::json!("Check the page");
         expected["sessions"][0]["waitingItems"] =
             serde_json::json!([stored_waiting_item("Todo", "Check the page")]);
@@ -4542,6 +4569,7 @@ mod tests {
         expected["sessions"][0]["todoLaterCount"] = serde_json::json!(2);
         expected["sessions"][0]["todoLaterTitle"] = serde_json::json!("Check the alert sound");
         expected["sessions"][0]["preview"] = serde_json::json!("Check the alert sound");
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4788,6 +4816,7 @@ mod tests {
             },
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
         expected["sessions"][0]["preview"] = serde_json::json!("Check the page now");
         expected["sessions"][0]["todoLaterCount"] = serde_json::json!(1);
         expected["sessions"][0]["todoLaterTitle"] = serde_json::json!("Check the alert sound");
@@ -5068,6 +5097,10 @@ mod tests {
         if status == SessionStatus::Ended {
             expected["sessions"][0]["isEnded"] = serde_json::json!(true);
         }
+        // An interrupted turn stays `Running` in the store but is no longer running.
+        if expected_category == "in_progress" {
+            expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
+        }
         if expected_category == "needs_action" {
             expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Stopped");
         }
@@ -5225,6 +5258,7 @@ mod tests {
         if has_background_task {
             expected["sessions"][0]["runningTaskCounts"] = one_background_task();
         }
+        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }

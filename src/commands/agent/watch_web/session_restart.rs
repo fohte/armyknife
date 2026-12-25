@@ -184,10 +184,8 @@ fn mark_restart_started(
 }
 
 pub(in crate::commands::agent::watch_web) fn is_idle_in_store(session: &Session) -> bool {
-    matches!(
-        session.status,
-        SessionStatus::Stopped | SessionStatus::Paused
-    ) && !session.has_pending_bg_tasks()
+    session.has_turn_ended()
+        && !session.has_pending_bg_tasks()
         && !session.has_pending_permission_requests()
 }
 

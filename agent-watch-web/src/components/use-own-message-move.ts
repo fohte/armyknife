@@ -255,7 +255,7 @@ export function useOwnMessageMove(
       up: boolean,
       find: Press['find'],
       go: Press['go'],
-      nowhere?: () => void,
+      nowhere?: () => boolean,
     ): boolean => {
       const press = { up, find, go }
       if (pressesRef.current !== null) {
@@ -264,11 +264,7 @@ export function useOwnMessageMove(
       }
       const opening = openingMessage()
       const target = opening === null ? find() : neighbor(opening, up)
-      if (target === null) {
-        if (opening !== null) return true
-        nowhere?.()
-        return nowhere !== undefined
-      }
+      if (target === null) return opening !== null || (nowhere?.() ?? false)
       if (target !== undefined) {
         go(target)
         return true
