@@ -111,10 +111,9 @@
   font-size: 12px;
 }
 
-/* The unlayered box-shadow above hides the ring of `@fohte/ui` buttons. Outside
-   the shell those buttons keep their own ring, hence `:not([data-slot])`.
-   `:where` keeps specificity low so a component's own `:focus-visible` outline
-   wins. */
+/* `@fohte/ui` buttons lose their ring to the box-shadow above only inside the
+   shell, hence `:not([data-slot])`. `:where` keeps specificity low so a
+   component's own `:focus-visible` outline wins. */
 :where(
   .aw-button,
   .agent-watch-shell [data-slot='button'],
