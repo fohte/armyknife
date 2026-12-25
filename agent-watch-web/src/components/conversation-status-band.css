@@ -314,7 +314,6 @@
   display: none;
 }
 
-/* The phone button stacks the two counts. */
 .conversation-status-band.is-mobile
   .conversation-status-band-tasks
   summary
