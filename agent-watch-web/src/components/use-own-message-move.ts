@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useRef } from 'react'
 
 import type { OwnMessageEntry } from '#components/own-message-list'
 import { conversationMessageHighlightDurationMs } from '#components/use-conversation-message-highlight'
@@ -41,7 +41,6 @@ export function useOwnMessageMove(
     highlight.message.removeAttribute('data-own-message-highlighted')
     highlightRef.current = null
   }, [])
-  useEffect(() => clearHighlight, [clearHighlight])
 
   const moveTo = useCallback(
     (entry: OwnMessageEntry) => {
