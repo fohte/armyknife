@@ -17,16 +17,24 @@ let root: Root | null = null
 let session: Session
 let sessionCount = 0
 
-const timestamp = new Date(2020, 0, 2, 11, 30).toISOString()
-
-function ownMessage(id: string, text: string): ChatItem {
+// The timeline keys rows by timestamp or text, so each message needs its own for
+// a row to stay the same row when older ones are put before it.
+function ownMessage(id: string, text: string, minute: number): ChatItem {
+  const timestamp = new Date(2020, 0, 2, 11, minute).toISOString()
   return { type: 'user', id, text, timestamp }
 }
 
+function numberedReplies(from: number): ChatItem[] {
+  return Array.from({ length: 20 }, (_, index) => ({
+    type: 'assistant',
+    text: `Sample reply ${String(from + index)}`,
+  }))
+}
+
 const reply: ChatItem = { type: 'assistant', text: 'Sample reply' }
-const replies = Array.from({ length: 20 }, () => reply)
-const first = ownMessage('first', 'First request')
-const second = ownMessage('second', 'Second request')
+const replies = numberedReplies(1)
+const first = ownMessage('first', 'First request', 30)
+const second = ownMessage('second', 'Second request', 31)
 
 beforeEach(() => {
   sessionCount += 1
@@ -434,7 +442,7 @@ it.each([
 
 it('keeps the reading position when an older page reaches the start', async () => {
   const older = [first, ...replies]
-  const latest = [second, ...replies]
+  const latest = [second, ...numberedReplies(21)]
   await render(latest, { start: older.length })
   act(() => {
     find('.conversation-scroll').scrollTop = 0
