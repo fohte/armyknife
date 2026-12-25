@@ -69,6 +69,10 @@ beforeEach(() => {
   container.style.cssText =
     'display:flex;flex-direction:column;width:800px;height:600px'
   document.body.append(container)
+  // Synthetic events have no active pointer to capture.
+  vi.spyOn(Element.prototype, 'setPointerCapture').mockImplementation(
+    () => undefined,
+  )
 })
 
 afterEach(() => {
@@ -76,6 +80,8 @@ afterEach(() => {
   root = null
   container.remove()
   window.localStorage.clear()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -419,11 +425,6 @@ const short = [ownMessage('first', 'First request')]
 it.each([
   { name: 'shows on a long conversation', props: () => ({}), shown: true },
   {
-    name: 'hides on the iPhone',
-    props: () => ({ isMobile: true }),
-    shown: false,
-  },
-  {
     name: 'hides without a list of your messages',
     props: () => ({ ownMessageSource: null }),
     shown: false,
@@ -740,4 +741,307 @@ it.each([
   await nextFrames()
 
   expect(Math.round(scroll.scrollTop - before)).toBe(expected)
+})
+
+// The phone, with the clock the ticks hide by stopped.
+async function renderPhone(overrides: Overrides = {}) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  await render({ isMobile: true, ...overrides })
+}
+
+function wait(ms: number) {
+  act(() => {
+    vi.advanceTimersByTime(ms)
+  })
+}
+
+const ticksVisible = () =>
+  window.getComputedStyle(find('.own-message-ticks')).visibility === 'visible'
+
+async function userScroll(top: number) {
+  act(() => {
+    find('.conversation-scroll').dispatchEvent(
+      new TouchEvent('touchmove', { bubbles: true }),
+    )
+  })
+  await scrollToEdge(top)
+}
+
+const bottomTop = () => {
+  const scroll = find('.conversation-scroll')
+  return scroll.scrollHeight - scroll.clientHeight
+}
+
+// A finger on the ticks, at the height of `position` among `count`.
+function finger(
+  type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+  position: number,
+  { pointerId = 1, dx = 0, count = 142 } = {},
+) {
+  const rail = box('.own-message-ticks')
+  act(() => {
+    find('.own-message-ticks').dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        pointerId,
+        clientX: rail.right - 5 + dx,
+        clientY: rail.top + (rail.height * position) / count,
+      }),
+    )
+  })
+}
+
+const scrollOverflow = () =>
+  window.getComputedStyle(find('.conversation-scroll')).overflowY
+
+it('shows on the iPhone by a scroll of the user until a second after it stops', async () => {
+  await renderPhone()
+  const before = ticksVisible()
+  await userScroll(300)
+  const scrolled = ticksVisible()
+  // Momentum: scrolls with no input, past a second after the last one.
+  wait(900)
+  await scrollToEdge(250)
+  wait(900)
+  await scrollToEdge(200)
+  wait(999)
+  const momentum = ticksVisible()
+  wait(1)
+
+  const actual = () => ({ before, scrolled, momentum, after: ticksVisible() })
+  expect(actual()).toEqual({
+    before: false,
+    scrolled: true,
+    momentum: true,
+    after: false,
+  })
+})
+
+it('does not show on the iPhone by scrolls that are not the user’s', async () => {
+  await renderPhone()
+  await scrollToEdge(300)
+  const moved = ticksVisible()
+  await userScroll(bottomTop() - 10)
+  const atBottom = ticksVisible()
+  wait(1001)
+  await scrollToEdge(200)
+
+  const actual = () => ({ moved, atBottom, late: ticksVisible() })
+  expect(actual()).toEqual({ moved: false, atBottom: false, late: false })
+})
+
+it('hides on the iPhone while the latest is followed at the bottom', async () => {
+  await renderPhone()
+  await userScroll(300)
+  wait(600)
+  await scrollToEdge(bottomTop())
+  wait(200)
+  await scrollToEdge(bottomTop() - 10)
+  wait(200)
+
+  expect(ticksVisible()).toBe(false)
+})
+
+it('takes a touch at the right edge of the iPhone only while showing', async () => {
+  await renderPhone()
+  const hit = (fromRight: number) => {
+    const area = box('.conversation-timeline-area')
+    return Boolean(
+      document
+        .elementFromPoint(area.right - fromRight, area.top + area.height / 2)
+        ?.closest('.own-message-ticks'),
+    )
+  }
+  const hidden = hit(27)
+  await userScroll(300)
+
+  const actual = () => ({ hidden, inside: hit(27), outside: hit(29) })
+  expect(actual()).toEqual({ hidden: false, inside: true, outside: false })
+})
+
+it('follows a finger on the ticks, also off to the side', async () => {
+  await renderPhone()
+  await userScroll(300)
+  finger('pointerdown', 41)
+  const down = rows()
+  finger('pointermove', 0, { dx: -300 })
+  const moved = rows()
+  finger('pointerdown', 121, { pointerId: 2 })
+  finger('pointermove', 121, { pointerId: 2 })
+  finger('pointerup', 121, { pointerId: 2 })
+
+  const actual = () => ({ down, moved, second: rows() })
+  const top = [
+    '* 01-02 11:30 | Request 10',
+    '01-02 11:30 | Request 20',
+    'Request 30',
+  ]
+  expect(actual()).toEqual({
+    down: [
+      '01-02 11:30 | Request 20',
+      'Request 30',
+      '* 01-02 11:30 | Request 40',
+      '01-02 11:30 | Request 50',
+      '01-02 11:30 | Request 60',
+    ],
+    moved: top,
+    second: top,
+  })
+})
+
+const toLoaded = { highlighted: ['Second request'], opened: [], placed: [''] }
+const toUnloaded = { highlighted: [], opened: [['entry-10']], placed: [] }
+
+it.each([
+  { name: 'a loaded message', from: 10, to: 121, expected: toLoaded },
+  { name: 'a message not loaded yet', from: 121, to: 10, expected: toUnloaded },
+  { name: 'a loaded message tapped', from: 121, to: 121, expected: toLoaded },
+  {
+    name: 'an unloaded message tapped',
+    from: 10,
+    to: 10,
+    expected: toUnloaded,
+  },
+])(
+  'moves once to $name as the finger lifts',
+  async ({ from, to, expected }) => {
+    const open = vi.fn()
+    await renderPhone({ ownMessageSource: listSource(messages, { open }) })
+    await userScroll(300)
+    // How the conversation could scroll as each move was made.
+    const placed: string[] = []
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {
+      placed.push(find('.conversation-scroll').style.overflow)
+    })
+    finger('pointerdown', from)
+    if (from !== to) finger('pointermove', to)
+    finger('pointerup', to)
+    press()
+
+    const actual = () => ({
+      highlighted: highlighted(),
+      opened: open.mock.calls,
+      placed,
+    })
+    expect(actual()).toEqual(expected)
+  },
+)
+
+it('gives up a finger that is cancelled', async () => {
+  const open = vi.fn()
+  await renderPhone({ ownMessageSource: listSource(messages, { open }) })
+  await userScroll(300)
+  finger('pointerdown', 10)
+  const held = scrollOverflow()
+  finger('pointercancel', 10)
+
+  const actual = () => ({
+    held,
+    released: scrollOverflow(),
+    rows: rows(),
+    opened: open.mock.calls,
+    highlighted: highlighted(),
+  })
+  expect(actual()).toEqual({
+    held: 'hidden',
+    released: 'auto',
+    rows: [],
+    opened: [],
+    highlighted: [],
+  })
+})
+
+it.each([{ end: 'pointerup' }, { end: 'pointercancel' }] as const)(
+  'stays under a finger until a second after $end',
+  async ({ end }) => {
+    await renderPhone()
+    await userScroll(300)
+    finger('pointerdown', 121)
+    wait(5000)
+    const held = ticksVisible()
+    finger(end, 121)
+    wait(999)
+    const lifted = ticksVisible()
+    wait(1)
+
+    const actual = () => ({ held, lifted, after: ticksVisible() })
+    expect(actual()).toEqual({ held: true, lifted: true, after: false })
+  },
+)
+
+function touchTicks(type: 'touchstart' | 'touchmove', clientY: number) {
+  const target = find('.own-message-ticks')
+  const clientX = target.getBoundingClientRect().right - 5
+  const touches = [new Touch({ identifier: 1, target, clientX, clientY })]
+  act(() => {
+    target.dispatchEvent(
+      new TouchEvent(type, { bubbles: true, cancelable: true, touches }),
+    )
+  })
+}
+
+it('keeps the keyboard of the iPhone up under a drag and a tap on the ticks', async () => {
+  await renderPhone()
+  const field = () => find('textarea[aria-label="Message"]')
+  act(() => {
+    field().focus()
+  })
+  await nextFrames()
+  await userScroll(100)
+  const composerTop = box('.conversation-composer').top
+  touchTicks('touchstart', composerTop - 100)
+  touchTicks('touchmove', composerTop + 1)
+  const dragged = document.activeElement === field()
+  finger('pointerdown', 121)
+  act(() => {
+    find('.own-message-ticks').dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true }),
+    )
+  })
+  finger('pointerup', 121)
+  press()
+
+  const actual = () => ({
+    dragged,
+    tapped: document.activeElement === field(),
+  })
+  expect(actual()).toEqual({ dragged: true, tapped: true })
+})
+
+it('leaves the button to the latest pressable under the ticks', async () => {
+  await renderPhone()
+  await userScroll(300)
+  const rail = box('.own-message-ticks')
+  const button = box('.conversation-back-to-latest')
+  const x = button.right - 4
+  const y = button.top + button.height / 2
+  const hit = document.elementFromPoint(x, y)
+
+  const actual = () => ({
+    overTicks: x > rail.left && y < rail.bottom,
+    button: Boolean(hit?.closest('.conversation-back-to-latest')),
+  })
+  expect(actual()).toEqual({ overTicks: true, button: true })
+})
+
+it('does not build the paths again as the iPhone ticks come and go', async () => {
+  const older = countedEntries(0, 1000)
+  const latest = countedEntries(1000, 1000)
+  await renderPhone({
+    ownMessageSource: listSource(messages, {
+      head: 1000,
+      prefix: older.entries,
+      latest: latest.entries,
+    }),
+  })
+  const readAll = () => ({ older: older.readAll(), latest: latest.readAll() })
+  readAll()
+  await userScroll(300)
+  finger('pointerdown', 500, { count: 1042 })
+  finger('pointermove', 600, { count: 1042 })
+  finger('pointercancel', 600, { count: 1042 })
+  wait(1000)
+  await userScroll(200)
+
+  expect(readAll()).toEqual({ older: false, latest: false })
 })
