@@ -19,6 +19,13 @@ export function keepFieldFocused(event: MouseEvent) {
   }
 }
 
+export function cardBodyOf(field: HTMLElement): Element | null {
+  return (
+    field.closest('.pending-card-body, .inbox-item-pane-card') ??
+    field.closest('article')
+  )
+}
+
 // Puts the comment field and its buttons right above the phone keyboard.
 export function useRevealedField(
   rootRef: RefObject<HTMLElement | null>,
@@ -32,10 +39,7 @@ export function useRevealedField(
     const observer = new ResizeObserver(() => {
       const field = document.activeElement
       if (!(field instanceof HTMLElement) || !root.contains(field)) return
-      const card =
-        field.closest('.pending-card-body, .inbox-item-pane-card') ??
-        field.closest('article')
-      card?.scrollIntoView({ block: 'end' })
+      cardBodyOf(field)?.scrollIntoView({ block: 'end' })
       // A card too tall for both keeps the field in view, below its title.
       const title = field
         .closest('.pending-card-item')

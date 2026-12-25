@@ -5,7 +5,10 @@ import {
   useRef,
 } from 'react'
 
-import { keepFieldFocused } from '#components/use-pending-cards-layout'
+import {
+  cardBodyOf,
+  keepFieldFocused,
+} from '#components/use-pending-cards-layout'
 import { isEditableElement } from '#mobile-layout'
 
 // Where a downward swipe scrolls until the finger reaches the reply box, and
@@ -82,14 +85,6 @@ function keyboardEdge(pane: Element): number {
     : pane.getBoundingClientRect().bottom
 }
 
-function cardOf(field: HTMLElement): Element | null {
-  return (
-    field.closest('.pending-card-item') ??
-    field.closest('.pending-card-body, .inbox-item-pane-card') ??
-    field.closest('article')
-  )
-}
-
 // Closes the phone keyboard by a downward swipe or a tap, to be spread on the
 // pane that holds both the conversation and the reply box.
 export function useKeyboardDismiss(isMobile: boolean) {
@@ -105,7 +100,9 @@ export function useKeyboardDismiss(isMobile: boolean) {
     return field !== null &&
       target instanceof Element &&
       target.closest(CONVERSATION) !== null &&
-      cardOf(field)?.contains(target) !== true
+      (field.closest('.pending-card-item') ?? cardBodyOf(field))?.contains(
+        target,
+      ) !== true
       ? field
       : null
   }
