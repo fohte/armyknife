@@ -6,7 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
 import { ConversationMessageRow } from '#components/conversation-message-row'
+import { FileReferenceScope } from '#components/file-reference-scope'
 import { retrySource } from '#components/file-story-fixtures.test'
+import { MarkdownMessage } from '#components/markdown-message'
 import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 import { PendingCards } from '#components/pending-cards'
@@ -319,6 +321,39 @@ it('keeps a link in a document as written', async () => {
       links: ['src/notify/retry.ts:12'],
     })
 })
+
+it.each([
+  {
+    name: 'a pressable title',
+    props: { asTitle: 'link' },
+    pressable: 'a',
+  },
+  { name: 'a still title', props: { asTitle: 'still' }, pressable: 'span' },
+  { name: 'an inline text', props: { inline: true }, pressable: 'a' },
+] as const)(
+  'shows a link to a file as a file link in $name',
+  async ({ props, pressable }) => {
+    root.render(
+      <ReferencedFilesProvider>
+        <FileReferenceScope sessionId="session-a">
+          <MarkdownMessage {...props}>
+            [the retry loop](src/notify/retry.ts#L12)
+          </MarkdownMessage>
+        </FileReferenceScope>
+      </ReferencedFilesProvider>,
+    )
+
+    await expect
+      .poll(() => ({
+        text: texts('.markdown-message'),
+        links: texts(`${pressable}.reference-link`),
+      }))
+      .toEqual({
+        text: ['the retry loop src/notify/retry.ts:12'],
+        links: ['src/notify/retry.ts:12'],
+      })
+  },
+)
 
 it('keeps the height of the excerpt while loading and after a failure, and loads again when reopened', async () => {
   // How the server answers for the content; while null, requests are held back.
