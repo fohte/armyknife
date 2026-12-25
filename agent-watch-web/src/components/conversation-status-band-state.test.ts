@@ -701,7 +701,7 @@ it.each([
   'maps a wait with $name and running background tasks to its band',
   ({
     category,
-    activityStatus = 'waiting',
+    activityStatus = 'waiting' as const,
     targets,
     waitingReason = 'Waiting for a sample check',
     expected,
