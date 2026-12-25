@@ -95,6 +95,7 @@ it.each([
 ])(
   'marks and indents the background tasks band of $name',
   async ({ state, expected }) => {
+    const { innerWidth, innerHeight } = window
     onTestFinished(() => page.viewport(innerWidth, innerHeight))
     await page.viewport(760, 844)
     container.style.width = '760px'
