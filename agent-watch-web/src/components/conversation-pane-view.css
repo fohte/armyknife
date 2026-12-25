@@ -374,16 +374,17 @@
   overscroll-behavior: contain;
 }
 
-/* Lets the open merge list shrink while its line, with the band's border, stays
-   on screen. */
+/* The large shrink factor makes the open merge list give up its height before
+   the pending cards below it lose any. */
 .conversation-merge-band-slot:has(> .merge-band.is-fold) {
   min-height: 37px;
-  flex: 0 1 auto;
+  flex: 0 9999 auto;
 }
 
+/* On a very short phone screen the line gives way to the send button. */
 .conversation-pane[data-mobile='true']
   .conversation-merge-band-slot:has(> .merge-band.is-fold) {
-  min-height: 45px;
+  min-height: 0;
 }
 
 .conversation-load-older {

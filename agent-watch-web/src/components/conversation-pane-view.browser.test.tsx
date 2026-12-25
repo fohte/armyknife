@@ -544,9 +544,11 @@ it('counts the running work in the status band of a pending restart', () => {
   ).toBe('Subagents (1)')
 })
 
-it('keeps the phone composer reachable when a long merge list is open', () => {
-  container.style.cssText =
-    'position: fixed; inset: 0 auto auto 0; width: 390px; height: 260px'
+function openPhoneMergeList(
+  height: number,
+  pendingDescendantCards: PendingCard[] = [],
+) {
+  container.style.cssText = `position: fixed; inset: 0 auto auto 0; width: 390px; height: ${String(height)}px`
   const pullRequests = Array.from({ length: 9 }, (_, index) => ({
     number: 42 + index,
     state: 'Open' as const,
@@ -565,6 +567,7 @@ it('keeps the phone composer reachable when a long merge list is open', () => {
       pullRequests,
     },
     messages: [],
+    pendingDescendantCards,
     isMobile: true,
   })
   act(() => {
@@ -572,36 +575,64 @@ it('keeps the phone composer reachable when a long merge list is open', () => {
       container.querySelector<HTMLButtonElement>('.merge-band-line'),
     ).click()
   })
+}
 
-  const isVisible = (selector: string) => {
-    const pane = requireElement(
-      container.querySelector('.conversation-pane'),
-    ).getBoundingClientRect()
-    const bounds = requireElement(
-      container.querySelector(selector),
-    ).getBoundingClientRect()
-    return (
-      bounds.height > 0 &&
-      bounds.top >= pane.top &&
-      bounds.bottom <= pane.bottom
-    )
-  }
+const sendButton = '.conversation-composer [aria-label="Send message"]'
+
+function boundsOf(selector: string) {
+  return requireElement(
+    container.querySelector(selector),
+  ).getBoundingClientRect()
+}
+
+function isInPane(selector: string) {
+  const pane = boundsOf('.conversation-pane')
+  const bounds = boundsOf(selector)
+  return (
+    bounds.height > 0 && bounds.top >= pane.top && bounds.bottom <= pane.bottom
+  )
+}
+
+it('keeps the send button on a very short phone screen with the merge list open', () => {
+  openPhoneMergeList(260)
+  const snapshot = () => ({
+    mergeRows: container.querySelectorAll('.merge-band-row').length,
+    sendButtonVisible: isInPane(sendButton),
+  })
+
+  expect(snapshot()).toEqual({ mergeRows: 9, sendButtonVisible: true })
+})
+
+it('shrinks only the open merge list when a phone screen is short of room', () => {
+  openPhoneMergeList(450, [waitingTodo(1)])
+  // From the top of the screen down.
+  const stacked = [
+    '.merge-band-line',
+    '.pending-cards-line',
+    '.conversation-status-band',
+    sendButton,
+  ]
   const snapshot = () => {
     const list = requireElement(container.querySelector('.merge-band-list'))
     return {
-      mergeRows: container.querySelectorAll('.merge-band-row').length,
       listScrolls: list.scrollHeight > list.clientHeight,
-      lineVisible: isVisible('.merge-band-line'),
-      sendButtonVisible: isVisible(
-        '.conversation-composer [aria-label="Send message"]',
-      ),
+      lineCut:
+        boundsOf('.merge-band-line').bottom >
+        boundsOf('.conversation-merge-band-slot').bottom,
+      outsidePane: stacked.filter((selector) => !isInPane(selector)),
+      overlapping: stacked.filter((selector, index) => {
+        const next = stacked[index + 1]
+        return (
+          next !== undefined && boundsOf(selector).bottom > boundsOf(next).top
+        )
+      }),
     }
   }
 
   expect(snapshot()).toEqual({
-    mergeRows: 9,
     listScrolls: true,
-    lineVisible: true,
-    sendButtonVisible: true,
+    lineCut: false,
+    outsidePane: [],
+    overlapping: [],
   })
 })
