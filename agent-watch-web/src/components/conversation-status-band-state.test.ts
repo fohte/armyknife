@@ -393,6 +393,7 @@ const statusCases: StatusCase[] = [
     input: {
       session: {
         ...session,
+        category: 'waiting',
         activityStatus: 'waiting' as const,
         waitingReason: 'Waiting for a sample check',
       },
