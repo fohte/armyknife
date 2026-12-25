@@ -94,14 +94,13 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--aw-text-body);
+  color: var(--aw-text-primary);
   cursor: pointer;
   font: inherit;
 }
 
 .mobile-conversation-more[aria-expanded='true'] {
   background: var(--aw-bg-pressed);
-  color: var(--aw-text-primary);
 }
 
 .mobile-conversation-actions-menu {

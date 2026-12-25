@@ -37,8 +37,26 @@
   text-overflow: ellipsis;
 }
 
-.session-info-sheet-summary .conversation-repo-line {
-  overflow: hidden;
+/* The row's items shrink rather than the row clipping them, which would cut
+   off their focus rings. */
+.session-info-sheet-summary .conversation-repo-link {
+  flex: 0 1 auto;
+}
+
+.session-info-sheet-summary
+  .conversation-repo-line
+  .conversation-worktree-path-trigger {
+  min-width: 5ch;
+}
+
+/* The branch gives way before the repository name does. */
+.session-info-sheet-summary .conversation-repo-line .session-branch {
+  flex-shrink: 10000;
+}
+
+.session-info-sheet-summary .conversation-repo-line .session-branch-separator {
+  margin-right: -1px;
+  color: var(--aw-text-disabled);
 }
 
 .session-info-sheet-summary .conversation-repo-link,

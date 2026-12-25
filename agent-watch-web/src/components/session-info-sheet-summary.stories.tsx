@@ -54,6 +54,17 @@ export const NoBranch: Story = {
   args: { session: { parent: session.parent, repo: session.repo } },
 }
 
+export const LongNames: Story = {
+  name: 'The sheet summary cuts a long branch name beside a long repository name',
+  args: {
+    session: {
+      ...session,
+      repo: 'example-organization/long-running-notification-service',
+      branch: 'feature/rebuild-delivery-retry-scheduling-across-regions',
+    },
+  },
+}
+
 export const NoUsage: Story = {
   name: 'The sheet summary ends at the repository without usage',
   args: { usage: null },

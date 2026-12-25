@@ -102,3 +102,40 @@ it.each([
   )
   expect(rows).toEqual(expected)
 })
+
+it('fits long names into the row without clipping it', () => {
+  container.style.width = '390px'
+  act(() => {
+    root.render(
+      <SessionInfoSheetSummary
+        session={{
+          ...session,
+          repo: 'example-organization/long-running-notification-service',
+          branch: 'feature/rebuild-delivery-retry-scheduling-across-regions',
+        }}
+        usage={null}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const element = (selector: string) => {
+    const found = container.querySelector<HTMLElement>(selector)
+    if (found === null) throw new Error(`Expected ${selector}`)
+    return found
+  }
+  const line = element('.conversation-repo-line')
+  const branch = element('.session-branch')
+
+  const snapshot = () => ({
+    lineOverflow: window.getComputedStyle(line).overflow,
+    branchFits:
+      branch.getBoundingClientRect().right <=
+      line.getBoundingClientRect().right,
+    branchCut: branch.scrollWidth > branch.clientWidth,
+  })
+  expect(snapshot()).toEqual({
+    lineOverflow: 'visible',
+    branchFits: true,
+    branchCut: true,
+  })
+})
