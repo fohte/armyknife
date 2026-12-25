@@ -153,7 +153,25 @@ function frameLayout() {
   if (frame === null) return null
   const style = getComputedStyle(frame)
   const bounds = frame.getBoundingClientRect()
+  // The top and bottom of what each part draws, without its own padding.
+  const contents = Array.from(frame.children, (part) => {
+    const text = part.querySelector('.chat-user-message') ?? part
+    // A folded text is cut by its clip, and the message reaches further.
+    const box = (
+      part.querySelector('.folded-user-text-clip') ?? part
+    ).getBoundingClientRect()
+    const { paddingTop, paddingBottom } = getComputedStyle(text)
+    return {
+      top: box.top + Number.parseFloat(paddingTop),
+      bottom: box.bottom - Number.parseFloat(paddingBottom),
+    }
+  })
   return {
+    // From the top of the frame to its bottom, around and between the parts.
+    spaces: [...contents, { top: bounds.bottom, bottom: bounds.bottom }].map(
+      ({ top }, index) =>
+        Math.round(top - (contents[index - 1]?.bottom ?? bounds.top)),
+    ),
     border: `${style.borderTopWidth} ${style.borderTopStyle} ${style.borderTopColor}`,
     padding: style.padding,
     gap: style.rowGap,
@@ -171,8 +189,10 @@ function frameLayout() {
   }
 }
 
-function outlined(padding: string, partCount: number) {
+function outlined(padding: string, partCount: number, spaceBelow = 11) {
   return {
+    // The outline is 1px, the padding and the gap between parts 10px.
+    spaces: [11, ...Array<number>(partCount - 1).fill(10), spaceBelow],
     border: '1px dashed rgb(113, 113, 122)',
     padding,
     gap: '10px',
@@ -192,6 +212,12 @@ const imagePart = {
   available: true,
 } as const
 const largeImagePart = { ...imagePart, source: largeImageSource }
+const tallImagePart = {
+  ...imagePart,
+  source:
+    'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22900%22 height=%221200%22/%3E',
+}
+const unavailableImagePart = { ...imagePart, available: false }
 const filePart = { type: 'file', name: 'sample.html' } as const
 const longTextPart = {
   type: 'text',
@@ -224,7 +250,15 @@ it.each([
     content: [textPart, imagePart],
     undelivered: false,
     isMobile: false,
-    expected: outlined('10px 14px 14px', 2),
+    expected: outlined('10px 14px 14px', 2, 15),
+  },
+  {
+    name: 'outlines the whole of a queued message that ends with an unavailable image',
+    type: 'queued_user' as const,
+    content: [textPart, unavailableImagePart],
+    undelivered: false,
+    isMobile: false,
+    expected: outlined('10px 14px', 2),
   },
   {
     name: 'outlines the whole of a queued message that ends with a short text',
@@ -240,7 +274,8 @@ it.each([
     content: [longTextPart],
     undelivered: false,
     isMobile: false,
-    expected: outlined('10px 14px 0px', 1),
+    // Below the text: 10px, the 32px fold button, and the outline.
+    expected: outlined('10px 14px 0px', 1, 43),
   },
   {
     name: 'draws no outline around a read message',
@@ -290,46 +325,46 @@ function widthOf(selector: string) {
 
 it.each([
   {
-    name: 'a desktop',
+    name: 'a large image on a desktop',
     width: 1000,
     isMobile: false,
-    expected: { frame: 590, image: 560 },
+    image: largeImagePart,
+    expected: { frame: 590, image: { width: 560, height: 420 } },
   },
   {
-    name: 'a phone',
+    name: 'a large image on a phone',
     width: 390,
     isMobile: true,
-    expected: { frame: 359, image: 329 },
+    image: largeImagePart,
+    expected: { frame: 359, image: { width: 329, height: 247 } },
+  },
+  {
+    name: 'a tall image limited by its height',
+    width: 1000,
+    isMobile: false,
+    image: tallImagePart,
+    expected: { frame: 390, image: { width: 360, height: 480 } },
   },
 ])(
-  'fits a large image inside the outline on $name',
-  async ({ width, isMobile, expected }) => {
-    await renderQueuedLargeImage(width, { isMobile })
+  'fits the outline to $name',
+  async ({ width, isMobile, image, expected }) => {
+    await renderQueuedLargeImage(width, { isMobile }, [], image)
 
-    const widths = () => ({
-      frame: widthOf('.chat-user-frame'),
-      image: widthOf('.chat-user-image'),
-    })
-    expect(widths()).toEqual(expected)
+    const sizes = () => {
+      const bounds = container
+        .querySelector('.chat-user-image')
+        ?.getBoundingClientRect()
+      return {
+        frame: widthOf('.chat-user-frame'),
+        image: {
+          width: Math.round(bounds?.width ?? 0),
+          height: Math.round(bounds?.height ?? 0),
+        },
+      }
+    }
+    expect(sizes()).toEqual(expected)
   },
 )
-
-it('fits the outline to a tall image limited by its height', async () => {
-  const source =
-    'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22900%22 height=%221200%22/%3E'
-  await renderQueuedLargeImage(1000, {}, [], { ...imagePart, source })
-
-  const sizes = () => {
-    const image = container
-      .querySelector('.chat-user-image')
-      ?.getBoundingClientRect()
-    return {
-      frame: widthOf('.chat-user-frame'),
-      image: { width: image?.width, height: image?.height },
-    }
-  }
-  expect(sizes()).toEqual({ frame: 390, image: { width: 360, height: 480 } })
-})
 
 it('puts Show all right under its text at the full width of the outline', async () => {
   await renderQueuedLargeImage(1000, {}, [longTextPart])
