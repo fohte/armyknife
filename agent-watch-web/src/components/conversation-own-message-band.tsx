@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { subscribeUserScroll } from '#components/conversation-user-scroll'
 import { formatMessageTime } from '#components/message-time'
@@ -22,12 +22,19 @@ type BandMessage = OwnMessageKey & {
   text: string
 }
 
-// What stays in the band after a move from it: `from` until the message moved
-// to is on the page, then `to`, read from `element`.
+type Band = {
+  message: BandMessage | null
+  // Where ↑ and ↓ count from.
+  origin: OwnMessageKey | null
+}
+
+// The own message last moved to, until a scroll. The band stays `before` until
+// that message is on the page as `element`.
 type Pin = {
-  from: BandMessage
-  to: BandMessage
+  before: Band
+  to: OwnMessageKey
   element?: HTMLElement
+  text?: string | undefined
 }
 
 function fromEntry({
@@ -50,7 +57,7 @@ function fromElement(element: HTMLElement): BandMessage {
   }
 }
 
-function findPinned(scroll: HTMLElement, { to, element }: Pin) {
+function findPinned(scroll: HTMLElement, { to, element, text }: Pin) {
   const messages = ownMessagesIn(scroll)
   if (
     element === undefined ||
@@ -62,18 +69,18 @@ function findPinned(scroll: HTMLElement, { to, element }: Pin) {
   // A message queued from the terminal has nothing that lasts: its position
   // shifts, and it becomes another element with an id once it is read.
   const sameText = (message: HTMLElement) =>
-    message.dataset['ownMessageFirstLine'] === to.text
+    message.dataset['ownMessageFirstLine'] === text
   return messages.includes(element) && sameText(element)
     ? element
     : messages.findLast(sameText)
 }
 
-// The last of yours that starts above the bottom edge of the band, while all of
-// it is above the screen. A later one under the band counts, so that the band
-// of an earlier one never covers the start of its reply.
+// The last of yours starting above the band's bottom edge, if hidden. A later
+// one under the band counts, so the band never covers the start of its reply.
 function findHiddenOwnMessage(
   scroll: HTMLElement,
   source: OwnMessageSource | undefined,
+  moved: boolean,
 ): BandMessage | null {
   const viewportTop = scroll.getBoundingClientRect().top + scroll.clientTop
   const bandBottom =
@@ -121,18 +128,37 @@ function findHiddenOwnMessage(
     )
     return last === undefined ? null : fromEntry(last)
   }
+  // Until a scroll after a move, the band covers what is left of the previous
+  // message. The extra pixel absorbs scroll rounding.
+  const hiddenAbove = moved ? bandBottom + 1 : viewportTop
   return message === undefined ||
-    message.getBoundingClientRect().bottom > viewportTop
+    message.getBoundingClientRect().bottom > hiddenAbove
     ? null
     : fromElement(message)
+}
+
+const NO_BAND: Band = { message: null, origin: null }
+
+function isSameBand(a: Band, b: Band) {
+  return (
+    a.message?.id === b.message?.id &&
+    a.message?.displayIndex === b.message?.displayIndex &&
+    a.message?.queuedPromptId === b.message?.queuedPromptId &&
+    a.message?.time === b.message?.time &&
+    a.message?.text === b.message?.text &&
+    a.origin?.id === b.origin?.id &&
+    a.origin?.displayIndex === b.origin?.displayIndex &&
+    a.origin?.queuedPromptId === b.origin?.queuedPromptId
+  )
 }
 
 function useBandMessage(
   scrollRef: { current: HTMLDivElement | null },
   source: OwnMessageSource | undefined,
-  subscribeMoves: (listener: () => void) => () => void,
+  subscribeMoves: (listener: (target?: OwnMessageKey) => void) => () => void,
 ) {
-  const [found, setFound] = useState<BandMessage | null>(null)
+  const [band, setBand] = useState(NO_BAND)
+  const bandRef = useRef(band)
   const sourceRef = useRef(source)
   sourceRef.current = source
   const pinRef = useRef<Pin | null>(null)
@@ -147,40 +173,38 @@ function useBandMessage(
     ) {
       return
     }
-    const update = () => {
+    const readBand = (): Band => {
       let pin = pinRef.current
       if (pin !== null) {
         const element = findPinned(scroll, pin)
         if (element !== undefined) {
           pin.element = element
-          pin.to = fromElement(element)
+          pin.to = ownMessageKeyOf(element)
+          pin.text = element.dataset['ownMessageFirstLine']
         } else if (pin.element !== undefined && pin.to.id === undefined) {
           // A queued message can be taken back, leaving nothing to stay on.
           pin = pinRef.current = null
         }
       }
-      const next =
-        pin === null
-          ? findHiddenOwnMessage(scroll, sourceRef.current)
-          : pin.element !== undefined
-            ? pin.to
-            : pin.from
-      setFound((previous) =>
-        previous !== null &&
-        next !== null &&
-        previous.id === next.id &&
-        previous.displayIndex === next.displayIndex &&
-        previous.queuedPromptId === next.queuedPromptId &&
-        previous.time === next.time &&
-        previous.text === next.text
-          ? previous
-          : next,
+      if (pin !== null && pin.element === undefined) return pin.before
+      const message = findHiddenOwnMessage(
+        scroll,
+        sourceRef.current,
+        pin !== null,
       )
+      return { message, origin: pin?.to ?? message }
+    }
+    const update = () => {
+      const next = readBand()
+      if (isSameBand(bandRef.current, next)) return
+      bandRef.current = next
+      setBand(next)
     }
     updateRef.current = update
-    const unpin = () => {
-      if (pinRef.current === null) return
-      pinRef.current = null
+    const onMove = (target?: OwnMessageKey) => {
+      if (target === undefined && pinRef.current === null) return
+      pinRef.current =
+        target === undefined ? null : { before: bandRef.current, to: target }
       update()
     }
     const onUserScroll = () => {
@@ -191,7 +215,7 @@ function useBandMessage(
       ) {
         return
       }
-      unpin()
+      onMove()
     }
 
     const resizeObserver = new ResizeObserver(update)
@@ -216,7 +240,7 @@ function useBandMessage(
     })
     scroll.addEventListener('scroll', update, { passive: true })
     const unsubscribeUserScroll = subscribeUserScroll(scroll, onUserScroll)
-    const unsubscribeMoves = subscribeMoves(unpin)
+    const unsubscribeMoves = subscribeMoves(onMove)
     update()
 
     return () => {
@@ -233,12 +257,7 @@ function useBandMessage(
     updateRef.current()
   }, [source?.prefix, source?.latest, source?.complete, source?.gap])
 
-  const pin = useCallback((from: BandMessage, to: BandMessage) => {
-    pinRef.current = { from, to }
-    updateRef.current()
-  }, [])
-
-  return { message: found, pin }
+  return band
 }
 
 // Holds the state of the band so that scrolling renders nothing else.
@@ -253,7 +272,7 @@ export function ConversationOwnMessageBand({
   source?: OwnMessageSource | undefined
   move: ReturnType<typeof useOwnMessageMove>
 }) {
-  const { message, pin } = useBandMessage(
+  const { message, origin } = useBandMessage(
     scrollRef,
     source,
     move.subscribeMoves,
@@ -266,25 +285,22 @@ export function ConversationOwnMessageBand({
     waitingForList || source?.opening === true ? (
       <OwnMessageLoading key="loading" />
     ) : null
-  if (hidden || message === null) return loading
+  if (hidden || message === null || origin === null) return loading
 
-  const go = (target: OwnMessageKey, to: BandMessage) => {
-    if (move.moveTo(target)) pin(message, to)
-  }
   const step = (up: boolean) => {
     if (source?.linkOpening === true) return
     move.request(
       up,
-      () => move.neighbor(message, up),
+      () => move.neighbor(origin, up),
       (target) => {
-        go(target, fromEntry(target))
+        move.moveTo(target)
       },
     )
   }
   // While a message is opening, ↑ and ↓ count from it.
-  const origin = move.openingMessage() ?? message
+  const from = move.openingMessage() ?? origin
   const hasNone = (up: boolean) =>
-    source !== undefined && ownNeighbor(source, origin, up) === null
+    source !== undefined && ownNeighbor(source, from, up) === null
 
   return (
     <>
@@ -302,7 +318,7 @@ export function ConversationOwnMessageBand({
           scroll.scrollBy({ top: event.deltaY })
         }}
         onSelect={() => {
-          if (source?.linkOpening !== true) go(message, message)
+          if (source?.linkOpening !== true) move.moveTo(message)
         }}
         onPrevious={() => {
           step(true)

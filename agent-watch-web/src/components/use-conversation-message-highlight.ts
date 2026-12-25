@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 
 import { parseCardMessageId } from '#card-references'
+import { isOwnMessageJump } from '#components/use-own-message-jump'
 import type { ChatItem } from '#types'
 
 export const conversationMessageHighlightDurationMs = 1_500
@@ -41,6 +42,8 @@ type UseConversationMessageHighlightOptions = {
   linkedMessage: LinkedConversationMessage | null
   messages: readonly ChatItem[]
   scrollRef: { current: HTMLDivElement | null }
+  // Scrolls to an own message opened by a move.
+  placeOwnMessage: (message: HTMLElement) => void
 }
 
 export function useConversationMessageHighlight({
@@ -51,6 +54,7 @@ export function useConversationMessageHighlight({
   linkedMessage,
   messages,
   scrollRef,
+  placeOwnMessage,
 }: UseConversationMessageHighlightOptions) {
   const highlightedMessage = useRef<HTMLElement | null>(null)
   const timeout = useRef<number | null>(null)
@@ -80,7 +84,8 @@ export function useConversationMessageHighlight({
         'data-conversation-message-highlighted',
       )
       if (shouldScroll) {
-        target.scrollIntoView({ block: 'center', behavior: 'instant' })
+        if (isOwnMessageJump(linkedMessage)) placeOwnMessage(target)
+        else target.scrollIntoView({ block: 'center', behavior: 'instant' })
       }
       target.setAttribute('data-conversation-message-highlighted', 'true')
       highlightedMessage.current = target
@@ -129,5 +134,6 @@ export function useConversationMessageHighlight({
     linkedMessageLookupFailed,
     messages,
     scrollRef,
+    placeOwnMessage,
   ])
 }

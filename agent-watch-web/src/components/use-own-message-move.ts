@@ -30,6 +30,9 @@ export type OwnMessageSource = OwnMessageParts & {
   setError: (message: string) => void
 }
 
+// The space between messages, kept above the one moved to.
+const spaceAboveTargetPx = 14
+
 // A move up or down, kept while the list cannot tell its target.
 type Press = {
   up: boolean
@@ -77,7 +80,7 @@ export function useOwnMessageMove(
   // The presses waiting for the list, in order, or null when none does.
   const pressesRef = useRef<Press[] | null>(null)
   const waitingListenersRef = useRef(new Set<(waiting: boolean) => void>())
-  const listenersRef = useRef(new Set<() => void>())
+  const listenersRef = useRef(new Set<(target?: OwnMessageKey) => void>())
 
   const clearHighlight = useCallback(() => {
     const highlight = highlightRef.current
@@ -109,16 +112,34 @@ export function useOwnMessageMove(
     setPresses(null)
   }, [setPresses])
 
-  // Tells the listeners that the conversation has been moved.
-  const announceMove = useCallback(() => {
-    for (const listener of listenersRef.current) listener()
+  // Tells the listeners that the conversation has been moved, and to which own
+  // message if to one.
+  const announceMove = useCallback((target?: OwnMessageKey) => {
+    for (const listener of listenersRef.current) listener(target)
   }, [])
 
-  const subscribeMoves = useCallback((listener: () => void) => {
-    listenersRef.current.add(listener)
-    return () => {
-      listenersRef.current.delete(listener)
-    }
+  const subscribeMoves = useCallback(
+    (listener: (target?: OwnMessageKey) => void) => {
+      listenersRef.current.add(listener)
+      return () => {
+        listenersRef.current.delete(listener)
+      }
+    },
+    [],
+  )
+
+  // Puts an own message at the top of the conversation, clear of the band,
+  // which the first of yours has no use for.
+  const place = useCallback((message: HTMLElement) => {
+    const list = sourceRef.current?.read()
+    const first = list?.complete === true ? list.entries[0] : undefined
+    const space = `${String(spaceAboveTargetPx)}px`
+    message.style.scrollMarginTop =
+      first !== undefined && isOwnMessageElement(first, message)
+        ? space
+        : `calc(var(--own-message-band-height, 0px) + ${space})`
+    message.scrollIntoView({ block: 'start', behavior: 'instant' })
+    message.style.scrollMarginTop = ''
   }, [])
 
   // For what takes the conversation from outside, so no move is waited for.
@@ -147,7 +168,7 @@ export function useOwnMessageMove(
         if (source.opening && openingRef.current === entry.id) return false
       }
       replace()
-      announceMove()
+      announceMove(entry)
       if (message === undefined) {
         if (entry.id === undefined) return false
         openingRef.current = entry.id
@@ -156,7 +177,7 @@ export function useOwnMessageMove(
         return true
       }
       lastTargetRef.current = message.dataset['messageId'] ?? message
-      message.scrollIntoView({ block: 'center', behavior: 'instant' })
+      place(message)
       clearHighlight()
       // Only one message is framed at a time, so drop the frame a link left.
       scrollContainer
@@ -174,7 +195,7 @@ export function useOwnMessageMove(
       }
       return true
     },
-    [announceMove, clearHighlight, replace, scrollRef],
+    [announceMove, clearHighlight, place, replace, scrollRef],
   )
 
   // The message being opened, which the band and the screen do not show yet.
@@ -278,6 +299,7 @@ export function useOwnMessageMove(
   return useMemo(
     () => ({
       moveTo,
+      place,
       request,
       openingMessage,
       neighbor,
@@ -292,6 +314,7 @@ export function useOwnMessageMove(
     }),
     [
       moveTo,
+      place,
       request,
       openingMessage,
       neighbor,
