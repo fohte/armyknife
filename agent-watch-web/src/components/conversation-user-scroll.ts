@@ -10,6 +10,14 @@ export const userScrollKeys: readonly string[] = [
   ' ',
 ]
 
+// The keys that still scroll with ⌘ or Ctrl held.
+const modifiedScrollKeys: readonly string[] = [
+  'ArrowDown',
+  'ArrowUp',
+  'End',
+  'Home',
+]
+
 // Calls `onUserScroll` on the input that scrolls `scroll`. The `scroll` event
 // would also report the scrolls made to move or to keep the place.
 export function subscribeUserScroll(
@@ -22,9 +30,9 @@ export function subscribeUserScroll(
   const onKeyDown = (event: KeyboardEvent) => {
     if (
       event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      !userScrollKeys.includes(event.key) ||
+      !(
+        event.ctrlKey || event.metaKey ? modifiedScrollKeys : userScrollKeys
+      ).includes(event.key) ||
       (event.target instanceof Element &&
         event.target.closest(
           event.key === ' '

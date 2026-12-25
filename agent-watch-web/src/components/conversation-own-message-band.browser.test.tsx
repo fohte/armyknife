@@ -445,9 +445,30 @@ it.each([
     expected: secondBand,
   },
   {
-    name: 'a key with a modifier',
+    name: 'an arrow key with ⌘',
     input: () => {
       dispatchOnScroll(keyDown('ArrowUp', { metaKey: true }))
+    },
+    expected: firstBand,
+  },
+  {
+    name: 'Home with Ctrl',
+    input: () => {
+      dispatchOnScroll(keyDown('Home', { ctrlKey: true }))
+    },
+    expected: firstBand,
+  },
+  {
+    name: 'a page key with Ctrl',
+    input: () => {
+      dispatchOnScroll(keyDown('PageUp', { ctrlKey: true }))
+    },
+    expected: secondBand,
+  },
+  {
+    name: 'an arrow key with ⌥',
+    input: () => {
+      dispatchOnScroll(keyDown('ArrowLeft', { altKey: true }))
     },
     expected: secondBand,
   },
