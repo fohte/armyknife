@@ -4,12 +4,14 @@ import '#components/inbox-filter.css'
 import '#components/inbox-filter-mobile.css'
 import '#components/inbox-filter-saved-views.css'
 import '#components/nav-session-list.css'
+import '#components/wait-palette.css'
+import '#components/wait-palette-mobile.css'
 
 import { Button } from '@fohte/ui/button'
 import { act, createRef, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
 
 import { CommandCode } from '#components/command-code'
 
@@ -105,27 +107,75 @@ function renderButtons(children: ReactNode) {
 
 const ring = 'solid 2px rgb(161, 161, 170) offset 2px'
 
+async function readOutlineAroundTab(element: HTMLElement) {
+  const before = await readOutline(element)
+  await act(async () => userEvent.tab())
+  return { before, focused: await readOutline(element) }
+}
+
 it.each([
-  { name: 'plain', variant: 'plain', expected: ring },
-  { name: 'bordered', variant: 'default', expected: ring },
-] as const)(
-  'outlines a $name button only while the keyboard focuses it',
-  async ({ variant, expected }) => {
-    const [button] = renderButtons(<Button variant={variant}>More</Button>)
+  {
+    name: 'plain button',
+    content: <Button variant="plain">More</Button>,
+    shellClass: 'agent-watch-shell',
+    expected: ring,
+  },
+  {
+    name: 'bordered button',
+    content: <Button>More</Button>,
+    shellClass: 'agent-watch-shell',
+    expected: ring,
+  },
+  {
+    name: 'button element in the shell',
+    content: <button type="button">More</button>,
+    shellClass: 'agent-watch-shell',
+    expected: ring,
+  },
+  {
+    name: 'button element outside the shell',
+    content: <button type="button">More</button>,
+    shellClass: '',
+    expected: ring,
+  },
+  {
+    name: '`@fohte/ui` button outside the shell',
+    content: <Button>More</Button>,
+    shellClass: '',
+    expected: 'none',
+  },
+])(
+  'gives a $name the expected outline only while the keyboard focuses it',
+  async ({ content, shellClass, expected }) => {
+    container.className = shellClass
+    const [button] = renderButtons(content)
     if (button === undefined) throw new Error('Expected the button to render')
 
-    const readOutlineAroundTab = async () => {
-      const before = await readOutline(button)
-      await act(async () => userEvent.tab())
-      return { before, focused: await readOutline(button) }
-    }
-
-    expect(await readOutlineAroundTab()).toEqual({
+    expect(await readOutlineAroundTab(button)).toEqual({
       before: 'none',
       focused: expected,
     })
   },
 )
+
+it('outlines the Cancel button of the Wait palette on a phone', async () => {
+  const { innerWidth, innerHeight } = window
+  onTestFinished(() => page.viewport(innerWidth, innerHeight))
+  await page.viewport(390, 844)
+  const [button] = renderButtons(
+    <div className="wait-palette-overlay" data-mobile="true">
+      <button type="button" className="wait-palette-cancel">
+        Cancel
+      </button>
+    </div>,
+  )
+  if (button === undefined) throw new Error('Expected the button to render')
+
+  expect(await readOutlineAroundTab(button)).toEqual({
+    before: 'none',
+    focused: ring,
+  })
+})
 
 const transparent = 'rgba(0, 0, 0, 0)'
 const active = 'rgb(63, 63, 70)'
@@ -358,14 +408,17 @@ it('outlines the delete button of a saved view without lighting up its row', asy
 
 it('shows no outline after a mouse click, even when the click moves focus', async () => {
   const targetRef = createRef<HTMLButtonElement>()
-  const [clickedButton, movingButton, targetButton] = renderButtons(
-    <>
-      <Button>Stay</Button>
-      <Button onClick={() => targetRef.current?.focus()}>Move</Button>
-      <Button ref={targetRef}>Target</Button>
-    </>,
-  )
+  const [elementButton, clickedButton, movingButton, targetButton] =
+    renderButtons(
+      <>
+        <button type="button">Element</button>
+        <Button>Stay</Button>
+        <Button onClick={() => targetRef.current?.focus()}>Move</Button>
+        <Button ref={targetRef}>Target</Button>
+      </>,
+    )
   if (
+    elementButton === undefined ||
     clickedButton === undefined ||
     movingButton === undefined ||
     targetButton === undefined
@@ -373,7 +426,12 @@ it('shows no outline after a mouse click, even when the click moves focus', asyn
     throw new Error('Expected all buttons to render')
   }
 
-  const clickBothButtons = async () => {
+  const clickButtons = async () => {
+    await act(async () => userEvent.click(elementButton))
+    const element = {
+      focused: document.activeElement === elementButton,
+      outline: await readOutline(elementButton),
+    }
     await act(async () => userEvent.click(clickedButton))
     const clicked = {
       focused: document.activeElement === clickedButton,
@@ -384,10 +442,11 @@ it('shows no outline after a mouse click, even when the click moves focus', asyn
       focused: document.activeElement === targetButton,
       outline: await readOutline(targetButton),
     }
-    return { clicked, moved }
+    return { element, clicked, moved }
   }
 
-  expect(await clickBothButtons()).toEqual({
+  expect(await clickButtons()).toEqual({
+    element: { focused: true, outline: 'none' },
     clicked: { focused: true, outline: 'none' },
     moved: { focused: true, outline: 'none' },
   })
