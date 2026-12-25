@@ -117,13 +117,18 @@ export function useConversationPaneData({
     actionsError.current = null
     setError(null)
   }, [actionsError])
+  // A page of the linked window says nothing about a latest side that has never
+  // loaded, so the error of that one stays.
+  const clearWindowErrors = useCallback(() => {
+    if (conversationSessionId.current === sessionId) clearErrors()
+  }, [clearErrors, sessionId])
   const linkedMessageWindow = useLinkedMessageWindow({
     sessionId,
-    conversationSessionId,
+    holdNewer: loading || messagesLoadedAt === null,
     conversationRef,
     setLoading,
     setError,
-    clearErrors,
+    clearErrors: clearWindowErrors,
     onMessageMissing: onLinkedMessageMissing,
     pageLimit: INITIAL_MESSAGE_LIMIT,
   })
@@ -329,18 +334,23 @@ export function useConversationPaneData({
         updateConversation(refreshedConversation)
         setCheckedLinkRequestId(linkedMessageRequestId)
       }
+      // A window opened while the latest side failed to load is placed by the
+      // first latest side that arrives.
       if (
-        linkedRefresh.kind === 'lookup' &&
-        linkedRefresh.messageResult.isOk()
+        (linkedRefresh.kind === 'lookup' &&
+          linkedRefresh.messageResult.isOk()) ||
+        (loadedConversation === null && refreshedConversation !== null)
       ) {
         const latestConversation =
           refreshedConversation ??
           (conversationSessionId.current === sessionId
             ? conversationRef.current
             : EMPTY_CONVERSATION)
-        const linkedMessageIsLoaded = latestConversation.messages.some(
-          (message) => messageHasId(message, linkedRefresh.aroundMessageId),
-        )
+        const linkedMessageIsLoaded =
+          linkedRefresh.kind === 'lookup' &&
+          latestConversation.messages.some((message) =>
+            messageHasId(message, linkedRefresh.aroundMessageId),
+          )
         if (linkedMessageIsLoaded) {
           exitLinkedWindow()
         } else if (
