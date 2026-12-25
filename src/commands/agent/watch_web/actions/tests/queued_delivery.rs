@@ -267,6 +267,7 @@ enum OtherRow {
     Queued,
     Held,
     TodoAnswer,
+    NotDelivered,
 }
 
 #[rstest]
@@ -280,6 +281,7 @@ enum OtherRow {
 )]
 #[case::held(OtherRow::Held, ok(), interrupted_calls())]
 #[case::todo_answer(OtherRow::TodoAnswer, ok(), interrupted_calls())]
+#[case::not_delivered(OtherRow::NotDelivered, ok(), interrupted_calls())]
 #[tokio::test]
 async fn codex_send_now_needs_a_sender_for_every_message_it_drops(
     #[case] other: OtherRow,
@@ -297,6 +299,13 @@ async fn codex_send_now_needs_a_sender_for_every_message_it_drops(
             "second",
             Some(store::WatchWebActionEventKind::TodoCompleted),
         ),
+        OtherRow::NotDelivered => {
+            insert_held(&action_context, 2, "second");
+            let dir = sessions_dir(&action_context);
+            let id = store::watch_web_queued_prompts_from(&dir, SESSION_ID).unwrap()[0].id;
+            held_prompts::claim(&dir, SESSION_ID, id, Utc::now()).unwrap();
+            held_prompts::finish(&dir, SESSION_ID, id, false).unwrap();
+        }
     }
     let (started, release) = action_context.block_next_message();
     let sender = tokio::spawn(
