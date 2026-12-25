@@ -145,6 +145,7 @@
 }
 
 .new-session-panel .composer-shell .composer-attachments.composer-attachments {
+  position: static;
   max-height: none;
   overflow: visible;
   padding: 4px 6px 10px;

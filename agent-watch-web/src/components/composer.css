@@ -62,9 +62,13 @@
   height: 64px;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
-  overflow: hidden;
   border-radius: var(--aw-radius);
   background: var(--aw-bg-app);
+}
+
+/* Clipping an image preview would also clip the focus ring around it. */
+.composer-attachment-preview:has(> .composer-attachment-name) {
+  overflow: hidden;
 }
 
 .composer-attachment-image-trigger,
@@ -73,6 +77,11 @@
   height: 100%;
   border-radius: inherit;
   object-fit: cover;
+}
+
+/* Keeps the focus ring in view when focus scrolls the list. */
+.composer-attachment-image-trigger {
+  scroll-margin-block: 4px;
 }
 
 .composer-attachment-name {
@@ -218,13 +227,17 @@
 }
 
 .composer-shell[data-mobile='true'] .composer-attachments {
+  /* `top` and the uneven block padding leave room for the focus ring below the
+     last image without moving the images or the textarea. */
+  position: relative;
+  top: 4px;
   min-height: 0;
   flex: 0 1 auto;
   gap: 12px;
   max-height: min(30dvh, 144px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 10px 15px 15px 10px;
+  padding: 6px 15px 19px 10px;
 }
 
 .composer-shell[data-mobile='true'] .composer-attachment {
