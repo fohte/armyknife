@@ -751,17 +751,17 @@ async fn cancel_returns_the_message_again_when_repeated(action_context: ActionCo
 #[rstest]
 #[tokio::test]
 async fn cancelled_held_message_is_not_shown(action_context: ActionContext) {
-    // The row keeps `resolved = 0`, as it does after a cancel by an older watch-web.
+    // Cancelling leaves `resolved = 0` in the row.
     let mut running = session(SESSION_ID);
     running.status = SessionStatus::Running;
     save_with_empty_transcript(&action_context, running);
     insert_held(&action_context, 1, "first");
 
-    let status = post_action(&action_context, 1, "cancel").await["status"].clone();
+    let response = post_action(&action_context, 1, "cancel").await;
 
     assert_eq!(
-        (status, conversation(&action_context).await),
-        (json!(StatusCode::OK.as_u16()), json!([])),
+        (response, conversation(&action_context).await),
+        (cancelled_first(), json!([])),
     );
 }
 

@@ -380,8 +380,8 @@ pub(super) fn query_queued_prompts(
                     .map(|data| serde_json::from_str(&data))
                     .transpose()?,
                 attachments: serde_json::from_str(&attachments)?,
-                // Nothing waits on a cancelled message, and an older watch-web cancels
-                // without setting the column.
+                // Nothing waits on a cancelled message, though cancelling leaves the column
+                // unset.
                 resolved: resolved || hold == Some(WatchWebPromptHold::Cancelled),
                 receiver_pid,
                 sent_at: DateTime::parse_from_rfc3339(&sent_at)?.with_timezone(&Utc),
