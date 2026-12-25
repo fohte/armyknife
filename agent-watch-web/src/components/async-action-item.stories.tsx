@@ -1327,6 +1327,7 @@ export const UntilDoneSetToast: Story = {
 
 export const UntilDoneSetActivity: Story = {
   name: 'Activity links the saved wait to the session it was set on.',
+  decorators: [inActivityList],
   args: {
     action: untilDoneSet,
     form: 'row',
