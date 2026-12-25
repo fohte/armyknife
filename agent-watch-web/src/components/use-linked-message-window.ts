@@ -33,6 +33,8 @@ type RefreshLinkedMessageWindowOptions = {
   loadedConversation: ConversationResponse | null
   pendingPromptIdsQuery: string
   isCurrent: () => boolean
+  // A keyboard jump reads from a window that a failure has to leave open.
+  keepWindowOnFailure: boolean
 }
 
 export type LinkedMessageWindowRefresh =
@@ -202,6 +204,7 @@ export function useLinkedMessageWindow({
         loadedConversation,
         pendingPromptIdsQuery,
         isCurrent,
+        keepWindowOnFailure,
       } = options
       if (
         requestedLinkedMessageId !== lastRequestedLinkedMessageIdRef.current ||
@@ -226,7 +229,6 @@ export function useLinkedMessageWindow({
       }
       if (requestedLinkedMessageId === null) return { kind: 'unchanged' }
       if (failedLinkedMessageIdRef.current === requestedLinkedMessageId) {
-        if (linkedWindowRef.current) exitLinkedWindow()
         return { kind: 'unchanged' }
       }
 
@@ -315,13 +317,12 @@ export function useLinkedMessageWindow({
           cursorStart + linkedWindowDisplayOffsetRef.current
         setNewerStart(newerStartRef.current)
         moveLatestStart(Math.max(cursorStart, latestSideStart))
+      } else if (!messageNotFound) {
+        if (!keepWindowOnFailure) exitLinkedWindow()
+        failedLinkedMessageIdRef.current = aroundMessageId
       } else {
         exitLinkedWindow()
-        if (!messageNotFound) {
-          failedLinkedMessageIdRef.current = aroundMessageId
-        } else {
-          notifyMessageMissing()
-        }
+        notifyMessageMissing()
       }
 
       return linkedMessageWindowRefresh
