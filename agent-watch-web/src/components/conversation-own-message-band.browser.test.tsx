@@ -212,7 +212,18 @@ it('shows your message that comes after the messages not loaded yet', async () =
   expect(band()).toEqual(secondBand)
 })
 
-it('treats the wheel over the band as the wheel over the conversation', async () => {
+it.each([
+  {
+    name: 'treats the wheel over the band as the wheel over the conversation',
+    ctrlKey: false,
+    expected: { scrolled: 100, dismissed: 1 },
+  },
+  {
+    name: 'leaves a zoom over the band to the browser',
+    ctrlKey: true,
+    expected: { scrolled: 0, dismissed: 0 },
+  },
+])('$name', async ({ ctrlKey, expected }) => {
   const onDismiss = vi.fn()
   await render({
     linkedMessageMissing: true,
@@ -222,7 +233,7 @@ it('treats the wheel over the band as the wheel over the conversation', async ()
   const before = scroll.scrollTop
   act(() => {
     find('.own-message-band').dispatchEvent(
-      new WheelEvent('wheel', { bubbles: true, deltaY: -100 }),
+      new WheelEvent('wheel', { bubbles: true, deltaY: -100, ctrlKey }),
     )
   })
   await nextFrames()
@@ -231,7 +242,7 @@ it('treats the wheel over the band as the wheel over the conversation', async ()
     scrolled: Math.round(before - scroll.scrollTop),
     dismissed: onDismiss.mock.calls.length,
   })
-  expect(actual()).toEqual({ scrolled: 100, dismissed: 1 })
+  expect(actual()).toEqual(expected)
 })
 
 it('brings your message to the middle when the band is pressed', async () => {
