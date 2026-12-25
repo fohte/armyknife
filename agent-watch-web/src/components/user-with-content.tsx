@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 
 import { CommandResult } from '#components/command-result'
 import { parseCommandResult } from '#components/command-result-message'
+import { FoldedUserText } from '#components/folded-user-text'
 import { ImageLightbox } from '#components/image-lightbox'
 import { MarkdownMessage } from '#components/markdown-message'
 import { MessageActions } from '#components/message-actions'
@@ -132,6 +133,9 @@ export function UserWithContent({
     : message.from != null && message.from !== ''
       ? `From ${message.from}`
       : 'You'
+  const messageId = 'id' in message ? message.id : undefined
+  // The id of a queued prompt stays when the message is delivered.
+  const textId = message.queuedPromptId ?? messageId
   const rewindId =
     message.type === 'user' || message.type === 'user_with_content'
       ? message.rewindId
@@ -144,7 +148,7 @@ export function UserWithContent({
           : 'chat-user-group chat-command-result'
       }
       data-conversation-index={conversationIndex}
-      data-message-id={'id' in message ? message.id : undefined}
+      data-message-id={messageId}
       data-command-result={commandResult === null ? undefined : 'true'}
       data-command-output-highlighted={
         commandOutputHighlighted ? 'true' : undefined
@@ -261,12 +265,27 @@ export function UserWithContent({
         {commandResult === null ? (
           content.map((part, partIndex) =>
             part.type === 'text' ? (
-              <MarkdownMessage
-                className="chat-user-message"
-                key={`text-${String(partIndex)}`}
-              >
-                {part.text}
-              </MarkdownMessage>
+              isOwnMessage ? (
+                <FoldedUserText
+                  key={`text-${String(partIndex)}`}
+                  storageKey={
+                    textId === undefined
+                      ? undefined
+                      : JSON.stringify([sessionId, textId, partIndex])
+                  }
+                >
+                  <MarkdownMessage className="chat-user-message">
+                    {part.text}
+                  </MarkdownMessage>
+                </FoldedUserText>
+              ) : (
+                <MarkdownMessage
+                  className="chat-user-message"
+                  key={`text-${String(partIndex)}`}
+                >
+                  {part.text}
+                </MarkdownMessage>
+              )
             ) : part.type === 'image' ? (
               <UserImage
                 key={`image-${String(partIndex)}`}

@@ -53,6 +53,10 @@ function snapshot() {
           }
           return [child]
         })
+        .map(
+          (child) =>
+            child.querySelector(':scope > * > * > .chat-user-message') ?? child,
+        )
         .map((child) => {
           const image = child.querySelector('img')
           return {
