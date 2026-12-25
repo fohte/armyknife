@@ -22,7 +22,9 @@ const nonTextInputTypes = new Set([
   'submit',
 ])
 
-function isEditableElement(target: EventTarget | null): target is HTMLElement {
+export function isEditableElement(
+  target: EventTarget | null,
+): target is HTMLElement {
   return (
     target instanceof HTMLElement &&
     ((target instanceof HTMLInputElement &&

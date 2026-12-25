@@ -2738,6 +2738,49 @@ describe('on a phone', () => {
     },
   )
 
+  // A tap as a finger makes it, which moves no focus when synthesized.
+  async function tap(target: HTMLElement) {
+    act(() => {
+      target.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerType: 'touch',
+        }),
+      )
+      for (const type of ['mousedown', 'mouseup', 'click']) {
+        target.dispatchEvent(
+          new MouseEvent(type, { bubbles: true, cancelable: true }),
+        )
+      }
+    })
+    await settle()
+  }
+
+  it('does what a button tapped in a settled item does, then moves on', async () => {
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue()
+    replyText = '```sh\necho reply\n```'
+    await render([session('a', [1]), session('b', [1])])
+    await clickRow('item')
+    await focus(replyField)
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+    const typing = readShell()
+    await tap(element('.inbox-item-pane-reply .syntax-code-block-copy-button'))
+
+    const actual = () => ({
+      typing,
+      copied: writeText.mock.calls,
+      left: readShell(),
+    })
+    expect(actual()).toEqual({
+      typing: { screen: 'item', item: 'Check a 1' },
+      copied: [['echo reply\n']],
+      left: { screen: 'item', item: 'Check b 1' },
+    })
+    writeText.mockRestore()
+  })
+
   it('returns to the list after merging the last item', async () => {
     respondToOperation = () => Promise.resolve(json({ result: 'merged' }))
     await render([mergeSession()])

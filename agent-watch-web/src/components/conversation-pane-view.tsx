@@ -37,6 +37,7 @@ import {
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
 import { useConversationPaneTimeline } from '#components/use-conversation-pane-timeline'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
+import { useKeyboardDismiss } from '#components/use-keyboard-dismiss'
 import { useMobileMessageActions } from '#components/use-mobile-message-actions'
 import { useSessionReplyComposer } from '#components/use-session-reply-composer'
 import type { RewindMode } from '#types'
@@ -194,6 +195,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     scrollRef: conversationScrollRef,
   } = useConversationPaneScrolling(props)
   const paneRef = useRef<HTMLElement>(null)
+  const keyboardDismiss = useKeyboardDismiss(isMobile)
   const keyboard = useConversationKeyboard({
     isMobile,
     paneRef,
@@ -274,6 +276,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
       data-mobile={isMobile ? 'true' : undefined}
       aria-label={`Conversation with ${session.title}`}
       {...dragHandlers}
+      {...keyboardDismiss}
     >
       {fileDropActive || isFileDragActive ? (
         <FileDropIndicator
