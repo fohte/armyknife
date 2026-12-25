@@ -37,7 +37,7 @@ import { useConversationMessageHighlight } from '#components/use-conversation-me
 import { useConversationPaneActionsData } from '#components/use-conversation-pane-actions-data'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationPanels } from '#components/use-conversation-panels'
-import type { OwnMessageSource } from '#components/use-own-message-keyboard-navigation'
+import type { OwnMessageSource } from '#components/use-own-message-move'
 import {
   createReferencedItemStores,
   ReferencedItemsContext,
@@ -984,15 +984,17 @@ function wholeConversationSource(
   sessionId: string,
   messages: readonly ChatItem[],
 ): OwnMessageSource {
+  const entries = ownEntries([...messages], 0, 0)
   return {
     sessionId,
-    read: () => ({
-      entries: ownEntries([...messages], 0, 0),
-      complete: true,
-      gap: null,
-    }),
+    prefix: [],
+    latest: entries,
+    complete: true,
+    gap: null,
+    read: () => ({ entries, complete: true, gap: null }),
     load: () => Promise.resolve(null),
     open: () => undefined,
+    cancel: () => undefined,
     opening: false,
     linkOpening: false,
     interruptions: { current: 0 },
@@ -7692,9 +7694,11 @@ function ownMessagePage(
 function PaneWithLink({
   linkedMessageId,
   refreshKey,
+  isMobile = false,
 }: {
   linkedMessageId?: string
   refreshKey: number
+  isMobile?: boolean
 }) {
   const [id, setId] = useState(linkedMessageId)
   // A link that arrives while the pane is mounted.
@@ -7720,6 +7724,7 @@ function PaneWithLink({
       sessionTreeRefreshKey={0}
       linkedMessage={linkedMessage}
       onSelectSession={() => undefined}
+      isMobile={isMobile}
     />
   )
 }
@@ -7745,12 +7750,14 @@ function deferredResponse() {
 function renderPaneWithLink(
   linkedMessageId: string | undefined,
   refreshKey = 0,
+  isMobile = false,
 ) {
   act(() => {
     root?.render(
       <SessionOperationProvider>
         <PaneWithLink
           refreshKey={refreshKey}
+          isMobile={isMobile}
           {...(linkedMessageId === undefined ? {} : { linkedMessageId })}
         />
       </SessionOperationProvider>,
@@ -7762,6 +7769,7 @@ async function renderLatestOwnMessage(
   respond: (url: string) => Promise<Response> | undefined,
   linkedMessageId?: string,
   latestMessageId = 'fixture-own-100',
+  isMobile = false,
 ) {
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
@@ -7781,7 +7789,7 @@ async function renderLatestOwnMessage(
   vi.stubGlobal('fetch', fetcher)
   vi.stubGlobal('IntersectionObserver', undefined)
   root = createRoot(container)
-  renderPaneWithLink(linkedMessageId)
+  renderPaneWithLink(linkedMessageId, 0, isMobile)
   await waitForMessagePage(() => true, latestMessageId)
   return {
     aroundRequests: () =>
@@ -7808,11 +7816,26 @@ function ownMessageList(positions: number[], count = 100) {
     messages: positions.map((index) => ({
       id: `fixture-own-${String(index)}`,
       index,
+      text: `Own message ${String(index)}`,
     })),
   }
 }
 
 const ownMessageListUrl = `/api/sessions/sample-session/own-messages?before=100&epoch=${unloadedOwnEpoch}`
+
+it('asks for the list of own messages on the iPhone too', async () => {
+  const { ownMessageRequests } = await renderLatestOwnMessage(
+    (url) =>
+      url.includes('/own-messages?')
+        ? Promise.resolve(jsonResponse(ownMessageList([10])))
+        : undefined,
+    undefined,
+    'fixture-own-100',
+    true,
+  )
+
+  expect(ownMessageRequests()).toEqual([ownMessageListUrl])
+})
 
 it('walks through own messages that are not loaded with Alt-arrow shortcuts', async () => {
   const secondWindow = deferredResponse()
@@ -8054,7 +8077,11 @@ function conversationServer(conversation: {
         count,
         messages: own
           .filter((position) => position < count)
-          .map((position) => ({ id: id(position), index: position })),
+          .map((position) => ({
+            id: id(position),
+            index: position,
+            text: `Message ${String(position)}.`,
+          })),
       }
     }
     if (!pathname.endsWith('/messages')) return undefined
@@ -9688,30 +9715,20 @@ it.each([
   },
 )
 
-it.each([
-  { pane: 'on an iPhone', isMobile: true, start: 100 },
-  {
-    pane: 'of a conversation loaded from its start',
-    isMobile: false,
-    start: 0,
-  },
-])(
-  'does not ask for the list of own messages $pane',
-  async ({ isMobile, start }) => {
-    const ownMessageRequests = stubConversation((url) =>
-      url.includes('/messages?')
-        ? Promise.resolve(
-            jsonResponse(ownMessagePage(start, 'The only message.', 0, 0)),
-          )
-        : undefined,
-    )
-    renderCachedPane({ isMobile })
-    await waitForMessagePage(() => true, `fixture-own-${String(start)}`)
-    await settle()
+it('does not ask for the list of own messages of a conversation loaded from its start', async () => {
+  const ownMessageRequests = stubConversation((url) =>
+    url.includes('/messages?')
+      ? Promise.resolve(
+          jsonResponse(ownMessagePage(0, 'The only message.', 0, 0)),
+        )
+      : undefined,
+  )
+  renderCachedPane()
+  await waitForMessagePage(() => true, 'fixture-own-0')
+  await settle()
 
-    expect(ownMessageRequests()).toEqual([])
-  },
-)
+  expect(ownMessageRequests()).toEqual([])
+})
 
 it('asks for the list of own messages again after the conversation is replaced', async () => {
   const { ownMessageRequests } = await renderLatestOwnMessage((url) => {

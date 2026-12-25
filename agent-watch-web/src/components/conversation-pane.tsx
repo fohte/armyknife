@@ -185,7 +185,6 @@ export function ConversationPane({
     conversation,
     messages: displayedConversation.messages,
     loaded: messagesLoadedAt !== null,
-    isMobile,
     linkedWindow: linkedWindow
       ? {
           latestStart,
@@ -286,6 +285,7 @@ export function ConversationPane({
           if (linkedMessageLookupFailed) linkedMessage?.onConsumed()
           ownMessageJump.open(messageId)
         },
+        cancel: ownMessageJump.cancel,
         opening: ownMessageJump.opening,
         linkOpening: linkedMessage !== null && !linkedMessageLookupFailed,
         interruptions: ownMessageJump.interruptions,

@@ -13,6 +13,7 @@ import type {
   CommandOutputStart,
 } from '#components/command-result-message'
 import { parseMessageTimestamp } from '#components/conversation-message-timeline'
+import { userScrollKeys } from '#components/conversation-user-scroll'
 import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
 import {
   type ConversationActionHandlers,
@@ -151,15 +152,7 @@ export function ConversationTimeline({
   const handleUserScrollKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
       event.target === event.currentTarget &&
-      [
-        'ArrowDown',
-        'ArrowUp',
-        'End',
-        'Home',
-        'PageDown',
-        'PageUp',
-        ' ',
-      ].includes(event.key)
+      userScrollKeys.includes(event.key)
     ) {
       onUserScroll()
     }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { requestJson } from '#components/conversation-requests'
 import {
@@ -6,6 +6,7 @@ import {
   type LinkedWindowPages,
   loadedOwnMessageList,
   ownEntries,
+  type OwnMessageEntry,
   ownMessageGap,
   type OwnMessageList,
   type OwnMessages,
@@ -20,13 +21,19 @@ type UseOwnMessageListOptions = {
   // The latest side as it is shown, with the messages just sent.
   messages: ConversationResponse['messages']
   loaded: boolean
-  isMobile: boolean
   linkedWindow: LinkedWindowPages | null
 }
 
+const NO_ENTRIES: readonly OwnMessageEntry[] = []
+
 function isOwnMessagesResponse(value: unknown): value is {
   count: number
-  messages: { id: string; index: number }[]
+  messages: {
+    id: string
+    index: number
+    timestamp?: string
+    text: string
+  }[]
 } {
   if (typeof value !== 'object' || value === null) return false
   const messages: unknown = Reflect.get(value, 'messages')
@@ -38,7 +45,11 @@ function isOwnMessagesResponse(value: unknown): value is {
         typeof message === 'object' &&
         message !== null &&
         typeof Reflect.get(message, 'id') === 'string' &&
-        typeof Reflect.get(message, 'index') === 'number',
+        typeof Reflect.get(message, 'index') === 'number' &&
+        typeof Reflect.get(message, 'text') === 'string' &&
+        ['string', 'undefined'].includes(
+          typeof Reflect.get(message, 'timestamp'),
+        ),
     )
   )
 }
@@ -48,7 +59,6 @@ export function useOwnMessageList({
   conversation,
   messages,
   loaded,
-  isMobile,
   linkedWindow,
 }: UseOwnMessageListOptions) {
   const cache = useSessionConversationCache()
@@ -66,6 +76,8 @@ export function useOwnMessageList({
   loadedRef.current = loaded
   const requestRef = useRef<Promise<string | null> | null>(null)
   const failedRef = useRef<{ epoch: string | undefined } | null>(null)
+  // Renders again when a list arrives, which is held in a ref.
+  const [, setArrivals] = useState(0)
 
   const store = useCallback(
     (list: OwnMessageList | null) => {
@@ -113,9 +125,17 @@ export function useOwnMessageList({
             }
             store({
               head: response.count,
-              prefix: response.messages.map(({ id, index }) => ({ id, index })),
+              prefix: response.messages.map(
+                ({ id, index, timestamp, text }) => ({
+                  id,
+                  index,
+                  timestamp,
+                  text,
+                }),
+              ),
               conversation: requested,
             })
+            setArrivals((count) => count + 1)
             return null
           },
           (requestError) => {
@@ -133,8 +153,9 @@ export function useOwnMessageList({
   )
 
   useEffect(() => {
-    if (isMobile || !loaded || sync() !== null) return
-    // A failed request is made again by a key press, not by every refresh.
+    if (!loaded || sync() !== null) return
+    // A failed request is made again by a move the user asks for, not by every
+    // refresh.
     if (
       failedRef.current !== null &&
       failedRef.current.epoch === conversation.epoch
@@ -142,23 +163,63 @@ export function useOwnMessageList({
       return
     }
     void load()
-  }, [conversation, isMobile, load, loaded, sync])
+  }, [conversation, load, loaded, sync])
 
+  const list = sync()
+  const head = list?.head ?? 0
+  const prefix = list?.prefix ?? NO_ENTRIES
+  const complete = list !== null
+  const latest = useMemo(
+    () => ownEntries(messages, head, conversation.start),
+    [messages, head, conversation.start],
+  )
+  const latestStart = linkedWindow?.latestStart
+  const windowStart = linkedWindow?.window.start
+  const windowMessages = linkedWindow?.window.messages
+  const newerStart = linkedWindow?.newer.start
+  const newerMessages = linkedWindow?.newer.messages
+  const gap = useMemo(
+    () =>
+      !complete ||
+      latestStart === undefined ||
+      windowStart === undefined ||
+      windowMessages === undefined ||
+      newerStart === undefined ||
+      newerMessages === undefined
+        ? null
+        : ownMessageGap({ prefix, latest }, head, {
+            latestStart,
+            window: { start: windowStart, messages: windowMessages },
+            newer: { start: newerStart, messages: newerMessages },
+          }),
+    [
+      complete,
+      prefix,
+      latest,
+      head,
+      latestStart,
+      windowStart,
+      windowMessages,
+      newerStart,
+      newerMessages,
+    ],
+  )
+
+  // The list as it is now, which may be ahead of what has been rendered.
   const read = (): OwnMessages => {
     const list = sync()
     const head = list?.head ?? 0
     const latest = ownEntries(messages, head, conversation.start)
     if (list === null) return { entries: latest, complete: false, gap: null }
-    const entries = [...list.prefix, ...latest]
     return {
-      entries,
+      entries: [...list.prefix, ...latest],
       complete: true,
       gap:
         linkedWindow === null
           ? null
-          : ownMessageGap(entries, head, linkedWindow),
+          : ownMessageGap({ prefix: list.prefix, latest }, head, linkedWindow),
     }
   }
 
-  return { read, load }
+  return { prefix, latest, complete, gap, read, load }
 }

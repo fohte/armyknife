@@ -13,7 +13,7 @@ import type { SessionInfoDotGroup } from '#components/session-info-dot-groups'
 import type { SessionViewTab } from '#components/session-view-tabs'
 import type { ConversationKeyboard } from '#components/use-conversation-keyboard'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
-import type { OwnMessageSource } from '#components/use-own-message-keyboard-navigation'
+import type { OwnMessageSource } from '#components/use-own-message-move'
 import type {
   BackgroundTask,
   ChatItem,

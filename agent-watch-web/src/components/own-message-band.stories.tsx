@@ -31,8 +31,13 @@ const meta = {
   args: {
     time: '11:30',
     text: 'Make the log output consistent.',
+    previousDisabled: false,
+    nextDisabled: false,
     onSelect: () => undefined,
+    onPrevious: () => undefined,
+    onNext: () => undefined,
     onWheel: () => undefined,
+    onFocusLost: () => undefined,
   },
   decorators: [desktopDecorator],
 } satisfies Meta<typeof OwnMessageBand>
@@ -46,6 +51,17 @@ export const Desktop: Story = {
 
 export const IPhone: Story = {
   name: 'The iPhone band is tall enough to tap',
+  decorators: [iPhoneDecorator],
+}
+
+export const DesktopFirstMessage: Story = {
+  name: 'The desktop band of your first message has its up arrow disabled',
+  args: { previousDisabled: true },
+}
+
+export const IPhoneLastMessage: Story = {
+  name: 'The iPhone band of your last message has its down arrow disabled',
+  args: { nextDisabled: true },
   decorators: [iPhoneDecorator],
 }
 

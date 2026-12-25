@@ -9,23 +9,29 @@ import {
 } from '#components/session-view-tab-fixtures.test'
 import { useConversationMessageKeyboardNavigation } from '#components/use-conversation-message-keyboard-navigation'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
+import { useOwnMessageKeyboardNavigation } from '#components/use-own-message-keyboard-navigation'
 import {
   type OwnMessageSource,
-  useOwnMessageKeyboardNavigation,
-} from '#components/use-own-message-keyboard-navigation'
+  useOwnMessageMove,
+} from '#components/use-own-message-move'
 
 let container: HTMLDivElement
 let root: Root | null = null
 
 const ownMessageSource: OwnMessageSource = {
   sessionId: 'sample-session',
+  prefix: [],
+  latest: [{ id: 'fixture-own', index: 0, text: 'A message.' }],
+  complete: true,
+  gap: null,
   read: () => ({
-    entries: [{ id: 'fixture-own', index: 0 }],
+    entries: [{ id: 'fixture-own', index: 0, text: 'A message.' }],
     complete: true,
     gap: null,
   }),
   load: () => Promise.resolve(null),
   open: () => undefined,
+  cancel: () => undefined,
   opening: false,
   linkOpening: false,
   interruptions: { current: 0 },
@@ -40,11 +46,13 @@ function ConversationKeyboardSurface() {
     isMobile: false,
     scrollRef,
   })
+  const moves = useOwnMessageMove(scrollRef, ownMessageSource)
   useOwnMessageKeyboardNavigation({
     isConversationTabActive,
     isMobile: false,
     scrollRef,
     source: ownMessageSource,
+    moves,
   })
   const selectionReply = useConversationSelectionReply({
     draft: '',

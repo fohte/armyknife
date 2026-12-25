@@ -10,6 +10,7 @@ import { MessageActions } from '#components/message-actions'
 import { formatMessageTime } from '#components/message-time'
 import {
   isSentByUser,
+  isUnread,
   isWaitingForIdle,
   userCommandResult,
   type UserMessage,
@@ -136,8 +137,7 @@ export function UserWithContent({
   const waits = isWaitingForIdle(message)
   const isOwnMessage = isSentByUser(message)
   const commandResult = userCommandResult(message)
-  // Sent, but not read by the agent yet.
-  const unread = queued && message.undelivered !== true
+  const unread = isUnread(message)
   const time = formatMessageTime(message.timestamp, now)
   const label = waits
     ? 'You · Sends when idle'
@@ -164,6 +164,7 @@ export function UserWithContent({
       }
       data-conversation-index={conversationIndex}
       data-message-id={messageId}
+      data-queued-prompt-id={message.queuedPromptId}
       data-command-result={commandResult === null ? undefined : 'true'}
       data-command-output-highlighted={
         commandOutputHighlighted ? 'true' : undefined

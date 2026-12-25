@@ -198,6 +198,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     onScroll,
     resumeFollowingLatest,
     scrollRef: conversationScrollRef,
+    ownMessageMove,
   } = useConversationPaneScrolling(props)
   const paneRef = useRef<HTMLElement>(null)
   const keyboardDismiss = useKeyboardDismiss(isMobile)
@@ -212,9 +213,10 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     if (linkedMessageMissing) resumeFollowingLatest()
   }, [linkedMessageMissing, resumeFollowingLatest])
   const handleBackToLatest = useCallback(() => {
+    ownMessageMove.announceMove()
     resumeFollowingLatest()
     onBackToLatest()
-  }, [onBackToLatest, resumeFollowingLatest])
+  }, [onBackToLatest, ownMessageMove, resumeFollowingLatest])
   useBackToLatestKeyboard({
     isConversationTabActive: activeSessionTabId === 'conversation',
     isMobile,
@@ -260,6 +262,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     questionKeyboardActive: !pendingCardsOpen,
   })
   const returnToRequestCard = () => {
+    ownMessageMove.announceMove()
     scrollToConversationStatusCard(
       conversationScrollRef.current,
       statusBandState?.kind === 'permission',
@@ -358,6 +361,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           <ConversationOwnMessageBand
             scrollRef={conversationScrollRef}
             hidden={keyboard !== null}
+            source={props.ownMessageSource}
+            move={ownMessageMove}
           />
           <ConversationTimeline
             actions={actionFeedback?.actions ?? []}

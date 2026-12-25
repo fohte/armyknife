@@ -4,6 +4,7 @@ import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import type { ChatItem } from '#types'
 
 type UseConversationCommandOutputHighlightOptions = {
+  onMove: () => void
   loading: boolean
   messages: readonly ChatItem[]
   scrollRef: { current: HTMLDivElement | null }
@@ -11,6 +12,7 @@ type UseConversationCommandOutputHighlightOptions = {
 }
 
 export function useConversationCommandOutputHighlight({
+  onMove,
   loading,
   messages,
   scrollRef,
@@ -45,6 +47,7 @@ export function useConversationCommandOutputHighlight({
     )
     if (target === undefined || target === null) return
 
+    onMove()
     target.dataset['commandOutputHighlighted'] = 'true'
     target.scrollIntoView({ behavior: 'smooth', block: 'center' })
     if (timer.current !== null) window.clearTimeout(timer.current)
@@ -53,5 +56,5 @@ export function useConversationCommandOutputHighlight({
       timer.current = null
     }, 1_500)
     feedback?.consumeCommandOutput(action.id)
-  }, [action, feedback, loading, messages, scrollRef])
+  }, [action, feedback, loading, messages, onMove, scrollRef])
 }

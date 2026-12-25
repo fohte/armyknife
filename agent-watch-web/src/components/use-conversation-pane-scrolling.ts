@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 
 import { mergeConversationMessageRanges } from '#components/conversation-pane-timeline-messages'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
@@ -7,6 +7,7 @@ import { useConversationMessageHighlight } from '#components/use-conversation-me
 import { useConversationMessageKeyboardNavigation } from '#components/use-conversation-message-keyboard-navigation'
 import { useConversationScroll } from '#components/use-conversation-scroll'
 import { useOwnMessageKeyboardNavigation } from '#components/use-own-message-keyboard-navigation'
+import { useOwnMessageMove } from '#components/use-own-message-move'
 
 export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
   const {
@@ -68,6 +69,17 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     epoch: linkedWindow ? linkedWindowEpoch : epoch,
     olderCursor: linkedWindow ? linkedWindowOlderCursor : olderCursor,
   })
+  const ownMessageMove = useOwnMessageMove(
+    conversationScroll.scrollRef,
+    ownMessageSource,
+  )
+  const { announceMove } = ownMessageMove
+  useEffect(() => {
+    // A link from outside moves the conversation. A jump has a negative id.
+    if (linkedMessage !== null && (linkedMessage.requestId ?? 0) >= 0) {
+      announceMove()
+    }
+  }, [announceMove, linkedMessage])
   useConversationMessageHighlight({
     sessionId: session.id,
     loading,
@@ -78,6 +90,7 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     scrollRef: conversationScroll.scrollRef,
   })
   useConversationCommandOutputHighlight({
+    onMove: announceMove,
     loading,
     messages,
     scrollRef: conversationScroll.scrollRef,
@@ -93,7 +106,8 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     isMobile,
     scrollRef: conversationScroll.scrollRef,
     source: ownMessageSource,
+    moves: ownMessageMove,
   })
 
-  return conversationScroll
+  return { ...conversationScroll, ownMessageMove }
 }

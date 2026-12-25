@@ -36,7 +36,11 @@ function conversation(
 }
 
 function entry(position: number) {
-  return { id: `fixture-message-${String(position)}`, index: position }
+  return {
+    id: `fixture-message-${String(position)}`,
+    index: position,
+    text: 'A message.',
+  }
 }
 
 // Every own message the list stands for, the loaded ones included.
@@ -54,6 +58,33 @@ const claudeFrom = (head: number) => ({
   epoch: `fixture-epoch-${String(head)}`,
 })
 const codex = { head: 0 }
+
+describe('ownEntries', () => {
+  it('gives no time to a message the agent has not read', () => {
+    const queued: ChatItem = {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'A message.' }],
+      queuedPromptId: 'fixture-prompt',
+      timestamp: '2020-01-02T11:30:00.000Z',
+    }
+    const shared = {
+      queuedPromptId: 'fixture-prompt',
+      text: 'A message.',
+    }
+
+    expect(
+      ownEntries([queued, { ...queued, undelivered: true }], 0, 0),
+    ).toEqual([
+      { ...shared, index: 0, displayIndex: 0 },
+      {
+        ...shared,
+        index: 1,
+        displayIndex: 1,
+        timestamp: '2020-01-02T11:30:00.000Z',
+      },
+    ])
+  })
+})
 
 describe('advanceOwnMessageList', () => {
   it.each([
@@ -119,6 +150,32 @@ describe('advanceOwnMessageList', () => {
       expect(actual()).toEqual(expected)
     },
   )
+
+  it.each([
+    {
+      change: 'new messages',
+      head: 6,
+      next: conversation(6, 11, claudeFrom(6)),
+    },
+    {
+      change: 'an older page that holds nothing of the prefix',
+      head: 6,
+      next: conversation(5, 10, claudeFrom(5)),
+    },
+    {
+      change: 'dropping a reply',
+      head: 7,
+      next: conversation(8, 11, claudeFrom(7)),
+    },
+  ])('keeps the same prefix after $change', ({ head, next }) => {
+    const list = {
+      head,
+      prefix: [entry(0)],
+      conversation: conversation(head, 10, claudeFrom(head)),
+    }
+
+    expect(advanceOwnMessageList(list, next)?.prefix).toBe(list.prefix)
+  })
 
   it.each([
     {
