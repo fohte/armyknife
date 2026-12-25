@@ -288,26 +288,33 @@ pub(super) async fn send_now(
 ) -> Result<Json<Success>, ApiError> {
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-    let (_, mut prompt) = load_for_send_now(&state, &sessions_dir, &id, &message_id).await?;
+    let (_, prompt) = load_for_send_now(&state, &sessions_dir, &id, &message_id).await?;
     if prompt.hold == Some(WatchWebPromptHold::Held) {
         let guard = lock_session_action(&state.session_action_locks, &id).await;
-        let session;
-        (session, prompt) = load_for_send_now(&state, &sessions_dir, &id, &message_id).await?;
-        if prompt.hold == Some(WatchWebPromptHold::Held) {
-            let delivered = deliver(
-                sessions_dir,
-                state.runtime,
-                state.resume_pending,
-                session,
-                prompt,
-                guard,
-            )
-            .await?;
-            if !delivered {
+        let (session, prompt) = load_for_send_now(&state, &sessions_dir, &id, &message_id).await?;
+        match prompt.hold {
+            Some(WatchWebPromptHold::Held) => {
+                let delivered = deliver(
+                    sessions_dir,
+                    state.runtime,
+                    state.resume_pending,
+                    session,
+                    prompt,
+                    guard,
+                )
+                .await?;
+                if !delivered {
+                    return Err(not_held());
+                }
+            }
+            // Handed over while this request waited for the lock. The running turn may be the
+            // one that has just started on it, so it is left running.
+            None | Some(WatchWebPromptHold::Delivering) => {}
+            Some(WatchWebPromptHold::Undelivered | WatchWebPromptHold::Cancelled) => {
                 return Err(not_held());
             }
-            return Ok(Json(Success::new()));
         }
+        return Ok(Json(Success::new()));
     }
     // Outside the session action lock, which a Codex sender holds until its message is read.
     interrupt_for_queued(&state, sessions_dir, id, message_id, &prompt).await?;
@@ -353,49 +360,63 @@ async fn interrupt_for_queued(
     {
         return Err(not_held());
     }
-    let loaders = state.message_loaders.clone();
-    let queued = run_blocking({
-        let id = id.clone();
-        let message_id = message_id.clone();
-        move || {
-            conversation::queued_message_undelivered(
-                &id,
-                |id| store::load_session_from(&sessions_dir, id),
-                |id| store::watch_web_user_marker_from(&sessions_dir, id),
-                &loaders,
-                &message_id,
-            )
-        }
-    })
-    .await?;
-    match queued {
-        None => return Ok(()),
-        Some(true) => return Err(not_held()),
-        Some(false) => {}
-    }
-    // Reading the conversation takes a while, so the status is read after it.
-    let session = load_session(state.clone(), id).await?;
-    if session.status == SessionStatus::WaitingInput {
-        return Err(ApiError::conflict("session is waiting for an answer"));
-    }
     let deliveries = state.runtime.codex_deliveries();
-    let rushed = if session.engine == Engine::Codex && session.status == SessionStatus::Running {
-        let rushed = deliveries.rush(&session.session_id, &message_id);
-        Some(rushed.ok_or_else(|| {
-            ApiError::conflict(
-                "cannot send now because watch-web restarted; the agent will still read the message",
-            )
-        })?)
-    } else {
-        None
-    };
-    let interruption = interrupt_running_turn(state, &session).await;
-    if !matches!(interruption, Ok(Interruption::Stopped))
-        && let Some(rushed) = rushed
-    {
-        deliveries.unrush(&rushed);
+    // A sender may finish between the reading of the conversation and the check for it, so a
+    // missing sender is confirmed by reading again.
+    for _ in 0..2 {
+        let loaders = state.message_loaders.clone();
+        let queued = run_blocking({
+            let sessions_dir = sessions_dir.clone();
+            let id = id.clone();
+            move || {
+                conversation::handed_over_queued_messages(
+                    &id,
+                    |id| store::load_session_from(&sessions_dir, id),
+                    |id| store::watch_web_user_marker_from(&sessions_dir, id),
+                    &loaders,
+                )
+            }
+        })
+        .await?;
+        match queued
+            .iter()
+            .find(|(queued_id, _)| *queued_id == message_id)
+        {
+            None => return Ok(()),
+            Some((_, true)) => return Err(not_held()),
+            Some((_, false)) => {}
+        }
+        // Reading the conversation takes a while, so the status is read after it.
+        let session = load_session(state.clone(), id.clone()).await?;
+        if session.status == SessionStatus::WaitingInput {
+            return Err(ApiError::conflict("session is waiting for an answer"));
+        }
+        let rushed = if session.engine == Engine::Codex && session.status == SessionStatus::Running
+        {
+            // The interrupt drops every unread message, so each of them needs a sender.
+            let waiting = queued
+                .iter()
+                .filter(|(_, undelivered)| !undelivered)
+                .map(|(queued_id, _)| queued_id.as_str())
+                .collect::<Vec<_>>();
+            let Some(rushed) = deliveries.rush(&session.session_id, &waiting) else {
+                continue;
+            };
+            Some(rushed)
+        } else {
+            None
+        };
+        let interruption = interrupt_running_turn(state, &session).await;
+        if !matches!(interruption, Ok(Interruption::Stopped))
+            && let Some(rushed) = rushed
+        {
+            deliveries.unrush(&rushed);
+        }
+        return interruption.map(|_| ());
     }
-    interruption.map(|_| ())
+    Err(ApiError::conflict(
+        "cannot send now because watch-web restarted; the agent will still read the message",
+    ))
 }
 
 /// Takes a held message back. Repeating the request returns the same message again.

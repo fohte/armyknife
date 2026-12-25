@@ -1,5 +1,8 @@
 //! "Send now" for messages already handed to the agent, and deliveries whose requester has gone.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
 use anyhow::anyhow;
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
@@ -14,7 +17,7 @@ use super::held_prompts::{
 };
 use super::{ActionContext, action_context, post, post_empty, session};
 use crate::commands::agent::codex_steer::DeliveryError;
-use crate::commands::agent::store::{self, WatchWebPromptHold};
+use crate::commands::agent::store::{self, WatchWebPromptHold, held_prompts};
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 use crate::commands::agent::watch_web::messages;
 
@@ -57,8 +60,22 @@ fn failed(status: StatusCode, error: &str) -> Value {
 /// Sends "Send now" through a router that reads the queued messages the screen would show.
 async fn send_now(context: &ActionContext, receiver_is_alive: bool) -> Value {
     let prompts_dir = sessions_dir(context);
+    send_now_reading(context, receiver_is_alive, move |id| {
+        store::watch_web_queued_prompts_from(&prompts_dir, id)
+    })
+    .await
+}
+
+async fn send_now_reading(
+    context: &ActionContext,
+    receiver_is_alive: bool,
+    queued_prompts: impl Fn(&str) -> anyhow::Result<Vec<store::WatchWebQueuedPrompt>>
+    + Send
+    + Sync
+    + 'static,
+) -> Value {
     let loaders = messages::RouteLoaders::new(
-        move |id| store::watch_web_queued_prompts_from(&prompts_dir, id),
+        queued_prompts,
         |_| Ok(Vec::new()),
         |_, _| Ok(()),
         |_| Ok(Vec::new()),
@@ -88,12 +105,17 @@ async fn queue_message(context: &ActionContext, session: &Session) {
 }
 
 /// A row that no sender of this process waits for.
-fn insert_queued(context: &ActionContext, event_kind: Option<store::WatchWebActionEventKind>) {
+fn insert_queued(
+    context: &ActionContext,
+    number: u8,
+    content: &str,
+    event_kind: Option<store::WatchWebActionEventKind>,
+) {
     store::insert_watch_web_queued_prompt_from(
         &sessions_dir(context),
         SESSION_ID,
-        &message_id(1),
-        "first",
+        &message_id(number),
+        content,
         &[],
         event_kind,
         Utc::now(),
@@ -208,13 +230,149 @@ async fn send_now_stops_nothing_when_it_cannot_send(
     action_context: ActionContext,
 ) {
     action_context.save_session(&session_in(engine, SessionStatus::Running));
-    insert_queued(&action_context, event_kind);
+    insert_queued(&action_context, 1, "first", event_kind);
 
     let sent = send_now(&action_context, true).await;
 
     assert_eq!(
         (sent, calls(&action_context)),
         (failed(StatusCode::CONFLICT, error), Vec::new()),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn send_now_succeeds_when_the_message_is_read_while_it_is_checked(
+    action_context: ActionContext,
+) {
+    action_context.save_session(&session_in(Engine::Codex, SessionStatus::Running));
+    insert_queued(&action_context, 1, "first", None);
+    let prompts_dir = sessions_dir(&action_context);
+    let reads = AtomicUsize::new(0);
+
+    // Listed by the first reading of the conversation only.
+    let sent = send_now_reading(&action_context, true, move |id| {
+        if reads.fetch_add(1, Ordering::SeqCst) == 0 {
+            store::watch_web_queued_prompts_from(&prompts_dir, id)
+        } else {
+            Ok(Vec::new())
+        }
+    })
+    .await;
+
+    assert_eq!((sent, calls(&action_context)), (ok(), Vec::new()));
+}
+
+enum OtherRow {
+    Queued,
+    Held,
+    TodoAnswer,
+}
+
+#[rstest]
+#[case::left_by_a_restart(
+    OtherRow::Queued,
+    failed(
+        StatusCode::CONFLICT,
+        "cannot send now because watch-web restarted; the agent will still read the message",
+    ),
+    vec![first_delivery()]
+)]
+#[case::held(OtherRow::Held, ok(), interrupted_calls())]
+#[case::todo_answer(OtherRow::TodoAnswer, ok(), interrupted_calls())]
+#[tokio::test]
+async fn codex_send_now_needs_a_sender_for_every_message_it_drops(
+    #[case] other: OtherRow,
+    #[case] response: Value,
+    #[case] expected_calls: Vec<String>,
+    action_context: ActionContext,
+) {
+    action_context.save_session(&session_in(Engine::Codex, SessionStatus::Running));
+    match other {
+        OtherRow::Queued => insert_queued(&action_context, 2, "second", None),
+        OtherRow::Held => insert_held(&action_context, 2, "second"),
+        OtherRow::TodoAnswer => insert_queued(
+            &action_context,
+            2,
+            "second",
+            Some(store::WatchWebActionEventKind::TodoCompleted),
+        ),
+    }
+    let (started, release) = action_context.block_next_message();
+    let sender = tokio::spawn(
+        action_context
+            .router()
+            .oneshot(message_request(first_message())),
+    );
+    started.await.unwrap();
+
+    let pressed = send_now(&action_context, true).await;
+    let observed = (pressed, calls(&action_context));
+    release.send(()).unwrap();
+    sender.await.unwrap().unwrap();
+
+    assert_eq!(observed, (response, expected_calls));
+}
+
+enum TakenBy {
+    Delivery,
+    DeliveryStillRunning,
+    Cancel,
+    FailedDelivery,
+}
+
+#[rstest]
+#[case::delivered(TakenBy::Delivery, ok())]
+#[case::being_delivered(TakenBy::DeliveryStillRunning, ok())]
+#[case::cancelled(
+    TakenBy::Cancel,
+    failed(StatusCode::CONFLICT, "queued prompt is not held")
+)]
+#[case::not_delivered(
+    TakenBy::FailedDelivery,
+    failed(StatusCode::CONFLICT, "queued prompt is not held")
+)]
+#[tokio::test]
+async fn send_now_stops_nothing_when_a_held_message_is_taken_while_it_waits(
+    #[case] taken_by: TakenBy,
+    #[case] response: Value,
+    action_context: ActionContext,
+) {
+    action_context.save_session(&session_in(Engine::Claude, SessionStatus::Running));
+    insert_held(&action_context, 1, "first");
+    let dir = sessions_dir(&action_context);
+    let id = store::watch_web_queued_prompts_from(&dir, SESSION_ID).unwrap()[0].id;
+    let guard = super::super::messages::lock_session_action(
+        &action_context.session_action_locks,
+        SESSION_ID,
+    )
+    .await;
+    let pressed = send_now(&action_context, true);
+    tokio::pin!(pressed);
+    // Lets the request read the message as held and then wait for the lock.
+    let waited = tokio::time::timeout(Duration::from_millis(200), &mut pressed)
+        .await
+        .is_err();
+
+    match taken_by {
+        TakenBy::Cancel => {
+            held_prompts::cancel(&dir, SESSION_ID, id).unwrap();
+        }
+        TakenBy::Delivery | TakenBy::DeliveryStillRunning | TakenBy::FailedDelivery => {
+            held_prompts::claim(&dir, SESSION_ID, id, Utc::now()).unwrap();
+        }
+    }
+    match taken_by {
+        TakenBy::Delivery => held_prompts::finish(&dir, SESSION_ID, id, true).unwrap(),
+        TakenBy::FailedDelivery => held_prompts::finish(&dir, SESSION_ID, id, false).unwrap(),
+        TakenBy::DeliveryStillRunning | TakenBy::Cancel => {}
+    }
+    drop(guard);
+    let pressed = pressed.await;
+
+    assert_eq!(
+        (waited, pressed, calls(&action_context)),
+        (true, response, Vec::new()),
     );
 }
 

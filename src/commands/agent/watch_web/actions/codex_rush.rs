@@ -39,15 +39,17 @@ impl CodexDeliveries {
     }
 
     /// Asks every sender of the session to send again if its message is dropped. Returns what
-    /// this call marked, or `None` when no sender waits for `message_id`.
-    pub(super) fn rush(&self, session_id: &str, message_id: &str) -> Option<Vec<u64>> {
+    /// this call marked, or marks nothing and returns `None` when one of `message_ids` has no
+    /// sender to send it again.
+    pub(super) fn rush(&self, session_id: &str, message_ids: &[&str]) -> Option<Vec<u64>> {
         let mut state = self.state();
-        state
-            .waiting
-            .values()
-            .any(|waiting| {
-                waiting.session_id == session_id
-                    && waiting.message_id.as_deref() == Some(message_id)
+        message_ids
+            .iter()
+            .all(|message_id| {
+                state.waiting.values().any(|waiting| {
+                    waiting.session_id == session_id
+                        && waiting.message_id.as_deref() == Some(*message_id)
+                })
             })
             .then(|| {
                 state
@@ -156,7 +158,7 @@ mod tests {
         let without_id = deliveries.register("sample-session", None);
         let other = deliveries.register("other-session", Some("sample-message"));
 
-        deliveries.rush("sample-session", "sample-message");
+        deliveries.rush("sample-session", &["sample-message"]);
 
         assert_eq!(
             (
