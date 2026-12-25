@@ -53,14 +53,26 @@ mod tests {
     use crate::commands::agent::types::Session;
 
     #[rstest]
-    #[case::released(TimeDelta::hours(1), false, None)]
-    #[case::record_too_new(TimeDelta::seconds(10), false, Some(TimeDelta::seconds(50)))]
-    #[case::pane_shown(TimeDelta::hours(1), true, Some(TimeDelta::minutes(30)))]
+    #[case::released(TimeDelta::hours(1), false, None, None)]
+    #[case::record_too_new(TimeDelta::seconds(10), false, None, Some(TimeDelta::seconds(50)))]
+    #[case::pane_shown(TimeDelta::hours(1), true, None, Some(TimeDelta::minutes(30)))]
+    #[case::pane_shown_with_auto_pause_off(
+        TimeDelta::hours(1),
+        true,
+        Some("10m"),
+        Some(TimeDelta::minutes(10))
+    )]
     fn paused_pane_is_looked_at_again_only_when_that_can_help(
         #[case] age: TimeDelta,
         #[case] viewed: bool,
+        #[case] timeout_with_auto_pause_off: Option<&str>,
         #[case] again_after: Option<TimeDelta>,
     ) {
+        let mut config = Config::default();
+        if let Some(timeout) = timeout_with_auto_pause_off {
+            config.agent.auto_pause.enabled = false;
+            config.agent.auto_pause.timeout = timeout.to_string();
+        }
         let root = TempDir::new().expect("temp dir");
         let mut followups = followups(root.path());
         let now = now();
@@ -78,7 +90,7 @@ mod tests {
             .jobs
             .run_at(Pass::PaneRelease, SESSION_ID, Some(now));
 
-        followups.release_panes(&host, now, &Config::default());
+        followups.release_panes(&host, now, &config);
 
         assert_eq!(
             followups.next_deadline(),
