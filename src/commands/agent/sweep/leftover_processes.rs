@@ -9,7 +9,7 @@ use anyhow::Result;
 
 use super::super::crit::daemon_registry::live_crit_pids_for_ports;
 use super::super::store;
-use super::super::types::SessionStatus;
+use super::super::types::{Session, SessionStatus};
 use super::crit_cleanup;
 use crate::infra::process::{SessionProcess, is_process_alive, running_session_processes};
 
@@ -67,29 +67,16 @@ fn record_with(
             let Some(session) = store::load_session_from(sessions_dir, id)? else {
                 continue;
             };
-            let ports = crit_cleanup::local_link_ports(&session);
-            if !ports.is_empty() {
-                let pids = live_crit_pids_for_ports(crit_sessions_dir, &ports, is_process_alive)?;
-                serving.insert(id.to_string(), pids.into_iter().collect());
+            let pids = serving_crit_pids(crit_sessions_dir, &session)?;
+            if !pids.is_empty() {
+                serving.insert(id.to_string(), pids);
             }
         }
         let mut current_ids = HashMap::new();
         let mut owner_of = |ids: Vec<String>| {
-            for id in ids {
-                if store::validate_session_id(&id).is_err() {
-                    continue;
-                }
-                if !current_ids.contains_key(&id) {
-                    let current = store::resolve_current_session_id_from(sessions_dir, &id)?;
-                    current_ids.insert(id.clone(), current);
-                }
-                let current = &current_ids[&id];
-                // The first known session owns the process, paused or not.
-                if statuses.contains_key(current) {
-                    return Ok(paused.contains(current.as_str()).then(|| current.clone()));
-                }
-            }
-            Ok(None)
+            // The first known session owns the process, paused or not.
+            let owner = first_known_session(sessions_dir, &statuses, &mut current_ids, ids)?;
+            Ok(owner.filter(|owner| paused.contains(owner.as_str())))
         };
         found = find(&mut owner_of, &serving)?;
     }
@@ -117,6 +104,42 @@ fn record_with(
     Ok(found)
 }
 
+/// Returns the first session in the store that `ids` name, following rewinds.
+pub(super) fn first_known_session(
+    sessions_dir: &Path,
+    statuses: &HashMap<String, Option<SessionStatus>>,
+    current_ids: &mut HashMap<String, String>,
+    ids: Vec<String>,
+) -> Result<Option<String>> {
+    for id in ids {
+        if store::validate_session_id(&id).is_err() {
+            continue;
+        }
+        if !current_ids.contains_key(&id) {
+            let current = store::resolve_current_session_id_from(sessions_dir, &id)?;
+            current_ids.insert(id.clone(), current);
+        }
+        let current = &current_ids[&id];
+        if statuses.contains_key(current) {
+            return Ok(Some(current.clone()));
+        }
+    }
+    Ok(None)
+}
+
+/// Returns the Crit daemons serving the session's links.
+pub(super) fn serving_crit_pids(
+    crit_sessions_dir: &Path,
+    session: &Session,
+) -> Result<HashSet<u32>> {
+    let ports = crit_cleanup::local_link_ports(session);
+    if ports.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let pids = live_crit_pids_for_ports(crit_sessions_dir, &ports, is_process_alive)?;
+    Ok(pids.into_iter().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -128,7 +151,6 @@ mod tests {
 
     use super::*;
     use crate::commands::agent::test_support::deferred_stop_delegate;
-    use crate::commands::agent::types::Session;
 
     fn process(pid: u32) -> SessionProcess {
         SessionProcess {

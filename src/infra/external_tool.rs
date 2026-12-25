@@ -180,7 +180,7 @@ impl ExternalTool {
             Self::Lsof => Metadata {
                 name: "lsof",
                 binary: "lsof",
-                purpose: "find processes left running in a deleted worktree",
+                purpose: "find processes left running in a deleted worktree, and servers in use before a session is paused",
                 version_args: &["-v"],
                 macos_only: false,
                 brew_pkg: None,

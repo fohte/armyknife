@@ -111,6 +111,13 @@
   font-size: 12px;
 }
 
+/* The unlayered box-shadow above hides the ring of `@fohte/ui` buttons. `:where`
+   keeps specificity low so a component's own `:focus-visible` outline wins. */
+:where(.aw-button, .agent-watch-shell [data-slot='button']):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 .agent-watch-shell [data-slot='button'][class~='text-muted-foreground']:hover {
   color: var(--aw-text-body);
 }
