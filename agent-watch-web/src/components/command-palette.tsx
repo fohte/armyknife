@@ -21,6 +21,7 @@ import { CommandPaletteActionsMenu } from '#components/command-palette-actions-m
 import { CommandPaletteChip } from '#components/command-palette-chip'
 import { CommandPaletteHints } from '#components/command-palette-hints'
 import { CommandPaletteResults } from '#components/command-palette-results'
+import { isImeKey } from '#components/compose-keys'
 import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
 import { useCopySessionId } from '#components/use-copy-session-id'
 import { useRestartCapability } from '#components/use-restart-capability'
@@ -191,6 +192,7 @@ export function CommandPalette({
     )
       .flatMap((group) => group.items)
       .findIndex((item) => item.id === picked.item.id)
+    setActionsFor(null)
     setPicked(null)
     setQuery(query)
     setScope(scope)
@@ -258,6 +260,7 @@ export function CommandPalette({
 
   function selectScope(nextScope: PaletteScope) {
     if (picked !== null && nextScope === 'sessions') return
+    setActionsFor(null)
     setPicked(null)
     setScope(nextScope)
     setQuery((current) => current.trimStart().replace(/^[#@>]\s*/, ''))
@@ -334,7 +337,8 @@ export function CommandPalette({
             event.key === 'Backspace' &&
             picked !== null &&
             actionsFor === null &&
-            query === ''
+            query === '' &&
+            !isImeKey(event)
           ) {
             event.preventDefault()
             unpick()

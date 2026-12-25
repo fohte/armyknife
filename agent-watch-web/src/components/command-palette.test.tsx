@@ -1403,3 +1403,47 @@ it('keeps the chip on Backspace while the actions of a listed session are open',
     menuOpen: true,
   })
 })
+
+it('keeps the chip on a Backspace that edits an IME composition', async () => {
+  renderPalette({ sessions: pickSessions })
+  await typeQuery('#notification')
+  await pressKeys('{Enter}')
+
+  act(() => {
+    paletteInput().dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Backspace',
+        isComposing: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+
+  expect(paletteSnapshot()).toEqual(pickedTask)
+})
+
+it.each([
+  ['the × of the chip', () => click('.command-palette-chip button'), taskList],
+  [
+    'another scope tab',
+    () => click('[role="tab"]', 'tq tasks'),
+    { ...taskList, value: '' },
+  ],
+])(
+  'closes the actions menu when the chip is dropped with %s',
+  async (_name, drop, expected) => {
+    renderPalette({ sessions: pickSessions })
+    await typeQuery('#notification')
+    await pressKeys('{Enter}')
+    await openActionsMenu()
+
+    await drop()
+
+    const snapshot = () => ({
+      ...paletteSnapshot(),
+      menuOpen: container.querySelector('[role="menu"]') !== null,
+    })
+    expect(snapshot()).toEqual({ ...expected, menuOpen: false })
+  },
+)
