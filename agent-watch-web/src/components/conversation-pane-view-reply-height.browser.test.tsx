@@ -490,7 +490,7 @@ it('keeps following after a wheel that moves nothing and a taller reply', async 
   const closed = height('.conversation-composer')
   await openKeyboard()
   const growth = height('.conversation-composer') - closed
-  await type('{Shift>}{Enter>6/}{/Shift}')
+  await type(`{Shift>}${'{Enter}'.repeat(6)}{/Shift}`)
 
   const actual = () => ({
     spacingOutgrowsReply: spacing > growth,
