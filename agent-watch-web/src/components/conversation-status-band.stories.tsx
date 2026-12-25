@@ -418,6 +418,18 @@ export const ATodoIsAwaitingAReply: Story = {
   args: { state: state('todo', 'Check the sample page on a real device') },
 }
 
+export const APlanIsAwaitingAReply: Story = {
+  name: 'A yellow square and label mark a session that stopped on a plan',
+  args: { state: state('plan', 'A sample plan to change retention in steps') },
+}
+
+export const AReviewIsStillAwaited: Story = {
+  name: 'A yellow square and label mark a session stopped on a review without crit or drafts',
+  args: {
+    state: state('stopped-review', 'Opened the sample retention pull request'),
+  },
+}
+
 export const TheSessionStoppedWithoutSayingWhy: Story = {
   name: 'A yellow square marks a session that stopped without saying why',
   args: { state: state('stopped', 'Fixed two sentences of the sample text') },

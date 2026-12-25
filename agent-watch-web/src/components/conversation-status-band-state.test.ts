@@ -330,8 +330,8 @@ const statusCases: StatusCase[] = [
       { kind: 'Stopped', band: 'stopped' },
       { kind: null, band: 'stopped' },
       { kind: 'Error', band: 'error' },
-      { kind: 'Plan', band: 'waiting' },
-      { kind: 'Review', band: 'waiting' },
+      { kind: 'Plan', band: 'plan' },
+      { kind: 'Review', band: 'stopped-review' },
       { kind: 'Question', band: 'question' },
       { kind: 'Approve', band: 'permission' },
     ] as const
@@ -361,6 +361,7 @@ const statusCases: StatusCase[] = [
         category: 'needs_action',
         kind,
         preview: 'Sample preview',
+        isWaitingForCritReview: true,
         reviewDocumentIds: [issueComment.id],
         critUrl: 'https://crit.example.test/review/fixture',
       },
@@ -411,7 +412,7 @@ const statusCases: StatusCase[] = [
         critUrl: '',
       },
     },
-    expected: { kind: 'waiting', detail: null },
+    expected: { kind: 'stopped-review', detail: null },
   },
   {
     name: 'question',

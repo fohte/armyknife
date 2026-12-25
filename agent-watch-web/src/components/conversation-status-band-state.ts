@@ -30,6 +30,9 @@ export type ConversationStatusBandState = {
     | 'waiting'
     | 'proposal'
     | 'todo'
+    | 'plan'
+    // Not `review`, whose class name the crit and draft bands use.
+    | 'stopped-review'
     | 'stopped'
     | 'error'
     | 'later'
@@ -47,6 +50,8 @@ const stoppedBandKinds: Partial<
 > = {
   Proposal: 'proposal',
   Todo: 'todo',
+  Plan: 'plan',
+  Review: 'stopped-review',
   Stopped: 'stopped',
   Error: 'error',
 }

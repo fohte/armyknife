@@ -101,6 +101,8 @@
 
 .conversation-status-band--proposal .conversation-status-band-label,
 .conversation-status-band--todo .conversation-status-band-label,
+.conversation-status-band--plan .conversation-status-band-label,
+.conversation-status-band--stopped-review .conversation-status-band-label,
 .conversation-status-band--stopped .conversation-status-band-label {
   color: var(--aw-color-warning);
 }

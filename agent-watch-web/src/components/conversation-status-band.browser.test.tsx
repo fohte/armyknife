@@ -1909,6 +1909,9 @@ function renderedBand() {
     label: label?.textContent,
     labelColor: label === null ? null : color(getComputedStyle(label).color),
     detail: text('.conversation-status-band-inline-detail'),
+    counts: text(
+      '.conversation-status-band-counts, .conversation-status-band-reason-counts, .conversation-status-band-counts-below',
+    ),
     line: color(getComputedStyle(band).borderTopColor),
   }
 }
@@ -1918,6 +1921,7 @@ const stoppedBand = (label: string, mark: string, labelColor: string) => ({
   label,
   labelColor,
   detail: 'Sample preview',
+  counts: null,
   line: 'dim',
 })
 const cardBand = (label: string) => ({
@@ -1925,6 +1929,7 @@ const cardBand = (label: string) => ({
   label,
   labelColor: 'yellow',
   detail: 'Sample preview',
+  counts: null,
   line: 'yellow',
 })
 const compactingBand = (mark: string) => ({
@@ -1932,6 +1937,7 @@ const compactingBand = (mark: string) => ({
   label: 'Compacting…',
   labelColor: 'white',
   detail: '古い会話を要約しています',
+  counts: null,
   line: 'dim',
 })
 
@@ -1943,8 +1949,8 @@ it.each([
       ['Stopped', stoppedBand('Stopped', 'yellow square', 'yellow')],
       [null, stoppedBand('Stopped', 'yellow square', 'yellow')],
       ['Error', stoppedBand('Error', 'red square', 'red')],
-      ['Plan', stoppedBand('Waiting', 'gray hourglass', 'white')],
-      ['Review', stoppedBand('Waiting', 'gray hourglass', 'white')],
+      ['Plan', stoppedBand('Plan', 'yellow square', 'yellow')],
+      ['Review', stoppedBand('Review', 'yellow square', 'yellow')],
       ['Question', cardBand('Question')],
       ['Approve', cardBand('Permission')],
     ] as const
@@ -1960,7 +1966,10 @@ it.each([
     kind: null,
     isCompacting: false,
     running: true,
-    expected: stoppedBand('Later', 'gray square', 'white'),
+    expected: {
+      ...stoppedBand('Later', 'gray square', 'white'),
+      counts: 'Background tasks (2)',
+    },
   },
   {
     category: 'later' as const,
