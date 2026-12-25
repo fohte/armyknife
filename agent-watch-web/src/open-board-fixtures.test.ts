@@ -1,7 +1,7 @@
 import { act } from 'react'
 
-// No button or shortcut opens the Board, so a test enters it through the
-// browser history, keeping the selected session.
+// Enters the Board through the browser history, which keeps the selected session
+// and focuses no project, unlike the command palette's project and task rows.
 export function openBoard() {
   const url = new URL(window.location.href)
   url.searchParams.delete('message')

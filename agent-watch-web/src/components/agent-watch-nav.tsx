@@ -14,7 +14,8 @@ import type { Session } from '#types'
 import type { NavFolds } from '#use-nav-folds'
 
 type AgentWatchNavProps = {
-  // False while something other than the Inbox is on screen.
+  // False on the Board, and on a desktop while a conversation or new session form
+  // takes the whole width.
   inboxActive: boolean
   paletteShortcut: CommandPaletteShortcut
   inboxItemCount: number
