@@ -8,7 +8,7 @@ where
     T::deserialize(deserializer).map(Some)
 }
 
-pub(super) fn deserialize_present_nullable<'de, D, T>(
+pub(in crate::commands::agent::watch_web) fn deserialize_present_nullable<'de, D, T>(
     deserializer: D,
 ) -> Result<Option<Option<T>>, D::Error>
 where

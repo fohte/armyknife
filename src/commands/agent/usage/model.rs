@@ -94,7 +94,8 @@ pub(crate) struct CliproxyApiAccount {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CliproxyApiQuota {
     pub(crate) observed_at: Option<DateTime<Utc>>,
-    pub(crate) five_hour: CliproxyApiQuotaWindow,
+    /// `None` when the account has no 5h window.
+    pub(crate) five_hour: Option<CliproxyApiQuotaWindow>,
     pub(crate) seven_day: CliproxyApiQuotaWindow,
 }
 

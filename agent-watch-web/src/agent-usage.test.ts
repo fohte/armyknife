@@ -258,15 +258,28 @@ it('validates complete usage payloads received over the event stream', () => {
     },
   }
 
+  const noFiveHourPayload = {
+    ...proxyAccountPayload,
+    cliProxyApi: {
+      error: null,
+      accounts: proxyAccountPayload.cliProxyApi.accounts.map((account) => ({
+        ...account,
+        quota: { ...account.quota, fiveHour: null },
+      })),
+    },
+  }
+
   const result = Object.fromEntries([
     ['complete', isAgentUsage(complete)],
     ['incomplete', isAgentUsage(incomplete)],
     ['proxy account', isAgentUsage(proxyAccountPayload)],
+    ['proxy account without a 5h window', isAgentUsage(noFiveHourPayload)],
   ])
 
   expect(result).toEqual({
     complete: true,
     incomplete: false,
     'proxy account': true,
+    'proxy account without a 5h window': true,
   })
 })

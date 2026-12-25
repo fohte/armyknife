@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::actions::request_fields::deserialize_present_nullable;
 use crate::commands::agent::usage::model::{
     CliproxyApiAccount, CliproxyApiQuota, CliproxyApiQuotaWindow, CliproxyApiUsage,
 };
@@ -160,7 +161,7 @@ impl QuotaObservation {
     fn into_quota(self) -> CliproxyApiQuota {
         CliproxyApiQuota {
             observed_at: self.observed_at,
-            five_hour: self.window("5h"),
+            five_hour: Some(self.window("5h")),
             seven_day: self.window("7d"),
         }
     }
@@ -189,7 +190,8 @@ impl QuotaObservation {
 /// when unknown.
 #[derive(Deserialize)]
 struct QuotaWindows {
-    five_hour: Option<RecordedWindow>,
+    #[serde(default, deserialize_with = "deserialize_present_nullable")]
+    five_hour: Option<Option<RecordedWindow>>,
     seven_day: Option<RecordedWindow>,
 }
 
@@ -203,7 +205,8 @@ struct RecordedWindow {
 
 impl QuotaWindows {
     fn into_quota(self) -> CliproxyApiQuota {
-        let five_hour = self.five_hour.unwrap_or_default();
+        let has_five_hour = !matches!(self.five_hour, Some(None));
+        let five_hour = self.five_hour.flatten().unwrap_or_default();
         let seven_day = self.seven_day.unwrap_or_default();
         CliproxyApiQuota {
             observed_at: [five_hour.observed_at, seven_day.observed_at]
@@ -211,7 +214,7 @@ impl QuotaWindows {
                 .flatten()
                 .min_by(f64::total_cmp)
                 .and_then(|seconds| DateTime::from_timestamp(seconds as i64, 0)),
-            five_hour: five_hour.into_window(),
+            five_hour: has_five_hour.then(|| five_hour.into_window()),
             seven_day: seven_day.into_window(),
         }
     }
@@ -339,11 +342,11 @@ mod tests {
                                     .expect("fixture timestamp should parse")
                                     .to_utc(),
                             ),
-                            five_hour: CliproxyApiQuotaWindow {
+                            five_hour: Some(CliproxyApiQuotaWindow {
                                 status: Some("allowed".to_owned()),
                                 used_percentage: Some(42.0),
                                 resets_at: Some(1_956_719_100),
-                            },
+                            }),
                             seven_day: CliproxyApiQuotaWindow {
                                 status: Some("allowed".to_owned()),
                                 used_percentage: Some(68.0),
@@ -368,11 +371,11 @@ mod tests {
                                     .expect("fixture timestamp should parse")
                                     .to_utc(),
                             ),
-                            five_hour: CliproxyApiQuotaWindow {
+                            five_hour: Some(CliproxyApiQuotaWindow {
                                 status: None,
                                 used_percentage: None,
                                 resets_at: None,
-                            },
+                            }),
                             seven_day: CliproxyApiQuotaWindow {
                                 status: Some("rejected".to_owned()),
                                 used_percentage: Some(100.0),
@@ -457,7 +460,7 @@ mod tests {
             "seven_day": {"used_percent": 42, "reset_at": 1956870300, "observed_at": 1956000000.25},
             "seven_day_fable": {"used_percent": 7, "reset_at": 1956870300, "observed_at": 1}
         }),
-        window(Some(12.5), Some(1_956_719_100)),
+        Some(window(Some(12.5), Some(1_956_719_100))),
         window(Some(42.0), Some(1_956_870_300)),
         Some(1_956_000_000)
     )]
@@ -466,7 +469,7 @@ mod tests {
             "five_hour": null,
             "seven_day": {"used_percent": 42, "reset_at": 1956870300, "observed_at": 1956000000}
         }),
-        window(None, None),
+        None,
         window(Some(42.0), Some(1_956_870_300)),
         Some(1_956_000_000)
     )]
@@ -475,7 +478,7 @@ mod tests {
             "five_hour": {"used_percent": 12, "reset_at": 1956719100, "observed_at": 1956000000},
             "seven_day": null
         }),
-        window(Some(12.0), Some(1_956_719_100)),
+        Some(window(Some(12.0), Some(1_956_719_100))),
         window(None, None),
         Some(1_956_000_000)
     )]
@@ -484,14 +487,14 @@ mod tests {
             "five_hour": {"used_percent": null, "reset_at": null, "observed_at": null},
             "seven_day": {"used_percent": 101, "reset_at": null, "observed_at": null}
         }),
-        window(None, None),
+        Some(window(None, None)),
         window(None, None),
         None
     )]
-    #[case::unknown_windows(json!({}), window(None, None), window(None, None), None)]
+    #[case::unknown_windows(json!({}), Some(window(None, None)), window(None, None), None)]
     fn prefers_quota_windows_over_header_signals(
         #[case] quota_windows: serde_json::Value,
-        #[case] five_hour: CliproxyApiQuotaWindow,
+        #[case] five_hour: Option<CliproxyApiQuotaWindow>,
         #[case] seven_day: CliproxyApiQuotaWindow,
         #[case] observed_at: Option<i64>,
     ) {
