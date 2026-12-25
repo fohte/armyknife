@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { subscribeUserScroll } from '#components/conversation-user-scroll'
 import { forwardWheel } from '#components/forward-wheel'
@@ -231,9 +231,7 @@ function useBandMessage(
     updateRef.current()
   }, [source?.prefix, source?.latest, source?.complete, source?.gap])
 
-  const read = useCallback(() => sourceRef.current?.read(), [])
-
-  return { ...band, read }
+  return band
 }
 
 // Holds the state of the band so that scrolling renders nothing else.
@@ -248,9 +246,9 @@ export function ConversationOwnMessageBand({
   hidden: boolean
   source?: OwnMessageSource | undefined
   move: ReturnType<typeof useOwnMessageMove>
-  moveDownToLatest: () => boolean
+  moveDownToLatest: (onTheWay: boolean) => boolean
 }) {
-  const { message, origin, read } = useBandMessage(
+  const { message, origin } = useBandMessage(
     scrollRef,
     source,
     move.subscribeMoves,
@@ -269,22 +267,16 @@ export function ConversationOwnMessageBand({
   const step = (up: boolean) => {
     if (source?.linkOpening === true) return
     move.request(
-      () => {
-        const list = read()
-        return list === undefined
-          ? null
-          : ownNeighbor(
-              { prefix: [], latest: list.entries, complete: list.complete },
-              origin,
-              up,
-            )
-      },
+      up,
+      () => move.neighbor(origin, up),
       (target) => {
         move.moveTo(target)
       },
       up ? undefined : moveDownToLatest,
     )
   }
+  // While a message is opening, ↑ and ↓ count from it.
+  const opening = move.openingMessage()
 
   return (
     <>
@@ -292,10 +284,12 @@ export function ConversationOwnMessageBand({
         time={message.time}
         text={message.text}
         previousDisabled={
-          source !== undefined && ownNeighbor(source, origin, true) === null
+          source !== undefined &&
+          ownNeighbor(source, opening ?? origin, true) === null
         }
-        // ↓ leads to the latest after your last message.
-        nextDisabled={!away}
+        // ↓ leads to the latest after your last message, and a press made
+        // while one is loading counts from where that leads.
+        nextDisabled={loading === null && !away}
         onWheel={(event) => {
           forwardWheel(scrollRef.current, event)
         }}

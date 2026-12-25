@@ -1015,6 +1015,228 @@ it('gives up an opening message for the one pressed after it', async () => {
   })
 })
 
+const older = { id: 'older', index: 5, timestamp, text: 'Older request' }
+
+// Returns whether the browser is kept from scrolling.
+async function altArrow(key: 'ArrowUp' | 'ArrowDown', repeat = false) {
+  const event = new KeyboardEvent('keydown', {
+    key,
+    repeat,
+    altKey: true,
+    cancelable: true,
+  })
+  act(() => {
+    window.dispatchEvent(event)
+  })
+  await nextFrames()
+  return event.defaultPrevented
+}
+
+it('counts the presses made while a message is opening from that message', async () => {
+  const shown = [ownMessage('second', 'Second request'), ...replies]
+  const open = vi.fn()
+  const cancel = vi.fn()
+  const source = (opening: boolean) =>
+    listSource(shown, [older, earlier], { open, cancel, opening })
+  await render({ messages: shown, ownMessageSource: source(false) })
+  await press(previousArrow)
+  await render({ messages: shown, ownMessageSource: source(true) })
+  const openingEarlier = [previousArrow, nextArrow].map(isDisabled)
+  await altArrow('ArrowUp')
+  await render({ messages: shown, ownMessageSource: source(true) })
+  const openingOlder = [previousArrow, nextArrow].map(isDisabled)
+  const prevented = [
+    await altArrow('ArrowUp'),
+    await altArrow('ArrowDown', true),
+  ]
+  await press(nextArrow)
+  await altArrow('ArrowDown')
+
+  const actual = () => ({
+    openingEarlier,
+    openingOlder,
+    prevented,
+    opened: open.mock.calls,
+    cancelled: cancel.mock.calls.length,
+    highlighted: highlighted(),
+  })
+  expect(actual()).toEqual({
+    openingEarlier: [false, false],
+    openingOlder: [true, false],
+    prevented: [true, true],
+    opened: [['earlier'], ['older'], ['earlier']],
+    cancelled: 3,
+    highlighted: ['second'],
+  })
+})
+
+it.each([
+  { name: 'the band', how: 'band' as const, scrolled: 300, taken: false },
+  { name: 'the band', how: 'band' as const, scrolled: 0, taken: false },
+  { name: 'Alt-ArrowDown', how: 'key' as const, scrolled: 300, taken: true },
+  { name: 'Alt-ArrowDown', how: 'key' as const, scrolled: 0, taken: true },
+])(
+  'gives up opening your last message for the latest with $name, $scrolled px up',
+  async ({ how, scrolled, taken }) => {
+    const onBackToLatest = vi.fn()
+    const show = (opening: boolean) =>
+      render({
+        messages: replies,
+        ownMessageSource: listSource(replies, [earlier], { opening }),
+        onBackToLatest,
+      })
+    await show(false)
+    await altArrow('ArrowUp')
+    await show(true)
+    await scrollUp(scrolled)
+    const nextDisabled = isDisabled(nextArrow)
+    const prevented = await askForNext(how)
+
+    const actual = () => ({
+      nextDisabled,
+      prevented,
+      fromBottom: fromBottom(),
+      latest: onBackToLatest.mock.calls.length,
+    })
+    expect(actual()).toEqual({
+      nextDisabled: false,
+      prevented: taken,
+      fromBottom: 0,
+      latest: 1,
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'counts a press of the key after one of the band',
+    keys: ['ArrowUp'] as const,
+    expected: { opened: [['older']], highlighted: [], latest: 0 },
+  },
+  {
+    name: 'ignores a press with no message to lead to',
+    keys: ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown'] as const,
+    expected: { opened: [], highlighted: ['second'], latest: 0 },
+  },
+  {
+    name: 'comes back down to a loaded message',
+    keys: ['ArrowUp', 'ArrowDown', 'ArrowDown'] as const,
+    expected: { opened: [], highlighted: ['second'], latest: 0 },
+  },
+  {
+    name: 'moves to the latest past your last message',
+    keys: ['ArrowDown', 'ArrowDown'] as const,
+    expected: { opened: [], highlighted: [], latest: 1 },
+  },
+  {
+    name: 'stays at the latest on a further press down',
+    keys: ['ArrowDown', 'ArrowDown', 'ArrowDown'] as const,
+    expected: { opened: [], highlighted: [], latest: 1 },
+  },
+  {
+    name: 'comes back up from the latest to your last message',
+    keys: ['ArrowDown', 'ArrowDown', 'ArrowUp'] as const,
+    expected: { opened: [], highlighted: ['second'], latest: 0 },
+  },
+  {
+    name: 'counts ↓ of the band at the bottom',
+    keys: ['band ↓'] as const,
+    expected: { opened: [], highlighted: ['second'], latest: 0 },
+  },
+])('$name while the list loads', async ({ keys, expected }) => {
+  const shown = [ownMessage('second', 'Second request'), ...replies]
+  const complete = listSource(shown, [older, earlier])
+  const open = vi.fn()
+  const onBackToLatest = vi.fn()
+  let loaded = false
+  let finishLoad: (error: null) => void = () => undefined
+  const list = new Promise<null>((resolve) => {
+    finishLoad = resolve
+  })
+  await render({
+    messages: shown,
+    ownMessageSource: listSource(shown, [], {
+      complete: false,
+      read: () =>
+        loaded
+          ? complete.read()
+          : { entries: complete.latest, complete: false, gap: null },
+      load: () => list,
+      open,
+    }),
+    onBackToLatest,
+  })
+  await press(previousArrow)
+  // The conversation is still at the bottom.
+  const nextDisabled = isDisabled(nextArrow)
+  for (const key of keys) {
+    if (key === 'band ↓') await press(nextArrow)
+    else await altArrow(key)
+  }
+  await act(async () => {
+    loaded = true
+    finishLoad(null)
+    await list
+  })
+  await nextFrames()
+
+  const actual = () => ({
+    nextDisabled,
+    opened: open.mock.calls,
+    highlighted: highlighted(),
+    latest: onBackToLatest.mock.calls.length,
+  })
+  expect(actual()).toEqual({ nextDisabled: false, ...expected })
+})
+
+it.each([
+  {
+    name: 'moves on from the opening message',
+    prefix: [older, earlier],
+    expected: [['earlier'], ['older']],
+  },
+  {
+    name: 'opens the opening message again when nothing comes before it',
+    prefix: [earlier],
+    expected: [['earlier'], ['earlier']],
+  },
+])(
+  '$name once a list asked for while opening arrives',
+  async ({ prefix, expected }) => {
+    const shown = [ownMessage('second', 'Second request'), ...replies]
+    const complete = listSource(shown, prefix)
+    const open = vi.fn()
+    let lost = false
+    let finishLoad: (error: null) => void = () => undefined
+    const list = new Promise<null>((resolve) => {
+      finishLoad = resolve
+    })
+    const source = (opening: boolean) =>
+      listSource(shown, prefix, {
+        read: () =>
+          lost
+            ? { entries: complete.latest, complete: false, gap: null }
+            : complete.read(),
+        load: () => list,
+        open,
+        opening,
+      })
+    await render({ messages: shown, ownMessageSource: source(false) })
+    await press(previousArrow)
+    await render({ messages: shown, ownMessageSource: source(true) })
+    lost = true
+    await altArrow('ArrowUp')
+    await render({ messages: shown, ownMessageSource: source(false) })
+    await act(async () => {
+      lost = false
+      finishLoad(null)
+      await list
+    })
+
+    expect(open.mock.calls).toEqual(expected)
+  },
+)
+
 it.each([
   {
     name: 'loads the list before moving back past the latest side',
@@ -1252,6 +1474,37 @@ it('leaves Alt-ArrowDown to the browser at the bottom past your last message', a
 
   const actual = () => ({ taken, calls: onBackToLatest.mock.calls.length })
   expect(actual()).toEqual({ taken: false, calls: 0 })
+})
+
+it('stays put on a lone Alt-ArrowDown at the bottom once the list arrives', async () => {
+  const shown = [ownMessage('second', 'Second request'), ...replies]
+  let loaded = false
+  const load = vi.fn(() => {
+    loaded = true
+    return Promise.resolve(null)
+  })
+  const onBackToLatest = vi.fn()
+  await render({
+    messages: shown,
+    ownMessageSource: listSource(shown, [], {
+      latest: [],
+      complete: false,
+      read: () => ({
+        entries: loaded ? ownEntries(shown, 100, 0) : [],
+        complete: loaded,
+        gap: null,
+      }),
+      load,
+    }),
+    onBackToLatest,
+  })
+  await altArrow('ArrowDown')
+
+  const actual = () => ({
+    loads: load.mock.calls.length,
+    latest: onBackToLatest.mock.calls.length,
+  })
+  expect(actual()).toEqual({ loads: 1, latest: 0 })
 })
 
 it.each([

@@ -6,6 +6,7 @@ import {
   type OwnMessageKey,
   type OwnMessageParts,
   type OwnMessages,
+  ownNeighbor,
 } from '#components/own-message-list'
 import { conversationMessageHighlightDurationMs } from '#components/use-conversation-message-highlight'
 
@@ -34,6 +35,16 @@ export type OwnMessageSource = OwnMessageParts & {
 // The space between messages, kept above the one moved to.
 const spaceAboveTargetPx = 14
 
+// A move up or down, kept while the list cannot tell its target.
+type Press = {
+  up: boolean
+  find: () => OwnMessageEntry | null | undefined
+  go: (entry: OwnMessageEntry) => void
+  // What a press with nothing to pick does. `onTheWay` says it follows a move
+  // that has not arrived. Returns whether the press is taken.
+  nowhere?: ((onTheWay: boolean) => boolean) | undefined
+}
+
 export function ownMessagesIn(scrollContainer: HTMLElement) {
   return Array.from(
     scrollContainer.querySelectorAll<HTMLElement>('[data-own-message="true"]'),
@@ -56,7 +67,8 @@ export function isOwnMessageElement(
 }
 
 // Moves to own messages, on the page or not. Only the last move asked for
-// happens, and it is where the next move starts from.
+// happens, and it is where the next move starts from. A press up or down made
+// on the way counts from where the one before leads.
 export function useOwnMessageMove(
   scrollRef: { current: HTMLDivElement | null },
   source: OwnMessageSource | undefined,
@@ -70,8 +82,8 @@ export function useOwnMessageMove(
   )
   const openingRef = useRef<string | null>(null)
   const moveCountRef = useRef(0)
-  // Whether a move waits for the list.
-  const waitingRef = useRef(false)
+  // The presses waiting for the list, in order, or null when none does.
+  const pressesRef = useRef<Press[] | null>(null)
   const waitingListenersRef = useRef(new Set<(waiting: boolean) => void>())
   const listenersRef = useRef(new Set<(target?: OwnMessageKey) => void>())
   const bounceRef = useRef<Animation | null>(null)
@@ -84,9 +96,11 @@ export function useOwnMessageMove(
     highlightRef.current = null
   }, [])
 
-  const setWaiting = useCallback((waiting: boolean) => {
-    waitingRef.current = waiting
-    for (const listener of waitingListenersRef.current) listener(waiting)
+  const setPresses = useCallback((presses: Press[] | null) => {
+    pressesRef.current = presses
+    for (const listener of waitingListenersRef.current) {
+      listener(presses !== null)
+    }
   }, [])
 
   const subscribeWaiting = useCallback(
@@ -101,8 +115,8 @@ export function useOwnMessageMove(
 
   const abandon = useCallback(() => {
     moveCountRef.current += 1
-    setWaiting(false)
-  }, [setWaiting])
+    setPresses(null)
+  }, [setPresses])
 
   // Tells the listeners that the conversation has been moved, and to which own
   // message if to one.
@@ -217,48 +231,113 @@ export function useOwnMessageMove(
     [announceMove, clearHighlight, place, replace, scrollRef],
   )
 
-  // Moves with `go` to what `find` picks, after loading the list when `find`
-  // cannot tell, or calls `nowhere` when there is nothing to pick. Returns
-  // whether there is something to do.
+  // The message being opened, which the band and the screen do not show yet.
+  const openingMessage = useCallback(
+    () =>
+      sourceRef.current?.opening === true && openingRef.current !== null
+        ? { id: openingRef.current }
+        : null,
+    [],
+  )
+
+  const neighbor = useCallback((message: OwnMessageKey, up: boolean) => {
+    const list = sourceRef.current?.read()
+    return list === undefined
+      ? null
+      : ownNeighbor(
+          { prefix: [], latest: list.entries, complete: list.complete },
+          message,
+          up,
+        )
+  }, [])
+
+  // Moves with `go` one message up or down, from the one being opened or else
+  // as `find` picks, after loading the list when that cannot be told. Calls
+  // `nowhere` when there is nothing to pick, except for a move up that follows
+  // one not arrived yet. Returns whether the press is taken.
   const request = useCallback(
-    function request(
-      find: () => OwnMessageEntry | null | undefined,
-      go: (entry: OwnMessageEntry) => void,
-      nowhere?: () => boolean,
-      mayLoad = true,
-    ): boolean {
-      const target = find()
-      if (target === null) return nowhere?.() ?? false
+    (
+      up: boolean,
+      find: Press['find'],
+      go: Press['go'],
+      nowhere?: Press['nowhere'],
+    ): boolean => {
+      const press = { up, find, go, nowhere }
+      if (pressesRef.current !== null) {
+        pressesRef.current.push(press)
+        return true
+      }
+      const opening = openingMessage()
+      const target = opening === null ? find() : neighbor(opening, up)
+      if (target === null) {
+        if (up && opening !== null) return true
+        return nowhere?.(opening !== null) ?? false
+      }
       if (target !== undefined) {
         go(target)
         return true
       }
       const source = sourceRef.current
-      if (!mayLoad || source === undefined) return false
+      if (source === undefined) return false
       replace()
       const move = moveCountRef.current
       const askedAt = source.interruptions.current
-      setWaiting(true)
+      const presses = [press]
+      setPresses(presses)
       void source.load().then((error) => {
         if (moveCountRef.current !== move) return
-        setWaiting(false)
+        setPresses(null)
         if (
           source.interruptions.current !== askedAt ||
           sourceRef.current?.linkOpening === true
         ) {
           return
         }
-        // The screen may have moved while waiting, so it is read again.
-        if (error === null) request(find, go, nowhere, false)
-        else source.setError(error)
+        if (error !== null) {
+          source.setError(error)
+          return
+        }
+        // The screen may have moved while waiting, so it is read again. Past
+        // your last message is the latest, and before your first is nothing.
+        let from: OwnMessageKey | 'latest' | null = opening
+        let arrive: (() => void) | null = null
+        for (const press of presses) {
+          let entry: OwnMessageEntry | null | undefined
+          if (from === 'latest') {
+            // Read from the source as it is now, not as it was when asked.
+            entry = press.up ? sourceRef.current?.read().entries.at(-1) : null
+          } else {
+            entry = from === null ? press.find() : neighbor(from, press.up)
+          }
+          if (entry === null && !press.up) {
+            // A further press down stays at the latest.
+            if (from !== 'latest') {
+              // With no move before it, the bottom is left as it is.
+              const onTheWay = from !== null
+              arrive = () => press.nowhere?.(onTheWay)
+            }
+            from = 'latest'
+          } else if (entry !== null && entry !== undefined) {
+            const target = entry
+            from = target
+            arrive = () => {
+              press.go(target)
+            }
+          }
+        }
+        if (arrive !== null) arrive()
+        // The opening given up above is taken up again.
+        else if (opening !== null) moveTo(opening)
+        // No press led anywhere, so the first one answers for them all.
+        else if (find() === null) nowhere?.(false)
       })
       return true
     },
-    [replace, setWaiting],
+    [moveTo, neighbor, openingMessage, replace, setPresses],
   )
 
   const isPending = useCallback(
-    () => waitingRef.current || sourceRef.current?.opening === true,
+    () => pressesRef.current !== null || sourceRef.current?.opening === true,
     [],
   )
 
@@ -284,6 +363,8 @@ export function useOwnMessageMove(
       moveTo,
       place,
       request,
+      openingMessage,
+      neighbor,
       abandon,
       isPending,
       isLastTarget,
@@ -298,6 +379,8 @@ export function useOwnMessageMove(
       moveTo,
       place,
       request,
+      openingMessage,
+      neighbor,
       abandon,
       isPending,
       isLastTarget,

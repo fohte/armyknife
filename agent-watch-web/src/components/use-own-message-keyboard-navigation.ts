@@ -12,8 +12,9 @@ type UseOwnMessageKeyboardNavigationOptions = {
   scrollRef: { current: HTMLDivElement | null }
   source?: OwnMessageSource | undefined
   moves: ReturnType<typeof useOwnMessageMove>
-  // Returns whether there was anywhere to go.
-  moveDownToLatest: () => boolean
+  // Moves to the latest. Returns false when it does nothing, at the bottom with
+  // no move on the way to give up.
+  moveDownToLatest: (onTheWay: boolean) => boolean
 }
 
 export function useOwnMessageKeyboardNavigation({
@@ -36,6 +37,7 @@ export function useOwnMessageKeyboardNavigation({
     // Returns whether the key press is taken.
     const move = (up: boolean) =>
       moves.request(
+        up,
         () => {
           const scrollContainer = scrollRef.current
           const source = sourceRef.current
@@ -58,7 +60,9 @@ export function useOwnMessageKeyboardNavigation({
               return true
             }
           : // Moving to the latest would drop a link that is opening.
-            () => sourceRef.current?.linkOpening !== true && moveDownToLatest(),
+            (onTheWay: boolean) =>
+              sourceRef.current?.linkOpening !== true &&
+              moveDownToLatest(onTheWay),
       )
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -91,7 +95,8 @@ export function useOwnMessageKeyboardNavigation({
 
       if (!event.repeat) dipped = false
 
-      if (moves.isPending()) {
+      // A held key does not run past what is being moved to.
+      if (event.repeat && moves.isPending()) {
         // Ignored, but the browser must not scroll in its place.
         event.preventDefault()
         return

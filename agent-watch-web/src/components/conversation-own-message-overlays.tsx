@@ -15,7 +15,7 @@ export function ConversationOwnMessageOverlays({
   bandHidden: boolean
   viewProps: ConversationPaneViewProps
   move: ReturnType<typeof useOwnMessageMove>
-  moveDownToLatest: () => boolean
+  moveDownToLatest: (onTheWay: boolean) => boolean
 }) {
   return (
     <>
