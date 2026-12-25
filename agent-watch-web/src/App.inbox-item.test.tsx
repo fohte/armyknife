@@ -950,15 +950,21 @@ it.each([
   },
 )
 
-// The band before the result arrives, once it has, and after it drops out.
+// The band while only an earlier request has a result, once its own result
+// arrives, and after that drops out.
 async function bandsOfSettledApproval() {
   cardSeqs = []
   await render([waitingPermission('Approve'), session('b', [1])])
   await focus(replyField)
   const settledSessions = [session('a', [], 'in_progress'), session('b', [1])]
+  const earlier = {
+    ...settledPermission('rejected'),
+    requestId: 'earlier-request',
+  }
+  settledPermissions = [earlier]
   await publish(settledSessions)
   const unknown = readSettled().band
-  settledPermissions = [settledPermission('approved')]
+  settledPermissions = [earlier, settledPermission('approved')]
   await publish(settledSessions)
   const recorded = readSettled().band
   settledPermissions = []
