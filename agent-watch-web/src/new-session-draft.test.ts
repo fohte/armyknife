@@ -27,6 +27,25 @@ it.each([
     raw: JSON.stringify(validDraft),
     expected: validDraft,
   },
+  {
+    name: 'a directory with a display path',
+    raw: JSON.stringify({
+      ...validDraft,
+      directory: { ...validDraft.directory, displayPath: '~/project' },
+    }),
+    expected: {
+      ...validDraft,
+      directory: { ...validDraft.directory, displayPath: '~/project' },
+    },
+  },
+  {
+    name: 'a non-string display path',
+    raw: JSON.stringify({
+      ...validDraft,
+      directory: { ...validDraft.directory, displayPath: 1 },
+    }),
+    expected: null,
+  },
   { name: 'broken JSON', raw: '{broken', expected: null },
   {
     name: 'another version',

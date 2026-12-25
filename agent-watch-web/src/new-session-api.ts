@@ -5,6 +5,8 @@ import type { SkillSuggestion } from '#types'
 
 export type SessionDirectory = {
   path: string
+  // Absent from drafts saved by earlier versions.
+  displayPath?: string
   source: 'recent' | 'repo' | 'path'
   lastUsedAt?: string
 }
@@ -44,6 +46,8 @@ export function isSessionDirectory(value: unknown): value is SessionDirectory {
   return (
     isRecord(value) &&
     typeof value['path'] === 'string' &&
+    (value['displayPath'] === undefined ||
+      typeof value['displayPath'] === 'string') &&
     (value['lastUsedAt'] === undefined ||
       typeof value['lastUsedAt'] === 'string') &&
     (value['source'] === 'recent' ||
