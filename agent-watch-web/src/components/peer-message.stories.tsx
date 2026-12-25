@@ -140,6 +140,17 @@ export const PeerMessageIsOpenOnIPhone: Story = {
   ...onIPhone,
 }
 
+export const PeerMessageShowsPreviousDay: Story = {
+  name: 'A message sent the previous day shows its date in the row',
+  args: {
+    message: {
+      ...message,
+      timestamp: new Date(2030, 8, 11, 18, 58).toISOString(),
+    },
+    now: new Date(2030, 8, 12, 12),
+  },
+}
+
 export const PeerMessageHasNoText: Story = {
   name: 'A message without text leaves its first line empty',
   args: {

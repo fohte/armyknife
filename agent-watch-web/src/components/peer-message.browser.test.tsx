@@ -119,6 +119,7 @@ function shown() {
     partner: textOf('.chat-peer-partner'),
     firstLine: textOf('.chat-peer-first'),
     toggle: toggle().textContent,
+    dateTime: container.querySelector('time')?.getAttribute('dateTime') ?? null,
     label: toggle().getAttribute('aria-label'),
     expanded: toggle().getAttribute('aria-expanded'),
     body: textOf('.chat-peer-content'),
@@ -164,6 +165,7 @@ it.each([
     ...expected,
     partner: 'Build verification',
     firstLine: 'A fictional peer message.',
+    dateTime: timestamp,
     expanded: 'false',
     body: null,
   })
