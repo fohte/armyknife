@@ -1,9 +1,14 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
 
 use super::{Result, TmuxError};
+
+mod pane_process;
+
+pub use pane_process::{
+    get_pane_current_command_for_socket, is_pane_dead_for_socket, respawn_pane_for_socket,
+};
 
 #[derive(Default)]
 pub(crate) struct PaneLiveness {
@@ -471,67 +476,6 @@ pub fn kill_pane_for_socket(socket_path: Option<&str>, pane_id: &str) -> Result<
     run_tmux_for_socket(socket_path, &["kill-pane", "-t", pane_id])
 }
 
-/// Returns whether a pane outlived its process (`remain-on-exit`). A missing pane is not dead.
-pub fn is_pane_dead_for_socket(socket_path: Option<&str>, pane_id: &str) -> Result<bool> {
-    run_tmux_output_for_socket(
-        socket_path,
-        &["display-message", "-p", "-t", pane_id, "#{pane_dead}"],
-    )
-    .map(|output| output == "1")
-}
-
-/// Returns a pane's current command from its recorded server.
-pub fn get_pane_current_command_for_socket(
-    socket_path: Option<&str>,
-    pane_id: &str,
-) -> Option<String> {
-    let output = run_tmux_output_for_socket(
-        socket_path,
-        &[
-            "display-message",
-            "-p",
-            "-t",
-            pane_id,
-            // tmux keeps naming the start command of a dead pane, though nothing
-            // runs there; report it as an idle shell so it can be respawned.
-            "#{?pane_dead,sh,#{pane_current_command}}",
-        ],
-    )
-    .ok()?;
-    (!output.is_empty()).then_some(output)
-}
-
-/// Restarts a pane on its recorded server with `command`, and lets the pane close
-/// again when that command's process exits.
-pub fn respawn_pane_for_socket(
-    socket_path: Option<&str>,
-    pane_id: &str,
-    cwd: &Path,
-    command: &str,
-) -> Result<()> {
-    run_tmux_for_socket(socket_path, &respawn_pane_args(pane_id, cwd, command))
-}
-
-fn respawn_pane_args(pane_id: &str, cwd: &Path, command: &str) -> Vec<OsString> {
-    let mut args: Vec<OsString> = [
-        OsString::from("respawn-pane"),
-        OsString::from("-k"),
-        OsString::from("-c"),
-        cwd.as_os_str().to_os_string(),
-        OsString::from("-t"),
-        OsString::from(pane_id),
-        OsString::from(command),
-    ]
-    .into();
-    // tmux skips the chained commands when the respawn fails.
-    for option in ["remain-on-exit", "remain-on-exit-format"] {
-        args.extend(
-            [";", "set-option", "-p", "-u", "-q", "-t", pane_id, option].map(OsString::from),
-        );
-    }
-    args
-}
-
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
@@ -617,38 +561,6 @@ mod tests {
                     "%47".to_owned(),
                 ]),
             ),
-        );
-    }
-
-    #[test]
-    fn respawn_pane_uses_the_recorded_working_directory() {
-        assert_eq!(
-            respawn_pane_args("%fixture", Path::new("/fixture/worktree"), "a agent resume"),
-            vec![
-                "respawn-pane",
-                "-k",
-                "-c",
-                "/fixture/worktree",
-                "-t",
-                "%fixture",
-                "a agent resume",
-                ";",
-                "set-option",
-                "-p",
-                "-u",
-                "-q",
-                "-t",
-                "%fixture",
-                "remain-on-exit",
-                ";",
-                "set-option",
-                "-p",
-                "-u",
-                "-q",
-                "-t",
-                "%fixture",
-                "remain-on-exit-format",
-            ],
         );
     }
 
