@@ -684,7 +684,6 @@ function touch(
     ({ x, y }, identifier) =>
       new Touch({ identifier, target, clientX: x, clientY: y }),
   )
-  // Whether the default action of the event was prevented.
   let prevented = false
   act(() => {
     prevented = !target.dispatchEvent(

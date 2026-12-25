@@ -75,9 +75,11 @@ function subscribe(onChange: () => void) {
   }
 }
 
-// Whether a text field of the Inbox item has the focus (`none` if not), and if
-// so whether it was typed in since the latest successful send (`typed`).
-// Swapping the item then would send the next keys to another one.
+// Whether the Inbox item is in use (`none` if not): a text field of it has the
+// focus, or had it as a press still lasting began, or the item is held
+// (`holdItem`). If so, `typed` says it was typed in since the latest successful
+// send. Swapping it then would send the next keys to another item, or take away
+// what a tap opened.
 export function useTypingInItem() {
   return useSyncExternalStore(subscribe, readTyping)
 }
