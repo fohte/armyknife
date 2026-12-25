@@ -432,7 +432,6 @@ it('closes the keyboard once an answer of the card is sent', async () => {
   expect(actual()).toEqual({ calls: 1, typing: false, shown: atRest })
 })
 
-// Where the hidden rows are brought back with a mouse.
 it.each([
   { name: 'the reply', field: message },
   { name: 'a comment', field: comment },
