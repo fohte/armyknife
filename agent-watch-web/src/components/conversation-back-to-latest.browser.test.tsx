@@ -326,9 +326,13 @@ it.each([
     await render({ isMobile })
     await scrollUp(300)
 
-    await pastTooltipDelay(() =>
-      userEvent.hover(find('.conversation-back-to-latest')),
-    )
+    const target = find('.conversation-back-to-latest')
+
+    await pastTooltipDelay(async () => {
+      // A pointer left on the button by an earlier test never enters it again.
+      await userEvent.unhover(target)
+      await userEvent.hover(target)
+    })
 
     expect(tooltip()).toEqual(expected)
   },
