@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1248](https://github.com/fohte/armyknife/compare/v0.1.1247...v0.1.1248) (2026-12-25)
+
+
+### Bug Fixes
+
+* **agent:** read pane lists that include a pane without a process ([#3127](https://github.com/fohte/armyknife/issues/3127)) ([2e6b2d7](https://github.com/fohte/armyknife/commit/2e6b2d7c27fa2ad8544ce8a8f7817d251cdfaeb5))
+
 ## [0.1.1247](https://github.com/fohte/armyknife/compare/v0.1.1246...v0.1.1247) (2026-12-25)
 
 
