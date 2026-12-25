@@ -110,7 +110,7 @@ export function useOwnMessageMove(
 
   // Tells the listeners that the conversation has been moved.
   const announceMove = useCallback(() => {
-    // Scrolling to a place during the dip would miss it.
+    // A move must not be shown shifted by a dip still running.
     bounceRef.current?.cancel()
     for (const listener of listenersRef.current) listener()
   }, [])

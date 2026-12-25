@@ -264,12 +264,62 @@ it('ends the dip when a message arrives during it', async () => {
 })
 
 it('does not dip from the up arrow of the band', async () => {
-  await render([first, ...replies])
-  act(() => {
-    find('[aria-label="Previous message of mine"]').click()
+  const messages = [first, ...replies]
+  const entries = ownEntries(messages, 0, 0)
+  // The arrow stays enabled while the list cannot tell.
+  let complete = false
+  const load = vi.fn(() => {
+    complete = true
+    return Promise.resolve(null)
+  })
+  await render(messages, {
+    ownMessageSource: source(messages, {
+      complete: false,
+      read: () => ({ entries, complete, gap: null }),
+      load,
+    }),
   })
 
-  expect(dips()).toEqual([])
+  await act(async () => {
+    find('[aria-label="Previous message of mine"]').click()
+    await Promise.resolve()
+  })
+
+  const actual = () => ({ loads: load.mock.calls.length, dips: dips().length })
+  expect(actual()).toEqual({ loads: 1, dips: 0 })
+})
+
+it.each([
+  {
+    name: 'marks the start of a linked window loaded from the first message',
+    windowStart: 0,
+    windowLength: 2,
+    expected: 'Start of session',
+  },
+  {
+    name: 'leaves a linked window that dropped its front unmarked',
+    windowStart: 1,
+    windowLength: 2,
+    expected: null,
+  },
+  {
+    name: 'leaves a full linked window unmarked',
+    windowStart: 0,
+    windowLength: 300,
+    expected: null,
+  },
+])('$name', async ({ windowStart, windowLength, expected }) => {
+  await render([reply], {
+    linkedWindow: true,
+    linkedWindowMessages: Array.from({ length: windowLength }, () => reply),
+    linkedWindowStart: windowStart,
+    latestStart: 1000,
+    newerStart: 1000,
+  })
+
+  expect(
+    container.querySelector('.conversation-session-start')?.textContent ?? null,
+  ).toEqual(expected)
 })
 
 it.each([
