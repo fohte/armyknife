@@ -5,7 +5,7 @@ use rstest::{fixture, rstest};
 use tempfile::TempDir;
 
 use super::*;
-use crate::commands::agent::store::save_session_to;
+use crate::commands::agent::store::{save_rewind_sessions, save_session_to};
 use crate::commands::agent::test_support::deferred_stop_delegate;
 
 const SERVER: &str = "/tmp/fixture-tmux";
@@ -21,8 +21,8 @@ fn now() -> DateTime<Utc> {
 struct World {
     panes: Panes,
     processes: Option<Vec<(u32, Option<ProcessInfo>)>>,
-    started_at: DateTime<Utc>,
-    last_input: DateTime<Utc>,
+    started_at: Option<DateTime<Utc>>,
+    last_input: Option<DateTime<Utc>>,
 }
 
 struct FakeHost {
@@ -30,6 +30,7 @@ struct FakeHost {
     /// Shown from the second listing of the panes on.
     later: World,
     listings: Cell<usize>,
+    unlistable: bool,
     unkillable: Option<&'static str>,
     killed: RefCell<Vec<String>>,
 }
@@ -40,6 +41,7 @@ impl FakeHost {
             first: world.clone(),
             later: world,
             listings: Cell::new(0),
+            unlistable: false,
             unkillable: None,
             killed: RefCell::default(),
         }
@@ -56,6 +58,7 @@ impl FakeHost {
 
 impl PaneHost for FakeHost {
     fn panes(&self) -> Result<Panes> {
+        ensure!(!self.unlistable, "fixture listing failure");
         self.listings.set(self.listings.get() + 1);
         Ok(self.world().panes.clone())
     }
@@ -65,11 +68,11 @@ impl PaneHost for FakeHost {
     }
 
     fn process_started_at(&self, _pid: u32) -> Option<DateTime<Utc>> {
-        Some(self.world().started_at)
+        self.world().started_at
     }
 
     fn last_input(&self, _tty: &str) -> Option<DateTime<Utc>> {
-        Some(self.world().last_input)
+        self.world().last_input
     }
 
     fn kill_pane(&self, pane_id: &str, _pid: u32) -> Result<bool> {
@@ -105,8 +108,8 @@ fn idle(session_id: Option<&str>) -> World {
     World {
         panes: HashMap::from([("%1".to_owned(), pane(0, session_id))]),
         processes: Some(vec![(SHELL, process(1, &["-zsh"]))]),
-        started_at: now() - MIN_IDLE,
-        last_input: now() - MIN_IDLE,
+        started_at: Some(now() - MIN_IDLE),
+        last_input: Some(now() - MIN_IDLE),
     }
 }
 
@@ -200,6 +203,18 @@ fn closes_a_pane_that_nothing_needs(
     Some("session-cedar"),
     vec![record("session-cedar", SessionStatus::Paused, "%1", None)]
 )]
+#[case::running_session_of_this_pane(
+    None,
+    vec![record("session-cedar", SessionStatus::Running, "%1", None)]
+)]
+#[case::stopped_session_of_this_pane(
+    None,
+    vec![record("session-cedar", SessionStatus::Stopped, "%1", None)]
+)]
+#[case::paused_session_recorded_with_another_socket_path(
+    None,
+    vec![record("session-cedar", SessionStatus::Paused, "%1", Some("/tmp/other"))]
+)]
 #[case::paused_session_of_a_pane_without_the_option(
     None,
     vec![record("session-cedar", SessionStatus::Paused, "%1", Some(SERVER))]
@@ -217,7 +232,7 @@ fn closes_a_pane_that_nothing_needs(
 )]
 #[case::paused_session_whose_pane_holds_another(
     Some("session-cedar"),
-    vec![record("session-cedar", SessionStatus::Paused, "%2", None)]
+    vec![record("session-cedar", SessionStatus::Paused, "%3", None)]
 )]
 #[case::paused_session_on_another_server(
     Some("session-cedar"),
@@ -236,13 +251,32 @@ fn keeps_a_pane_a_session_may_need(
     #[case] records: Vec<Session>,
 ) {
     let mut world = idle(session_id);
-    let other = PaneState {
-        viewed: true,
-        ..pane(1, None)
-    };
-    world.panes.insert("%2".to_owned(), other);
+    // `%2` holds the same session as `%1`, and `%3` none.
+    for (pane_id, index, held) in [("%2", 1, session_id), ("%3", 2, None)] {
+        let other = PaneState {
+            viewed: true,
+            ..pane(index, held)
+        };
+        world.panes.insert(pane_id.to_owned(), other);
+    }
 
     let result = check(&store_dir, &records, &FakeHost::new(world), false);
+
+    assert_eq!(result, (vec![], vec![]));
+}
+
+#[rstest]
+fn keeps_a_pane_a_rewound_record_points_at(store_dir: TempDir) {
+    let replaced = record("session-cedar", SessionStatus::Ended, "%1", None);
+    let replacement = Session {
+        session_id: "session-birch".to_owned(),
+        ..record("session-cedar", SessionStatus::Paused, "%9", None)
+    };
+    save_rewind_sessions(store_dir.path(), &replaced, &replacement).expect("rewind session");
+    // The replaced session was resumed afterwards.
+    let resumed = record("session-cedar", SessionStatus::Paused, "%1", None);
+
+    let result = check(&store_dir, &[resumed], &FakeHost::new(idle(None)), false);
 
     assert_eq!(result, (vec![], vec![]));
 }
@@ -260,11 +294,11 @@ fn die(world: &mut World) {
 }
 
 fn type_recently(world: &mut World) {
-    world.last_input = now() - MIN_IDLE + TimeDelta::seconds(1);
+    world.last_input = Some(now() - MIN_IDLE + TimeDelta::seconds(1));
 }
 
 fn start_recently(world: &mut World) {
-    world.started_at = now() - MIN_IDLE + TimeDelta::seconds(1);
+    world.started_at = Some(now() - MIN_IDLE + TimeDelta::seconds(1));
 }
 
 fn run_a_command(world: &mut World) {
@@ -303,6 +337,14 @@ fn list_no_process(world: &mut World) {
     world.processes = Some(vec![]);
 }
 
+fn hide_start_time(world: &mut World) {
+    world.started_at = None;
+}
+
+fn hide_last_input(world: &mut World) {
+    world.last_input = None;
+}
+
 fn respawn(world: &mut World) {
     edit_pane(world, |pane| pane.pid = Some(7200));
     world.processes = Some(vec![(7200, process(1, &["-zsh"]))]);
@@ -320,6 +362,8 @@ fn respawn(world: &mut World) {
 #[case::interactive_sqlite(use_sqlite)]
 #[case::history_query_of_another_process(query_history_outside_the_shell)]
 #[case::shell_not_listed(list_no_process)]
+#[case::unknown_shell_start(hide_start_time)]
+#[case::unknown_last_input(hide_last_input)]
 fn keeps_a_pane_in_use(store_dir: TempDir, #[case] change: fn(&mut World)) {
     let mut world = idle(None);
     change(&mut world);
@@ -402,6 +446,21 @@ fn closes_nothing_when_a_session_record_cannot_be_read(store_dir: TempDir) {
     assert_eq!(
         (result, host.killed.into_inner()),
         (Err("a session record cannot be read".to_owned()), vec![]),
+    );
+}
+
+#[rstest]
+fn closes_nothing_when_the_panes_cannot_be_listed(store_dir: TempDir) {
+    let host = FakeHost {
+        unlistable: true,
+        ..FakeHost::new(idle(None))
+    };
+
+    let result = close(store_dir.path(), &host, now(), false).map_err(|error| error.to_string());
+
+    assert_eq!(
+        (result, host.killed.into_inner()),
+        (Err("fixture listing failure".to_owned()), vec![]),
     );
 }
 
