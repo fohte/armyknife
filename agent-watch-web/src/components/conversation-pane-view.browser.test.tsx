@@ -595,6 +595,18 @@ it('keeps the phone composer reachable when a long merge list is open', () => {
       sendButtonVisible: isVisible(
         '.conversation-composer [aria-label="Send message"]',
       ),
+      // temporary: print the vertical layout in the CI failure diff
+      layout: Array.from(
+        container.querySelectorAll(
+          '.conversation-pane, .conversation-pane-body > *, .merge-band, .merge-band-list, .merge-band-line, .composer-box, .composer-input-slot, .composer-footer, .composer-status, [aria-label="Send message"]',
+        ),
+        (element) => {
+          const bounds = element.getBoundingClientRect()
+          const name =
+            element.getAttribute('class') ?? element.tagName.toLowerCase()
+          return `${name.slice(0, 40)} top=${String(Math.round(bounds.top))} height=${String(Math.round(bounds.height))}`
+        },
+      ),
     }
   }
 
