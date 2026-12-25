@@ -10,29 +10,16 @@ import {
   sampleTodo,
   sessionWaitingForCritReview,
 } from '#components/pending-cards-fixtures.test'
-import type { ChatItem, SessionActions } from '#types'
+import type { ChatItem, Session, SessionActions } from '#types'
 import type { WorkTypeStatus } from '#work-type-api'
 
 let container: HTMLDivElement
 let root: Root | null = null
 
-const session = sessionWaitingForCritReview('fixture-session', {
-  category: 'in_progress',
-  engine: 'claude',
-  ancestorSessionIds: [],
-  isWaitingForCritReview: false,
-  restartWhenIdle: true,
-  pullRequest: {
-    number: 42,
-    state: 'Open',
-    owner: 'example-org',
-    repo: 'example-service',
-    title: 'Update the sample service',
-    headSha: 'fixture-head',
-    ciState: 'Successful',
-    isCurrentBranch: true,
-  },
-})
+// Drafts stay in memory past a test, keyed by the session, so each test has its
+// own session.
+let session: Session
+let sessionCount = 0
 
 const actions: SessionActions = {
   message: true,
@@ -43,8 +30,7 @@ const actions: SessionActions = {
   rewind: false,
 }
 
-const workTypeStatus: WorkTypeStatus = {
-  session_id: session.id,
+const workTypeStatus: Omit<WorkTypeStatus, 'session_id'> = {
   engine: 'claude',
   work_type: 'sample-role',
   pinned: true,
@@ -112,6 +98,27 @@ const proposal: ChatItem = {
 }
 
 beforeEach(() => {
+  sessionCount += 1
+  session = sessionWaitingForCritReview(
+    `fixture-session-${String(sessionCount)}`,
+    {
+      category: 'in_progress',
+      engine: 'claude',
+      ancestorSessionIds: [],
+      isWaitingForCritReview: false,
+      restartWhenIdle: true,
+      pullRequest: {
+        number: 42,
+        state: 'Open',
+        owner: 'example-org',
+        repo: 'example-service',
+        title: 'Update the sample service',
+        headSha: 'fixture-head',
+        ciState: 'Successful',
+        isCurrentBranch: true,
+      },
+    },
+  )
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal(
     'fetch',
@@ -156,7 +163,7 @@ async function render(
         isMobile
         loading={false}
         error="Sample error"
-        workTypeStatus={workTypeStatus}
+        workTypeStatus={{ ...workTypeStatus, session_id: session.id }}
         mobileUpdateNotice={
           <div className="update-notice">
             <input aria-label="Header field" />
@@ -394,22 +401,49 @@ it.each([
   },
 )
 
-it('keeps the comment when sending the answer fails', async () => {
-  const onAction = vi.fn(() => Promise.resolve(false))
-  await render({
-    messages: [...messages, todo],
-    pendingDescendantCards: [],
-    onAction,
-  })
-  await typeInto(comment)
-  await click('.chat-todo-footer .aw-button--primary')
+it.each([
+  {
+    name: 'a to-do',
+    card: todo,
+    field: comment,
+    button: '.chat-todo-footer .aw-button--primary',
+  },
+  {
+    name: 'a proposal',
+    card: proposal,
+    field: '.chat-proposal-comment',
+    button: '.chat-proposal-actions .aw-button--outline',
+  },
+  {
+    name: 'a question',
+    card: question,
+    field: answer,
+    button: '.chat-question-actions .aw-button--primary',
+  },
+])(
+  'keeps the text when sending the answer of $name fails',
+  async ({ card, field, button }) => {
+    const onAction = vi.fn(() => Promise.resolve(false))
+    await render({
+      messages: [...messages, card],
+      pendingDescendantCards: [],
+      onAction,
+    })
+    await typeInto(field)
+    await click(button)
 
-  const actual = () => ({
-    focused: document.activeElement === find(comment),
-    value: container.querySelector<HTMLTextAreaElement>(comment)?.value,
-  })
-  expect(actual()).toEqual({ focused: false, value: 'Sample reply' })
-})
+    const actual = () => ({
+      calls: onAction.mock.calls.length,
+      focused: document.activeElement === find(field),
+      value: container.querySelector<HTMLTextAreaElement>(field)?.value,
+    })
+    expect(actual()).toEqual({
+      calls: 1,
+      focused: false,
+      value: 'Sample reply',
+    })
+  },
+)
 
 it('keeps the warning of unsaved drafts while the reply is typed', async () => {
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
