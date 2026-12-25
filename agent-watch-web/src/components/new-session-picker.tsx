@@ -3,10 +3,9 @@ import '#components/new-session.css'
 import { useLayoutEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
 
-import { FileDropIndicator } from '#components/file-drop-indicator'
 import { NewSessionPanel } from '#components/new-session-panel'
-import { useFileDrop } from '#components/use-file-drop'
 import { useFocusTrap } from '#components/use-focus-trap'
+import { useNewSessionFileDrop } from '#components/use-new-session-file-drop'
 import type { LaunchSessionRequest } from '#new-session-api'
 import type { NewSessionState } from '#use-new-session'
 
@@ -47,10 +46,11 @@ export function NewSessionPicker({
     isActive: !isMobile,
   })
 
-  const { isFileDragActive, ...fileDropHandlers } = useFileDrop(
-    state.addAttachments,
-    !isMobile && !launchPending && !state.isPreparingLaunch,
-  )
+  const { dropIndicator, fileDropHandlers } = useNewSessionFileDrop(state, {
+    isMobile,
+    launchPending,
+    fileDropActive,
+  })
 
   // iOS shows the keyboard only for focus moved while the tap is handled.
   const openForm = () => {
@@ -74,13 +74,7 @@ export function NewSessionPicker({
         ref={dialogRef}
         role="dialog"
       >
-        {fileDropActive || isFileDragActive ? (
-          <FileDropIndicator
-            className="new-session-drop-target"
-            label="Drop images to attach to the first message"
-            variant="conversation"
-          />
-        ) : null}
+        {dropIndicator}
         <NewSessionPanel
           isMobile={isMobile}
           launchPending={launchPending}
