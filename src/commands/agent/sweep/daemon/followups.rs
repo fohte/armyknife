@@ -208,7 +208,7 @@ impl Followups {
         // Redelivery is the pass that awaits background task processes.
         let task_sessions = self.jobs.awaiting(Pass::Redelivery, pid);
         self.jobs.stop_awaiting(pid, |pass| match pass {
-            // Exits close together are then handled by one look at the processes.
+            // For leftover processes, the delay also batches exits close together into one look.
             Pass::DeadSession | Pass::LeftoverProcesses => after(now, EXIT_GRACE),
             _ => Some(now),
         });
@@ -924,19 +924,25 @@ mod tests {
 
         followups.exited(4242, now);
 
+        let grace_end = after(now, EXIT_GRACE).expect("grace end");
+        let waiting = vec!["fixture-waiting".to_string()];
         assert_eq!(
             (
                 followups.jobs.take_due(Pass::Redelivery, now),
                 followups.jobs.take_due(Pass::DeadSession, now),
                 followups.jobs.take_due(Pass::LeftoverProcesses, now),
                 followups.next_deadline(),
+                followups.jobs.take_due(Pass::DeadSession, grace_end),
+                followups.jobs.take_due(Pass::LeftoverProcesses, grace_end),
                 followups.awaited_exits().collect::<Vec<_>>(),
             ),
             (
-                vec!["fixture-waiting".to_string()],
+                waiting.clone(),
                 vec![],
                 vec![],
-                after(now, EXIT_GRACE),
+                Some(grace_end),
+                waiting.clone(),
+                waiting,
                 vec![4343],
             ),
         );
