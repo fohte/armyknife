@@ -114,7 +114,7 @@ const meta = {
         data-mobile={context.args.isMobile}
         style={{
           width: context.args.isMobile ? 390 : undefined,
-          height: context.args.isMobile ? 88 : 96,
+          height: context.args.isMobile ? 48 : 96,
         }}
       >
         <Story />
@@ -254,96 +254,21 @@ export const UnlistedSessionOnPhone: Story = {
   },
 }
 
-export const MobileHeaderShowsTaskAndRepository: Story = {
-  name: 'The mobile header shows repository and task without a parent',
+export const PhoneHeaderShowsOnlyTheTitle: Story = {
+  name: 'The phone header leaves the parent, branch, and task out of its one row',
   args: {
     isMobile: true,
     session: {
       ...session,
-      category: 'done',
-      title: 'Retry',
-      repo: 'example/service',
-      task: {
-        id: 'sample-task-primary',
-        number: 8,
-        title: 'Fix',
-        priority: null,
-      },
-      tasks: [
-        {
-          id: 'sample-task-primary',
-          number: 8,
-          title: 'Fix',
-          priority: null,
-        },
-      ],
-    },
-    onLater: () => undefined,
-    onClose: () => undefined,
-  },
-}
-
-export const MobileHeaderShowsParent: Story = {
-  name: 'The mobile header shows its parent above the session title',
-  args: {
-    isMobile: true,
-    session: {
-      ...session,
-      parent: {
-        id: 'story-parent-session',
-        title: 'Coordinate queue maintenance',
-      },
-      branch: 'feature/queue-recovery',
-      worktreePath: '/workspace/sample/project/.worktrees/queue-recovery',
+      title: '通知の再送処理を見直す',
+      branch: 'fix-retry-limit',
+      parent: { id: 'story-parent-session', title: '通知まわりの改修' },
     },
   },
 }
 
-export const MobileHeaderClampsLongTitleWithParent: Story = {
-  name: 'The mobile header clamps a long title to two lines below its parent',
-  args: {
-    isMobile: true,
-    session: {
-      ...session,
-      title:
-        'Review recurring delivery failures across multiple retry stages and keep requests ordered',
-      parent: {
-        id: 'story-parent-session',
-        title: 'Coordinate recovery work',
-      },
-    },
-  },
-}
-
-export const MobileHeaderShowsAnUntitledParent: Story = {
-  name: 'The mobile header labels an untitled parent as an untitled session',
-  args: {
-    isMobile: true,
-    session: {
-      ...session,
-      parent: {
-        id: 'story-parent-session',
-        title: null,
-      },
-    },
-  },
-}
-
-export const MobileHeaderShowsWorktreePath: Story = {
-  name: 'The mobile header shows the worktree path after a long press',
-  args: {
-    isMobile: true,
-    worktreePathTooltipOpen: true,
-    session: {
-      ...session,
-      branch: 'feature/queue-recovery',
-      worktreePath: '/workspace/sample/project/.worktrees/queue-recovery',
-    },
-  },
-}
-
-export const PhoneTitleFitsOnOneLine: Story = {
-  name: 'The phone header shows a short title on one line',
+export const PhoneHeaderShowsStarredAndVibe: Story = {
+  name: 'The phone header puts the Star before the title and the vibe mark after it',
   args: {
     isMobile: true,
     isToday: true,
@@ -351,12 +276,12 @@ export const PhoneTitleFitsOnOneLine: Story = {
   },
 }
 
-export const PhoneTitleTruncatesAfterTwoLines: Story = {
-  name: 'The phone header truncates a long title after two lines',
+export const PhoneTitleTruncates: Story = {
+  name: 'The phone header truncates a long title on one line',
   args: {
     isMobile: true,
     isToday: true,
-    session: { ...phoneSession },
+    session: phoneSession,
   },
 }
 
@@ -367,17 +292,5 @@ export const PhoneNavigationShowsActivityFailure: Story = {
     isToday: true,
     activityFailed: true,
     session: phoneSession,
-  },
-}
-
-export const PhoneHeaderShowsTheSelectedDesignState: Story = {
-  name: 'The phone header shows a long title, failed Activity, and three pull requests',
-  args: {
-    isMobile: true,
-    isToday: true,
-    activityFailed: true,
-    session: {
-      ...phoneSession,
-    },
   },
 }

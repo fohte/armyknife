@@ -6,14 +6,13 @@ import type { SessionTask } from '#types'
 function SessionTaskId({
   priority,
   number,
-  includePriority,
-}: Pick<SessionTask, 'priority' | 'number'> & { includePriority: boolean }) {
+}: Pick<SessionTask, 'priority' | 'number'>) {
   return (
     <span className="session-task-link-id">
-      {priority === null || !includePriority ? null : (
+      {priority === null ? null : (
         <span className="session-task-priority">P{String(priority)}</span>
       )}
-      {priority === null || !includePriority ? '' : ' '}tq-{String(number)}
+      {priority === null ? '' : ' '}tq-{String(number)}
     </span>
   )
 }
@@ -22,12 +21,10 @@ export function SessionTaskLinks({
   task,
   tasks,
   onOpenTasks,
-  showPriority = true,
 }: {
   task: SessionTask | null
   tasks: readonly SessionTask[]
   onOpenTasks: () => void
-  showPriority?: boolean
 }) {
   if (task === null) return null
 
@@ -46,11 +43,7 @@ export function SessionTaskLinks({
         rel="noreferrer"
         title={`tq-${String(task.number)} ${task.title}`}
       >
-        <SessionTaskId
-          priority={task.priority}
-          number={task.number}
-          includePriority={showPriority}
-        />{' '}
+        <SessionTaskId priority={task.priority} number={task.number} />{' '}
         <span className="session-task-title-slot">
           <span className="session-task-title">{task.title}</span>
         </span>

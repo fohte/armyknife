@@ -1,6 +1,10 @@
 import '#components/session-usage-row.css'
 
-import { formatTokenCount, type SessionUsage } from '#agent-usage'
+import {
+  formatTokenCount,
+  formatVersion,
+  type SessionUsage,
+} from '#agent-usage'
 import {
   isVisiblePersistentWorkTypeStatus,
   PersistentWorkTypeStatus,
@@ -93,11 +97,7 @@ export function SessionUsageRow({
               <span aria-hidden="true" className="session-usage-separator">
                 |
               </span>
-              <span>
-                {usage.version.startsWith('v')
-                  ? usage.version
-                  : `v${usage.version}`}
-              </span>
+              <span>{formatVersion(usage.version)}</span>
             </>
           ) : null}
         </>

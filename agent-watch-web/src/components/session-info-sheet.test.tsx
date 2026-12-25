@@ -77,6 +77,34 @@ it('closes from the close button', () => {
 
 it.each([
   {
+    description: 'leaves a short title to the swipe',
+    title: 'Fixture session',
+    expected: { overflowY: 'visible', contentKeepsHalf: true },
+  },
+  {
+    description: 'scrolls a very long title and keeps room for the content',
+    title: 'Review recurring delivery failures '.repeat(80),
+    expected: { overflowY: 'auto', contentKeepsHalf: true },
+  },
+])('$description', ({ title, expected }) => {
+  render(
+    <SessionInfoSheet title={title} onClose={() => undefined}>
+      <p>Fixture info</p>
+    </SessionInfoSheet>,
+  )
+  const heading = element('.session-info-sheet-handle h2')
+  const dialog = element('[role="dialog"]')
+  const content = element('.session-info-sheet-content')
+
+  const snapshot = () => ({
+    overflowY: window.getComputedStyle(heading).overflowY,
+    contentKeepsHalf: content.clientHeight > dialog.clientHeight / 2,
+  })
+  expect(snapshot()).toEqual(expected)
+})
+
+it.each([
+  {
     description: 'closes after an 80px downward swipe on the handle',
     target: '.session-info-sheet-handle h2',
     distance: 80,

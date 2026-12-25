@@ -1,0 +1,47 @@
+.session-info-sheet-summary {
+  flex: none;
+  padding: 0 16px 10px;
+  border-bottom: 1px solid var(--aw-border);
+  color: var(--aw-text-muted);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.session-info-sheet-parent {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  color: var(--aw-text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.session-info-sheet-parent > span {
+  flex: none;
+  color: var(--aw-text-muted);
+}
+
+.session-info-sheet-parent > span:first-child {
+  font-size: 12.5px;
+}
+
+.session-info-sheet-parent > span:nth-child(2) {
+  overflow: hidden;
+  min-width: 0;
+  flex: 0 1 auto;
+  color: inherit;
+  text-overflow: ellipsis;
+}
+
+.session-info-sheet-summary .conversation-repo-line {
+  overflow: hidden;
+}
+
+.session-info-sheet-summary .conversation-repo-link,
+.session-info-sheet-model > span {
+  color: var(--aw-text-body);
+}

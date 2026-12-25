@@ -11,12 +11,17 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
+import type { AgentUsage } from '#agent-usage'
 import {
   AsyncActionFeedbackProvider,
   useAsyncActionStarter,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import { getCommandPaletteShortcut } from '#command-palette-shortcut'
+import {
+  AgentUsageProvider,
+  useAgentUsageContext,
+} from '#components/agent-usage-context'
 import { renderConversationMessage } from '#components/conversation-message'
 import { ConversationMessageRow } from '#components/conversation-message-row'
 import { ConversationPane } from '#components/conversation-pane'
@@ -32,6 +37,7 @@ import { formatMessageTime } from '#components/message-time'
 import { ownEntries } from '#components/own-message-list'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
+import { SessionInfoSheetSummary } from '#components/session-info-sheet-summary'
 import { clearSessionAttachments } from '#components/use-composer-message'
 import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
 import { useConversationPaneActionsData } from '#components/use-conversation-pane-actions-data'
@@ -1196,22 +1202,30 @@ it('opens phone message actions on tap and closes them on an outside tap', () =>
   expect(actual).toEqual('true\n')
 })
 
+// The phone shows the branch in its info sheet, not in the header.
 function renderHeaderWithWorktreePath(
   worktreePath: string | null,
   isMobile = true,
 ) {
-  renderView(
-    vi.fn().mockResolvedValue(true),
-    {
-      ...session,
-      branch: 'feature/queue-recovery',
-      worktreePath,
-    },
-    undefined,
-    [],
-    actions,
-    isMobile,
-  )
+  const branchSession = {
+    ...session,
+    branch: 'feature/queue-recovery',
+    worktreePath,
+  }
+  if (isMobile) {
+    root ??= createRoot(container)
+    act(() => {
+      root?.render(
+        <SessionInfoSheetSummary
+          session={branchSession}
+          usage={null}
+          onSelectSession={() => undefined}
+        />,
+      )
+    })
+  } else {
+    renderView(vi.fn().mockResolvedValue(true), branchSession)
+  }
   return requireElement(
     container.querySelector<HTMLElement>(
       '.conversation-worktree-path-trigger, .session-branch',
@@ -2087,12 +2101,11 @@ it('places the session ID copy action in the mobile menu', async () => {
 })
 
 it.each([
-  { description: 'desktop', isMobile: false, pinned: false },
-  { description: 'mobile', isMobile: true, pinned: false },
-  { description: 'a pinned column', isMobile: false, pinned: true },
+  { description: 'desktop', pinned: false },
+  { description: 'a pinned column', pinned: true },
 ])(
   'opens the Tasks section from the header count on $description',
-  async ({ isMobile, pinned }) => {
+  async ({ pinned }) => {
     if (pinned) {
       const { innerWidth, innerHeight } = window
       await page.viewport(1280, 800)
@@ -2159,7 +2172,6 @@ it.each([
           refreshKey={0}
           sessionTreeRefreshKey={0}
           onSelectSession={() => undefined}
-          isMobile={isMobile}
           sessionInfoOpen={sessionInfoOpen}
           onToggleSessionInfo={() => {
             setSessionInfoOpen((open) => !open)
@@ -11146,42 +11158,188 @@ it('does not use question shortcuts while typing', () => {
   expect(actual).toBe(expected)
 })
 
+it('selects the parent session from the desktop header link', () => {
+  const onSelectSession = vi.fn<(id: string) => void>()
+  renderView(
+    vi.fn(() => Promise.resolve(true)),
+    { ...session, parent: { id: 'parent-session', title: 'Parent session' } },
+    onSelectSession,
+  )
+
+  const parentLink = requireElement(
+    container.querySelector<HTMLAnchorElement>('.conversation-parent'),
+  )
+  act(() => {
+    parentLink.click()
+  })
+
+  const snapshot = () => ({
+    selectedSessions: onSelectSession.mock.calls,
+    title: parentLink.getAttribute('title'),
+    ariaLabel: parentLink.getAttribute('aria-label'),
+  })
+  expect(snapshot()).toEqual({
+    selectedSessions: [['parent-session']],
+    title: 'Parent session',
+    ariaLabel: 'Parent session: Parent session',
+  })
+})
+
+function SessionUsagePublisher({ usage }: { usage: AgentUsage }) {
+  const { onUsage } = useAgentUsageContext()
+  useEffect(() => {
+    onUsage(usage)
+  }, [onUsage, usage])
+  return null
+}
+
+it('shows the left-out header items in the phone sheet and opens the parent from it', async () => {
+  const onSelectSession = vi.fn<(id: string) => void>()
+  const usage: AgentUsage = {
+    sessions: [
+      {
+        sessionId: session.id,
+        engine: 'claude',
+        model: 'Sample 1.0',
+        effort: 'medium',
+        context: {
+          usedTokens: 84_300,
+          windowTokens: 200_000,
+          usedPercentage: 42,
+        },
+        rateLimits: { fiveHour: null, sevenDay: null },
+        version: '2.4.0',
+        observedAt: '2026-12-01T10:42:00.000Z',
+      },
+    ],
+    quota: [],
+    cliproxyApi: null,
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => Promise.resolve(jsonResponse({}))),
+  )
+  function ParentHarness() {
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
+    return (
+      <AgentUsageProvider>
+        <SessionUsagePublisher usage={usage} />
+        <ConversationPane
+          session={{
+            ...session,
+            branch: 'feature/queue-recovery',
+            parent: { id: 'parent-session', title: 'Parent session' },
+          }}
+          shouldSkipSessionTreeFetch
+          initialSessionTree={[]}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={onSelectSession}
+          isMobile
+          sessionInfoOpen={sessionInfoOpen}
+          onToggleSessionInfo={() => {
+            setSessionInfoOpen((open) => !open)
+          }}
+          onCloseSessionInfo={() => {
+            setSessionInfoOpen(false)
+          }}
+        />
+      </AgentUsageProvider>
+    )
+  }
+  root = createRoot(container)
+  await act(async () => {
+    root?.render(<ParentHarness />)
+    await Promise.resolve()
+  })
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        '.session-heading-info-button',
+      ),
+    ).click()
+  })
+  const summary = Array.from(
+    requireElement(container.querySelector('.session-info-sheet-summary'))
+      .children,
+    (row) =>
+      row.querySelector('.session-repo-label') === null
+        ? row.textContent
+        : [
+            row.querySelector('.session-repo-label')?.textContent,
+            row.querySelector('.session-branch')?.textContent,
+          ],
+  )
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLAnchorElement>('.session-info-sheet-parent'),
+    ).click()
+  })
+
+  const snapshot = () => ({
+    summary,
+    selectedSessions: onSelectSession.mock.calls,
+    sheetOpen: container.querySelector('.session-info-sheet') !== null,
+  })
+  expect(snapshot()).toEqual({
+    summary: [
+      'ParentParent session▸',
+      [session.repo, 'feature/queue-recovery'],
+      'claude Sample 1.0 (medium)',
+      '84.3k (42%) · v2.4.0',
+    ],
+    selectedSessions: [['parent-session']],
+    sheetOpen: false,
+  })
+})
+
 it.each([
-  { layout: 'desktop', isMobile: false },
-  { layout: 'iPhone', isMobile: true },
+  { description: 'a long title', editing: false },
+  { description: 'the title editor', editing: true },
 ])(
-  'selects the parent session from the $layout header link',
-  ({ isMobile }) => {
-    const onAction = vi.fn(() => Promise.resolve(true))
-    const onSelectSession = vi.fn<(id: string) => void>()
+  'keeps the phone header 48px tall with $description',
+  async ({ editing }) => {
     renderView(
-      onAction,
-      { ...session, parent: { id: 'parent-session', title: 'Parent session' } },
-      onSelectSession,
+      vi.fn().mockResolvedValue(true),
+      {
+        ...session,
+        title:
+          'Review recurring delivery failures across multiple retry stages and keep requests ordered',
+      },
+      undefined,
       [],
       actions,
-      isMobile,
+      true,
     )
+    if (editing) {
+      await openMobileActionsMenu()
+      await act(async () => {
+        mobileActionMenuItem('Edit title').click()
+        await new Promise((resolve) => window.setTimeout(resolve, 0))
+      })
+    }
 
-    const parentLink = requireElement(
-      container.querySelector<HTMLAnchorElement>(
-        '.conversation-parent, .mobile-conversation-parent',
-      ),
+    const header = requireElement(
+      container.querySelector<HTMLElement>('.conversation-header'),
     )
-    act(() => {
-      parentLink.click()
-    })
-
+    const bounds = header.getBoundingClientRect()
+    const controls = Array.from(
+      header.querySelectorAll<HTMLElement>('button, input'),
+    )
     const snapshot = () => ({
-      selectedSessions: onSelectSession.mock.calls,
-      title: parentLink.getAttribute('title'),
-      ariaLabel: parentLink.getAttribute('aria-label'),
+      height: bounds.height,
+      editing: header.querySelector('input') !== null,
+      controlsOutside: controls.filter((control) => {
+        const box = control.getBoundingClientRect()
+        return (
+          box.top < bounds.top ||
+          box.bottom > bounds.bottom ||
+          box.left < bounds.left ||
+          box.right > bounds.right
+        )
+      }).length,
     })
-    expect(snapshot()).toEqual({
-      selectedSessions: [['parent-session']],
-      title: 'Parent session',
-      ariaLabel: 'Parent session: Parent session',
-    })
+    expect(snapshot()).toEqual({ height: 48, editing, controlsOutside: 0 })
   },
 )
 
@@ -14126,18 +14284,6 @@ it.each([
     branch: null,
     expectedBranch: null,
   },
-  {
-    description: 'iPhone has a worktree branch',
-    isMobile: true,
-    branch: 'feature/queue-recovery',
-    expectedBranch: 'feature/queue-recovery',
-  },
-  {
-    description: 'iPhone has no branch',
-    isMobile: true,
-    branch: null,
-    expectedBranch: null,
-  },
 ])(
   'shows the branch only when $description',
   ({ branch, expectedBranch, isMobile }) => {
@@ -14151,9 +14297,8 @@ it.each([
     )
 
     const snapshot = () =>
-      container.querySelector(
-        `${isMobile ? '.mobile-conversation-context' : '.conversation-context-line'} .session-branch`,
-      )?.textContent ?? null
+      container.querySelector('.conversation-context-line .session-branch')
+        ?.textContent ?? null
     expect(snapshot()).toBe(expectedBranch)
   },
 )
@@ -14410,89 +14555,6 @@ it('opens the worktree path popup when its branch receives keyboard focus', asyn
   } finally {
     sentinel.remove()
   }
-})
-
-it('shows the task and repository label without shortening a fitting owner', () => {
-  const task = {
-    id: 'example-open-task',
-    number: 2048,
-    title: 'Improve request reliability across several delivery paths',
-    priority: 1,
-  }
-  renderView(
-    vi.fn().mockResolvedValue(true),
-    {
-      ...session,
-      task,
-      tasks: [task, { ...task, id: 'example-secondary-task', number: 2049 }],
-      repo: 'example/long-running-service-name',
-    },
-    undefined,
-    [],
-    null,
-    true,
-  )
-
-  const taskLink = container.querySelector<HTMLElement>(
-    '.mobile-conversation-context .session-task-line a',
-  )
-  const taskId = taskLink?.querySelector<HTMLElement>('.session-task-link-id')
-  const taskTitle = taskLink?.querySelector<HTMLElement>('.session-task-title')
-  const context = container.querySelector<HTMLElement>(
-    '.mobile-conversation-context',
-  )
-  const repo = container.querySelector<HTMLElement>(
-    '.mobile-conversation-context .session-repo-label',
-  )
-  const repoName = requireElement(
-    container.querySelector<HTMLElement>(
-      '.mobile-conversation-context .session-repo-name',
-    ),
-  )
-  const snapshot = () => ({
-    taskId: taskId?.textContent,
-    taskTitle: taskTitle?.textContent,
-    repo: repo?.textContent,
-    disclosure: container.querySelector('.mobile-conversation-context summary')
-      ?.textContent,
-    taskTextOverflow:
-      taskTitle === null || taskTitle === undefined
-        ? null
-        : window.getComputedStyle(taskTitle).textOverflow,
-    repoFlexShrink:
-      repo === null ? null : window.getComputedStyle(repo).flexShrink,
-    repositoryNameMinimumMatchesTextLimit:
-      repositoryNameMinimumMatchesTextLimit(repoName),
-    contextOrder:
-      context === null
-        ? null
-        : Array.from(context.children, (child) => {
-            if (!(child instanceof HTMLElement)) return child.textContent
-            return child.className || child.textContent
-          }),
-    separators: Array.from(
-      container.querySelectorAll(
-        '.mobile-conversation-context > span[aria-hidden="true"]',
-      ),
-      (separator) => separator.textContent,
-    ),
-  })
-
-  expect(snapshot()).toEqual({
-    taskId: 'tq-2048',
-    taskTitle: 'Improve request reliability across several delivery paths',
-    repo: 'example/long-running-service-name',
-    disclosure: undefined,
-    taskTextOverflow: 'ellipsis',
-    repoFlexShrink: '1',
-    repositoryNameMinimumMatchesTextLimit: true,
-    contextOrder: [
-      'conversation-repo-line session-repo-line',
-      '·',
-      'session-task-line',
-    ],
-    separators: ['·'],
-  })
 })
 
 it('shrinks task and branch labels while preserving task ID and session title', () => {
