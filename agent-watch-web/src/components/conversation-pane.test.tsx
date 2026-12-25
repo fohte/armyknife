@@ -8293,11 +8293,23 @@ it.each([
 )
 
 it.each([
-  { read: 'the linked page alone', olderLength: undefined, first: 165 },
-  { read: 'an older page too', olderLength: 20, first: 145 },
+  {
+    read: 'the linked page alone',
+    olderLength: undefined,
+    first: 165,
+    aroundLength: 305,
+  },
+  { read: 'an older page too', olderLength: 20, first: 145, aroundLength: 305 },
+  {
+    // Grown between the two pages, so that their ends do not tell the overlap.
+    read: 'an older page of a conversation that grew',
+    olderLength: 20,
+    first: 145,
+    aroundLength: 306,
+  },
 ])(
   'drops an overlap without any id found after reading $read',
-  async ({ olderLength, first }) => {
+  async ({ olderLength, first, aroundLength }) => {
     keepGapUnread()
     // Message 205 both ends the linked page and heads the latest one.
     await renderLatestOwnMessage(
@@ -8305,7 +8317,7 @@ it.each([
         engine: 'claude',
         own: [304],
         latestLength: 305,
-        aroundLength: 305,
+        aroundLength,
         pagesLength: 305,
         unidentified: [205],
         ...(olderLength === undefined ? {} : { olderLength }),
