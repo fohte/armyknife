@@ -309,15 +309,34 @@
 }
 
 /* Below the reply box, an error is what reaches the bottom of the screen. */
-.inbox-item-pane[data-mobile='true']
+.inbox-item-pane[data-mobile='true']:not([data-keyboard])
   .inbox-item-pane-footer
   > .conversation-error:last-child {
   margin-bottom: env(safe-area-inset-bottom);
 }
 
-/* With the keyboard up for a comment, the reply box would push the card away. */
-.inbox-item-pane[data-typing='card'] .conversation-composer {
+/* With the phone keyboard up, only the item, how it was settled, and what is
+   being typed stay. Errors stay too. A comment is typed without what stands for
+   the reply box, which would push the card away. */
+.inbox-item-pane[data-keyboard]
+  > :not(.inbox-item-pane-scroll, .settled-band, .inbox-item-pane-footer),
+.inbox-item-pane[data-keyboard='card']
+  .inbox-item-pane-footer
+  > :not(.conversation-error) {
   display: none;
+}
+
+.inbox-item-pane[data-keyboard][data-mobile]
+  .conversation-composer[data-mobile='true'] {
+  padding-bottom: 10px;
+}
+
+/* The footer passes the height the keyboard leaves on to the reply box. */
+.inbox-item-pane[data-keyboard='reply'] .inbox-item-pane-footer {
+  display: flex;
+  min-height: 0;
+  flex: 0 1 auto;
+  flex-direction: column;
 }
 
 /* The question and permission cards indent their text by the desktop's 16px. */

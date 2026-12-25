@@ -80,7 +80,8 @@
 /* The skill list stays below the top of the screen, over the upper part of a
    tall reply if need be. `--below` is what sits under the reply box. */
 .conversation-pane[data-keyboard='reply']
-  .conversation-pane-body:has(.composer-skill-suggestions) {
+  .conversation-pane-body:has(.composer-skill-suggestions),
+.inbox-item-pane[data-keyboard='reply']:has(.composer-skill-suggestions) {
   container-type: size;
 }
 
