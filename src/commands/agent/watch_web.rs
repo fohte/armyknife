@@ -65,6 +65,9 @@ use crate::shared::env_var::EnvVars;
 use crate::shared::executable_replacement::{ExecutableIdentity, ReplacementWatch};
 pub(super) use enrichment_updates::EnrichmentUpdates;
 pub(super) use messages::queued_prompt::id_from_content as queued_prompt_id;
+pub(super) use messages::queued_prompt::{
+    RESEND_NOTICE, add_id_marker as add_queued_prompt_marker,
+};
 use session_store_watcher::SessionStoreWatcher;
 
 #[derive(Args, Clone, PartialEq, Eq)]

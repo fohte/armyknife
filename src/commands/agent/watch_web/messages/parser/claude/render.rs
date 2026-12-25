@@ -220,7 +220,9 @@ fn render_timed_event(
             } => {
                 // Claude Code keeps the text of a prompt its hook dropped in a system record.
                 if record.get("type").and_then(Value::as_str) == Some("system")
-                    && queued_prompt::names_cancelled(text, context.additions.queued_prompts)
+                    // For one sent again, the record must not count as its delivery.
+                    && (queued_prompt::names_cancelled(text, context.additions.queued_prompts)
+                        || text.contains(queued_prompt::RESEND_NOTICE))
                 {
                     continue;
                 }

@@ -10,10 +10,11 @@ use crate::commands::agent::store::{
 const ID_MARKER_PREFIX: &str = "<!-- armyknife-queued-prompt-id:";
 const ID_MARKER_SUFFIX: &str = " -->";
 
-pub(in crate::commands::agent::watch_web) fn add_id_marker(
-    content: &str,
-    message_id: &str,
-) -> String {
+/// What the hook says when it refuses a message that it has sent again. Claude Code records it.
+pub(in crate::commands::agent) const RESEND_NOTICE: &str =
+    "watch-web sent this message again so that Claude answers it.";
+
+pub(in crate::commands::agent) fn add_id_marker(content: &str, message_id: &str) -> String {
     let marker = format!("{ID_MARKER_PREFIX}{message_id}{ID_MARKER_SUFFIX}");
     if content.is_empty() {
         marker

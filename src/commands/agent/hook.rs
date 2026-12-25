@@ -203,9 +203,17 @@ pub fn run(args: &HookArgs) -> Result<()> {
     }
     let config_cache = new_hook_config_cache();
     let result = process_hook_event_with_config_cache(event, input.clone(), config_cache.clone())?;
-    if result == ProcessResult::PromptCancelled {
-        // Exit status 2 makes Claude Code drop this prompt and carry on.
-        eprintln!("This message was cancelled in watch-web.");
+    let refusal = match result {
+        ProcessResult::PromptCancelled => Some("This message was cancelled in watch-web."),
+        ProcessResult::PromptResent => Some(super::watch_web::RESEND_NOTICE),
+        ProcessResult::SessionSaved
+        | ProcessResult::SessionEnded
+        | ProcessResult::Skipped
+        | ProcessResult::StopBlocked(_) => None,
+    };
+    if let Some(refusal) = refusal {
+        // Exit status 2 makes Claude Code drop this prompt.
+        eprintln!("{refusal}");
         crate::shared::run_journal::finish_exit_code(2);
         std::process::exit(2);
     }
@@ -249,7 +257,8 @@ pub fn run(args: &HookArgs) -> Result<()> {
         ProcessResult::SessionSaved
         | ProcessResult::SessionEnded
         | ProcessResult::Skipped
-        | ProcessResult::PromptCancelled => None,
+        | ProcessResult::PromptCancelled
+        | ProcessResult::PromptResent => None,
     };
     let marker = if event == HookEvent::SessionStart && args.engine == Engine::Claude {
         store::watch_web_user_marker(&session_id)?
@@ -355,6 +364,8 @@ enum ProcessResult {
     Skipped,
     /// The prompt was cancelled in watch-web before the agent read it.
     PromptCancelled,
+    /// The prompt was refused after being sent again, so that Claude Code starts a turn for it.
+    PromptResent,
     /// Stop was blocked because the agent must report its reason for stopping.
     StopBlocked(String),
 }
@@ -620,11 +631,15 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         env,
         config_cache,
     } = context;
-    // Before anything else: a cancelled prompt must leave the session and pane untouched.
+    // Before anything else: a refused prompt must leave the session and pane untouched.
     if event == HookEvent::UserPromptSubmit
-        && watch_web::mark_read_and_check_cancelled(sessions_dir, &input)
+        && let Some(refused) = watch_web::refuse_prompt(
+            sessions_dir,
+            &input,
+            side_effects.prompt_resender.as_deref(),
+        )
     {
-        return Ok(ProcessResult::PromptCancelled);
+        return Ok(refused);
     }
     session_env::refresh(input.engine, &input.session_id);
 
@@ -5383,6 +5398,7 @@ mod tests {
             transcript_slim_calls: None,
             title_generation_calls: None,
             redelivery_calls: None,
+            prompt_resender: None,
         };
 
         let input: HookInput =
@@ -6118,6 +6134,7 @@ mod tests {
             transcript_slim_calls: None,
             title_generation_calls: None,
             redelivery_calls: None,
+            prompt_resender: None,
         };
 
         let payload = format!(
@@ -6872,6 +6889,7 @@ mod tests {
             transcript_slim_calls: None,
             title_generation_calls: None,
             redelivery_calls: None,
+            prompt_resender: None,
         };
         let input: HookInput = serde_json::from_value(serde_json::json!({
             "session_id": "test-123",

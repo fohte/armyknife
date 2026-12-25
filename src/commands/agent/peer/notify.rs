@@ -476,7 +476,7 @@ where
     }
 }
 
-fn send_to_claude(session_id: &str, content: &str) -> Result<u32> {
+pub(in crate::commands::agent) fn send_to_claude(session_id: &str, content: &str) -> Result<u32> {
     let connection = claude_registry::load_peer_connection(session_id).ok_or_else(|| {
         anyhow::anyhow!("no active Claude Code session registry entry for session {session_id}")
     })?;

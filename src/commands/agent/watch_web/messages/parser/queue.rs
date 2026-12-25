@@ -537,6 +537,50 @@ mod tests {
     }
 
     #[rstest]
+    #[case::waiting_to_be_read(
+        "",
+        vec![queued_user_at("Waiting request.", "2026-01-01T00:00:00+00:00")],
+        vec![]
+    )]
+    #[case::read(
+        indoc! {r#"
+            {"type":"queue-operation","operation":"dequeue"}
+            {"type":"user","message":{"content":"Waiting request.\n<!-- armyknife-queued-prompt-id:fixture-message-7 -->"}}
+        "#},
+        vec![ChatItem::User {
+            id: None,
+            rewind_id: None,
+            text: "Waiting request.".to_owned(),
+            timestamp: None,
+            from: None,
+            queued_prompt_id: Some("fixture-message-7".to_owned()),
+        }],
+        vec![7]
+    )]
+    fn a_prompt_sent_again_shows_once(
+        #[case] after_resend: &str,
+        #[case] expected: Vec<ChatItem>,
+        #[case] expected_resolved: Vec<i64>,
+    ) {
+        // Claude Code reads both prompts as one batch, then the hook refuses each of them.
+        let batch = indoc! {r#"
+            {"type":"queue-operation","operation":"enqueue","content":"Cancelled request.\n<!-- armyknife-queued-prompt-id:fixture-message-8 -->"}
+            {"type":"queue-operation","operation":"enqueue","content":"Waiting request.\n<!-- armyknife-queued-prompt-id:fixture-message-7 -->"}
+            {"type":"queue-operation","operation":"dequeue"}
+            {"type":"queue-operation","operation":"dequeue"}
+            {"type":"system","subtype":"informational","content":"UserPromptSubmit operation blocked by hook:\nThis message was cancelled in watch-web.\n\nOriginal prompt: Cancelled request.\n<!-- armyknife-queued-prompt-id:fixture-message-8 -->"}
+            {"type":"system","subtype":"informational","content":"UserPromptSubmit operation blocked by hook:\nwatch-web sent this message again so that Claude answers it.\n\nOriginal prompt: Waiting request.\n<!-- armyknife-queued-prompt-id:fixture-message-7 -->"}
+            {"type":"queue-operation","operation":"enqueue","content":"Waiting request.\n<!-- armyknife-queued-prompt-id:fixture-message-7 -->"}
+        "#};
+        let prompts = [saved_prompt(7, "Waiting request."), cancelled_prompt(8)];
+
+        let (messages, _, resolved_ids) =
+            parse_with_saved_prompts(&format!("{batch}{after_resend}"), &prompts, None);
+
+        assert_eq!((messages, resolved_ids), (expected, expected_resolved));
+    }
+
+    #[rstest]
     #[case::dequeue_consumes_the_oldest_item(
         indoc! {r#"
             {"type":"queue-operation","operation":"enqueue","content":"First queued prompt."}

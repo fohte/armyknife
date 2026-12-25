@@ -1,35 +1,99 @@
 use std::path::Path;
 
+use anyhow::{Context, Result};
+
+use super::ProcessResult;
+use super::side_effects::PromptResender;
 use crate::commands::agent::store::{self, held_prompts};
 use crate::commands::agent::types::{Engine, HookInput, Session};
-use crate::commands::agent::watch_web::queued_prompt_id;
+use crate::commands::agent::watch_web::{add_queued_prompt_marker, queued_prompt_id};
 
-/// Records that Claude Code is reading a watch-web message. `true` when it was cancelled first.
+/// Records that Claude Code is reading a watch-web message, unless the hook has to refuse it.
 ///
 /// Fails open: the message then reaches the agent like any other.
-pub(super) fn mark_read_and_check_cancelled(sessions_dir: &Path, input: &HookInput) -> bool {
+pub(super) fn refuse_prompt(
+    sessions_dir: &Path,
+    input: &HookInput,
+    resender: Option<&PromptResender>,
+) -> Option<ProcessResult> {
     if input.engine != Engine::Claude || input.agent_id.is_some() {
-        return false;
+        return None;
     }
+    let prompt = input.prompt.as_deref()?;
     // The marker ends the sent text, but a launch prompt has more lines after it.
-    let Some(message_id) = input
-        .prompt
-        .as_deref()
-        .and_then(|prompt| prompt.lines().rev().find_map(queued_prompt_id))
-    else {
-        return false;
-    };
-    match held_prompts::mark_read(sessions_dir, &input.session_id, message_id) {
-        Ok(read) => !read,
+    let message_id = prompt.lines().rev().find_map(queued_prompt_id)?;
+    if send_again(sessions_dir, input, prompt, message_id, resender) {
+        return Some(ProcessResult::PromptResent);
+    }
+    let session_id = &input.session_id;
+    let read = held_prompts::mark_read(sessions_dir, session_id, message_id);
+    match read {
+        Ok(true) => None,
+        Ok(false) => {
+            let prompt_id = input.prompt_id.as_deref().unwrap_or_default();
+            if let Err(error) =
+                held_prompts::request_resend(sessions_dir, session_id, message_id, prompt_id)
+            {
+                tracing::warn!(
+                    event = "agent.hook.watch_web_prompt_resend_request_failed",
+                    session = %session_id,
+                    error = %error,
+                );
+            }
+            Some(ProcessResult::PromptCancelled)
+        }
         Err(error) => {
             tracing::warn!(
                 event = "agent.hook.watch_web_prompt_read_record_failed",
-                session = %input.session_id,
+                session = %session_id,
                 error = %error,
             );
-            false
+            None
         }
     }
+}
+
+/// Sends a message that waited behind a refused one once more, as a new prompt: Claude Code starts
+/// no turn for the rest of a batch whose first prompt was refused. `true` when it was sent.
+fn send_again(
+    sessions_dir: &Path,
+    input: &HookInput,
+    prompt: &str,
+    message_id: &str,
+    resender: Option<&PromptResender>,
+) -> bool {
+    let send = || -> Result<bool> {
+        let session_id = &input.session_id;
+        let Some(refused_under) =
+            held_prompts::take_resend_request(sessions_dir, session_id, message_id)?
+        else {
+            return Ok(false);
+        };
+        // Inside a running turn, which reads on by itself.
+        if input.prompt_id.as_deref() == Some(refused_under.as_str()) {
+            return Ok(false);
+        }
+        let resender = resender.context("no way to send the message")?;
+        // Claude Code may put its own text around the sent one.
+        let marker = store::watch_web_user_marker_from(sessions_dir, session_id)?
+            .context("the session has no user marker")?;
+        let end_marker = add_queued_prompt_marker("", message_id);
+        let text = prompt
+            .find(&marker)
+            .zip(prompt.rfind(&end_marker))
+            .and_then(|(start, end)| prompt.get(start..end + end_marker.len()))
+            .context("the prompt does not hold the sent text")?;
+        resender(session_id, text)?;
+        Ok(true)
+    };
+    send().unwrap_or_else(|error| {
+        tracing::warn!(
+            event = "agent.hook.watch_web_prompt_resend_failed",
+            session = %input.session_id,
+            error = %error,
+        );
+        false
+    })
 }
 
 pub(super) fn claim_launch_prompt(sessions_dir: &Path, session: &Session) {
@@ -50,15 +114,18 @@ pub(super) fn claim_launch_prompt(sessions_dir: &Path, session: &Session) {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+    use std::sync::{Arc, Mutex};
+
+    use chrono::{DateTime, TimeZone, Utc};
     use indoc::indoc;
     use rstest::rstest;
 
     use super::super::ProcessResult;
     use super::super::side_effects::SideEffects;
-    use super::mark_read_and_check_cancelled;
+    use super::refuse_prompt;
     use crate::commands::agent::store::{self, held_prompts};
     use crate::commands::agent::types::{HookEvent, HookInput};
+    use crate::commands::agent::watch_web_user_marker::prefix_message;
     use crate::shared::env_var::EnvVars;
 
     fn prompt_input(prompt: &str) -> HookInput {
@@ -141,14 +208,197 @@ mod tests {
         assert_eq!((result, session_saved, cancel()), expected);
     }
 
+    /// Messages handed to one session, of which "fixture-cancelled" was cancelled.
+    struct Batch {
+        sessions_dir: tempfile::TempDir,
+        marker: String,
+        sends: Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    impl Batch {
+        fn new() -> Self {
+            let sessions_dir =
+                tempfile::TempDir::new().expect("sessions directory should be created");
+            let marker = store::ensure_watch_web_user_marker_from(sessions_dir.path(), "test-123")
+                .expect("user marker should be saved");
+            let batch = Self {
+                sessions_dir,
+                marker,
+                sends: Arc::default(),
+            };
+            batch.send("fixture-earlier", 1);
+            let cancelled = batch.send("fixture-cancelled", 2);
+            batch.send("fixture-later", 3);
+            batch.cancel(cancelled);
+            batch
+        }
+
+        fn send(&self, message_id: &str, second: u32) -> i64 {
+            let sent_at: DateTime<Utc> = Utc
+                .with_ymd_and_hms(2026, 1, 2, 3, 4, second)
+                .single()
+                .expect("time should be valid");
+            store::insert_watch_web_queued_prompt_from(
+                self.sessions_dir.path(),
+                "test-123",
+                message_id,
+                "Fixture request.",
+                &[],
+                None,
+                sent_at,
+            )
+            .expect("queued prompt should be inserted")
+        }
+
+        fn cancel(&self, id: i64) -> bool {
+            held_prompts::cancel_handed_over(self.sessions_dir.path(), "test-123", id)
+                .expect("cancel should run")
+        }
+
+        fn sent_text(&self, message_id: &str) -> String {
+            let content =
+                format!("Fixture request.\n<!-- armyknife-queued-prompt-id:{message_id} -->");
+            prefix_message(&self.marker, &content)
+        }
+
+        /// Submits a message as Claude Code does, with its own text around the sent one.
+        fn submit(
+            &self,
+            message_id: &str,
+            prompt_id: Option<&str>,
+            delivers: bool,
+        ) -> ProcessResult {
+            let prompt = format!(
+                indoc! {"
+                    Another Claude session sent a message:
+                    {}
+
+                    Fixture notice."},
+                self.sent_text(message_id)
+            );
+            let input: HookInput = serde_json::from_value(serde_json::json!({
+                "session_id": "test-123",
+                "cwd": "/fixture/project",
+                "prompt": prompt,
+                "prompt_id": prompt_id,
+            }))
+            .expect("prompt input should be valid");
+            let sends = self.sends.clone();
+            let side_effects = SideEffects {
+                prompt_resender: Some(Arc::new(move |session_id: &str, content: &str| {
+                    sends
+                        .lock()
+                        .expect("sends should lock")
+                        .push((session_id.to_owned(), content.to_owned()));
+                    anyhow::ensure!(delivers, "fixture send failure");
+                    Ok(())
+                })),
+                ..SideEffects::none()
+            };
+            super::super::process_hook_event_impl_with_env(
+                HookEvent::UserPromptSubmit,
+                input,
+                self.sessions_dir.path(),
+                &side_effects,
+                None,
+                EnvVars::default(),
+            )
+            .expect("UserPromptSubmit should be processed")
+        }
+
+        fn sends(&self) -> Vec<(String, String)> {
+            self.sends.lock().expect("sends should lock").clone()
+        }
+    }
+
+    #[rstest]
+    #[case::starting_a_turn(
+        "fixture-later",
+        Some("fixture-turn-1"),
+        Some("fixture-turn-2"),
+        true,
+        ProcessResult::PromptResent,
+        1
+    )]
+    #[case::without_prompt_ids("fixture-later", None, None, true, ProcessResult::PromptResent, 1)]
+    #[case::inside_the_running_turn(
+        "fixture-later",
+        Some("fixture-turn-1"),
+        Some("fixture-turn-1"),
+        true,
+        ProcessResult::SessionSaved,
+        0
+    )]
+    #[case::sending_fails(
+        "fixture-later",
+        Some("fixture-turn-1"),
+        Some("fixture-turn-2"),
+        false,
+        ProcessResult::SessionSaved,
+        1
+    )]
+    #[case::sent_before_the_cancelled_one(
+        "fixture-earlier",
+        Some("fixture-turn-1"),
+        Some("fixture-turn-2"),
+        true,
+        ProcessResult::SessionSaved,
+        0
+    )]
+    fn prompt_behind_a_cancelled_one_is_sent_again_once(
+        #[case] message_id: &str,
+        #[case] refused_under: Option<&str>,
+        #[case] submitted_under: Option<&str>,
+        #[case] delivers: bool,
+        #[case] first: ProcessResult,
+        #[case] send_count: usize,
+    ) {
+        let batch = Batch::new();
+        batch.submit("fixture-cancelled", refused_under, delivers);
+
+        let results = (
+            batch.submit(message_id, submitted_under, delivers),
+            // The copy that was sent again, or a repeat of the same prompt.
+            batch.submit(message_id, submitted_under, delivers),
+        );
+
+        assert_eq!(
+            (results, batch.sends()),
+            (
+                (first, ProcessResult::SessionSaved),
+                vec![("test-123".to_owned(), batch.sent_text(message_id)); send_count],
+            ),
+        );
+    }
+
+    #[rstest]
+    fn message_sent_again_can_still_be_cancelled() {
+        let batch = Batch::new();
+        let id = batch.send("fixture-last", 4);
+        batch.submit("fixture-cancelled", Some("fixture-turn-1"), true);
+
+        let resent = batch.submit("fixture-last", Some("fixture-turn-2"), true);
+        let cancelled = batch.cancel(id);
+        let submitted_again = batch.submit("fixture-last", Some("fixture-turn-3"), true);
+
+        assert_eq!(
+            (resent, cancelled, submitted_again),
+            (
+                ProcessResult::PromptResent,
+                true,
+                ProcessResult::PromptCancelled
+            ),
+        );
+    }
+
     #[rstest]
     fn prompt_without_a_marker_does_not_open_the_store() {
         let directory = tempfile::TempDir::new().expect("directory should be created");
         let sessions_dir = directory.path().join("sessions");
 
-        let cancelled = mark_read_and_check_cancelled(&sessions_dir, &prompt_input("first"));
+        let refused = refuse_prompt(&sessions_dir, &prompt_input("first"), None);
 
-        assert_eq!((cancelled, sessions_dir.exists()), (false, false));
+        assert_eq!((refused, sessions_dir.exists()), (None, false));
     }
 
     #[rstest]
@@ -158,9 +408,9 @@ mod tests {
             first
             <!-- armyknife-queued-prompt-id:fixture-message -->"});
 
-        let cancelled = mark_read_and_check_cancelled(not_a_directory.path(), &input);
+        let refused = refuse_prompt(not_a_directory.path(), &input, None);
 
-        assert!(!cancelled);
+        assert_eq!(refused, None);
     }
 
     #[rstest]
