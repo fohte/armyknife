@@ -1,8 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, sleep_until};
 
+use super::super::interrupted::{TurnEndWatch, is_waiting_after_user_interrupt};
 use super::support::{require_tmux, run_blocking, send_claude_escape};
 use super::{ActionRuntime, ActionState, ApiError};
 use crate::commands::agent::claude_registry::TurnStatus;
@@ -51,7 +52,7 @@ pub(super) async fn interrupt_running_turn(
 }
 
 /// In vim INSERT mode the first Escape only leaves the mode, so Escape is
-/// repeated, but only while the same turn is confirmed to be running.
+/// repeated, but only while nothing shows that the turn ended.
 async fn interrupt_claude_turn(
     runtime: Arc<dyn ActionRuntime>,
     session: &Session,
@@ -62,28 +63,58 @@ async fn interrupt_claude_turn(
         Some(TurnStatus::Idle | TurnStatus::Other) => return Ok(Interruption::NotRunning),
         None => {
             send_claude_escape(runtime, tmux_info).await?;
-            return Err(ApiError::operation(UNCONFIRMED));
+            return Err(fail_after_escape(Instant::now(), UNCONFIRMED).await);
         }
     };
+    let watched = session.clone();
+    let (already_interrupted, watch) = run_blocking(move || {
+        let watch = TurnEndWatch::start(&watched);
+        Ok((is_waiting_after_user_interrupt(&watched), watch))
+    })
+    .await?;
+    if already_interrupted {
+        return Ok(Interruption::NotRunning);
+    }
 
     for _ in 0..MAX_ESCAPES {
         send_claude_escape(runtime.clone(), tmux_info).await?;
         let sent_at = Instant::now();
         while sent_at.elapsed() < ESCAPE_INTERVAL {
-            // This polls Claude Code's registry entry; a file watcher can detect its status updates.
+            // This polls Claude Code's registry entry and transcript; a file watcher can detect
+            // their updates.
             // ast-grep-ignore: no-polling-timer
             sleep(POLL_INTERVAL).await;
+            if let Some(watch) = watch.clone()
+                && run_blocking(move || Ok(watch.turn_ended())).await?
+            {
+                return Ok(Interruption::Stopped);
+            }
             match turn_status(&runtime, &session.session_id).await? {
                 Some(current) if current == turn => {}
                 Some(TurnStatus::Idle | TurnStatus::Busy { .. }) => {
                     return Ok(Interruption::Stopped);
                 }
-                Some(TurnStatus::Other) => return Err(ApiError::operation(STILL_RUNNING)),
-                None => return Err(ApiError::operation(UNCONFIRMED)),
+                Some(TurnStatus::Other) => {
+                    return Err(fail_after_escape(sent_at, STILL_RUNNING).await);
+                }
+                None => return Err(fail_after_escape(sent_at, UNCONFIRMED).await),
             }
         }
     }
-    Err(ApiError::operation(STILL_RUNNING))
+    // While a subagent runs, the registry stays the same even after the turn ends.
+    Err(ApiError::operation(
+        if session.pending_agent_task_ids.is_empty() {
+            STILL_RUNNING
+        } else {
+            UNCONFIRMED
+        },
+    ))
+}
+
+/// Holds the interrupt lock until another request can safely send Escape.
+async fn fail_after_escape(sent_at: Instant, message: &str) -> ApiError {
+    sleep_until(sent_at + ESCAPE_INTERVAL).await;
+    ApiError::operation(message)
 }
 
 async fn turn_status(

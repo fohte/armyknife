@@ -466,6 +466,8 @@ mod tests {
         // Indexed by the number of Escapes sent; the last one repeats.
         pub(super) turn_statuses: Mutex<Vec<Option<TurnStatus>>>,
         pub(super) escape_times: Mutex<Vec<tokio::time::Instant>>,
+        // Runs once, after the first Escape.
+        pub(super) after_escape: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     impl Default for FakeRuntime {
@@ -504,6 +506,7 @@ mod tests {
                     Some(TurnStatus::Idle),
                 ]),
                 escape_times: Mutex::new(Vec::new()),
+                after_escape: Mutex::new(None),
             }
         }
     }
@@ -771,6 +774,9 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(tokio::time::Instant::now());
+            if let Some(after_escape) = self.after_escape.lock().unwrap().take() {
+                after_escape();
+            }
             if let Some((started, release)) = self.interrupt_gate.lock().unwrap().take() {
                 let _ = started.send(());
                 let _ = release.blocking_recv();

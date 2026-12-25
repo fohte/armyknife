@@ -45,7 +45,8 @@ struct RegistryEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TurnStatus {
     Idle,
-    /// `since` stays the same throughout a turn, so a new value means another turn.
+    /// A new `since` means another turn. While a subagent runs, it stays the same
+    /// even after the turn ends.
     Busy {
         since: u64,
     },
