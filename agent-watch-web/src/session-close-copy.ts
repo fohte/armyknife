@@ -8,14 +8,18 @@ export type SessionCloseCopy = {
 }
 
 export function getSessionCloseCopy(session: Session): SessionCloseCopy {
+  // Closing also stops the background tasks a waiting session left running.
+  const isWaitingWithBackgroundTasks =
+    session.category === 'waiting' && session.waitingForBackgroundTasks === true
+
   if (
-    session.category === 'in_progress' &&
-    session.activityStatus === 'working'
+    isWaitingWithBackgroundTasks ||
+    (session.category === 'in_progress' && session.activityStatus === 'working')
   ) {
     const hasNoTerminalPane = session.canOpenInTerminal === false
 
     return {
-      state: 'Working',
+      state: isWaitingWithBackgroundTasks ? 'Waiting' : 'Working',
       title: hasNoTerminalPane
         ? 'Close without stopping the work?'
         : 'Stop and close this session?',

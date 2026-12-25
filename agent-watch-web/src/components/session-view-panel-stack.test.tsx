@@ -9,10 +9,28 @@ import {
 } from '#components/session-view-tab-fixtures.test'
 import { useConversationMessageKeyboardNavigation } from '#components/use-conversation-message-keyboard-navigation'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
-import { useOwnMessageKeyboardNavigation } from '#components/use-own-message-keyboard-navigation'
+import {
+  type OwnMessageSource,
+  useOwnMessageKeyboardNavigation,
+} from '#components/use-own-message-keyboard-navigation'
 
 let container: HTMLDivElement
 let root: Root | null = null
+
+const ownMessageSource: OwnMessageSource = {
+  sessionId: 'sample-session',
+  read: () => ({
+    entries: [{ id: 'fixture-own', index: 0 }],
+    complete: true,
+    gap: null,
+  }),
+  load: () => Promise.resolve(null),
+  open: () => undefined,
+  opening: false,
+  linkOpening: false,
+  interruptions: { current: 0 },
+  setError: () => undefined,
+}
 
 function ConversationKeyboardSurface() {
   const isConversationTabActive = useSessionConversationKeyboardActive()
@@ -26,6 +44,7 @@ function ConversationKeyboardSurface() {
     isConversationTabActive,
     isMobile: false,
     scrollRef,
+    source: ownMessageSource,
   })
   const selectionReply = useConversationSelectionReply({
     draft: '',
@@ -36,7 +55,7 @@ function ConversationKeyboardSurface() {
 
   return (
     <div ref={scrollRef} className="conversation-scroll" tabIndex={0}>
-      <div data-own-message="true" />
+      <div data-own-message="true" data-message-id="fixture-own" />
       <div className="chat-user-group">
         <div className="message-actions-toolbar">
           <button type="button">Message action</button>

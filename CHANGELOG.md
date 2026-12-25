@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1269](https://github.com/fohte/armyknife/compare/v0.1.1268...v0.1.1269) (2026-12-25)
+
+
+### Bug Fixes
+
+* **watch-web:** show waits with background tasks as Waiting ([#3210](https://github.com/fohte/armyknife/issues/3210)) ([17ad046](https://github.com/fohte/armyknife/commit/17ad0466c7b2ff5bd369d0b96a1dc34978c48e1a))
+
+## [0.1.1268](https://github.com/fohte/armyknife/compare/v0.1.1267...v0.1.1268) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** hold messages until the session is idle ([#3201](https://github.com/fohte/armyknife/issues/3201)) ([373ea09](https://github.com/fohte/armyknife/commit/373ea0983949215cda7539a3654a41f7ab6340eb))
+
 ## [0.1.1267](https://github.com/fohte/armyknife/compare/v0.1.1266...v0.1.1267) (2026-12-25)
 
 
