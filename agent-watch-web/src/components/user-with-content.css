@@ -137,6 +137,14 @@
   background: transparent;
 }
 
+/* The percentage in the image's `max-width` does not narrow its frame. */
+.chat-user-group[data-queued='true']
+  > .message-actions
+  > .image-lightbox-trigger {
+  /* The widest `.chat-user-image` plus the border. */
+  max-width: min(100%, 562px);
+}
+
 .chat-user-group[data-undelivered='resend'],
 .chat-user-group[data-undelivered='resumeResend'],
 .chat-user-group[data-undelivered='resending'],

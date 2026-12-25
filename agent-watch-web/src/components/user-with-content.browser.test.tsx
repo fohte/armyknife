@@ -231,6 +231,27 @@ it.each([
   expect(frames()).toEqual(expected)
 })
 
+it('fits the outline of a queued message to a large image', async () => {
+  container.style.cssText =
+    'display: flex; flex-direction: column; width: 1000px'
+  container.className = 'conversation-scroll'
+  render({
+    type: 'queued_user',
+    content: [{ type: 'image', source: largeImageSource, available: true }],
+  })
+
+  const image = container.querySelector<HTMLImageElement>('.chat-user-image')
+  await image?.decode()
+
+  const widths = () => ({
+    frame: container
+      .querySelector('.image-lightbox-trigger')
+      ?.getBoundingClientRect().width,
+    image: image?.getBoundingClientRect().width,
+  })
+  expect(widths()).toEqual({ frame: 562, image: 560 })
+})
+
 const sentAt = '2026-06-01T12:00:00Z'
 
 it.each([

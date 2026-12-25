@@ -251,7 +251,8 @@ export const QueuedPromptShowsItsImage: Story = {
         { type: 'text', text: 'Inspect this screenshot: ' },
         {
           type: 'image',
-          source: 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=',
+          source:
+            'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22900%22%3E%3Crect width=%221200%22 height=%22900%22 fill=%22%23dbeafe%22/%3E%3C/svg%3E',
           available: true,
         },
       ],
