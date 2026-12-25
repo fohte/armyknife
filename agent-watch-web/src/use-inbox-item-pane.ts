@@ -18,6 +18,7 @@ import type { useSessionHistory } from '#session-history'
 import type { SessionNavigationRow } from '#session-navigation'
 import { useSessionOperations } from '#session-operation-context'
 import type { Session } from '#types'
+import { useTypingInItem } from '#use-typing-in-item'
 
 type SelectedRow = { sessionId: string; groupId: string | null }
 
@@ -71,6 +72,7 @@ export function useInboxItemPane({
   const { succeededCounts } = useSessionOperations()
   const openRef = useRef<OpenInboxItem | null>(null)
   const actions = useOptionalAsyncActionFeedback()?.actions ?? []
+  const typing = useTypingInItem()
   // Whether nothing is left to do for the item, wherever that was done.
   const isSettled = (item: InboxItem) => {
     const { key, session, pullRequest } = item
@@ -98,8 +100,11 @@ export function useInboxItemPane({
         selectedId,
         selectedRow,
         open: openRef.current,
+        // Held while typing. Success from here and an ended session are not.
         openSettled:
-          openRef.current !== null && isSettled(openRef.current.item),
+          !typing &&
+          openRef.current !== null &&
+          isSettled(openRef.current.item),
         succeededCount: (sessionId) => succeededCounts.get(sessionId) ?? 0,
         picksFirst: phoneBack === undefined,
       })

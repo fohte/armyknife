@@ -668,6 +668,121 @@ it('leaves the focus outside the item where it is when moving on', async () => {
   })
 })
 
+const cardComment = '.inbox-item-pane .pending-card-body textarea'
+
+async function focus(selector: string) {
+  act(() => {
+    element(selector).focus()
+  })
+  await settle()
+}
+
+async function blur() {
+  act(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
+  })
+  await settle()
+}
+
+it.each([
+  {
+    name: 'the reply box',
+    waiting: session('a', [1]),
+    title: 'Check a 1',
+    field: '.inbox-item-pane textarea[aria-label="Message"]',
+  },
+  {
+    name: 'the comment of a card',
+    waiting: session('a', [1]),
+    title: 'Check a 1',
+    field: cardComment,
+  },
+  {
+    name: 'the free answer',
+    waiting: askingSession('sample-request'),
+    title: 'Which sample region?',
+    field: '.inbox-item-pane .chat-question-composer textarea',
+  },
+])(
+  'leaves a settled item only once $name loses the focus',
+  async ({ waiting, title, field }) => {
+    if (waiting.kind === 'Question') {
+      cardSeqs = []
+      chatMessages = [askedQuestion('sample-request')]
+    }
+    await render([waiting, session('b', [1])])
+    await focus(field)
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+    const typing = readScreen()
+    await blur()
+
+    const screens = () => ({ typing, left: readScreen() })
+    expect(screens()).toEqual({
+      typing: itemScreen(title, null),
+      left: itemScreen('Check b 1', '1 of 1'),
+    })
+  },
+)
+
+it('keeps a settled item while the focus moves to another of its fields', async () => {
+  await render([session('a', [1]), session('b', [1])])
+  await focus('.inbox-item-pane textarea[aria-label="Message"]')
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  await focus(cardComment)
+
+  expect(readScreen()).toEqual(itemScreen('Check a 1', null))
+})
+
+it('sends what is pressed on a settled item while a field has the focus', async () => {
+  await render([session('a', [1]), session('b', [1])])
+  await focus('.inbox-item-pane textarea[aria-label="Message"]')
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  const done = Array.from(container.querySelectorAll('button')).find(
+    (button) => button.textContent === 'Mark done',
+  )
+  if (done === undefined) throw new Error('Button not found: Mark done')
+  // Outside `act`, which would hold back rendering until the click ends.
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false)
+  await userEvent.click(done, { delay: 50 })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  await settle()
+
+  const actual = () => ({
+    ...readScreen(),
+    sent: operations.map(({ path }) => path),
+  })
+  expect(actual()).toEqual({
+    ...itemScreen('Check b 1', '1 of 1'),
+    sent: ['/api/sessions/a/todos/1/resolve'],
+  })
+})
+
+it.each([
+  {
+    name: 'leaves a settled item once a reply typed there is sent',
+    respond: () => Promise.resolve(json({})),
+    expected: itemScreen('Check b 1', '1 of 1'),
+  },
+  {
+    name: 'keeps a settled item whose reply failed while the field has the focus',
+    respond: failure,
+    expected: itemScreen('Check a 1', null),
+  },
+])('$name', async ({ respond, expected }) => {
+  respondToOperation = respond
+  await render([session('a', [1]), session('b', [1])])
+  await fillReply('Retry the sample job')
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  await act(async () => {
+    await userEvent.keyboard('{Enter}')
+  })
+  await settle()
+
+  expect(readScreen()).toEqual(expected)
+})
+
 it('shows the empty screen until an item arrives', async () => {
   await render([session('a', [], 'in_progress')])
   const nothing = readScreen()
