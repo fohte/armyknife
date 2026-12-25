@@ -184,15 +184,19 @@ const replacement = linkNode(
   textNode('Example-Org/sample#12'),
 )
 
-function transform(node: MarkdownNode, { asWritten = false } = {}) {
+function transform(
+  node: MarkdownNode,
+  { asWritten = false, writerId = null as string | null } = {},
+) {
   const tree = {
     type: 'root',
     children: [{ type: 'paragraph', children: [structuredClone(node)] }],
   }
   remarkLinkReferences({
     ...itemScope,
-    cardKeys: new Set([`${firstId}/proposal-4`]),
+    cardKeys: new Set([`${firstId}/proposal-4`, `${firstId}/todo-2`]),
     asWritten,
+    writerId,
   })(tree)
   return tree.children[0]?.children
 }
@@ -467,6 +471,7 @@ const origin = 'https://watch.example.test'
 const taskUrl = 'https://tq.fohte.net/tasks/12'
 const sessionUrl = `${origin}/?session=${firstId}&screen=conversation`
 const cardUrl = `?session=${firstId}&message=proposal-4`
+const todoUrl = `?session=${firstId}&message=todo-2`
 const shortId = firstId.slice(0, 8)
 
 const referenceNode = (text: string) =>
@@ -500,13 +505,18 @@ it.each([
     cardUrl,
     'proposal-4',
     '#4',
-    'to-do 4',
+    'proposal #4',
     `セッション ${shortId} の proposal-4`,
     `${firstId}/proposal-4`,
   ].map((label) => ({
     url: cardUrl,
     label,
     reference: `${firstId}/proposal-4`,
+  })),
+  ...['todo 2', 'to-do 2'].map((label) => ({
+    url: todoUrl,
+    label,
+    reference: `${firstId}/todo-2`,
   })),
 ])(
   'replaces a link to $url labeled $label with the reference',
@@ -521,6 +531,8 @@ it.each([
   { url: taskUrl, label: 'tq-123', reference: 'tq-12' },
   { url: sessionUrl, label: 'the review', reference: firstId },
   { url: cardUrl, label: 'todo-4', reference: `${firstId}/proposal-4` },
+  { url: cardUrl, label: 'to-do 4', reference: `${firstId}/proposal-4` },
+  { url: todoUrl, label: 'proposal 2', reference: `${firstId}/todo-2` },
 ])(
   'keeps the label $label before the reference of $url',
   ({ url, label, reference }) => {
@@ -550,6 +562,12 @@ it.each([
   const node = linkNode(url, textNode('12'))
 
   expect(transform(node)).toEqual([node])
+})
+
+it('names a card of the writer without the session ID', () => {
+  expect(
+    transform(linkNode(cardUrl, textNode(cardUrl)), { writerId: firstId }),
+  ).toEqual([referenceNode('proposal-4')])
 })
 
 it('changes only the URL of a link in a document', () => {

@@ -329,7 +329,7 @@ export function remarkLinkReferences(scope: ReferenceScope) {
     // Null for a link that stays as it is.
     const replaceLink = (node: MarkdownNode): MarkdownNode[] | null => {
       const url = node.url ?? ''
-      const target = referenceOfUrl(url)
+      const target = referenceOfUrl(url, scope.writerId)
       if (target === null) return null
       const { text, names } = target
       const reference = wholeReference(text, scope)

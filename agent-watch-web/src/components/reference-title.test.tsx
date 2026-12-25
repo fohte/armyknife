@@ -1,9 +1,26 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { ReferenceTitle } from '#components/reference-title'
 
 const sessionId = '33333333-3333-4333-8333-333333333333'
+
+it('shows a URL to a card of the titled session without the session ID', () => {
+  vi.stubGlobal('window', {
+    location: { href: 'https://watch.example.test/' },
+  })
+
+  const html = renderToStaticMarkup(
+    <ReferenceTitle writerId={sessionId}>
+      {`See [#4](?session=${sessionId}&message=proposal-4)`}
+    </ReferenceTitle>,
+  )
+  vi.unstubAllGlobals()
+
+  expect(html).toBe(
+    '<span class="markdown-message markdown-title">See proposal-4</span>',
+  )
+})
 
 it.each([
   {

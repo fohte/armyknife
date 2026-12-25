@@ -88,10 +88,11 @@ function watchWebTarget(url: string) {
     : null
 }
 
-// The bare reference that a URL stands for, and the patterns of the words with
-// which a link label names it and says nothing more.
+// The bare reference that a URL stands for in a text by `writerId`, and the
+// patterns of the words with which a link label names it and says nothing more.
 export function referenceOfUrl(
   url: string,
+  writerId: string | null | undefined,
 ): { text: string; names: string[] } | null {
   const [, owner, repo, number] = url.match(wholeGithubUrlPattern) ?? []
   if (owner !== undefined && repo !== undefined && number !== undefined) {
@@ -130,14 +131,13 @@ export function referenceOfUrl(
   if (card === null) return { text: sessionId, names: sessionNames }
   const id = cardMessageId(card.type, card.seq)
   return {
-    text: `${sessionId}/${id}`,
+    // The writer's own card goes without the session ID, as it is written bare.
+    text: sessionId.toLowerCase() === writerId ? id : `${sessionId}/${id}`,
     names: [
       ...sessionNames,
       id,
       String.raw`#?${String(card.seq)}(?!\d)`,
-      'proposal',
-      'todo',
-      'to-do',
+      ...(card.type === 'proposal' ? ['proposal'] : ['todo', 'to-do']),
       '/',
     ],
   }
