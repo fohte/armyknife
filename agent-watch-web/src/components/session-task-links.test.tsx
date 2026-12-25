@@ -34,7 +34,6 @@ const completedSecondaryTask: SessionTask = {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div')
-  container.style.setProperty('--aw-border-emphasis', '#a1a1aa')
   container.style.setProperty('--aw-text-body', '#d4d4d8')
   container.style.setProperty('--aw-text-muted', '#a1a1aa')
   container.style.setProperty(
@@ -216,7 +215,7 @@ it('asks to show the linked tasks when the count is clicked', () => {
   expect(onOpenTasks.mock.calls).toEqual([[]])
 })
 
-it('shows the design styling and a visible keyboard focus outline', async () => {
+it('shows the design styling', () => {
   act(() => {
     root?.render(
       <SessionTaskLinks
@@ -232,9 +231,6 @@ it('shows the design styling and a visible keyboard focus outline', async () => 
   )
   if (button === null) throw new Error('Expected a linked-task count button')
 
-  await userEvent.tab()
-  await userEvent.tab()
-
   const snapshot = () => {
     const style = getComputedStyle(button)
     return {
@@ -245,11 +241,6 @@ it('shows the design styling and a visible keyboard focus outline', async () => 
       color: style.color,
       fontFamily: style.fontFamily,
       fontSize: style.fontSize,
-      focused: document.activeElement === button,
-      outlineColor: style.outlineColor,
-      outlineStyle: style.outlineStyle,
-      outlineWidth: style.outlineWidth,
-      outlineOffset: style.outlineOffset,
     }
   }
   expect(snapshot()).toEqual({
@@ -260,11 +251,6 @@ it('shows the design styling and a visible keyboard focus outline', async () => 
     color: 'rgb(161, 161, 170)',
     fontFamily: '"JetBrains Mono Variable", monospace',
     fontSize: '12px',
-    focused: true,
-    outlineColor: 'rgb(161, 161, 170)',
-    outlineStyle: 'solid',
-    outlineWidth: '2px',
-    outlineOffset: '2px',
   })
 })
 

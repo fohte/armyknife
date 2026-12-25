@@ -109,13 +109,6 @@
   color: #a1a1aa;
 }
 
-/* The default ring would be clipped at the panel edges. */
-.review-draft-switcher-current:focus-visible,
-.review-draft-switcher-step:focus-visible,
-.review-draft-switcher-option:focus-visible {
-  outline-offset: -2px;
-}
-
 .session-review-panel[data-size='phone'] .review-draft-switcher-current,
 .session-review-panel[data-size='phone'] .review-draft-switcher-option {
   padding-inline: 16px;
