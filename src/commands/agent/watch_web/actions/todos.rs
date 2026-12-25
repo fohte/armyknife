@@ -7,7 +7,7 @@ use super::super::super::{store, types::SessionStatus};
 use super::super::attachments;
 use super::request_fields::{deserialize_present, deserialize_present_nullable};
 use super::{
-    ActionState, ApiError, Success, load_session, messages::remove_attachments,
+    ActionState, ApiError, Success, codex_rush, load_session, messages::remove_attachments,
     resolve_sessions_dir, run_blocking,
 };
 
@@ -137,7 +137,9 @@ pub(super) async fn resolve_todo(
                     attachments: &queued_attachments,
                     action_event_kind,
                 },
-                |session, content| runtime.send_message(session, content),
+                |session, content| {
+                    codex_rush::send_message(runtime.as_ref(), session, None, content)
+                },
             )
         })
         .await

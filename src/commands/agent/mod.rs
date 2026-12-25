@@ -42,6 +42,7 @@ mod pane_options;
 mod parent_notification;
 pub(crate) mod peer;
 mod peer_message;
+mod process_stop;
 mod profile;
 mod proposal;
 mod restart_codex_app_server;

@@ -7,6 +7,7 @@ mod redelivery;
 mod reminder;
 mod reminder_hook;
 mod run;
+mod stop_tasks;
 mod undelivered;
 mod worker;
 mod worker_record;
@@ -22,6 +23,7 @@ pub use auto::AutoWorkerArgs;
 pub use redelivery::RedeliverDetachedArgs;
 pub use reminder_hook::ReminderHookArgs;
 pub use run::RunArgs;
+pub(crate) use stop_tasks::stop_session_tasks;
 pub use worker::RunDetachedArgs;
 
 pub(crate) fn stdout_path(task_id: &str) -> std::path::PathBuf {

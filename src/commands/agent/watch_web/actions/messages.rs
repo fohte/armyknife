@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::{Path as RoutePath, State};
 use chrono::Utc;
 use serde::Deserialize;
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{OwnedMutexGuard, oneshot};
 
 use super::super::super::{
     peer::notify,
@@ -15,8 +15,8 @@ use super::super::super::{
 use super::super::attachments;
 use super::delivery_record::{clear_until_done_wait, record_delivery};
 use super::{
-    ActionState, ApiError, load_session, load_session_start_generation, resolve_sessions_dir,
-    run_blocking,
+    ActionState, ApiError, codex_rush, load_session, load_session_start_generation,
+    resolve_sessions_dir, run_blocking,
 };
 
 pub(super) const MAX_MESSAGE_BODY_BYTES: usize = 72 * 1024 * 1024;
@@ -55,10 +55,24 @@ fn is_valid_message_id(message_id: &str) -> bool {
     matches!(uuid::Uuid::parse_str(message_id), Ok(parsed) if parsed.to_string() == message_id)
 }
 
+/// Delivers on its own task, so that a dropped request cannot abandon the delivery halfway.
 pub(super) async fn send_message(
     State(state): State<ActionState>,
     RoutePath(id): RoutePath<String>,
     Json(request): Json<MessageRequest>,
+) -> Result<Json<MessageSuccess>, ApiError> {
+    // The receiver is dropped with this future, which tells the task that nobody waits for it.
+    let (requester, _response) = oneshot::channel::<()>();
+    tokio::spawn(deliver_message(state, id, request, requester))
+        .await
+        .map_err(ApiError::internal)?
+}
+
+async fn deliver_message(
+    state: ActionState,
+    id: String,
+    request: MessageRequest,
+    requester: oneshot::Sender<()>,
 ) -> Result<Json<MessageSuccess>, ApiError> {
     let _session_action_guard = lock_session_action(&state.session_action_locks, &id).await;
     let session_start_generation = load_session_start_generation(&state, &id).await?;
@@ -171,6 +185,7 @@ pub(super) async fn send_message(
         || {
             delivery_started = true;
         },
+        move || requester.is_closed(),
     )
     .await;
     let queued_prompt_id = match queued_prompt_id {
@@ -226,12 +241,13 @@ enum QueueStoreFailurePolicy {
 }
 
 pub(super) async fn send_queued_prompt(delivery: QueuedPromptDelivery) -> Result<String, ApiError> {
-    send_queued_prompt_with_before_delivery(delivery, || {}).await
+    send_queued_prompt_with_before_delivery(delivery, || {}, || false).await
 }
 
 async fn send_queued_prompt_with_before_delivery<F>(
     delivery: QueuedPromptDelivery,
     before_delivery: F,
+    requester_gone: impl FnOnce() -> bool,
 ) -> Result<String, ApiError>
 where
     F: FnOnce(),
@@ -240,6 +256,7 @@ where
         delivery,
         QueueStoreFailurePolicy::RejectDelivery,
         before_delivery,
+        requester_gone,
     )
     .await?
     .ok_or_else(|| ApiError::internal("queued prompt ID is missing after delivery"))
@@ -252,6 +269,7 @@ pub(super) async fn send_queued_prompt_best_effort(
         delivery,
         QueueStoreFailurePolicy::DeliverWithoutQueue,
         || {},
+        || false,
     )
     .await
 }
@@ -260,6 +278,7 @@ async fn send_queued_prompt_with_policy_and_before_delivery<F>(
     delivery: QueuedPromptDelivery,
     queue_store_failure_policy: QueueStoreFailurePolicy,
     before_delivery: F,
+    requester_gone: impl FnOnce() -> bool,
 ) -> Result<Option<String>, ApiError>
 where
     F: FnOnce(),
@@ -327,8 +346,10 @@ where
             before_delivery();
             let content = watch_web_message_content(&session, marker.as_deref(), &message_content);
             let send_session = session.clone();
-            if let Err(error) =
-                run_blocking(move || runtime.send_message(&send_session, &content)).await
+            if let Err(error) = run_blocking(move || {
+                codex_rush::send_message(runtime.as_ref(), &send_session, None, &content)
+            })
+            .await
             {
                 if cleanup_attachments_on_failure {
                     remove_attachments(attachment_paths).await;
@@ -343,62 +364,95 @@ where
     let content = watch_web_message_content(&session, marker.as_deref(), &message_content);
     let content = super::super::messages::queued_prompt::add_id_marker(&content, &message_id);
     let send_session = session.clone();
-    let receiver_pid =
-        match run_blocking(move || runtime.send_message(&send_session, &content)).await {
-            Ok(receiver_pid) => receiver_pid,
-            Err(error) => {
-                let cleanup_session_id = session.session_id.clone();
-                let delete_result = run_blocking({
-                    let sessions_dir = sessions_dir.clone();
-                    let cleanup_session_id = cleanup_session_id.clone();
-                    move || {
-                        store::delete_watch_web_queued_prompts_from(
-                            &sessions_dir,
-                            &cleanup_session_id,
-                            &[queued_prompt_id],
-                        )
-                    }
-                })
-                .await;
-                let row_cleaned = if let Err(delete_error) = delete_result {
-                    tracing::warn!(
-                        session_id = %cleanup_session_id,
-                        error = %delete_error.message,
-                        "failed to remove unsent watch-web queued prompt"
-                    );
-                    match run_blocking(move || {
-                        store::mark_watch_web_queued_prompts_resolved_from(
-                            &sessions_dir,
-                            &cleanup_session_id,
-                            &[queued_prompt_id],
-                        )
-                    })
-                    .await
-                    {
-                        Ok(()) => true,
-                        Err(mark_error) => {
-                            tracing::warn!(
-                                session_id = %session.session_id,
-                                error = %mark_error.message,
-                                "failed to resolve unsent watch-web queued prompt"
-                            );
-                            false
-                        }
-                    }
-                } else {
-                    true
-                };
-                if row_cleaned && cleanup_attachments_on_failure {
-                    remove_attachments(attachment_paths).await;
-                } else if !row_cleaned {
+    let sent_message_id = message_id.clone();
+    let receiver_pid = match run_blocking(move || {
+        codex_rush::send_message(
+            runtime.as_ref(),
+            &send_session,
+            Some(&sent_message_id),
+            &content,
+        )
+    })
+    .await
+    {
+        Ok(receiver_pid) => receiver_pid,
+        Err(error) => {
+            if requester_gone() {
+                // Nobody receives the returned error.
+                tracing::warn!(
+                    session_id = %session.session_id,
+                    error = %error.message,
+                    "failed to send a watch-web message after its request was dropped"
+                );
+                if let Err(keep_error) = super::held_prompts::keep_abandoned(
+                    sessions_dir,
+                    session.clone(),
+                    queued_prompt_id,
+                    message_id,
+                    sent_at,
+                )
+                .await
+                {
                     tracing::warn!(
                         session_id = %session.session_id,
-                        "unsent watch-web queued prompt remains unresolved"
+                        error = %keep_error.message,
+                        "failed to keep an abandoned watch-web message"
                     );
                 }
                 return Err(error);
             }
-        };
+            let cleanup_session_id = session.session_id.clone();
+            let delete_result = run_blocking({
+                let sessions_dir = sessions_dir.clone();
+                let cleanup_session_id = cleanup_session_id.clone();
+                move || {
+                    store::delete_watch_web_queued_prompts_from(
+                        &sessions_dir,
+                        &cleanup_session_id,
+                        &[queued_prompt_id],
+                    )
+                }
+            })
+            .await;
+            let row_cleaned = if let Err(delete_error) = delete_result {
+                tracing::warn!(
+                    session_id = %cleanup_session_id,
+                    error = %delete_error.message,
+                    "failed to remove unsent watch-web queued prompt"
+                );
+                match run_blocking(move || {
+                    store::mark_watch_web_queued_prompts_resolved_from(
+                        &sessions_dir,
+                        &cleanup_session_id,
+                        &[queued_prompt_id],
+                    )
+                })
+                .await
+                {
+                    Ok(()) => true,
+                    Err(mark_error) => {
+                        tracing::warn!(
+                            session_id = %session.session_id,
+                            error = %mark_error.message,
+                            "failed to resolve unsent watch-web queued prompt"
+                        );
+                        false
+                    }
+                }
+            } else {
+                true
+            };
+            if row_cleaned && cleanup_attachments_on_failure {
+                remove_attachments(attachment_paths).await;
+            } else if !row_cleaned {
+                tracing::warn!(
+                    session_id = %session.session_id,
+                    "unsent watch-web queued prompt remains unresolved"
+                );
+            }
+            return Err(error);
+        }
+    };
     record_delivery(
         sessions_dir,
         &session.session_id,
