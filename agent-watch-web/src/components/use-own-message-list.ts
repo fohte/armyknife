@@ -1,0 +1,163 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import { requestJson } from '#components/conversation-requests'
+import {
+  advanceOwnMessageList,
+  type LinkedWindowPages,
+  loadedOwnMessageList,
+  ownEntries,
+  ownMessageGap,
+  type OwnMessageList,
+  type OwnMessages,
+} from '#components/own-message-list'
+import { useSessionConversationCache } from '#components/session-conversation-cache'
+import type { ConversationResponse } from '#types'
+
+type UseOwnMessageListOptions = {
+  sessionId: string
+  // The latest side as the server has it.
+  conversation: ConversationResponse
+  // The latest side as it is shown, with the messages just sent.
+  messages: ConversationResponse['messages']
+  loaded: boolean
+  isMobile: boolean
+  linkedWindow: LinkedWindowPages | null
+}
+
+function isOwnMessagesResponse(value: unknown): value is {
+  count: number
+  messages: { id: string; index: number }[]
+} {
+  if (typeof value !== 'object' || value === null) return false
+  const messages: unknown = Reflect.get(value, 'messages')
+  return (
+    typeof Reflect.get(value, 'count') === 'number' &&
+    Array.isArray(messages) &&
+    messages.every(
+      (message: unknown) =>
+        typeof message === 'object' &&
+        message !== null &&
+        typeof Reflect.get(message, 'id') === 'string' &&
+        typeof Reflect.get(message, 'index') === 'number',
+    )
+  )
+}
+
+export function useOwnMessageList({
+  sessionId,
+  conversation,
+  messages,
+  loaded,
+  isMobile,
+  linkedWindow,
+}: UseOwnMessageListOptions) {
+  const cache = useSessionConversationCache()
+  const [cachedList] = useState(() => {
+    const cached = cache?.getCachedConversation(sessionId)
+    return cached?.ownMessages?.conversation.epoch ===
+      cached?.conversation.epoch
+      ? (cached?.ownMessages ?? null)
+      : null
+  })
+  const listRef = useRef<OwnMessageList | null>(cachedList)
+  const conversationRef = useRef(conversation)
+  conversationRef.current = conversation
+  const loadedRef = useRef(loaded)
+  loadedRef.current = loaded
+  const requestRef = useRef<Promise<string | null> | null>(null)
+  const failedRef = useRef<{ epoch: string | undefined } | null>(null)
+
+  const store = useCallback(
+    (list: OwnMessageList | null) => {
+      listRef.current = list
+      cache?.setCachedOwnMessages(sessionId, list)
+    },
+    [cache, sessionId],
+  )
+
+  // The list of the conversation as it is now, or null when it has to be asked
+  // for.
+  const sync = useCallback(() => {
+    if (!loadedRef.current) return null
+    const current = conversationRef.current
+    const previous = listRef.current
+    if (previous?.conversation === current) return previous
+    const list =
+      (previous === null ? null : advanceOwnMessageList(previous, current)) ??
+      loadedOwnMessageList(current)
+    store(list)
+    return list
+  }, [store])
+
+  // Resolves to the message of the error that kept the list from loading.
+  const load = useCallback(
+    function load(): Promise<string | null> {
+      if (requestRef.current !== null) return requestRef.current
+      if (!loadedRef.current) return Promise.resolve(null)
+      const requested = conversationRef.current
+      const epochQuery =
+        requested.epoch === undefined
+          ? ''
+          : `&epoch=${encodeURIComponent(requested.epoch)}`
+      const request = requestJson(
+        `/api/sessions/${encodeURIComponent(sessionId)}/own-messages?before=${String(requested.start)}${epochQuery}`,
+        isOwnMessagesResponse,
+      )
+        .match(
+          (response) => {
+            requestRef.current = null
+            // The answer counts positions that are gone.
+            if (conversationRef.current.epoch !== requested.epoch) {
+              return sync() === null ? load() : null
+            }
+            store({
+              head: response.count,
+              prefix: response.messages.map(({ id, index }) => ({ id, index })),
+              conversation: requested,
+            })
+            return null
+          },
+          (requestError) => {
+            requestRef.current = null
+            failedRef.current = { epoch: requested.epoch }
+            return requestError.message
+          },
+        )
+        // Unwraps the type of a request made again above.
+        .then((error) => error)
+      requestRef.current = request
+      return request
+    },
+    [sessionId, store, sync],
+  )
+
+  useEffect(() => {
+    if (isMobile || !loaded || sync() !== null) return
+    // A failed request is made again by a key press, not by every refresh.
+    if (
+      failedRef.current !== null &&
+      failedRef.current.epoch === conversation.epoch
+    ) {
+      return
+    }
+    void load()
+  }, [conversation, isMobile, load, loaded, sync])
+
+  const read = (): OwnMessages => {
+    const list = sync()
+    const head = list?.head ?? 0
+    const latest = ownEntries(messages, head, conversation.start)
+    if (list === null) return { entries: latest, complete: false, gap: null }
+    const entries = [...list.prefix, ...latest]
+    return {
+      entries,
+      complete: true,
+      gap:
+        linkedWindow === null
+          ? null
+          : ownMessageGap(entries, head, linkedWindow),
+    }
+  }
+
+  return { read, load }
+}

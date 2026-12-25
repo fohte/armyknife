@@ -18,13 +18,6 @@ use super::{ChatItem, UserContentPart};
 use crate::commands::agent::watch_web::actions::is_command_result_message;
 
 #[derive(Deserialize)]
-pub(super) struct OwnMessageQuery {
-    before: Option<usize>,
-    after: Option<usize>,
-    epoch: Option<String>,
-}
-
-#[derive(Deserialize)]
 pub(super) struct OwnMessagesQuery {
     before: usize,
     epoch: Option<String>,
@@ -48,41 +41,6 @@ struct OwnMessageEntry {
 }
 
 const SUMMARY_CHAR_LIMIT: usize = 200;
-
-#[derive(Clone, Copy)]
-enum Direction {
-    Before(usize),
-    After(usize),
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct OwnMessageResponse {
-    message_id: Option<String>,
-}
-
-pub(super) async fn get_own_message(
-    State(state): State<MessagesRouteState>,
-    AxumPath(session_id): AxumPath<String>,
-    Query(query): Query<OwnMessageQuery>,
-) -> Response {
-    let direction = match (query.before, query.after) {
-        (Some(before), None) => Direction::Before(before),
-        (None, Some(after)) => Direction::After(after),
-        _ => return StatusCode::BAD_REQUEST.into_response(),
-    };
-    let epoch = query.epoch;
-    if epoch.as_deref().is_some_and(str::is_empty) {
-        return StatusCode::BAD_REQUEST.into_response();
-    }
-
-    respond_with_conversation(state, session_id, epoch, move |messages, epoch_start| {
-        Some(OwnMessageResponse {
-            message_id: epoch_start.and_then(|start| find_own_message(messages, start, direction)),
-        })
-    })
-    .await
-}
 
 pub(super) async fn get_own_messages(
     State(state): State<MessagesRouteState>,
@@ -205,22 +163,6 @@ fn summary_line(text: &str) -> Option<&str> {
         .clone()
         .find(|line| !line.starts_with('>'))
         .or_else(|| lines.next())
-}
-
-fn find_own_message(
-    messages: &[ChatItem],
-    epoch_start: usize,
-    direction: Direction,
-) -> Option<String> {
-    let position = |index: usize| epoch_start.saturating_add(index).min(messages.len());
-    match direction {
-        Direction::Before(before) => messages[..position(before)]
-            .iter()
-            .rev()
-            .find_map(own_message_id),
-        Direction::After(after) => messages[position(after)..].iter().find_map(own_message_id),
-    }
-    .cloned()
 }
 
 // The same messages that the web marks with `data-own-message`.
@@ -438,10 +380,6 @@ mod tests {
         send(format!("/sessions/{path}")).await
     }
 
-    async fn get(query: &str) -> (StatusCode, Option<Value>) {
-        get_from(&turns(), &format!("fixture-session/own-message{query}")).await
-    }
-
     fn entry(turn: usize, text: &str) -> Value {
         json!({
             "id": format!("fixture-user-{turn}"),
@@ -575,31 +513,5 @@ mod tests {
     #[tokio::test]
     async fn rejects_a_list_request(#[case] path: &str, #[case] status: StatusCode) {
         assert_eq!(get_from(&turns(), path).await, (status, None));
-    }
-
-    #[rstest]
-    #[case::before("?before=10", json!("fixture-user-4"))]
-    #[case::after("?after=11", json!("fixture-user-6"))]
-    #[case::before_in_epoch("?before=0&epoch=EPOCH", json!("fixture-user-14"))]
-    #[case::after_in_epoch("?after=1&epoch=EPOCH", json!("fixture-user-16"))]
-    #[case::nothing_before("?before=0", Value::Null)]
-    #[case::nothing_after("?after=500", Value::Null)]
-    #[case::unknown_epoch("?before=10&epoch=unknown", Value::Null)]
-    #[tokio::test]
-    async fn finds_the_own_message_by_position(#[case] query: &str, #[case] message_id: Value) {
-        assert_eq!(
-            get(query).await,
-            (StatusCode::OK, Some(json!({ "messageId": message_id }))),
-        );
-    }
-
-    #[rstest]
-    #[case::both_directions("?before=1&after=1")]
-    #[case::no_direction("")]
-    #[case::empty_epoch("?before=1&epoch=")]
-    #[case::non_numeric_index("?before=first")]
-    #[tokio::test]
-    async fn rejects_an_invalid_query(#[case] query: &str) {
-        assert_eq!(get(query).await, (StatusCode::BAD_REQUEST, None));
     }
 }

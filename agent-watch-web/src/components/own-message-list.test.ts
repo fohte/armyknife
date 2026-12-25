@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  advanceOwnMessageList,
+  ownEntries,
+  type OwnMessageList,
+} from '#components/own-message-list'
+import type { ChatItem, ConversationResponse } from '#types'
+
+// The messages in `[first, end)`, where the ones at even positions are the
+// user's own.
+function conversation(
+  first: number,
+  end: number,
+  counting: { head: number; epoch?: string; epochReset?: boolean },
+): ConversationResponse {
+  return {
+    messages: Array.from({ length: end - first }, (_, offset): ChatItem => {
+      const position = first + offset
+      return {
+        type: position % 2 === 0 ? 'user' : 'assistant',
+        id: `fixture-message-${String(position)}`,
+        text: 'A message.',
+      }
+    }),
+    backgroundTasks: [],
+    start: first - counting.head,
+    total: end - counting.head,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+    ...(counting.epoch === undefined ? {} : { epoch: counting.epoch }),
+    ...(counting.epochReset === undefined
+      ? {}
+      : { epochReset: counting.epochReset }),
+  }
+}
+
+function entry(position: number) {
+  return { id: `fixture-message-${String(position)}`, index: position }
+}
+
+// Every own message the list stands for, the loaded ones included.
+function positions(list: OwnMessageList | null) {
+  if (list === null) return null
+  const { head, prefix, conversation } = list
+  return [
+    ...prefix,
+    ...ownEntries(conversation.messages, head, conversation.start),
+  ].map(({ index }) => index)
+}
+
+const claudeFrom = (head: number) => ({
+  head,
+  epoch: `fixture-epoch-${String(head)}`,
+})
+const codex = { head: 0 }
+
+describe('advanceOwnMessageList', () => {
+  it.each([
+    {
+      change: 'an older page of a Claude session',
+      list: {
+        head: 6,
+        prefix: [entry(0), entry(2), entry(4)],
+        conversation: conversation(6, 10, claudeFrom(6)),
+      },
+      next: conversation(3, 10, claudeFrom(3)),
+      expected: { head: 3, positions: [0, 2, 4, 6, 8] },
+    },
+    {
+      change: 'an older page of a Codex session',
+      list: {
+        head: 6,
+        prefix: [entry(0), entry(2), entry(4)],
+        conversation: conversation(6, 10, codex),
+      },
+      next: conversation(3, 10, codex),
+      expected: { head: 3, positions: [0, 2, 4, 6, 8] },
+    },
+    {
+      change: 'pruning a Claude session',
+      list: {
+        head: 3,
+        prefix: [entry(0), entry(2)],
+        conversation: conversation(3, 10, claudeFrom(3)),
+      },
+      next: conversation(7, 10, claudeFrom(3)),
+      expected: { head: 7, positions: [0, 2, 4, 6, 8] },
+    },
+    {
+      change: 'pruning a Codex session',
+      list: {
+        head: 3,
+        prefix: [entry(0), entry(2)],
+        conversation: conversation(3, 10, codex),
+      },
+      next: conversation(7, 10, codex),
+      expected: { head: 7, positions: [0, 2, 4, 6, 8] },
+    },
+    {
+      change: 'new messages',
+      list: {
+        head: 6,
+        prefix: [entry(0), entry(2), entry(4)],
+        conversation: conversation(6, 10, claudeFrom(6)),
+      },
+      next: conversation(6, 11, claudeFrom(6)),
+      expected: { head: 6, positions: [0, 2, 4, 6, 8, 10] },
+    },
+  ])(
+    'holds every own message once after $change',
+    ({ list, next, expected }) => {
+      const advanced = advanceOwnMessageList(list, next)
+
+      const actual = () => ({
+        head: advanced?.head,
+        positions: positions(advanced),
+      })
+      expect(actual()).toEqual(expected)
+    },
+  )
+
+  it('asks for the list again when the messages were replaced', () => {
+    const previous = conversation(6, 10, claudeFrom(6))
+
+    expect(
+      advanceOwnMessageList(
+        { head: 6, prefix: [], conversation: previous },
+        conversation(0, 2, { ...claudeFrom(0), epochReset: true }),
+      ),
+    ).toEqual(null)
+  })
+})

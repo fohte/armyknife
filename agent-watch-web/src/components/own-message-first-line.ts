@@ -1,9 +1,4 @@
-import type { ChatItem } from '#types'
-
-type UserMessage = Extract<
-  ChatItem,
-  { type: 'user' | 'queued_user' | 'user_with_content' }
->
+import type { UserMessage } from '#components/own-message'
 
 export function ownMessageFirstLine(message: UserMessage): string {
   const content =
