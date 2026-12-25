@@ -74,13 +74,13 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     conversationScroll.scrollRef,
     ownMessageSource,
   )
-  const { announceMove } = ownMessageMove
+  const { announceMove, giveUp } = ownMessageMove
   useEffect(() => {
     // A link from outside moves the conversation.
     if (linkedMessage !== null && !isOwnMessageJump(linkedMessage)) {
-      announceMove()
+      giveUp()
     }
-  }, [announceMove, linkedMessage])
+  }, [giveUp, linkedMessage])
   useConversationMessageHighlight({
     sessionId: session.id,
     loading,

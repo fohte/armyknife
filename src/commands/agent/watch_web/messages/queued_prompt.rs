@@ -10,10 +10,11 @@ use crate::commands::agent::store::{
 const ID_MARKER_PREFIX: &str = "<!-- armyknife-queued-prompt-id:";
 const ID_MARKER_SUFFIX: &str = " -->";
 
-pub(in crate::commands::agent::watch_web) fn add_id_marker(
-    content: &str,
-    message_id: &str,
-) -> String {
+/// What the hook says when it refuses a message that it has sent again. Claude Code records it.
+pub(in crate::commands::agent) const RESEND_NOTICE: &str =
+    "watch-web sent this message again so that Claude answers it.";
+
+pub(in crate::commands::agent) fn add_id_marker(content: &str, message_id: &str) -> String {
     let marker = format!("{ID_MARKER_PREFIX}{message_id}{ID_MARKER_SUFFIX}");
     if content.is_empty() {
         marker
@@ -22,7 +23,7 @@ pub(in crate::commands::agent::watch_web) fn add_id_marker(
     }
 }
 
-pub(in crate::commands::agent::watch_web) fn id_from_content(content: &str) -> Option<&str> {
+pub(in crate::commands::agent) fn id_from_content(content: &str) -> Option<&str> {
     let content = content.trim_end();
     let marker_start = content.rfind(ID_MARKER_PREFIX)?;
     let marker = &content[marker_start..];
@@ -30,6 +31,15 @@ pub(in crate::commands::agent::watch_web) fn id_from_content(content: &str) -> O
         .strip_prefix(ID_MARKER_PREFIX)?
         .strip_suffix(ID_MARKER_SUFFIX)?;
     (!message_id.is_empty()).then_some(message_id)
+}
+
+/// Whether the text carries the marker of a cancelled message.
+pub(super) fn names_cancelled(text: &str, prompts: &[WatchWebQueuedPrompt]) -> bool {
+    prompts
+        .iter()
+        .filter(|prompt| prompt.hold == Some(WatchWebPromptHold::Cancelled))
+        .filter_map(|prompt| prompt.message_id.as_deref())
+        .any(|message_id| text.contains(&add_id_marker("", message_id)))
 }
 
 fn remove_id_marker(content: &mut String) -> Option<String> {

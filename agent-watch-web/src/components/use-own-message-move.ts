@@ -70,6 +70,7 @@ export function useOwnMessageMove(
   const moveCountRef = useRef(0)
   // Whether a move waits for the list.
   const waitingRef = useRef(false)
+  const waitingListenersRef = useRef(new Set<(waiting: boolean) => void>())
   const listenersRef = useRef(new Set<(target?: OwnMessageKey) => void>())
 
   const clearHighlight = useCallback(() => {
@@ -80,10 +81,25 @@ export function useOwnMessageMove(
     highlightRef.current = null
   }, [])
 
+  const setWaiting = useCallback((waiting: boolean) => {
+    waitingRef.current = waiting
+    for (const listener of waitingListenersRef.current) listener(waiting)
+  }, [])
+
+  const subscribeWaiting = useCallback(
+    (listener: (waiting: boolean) => void) => {
+      waitingListenersRef.current.add(listener)
+      return () => {
+        waitingListenersRef.current.delete(listener)
+      }
+    },
+    [],
+  )
+
   const abandon = useCallback(() => {
     moveCountRef.current += 1
-    waitingRef.current = false
-  }, [])
+    setWaiting(false)
+  }, [setWaiting])
 
   // Tells the listeners that the conversation has been moved, and to which own
   // message if to one.
@@ -114,6 +130,12 @@ export function useOwnMessageMove(
     message.scrollIntoView({ block: 'start', behavior: 'instant' })
     message.style.scrollMarginTop = ''
   }, [])
+
+  // For what takes the conversation from outside, so no move is waited for.
+  const giveUp = useCallback(() => {
+    abandon()
+    announceMove()
+  }, [abandon, announceMove])
 
   // Drops what has not happened yet, for a later move to take its place.
   const replace = useCallback(() => {
@@ -184,10 +206,10 @@ export function useOwnMessageMove(
       replace()
       const move = moveCountRef.current
       const askedAt = source.interruptions.current
-      waitingRef.current = true
+      setWaiting(true)
       void source.load().then((error) => {
         if (moveCountRef.current !== move) return
-        waitingRef.current = false
+        setWaiting(false)
         if (
           source.interruptions.current !== askedAt ||
           sourceRef.current?.linkOpening === true
@@ -200,7 +222,7 @@ export function useOwnMessageMove(
       })
       return true
     },
-    [replace],
+    [replace, setWaiting],
   )
 
   const isPending = useCallback(
@@ -235,7 +257,9 @@ export function useOwnMessageMove(
       isLastTarget,
       clearHighlight,
       announceMove,
+      giveUp,
       subscribeMoves,
+      subscribeWaiting,
     }),
     [
       moveTo,
@@ -246,7 +270,9 @@ export function useOwnMessageMove(
       isLastTarget,
       clearHighlight,
       announceMove,
+      giveUp,
       subscribeMoves,
+      subscribeWaiting,
     ],
   )
 }

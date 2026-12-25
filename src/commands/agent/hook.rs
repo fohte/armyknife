@@ -203,6 +203,20 @@ pub fn run(args: &HookArgs) -> Result<()> {
     }
     let config_cache = new_hook_config_cache();
     let result = process_hook_event_with_config_cache(event, input.clone(), config_cache.clone())?;
+    let refusal = match result {
+        ProcessResult::PromptCancelled => Some("This message was cancelled in watch-web."),
+        ProcessResult::PromptResent => Some(super::watch_web::RESEND_NOTICE),
+        ProcessResult::SessionSaved
+        | ProcessResult::SessionEnded
+        | ProcessResult::Skipped
+        | ProcessResult::StopBlocked(_) => None,
+    };
+    if let Some(refusal) = refusal {
+        // Exit status 2 makes Claude Code drop this prompt.
+        eprintln!("{refusal}");
+        crate::shared::run_journal::finish_exit_code(2);
+        std::process::exit(2);
+    }
     if delegated_question::handle_pre_tool_use(
         event,
         args.engine,
@@ -240,7 +254,11 @@ pub fn run(args: &HookArgs) -> Result<()> {
     }
     let block_reason = match result {
         ProcessResult::StopBlocked(reason) => Some(reason),
-        ProcessResult::SessionSaved | ProcessResult::SessionEnded | ProcessResult::Skipped => None,
+        ProcessResult::SessionSaved
+        | ProcessResult::SessionEnded
+        | ProcessResult::Skipped
+        | ProcessResult::PromptCancelled
+        | ProcessResult::PromptResent => None,
     };
     let marker = if event == HookEvent::SessionStart && args.engine == Engine::Claude {
         store::watch_web_user_marker(&session_id)?
@@ -344,6 +362,10 @@ enum ProcessResult {
     SessionEnded,
     /// Event was skipped (e.g., resume session-start)
     Skipped,
+    /// The prompt was cancelled in watch-web before the agent read it.
+    PromptCancelled,
+    /// The prompt was refused after being sent again, so that Claude Code starts a turn for it.
+    PromptResent,
     /// Stop was blocked because the agent must report its reason for stopping.
     StopBlocked(String),
 }
@@ -609,6 +631,16 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         env,
         config_cache,
     } = context;
+    // Before anything else: a refused prompt must leave the session and pane untouched.
+    if event == HookEvent::UserPromptSubmit
+        && let Some(refused) = watch_web::refuse_prompt(
+            sessions_dir,
+            &input,
+            side_effects.prompt_resender.as_deref(),
+        )
+    {
+        return Ok(refused);
+    }
     session_env::refresh(input.engine, &input.session_id);
 
     // Claude's SessionEnd can confirm termination; Codex's hook does not
@@ -5366,6 +5398,7 @@ mod tests {
             transcript_slim_calls: None,
             title_generation_calls: None,
             redelivery_calls: None,
+            prompt_resender: None,
         };
 
         let input: HookInput =
@@ -6101,6 +6134,7 @@ mod tests {
             transcript_slim_calls: None,
             title_generation_calls: None,
             redelivery_calls: None,
+            prompt_resender: None,
         };
 
         let payload = format!(
@@ -6855,6 +6889,7 @@ mod tests {
             transcript_slim_calls: None,
             title_generation_calls: None,
             redelivery_calls: None,
+            prompt_resender: None,
         };
         let input: HookInput = serde_json::from_value(serde_json::json!({
             "session_id": "test-123",

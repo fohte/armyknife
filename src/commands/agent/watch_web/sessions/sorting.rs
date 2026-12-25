@@ -74,6 +74,7 @@ mod tests {
             },
             waiting_reason: None,
             waiting_for_background_tasks: false,
+            running_task_counts: None,
             category_when_not_later: category,
             updated_at: chrono::Utc.timestamp_opt(updated_at, 0).unwrap(),
             unread: false,
