@@ -10861,7 +10861,7 @@ it('starts with the first own message when the viewport is above the conversatio
   })
   expect(actual()).toEqual({
     scrollTargets: [firstMessage],
-    defaultPrevented: [false, true],
+    defaultPrevented: [true, true],
   })
 })
 
@@ -17045,7 +17045,7 @@ it('keeps the answered proposal in place as the conversation continues', () => {
   })
   expect(snapshot()).toEqual({
     scrollTop: 100,
-    proposalPosition: 2,
+    proposalPosition: 3,
     proposalPreserved: true,
   })
 })
@@ -21523,7 +21523,8 @@ it('keeps the current page when older history ends and clears its scroll anchor'
     ],
     questionCards: 0,
     messages: ['Reset fixture response.', 'Current fixture response.'],
-    scrollTop: 10,
+    // "Start of session" takes the place of the button and is 1px shorter.
+    scrollTop: 9,
     olderButton: null,
   })
 })

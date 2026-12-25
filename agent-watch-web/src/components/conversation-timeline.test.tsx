@@ -55,12 +55,14 @@ function renderRows({
   newerMessages = [],
   gapCount = 0,
   hasOlderMessages = false,
+  loading = false,
 }: {
   actions: readonly AsyncAction[]
   messages?: readonly MessageFixture[]
   newerMessages?: readonly MessageFixture[]
   gapCount?: number
   hasOlderMessages?: boolean
+  loading?: boolean
 }) {
   const gapStart = 100
   const toRows = (fixtures: readonly MessageFixture[], start: number) =>
@@ -75,7 +77,7 @@ function renderRows({
         actions={actions}
         hasActiveTool={false}
         hasOlderMessages={hasOlderMessages}
-        loading={false}
+        loading={loading}
         loadingOlder={false}
         messageCount={messages.length}
         messages={toRows(messages, 0)}
@@ -131,9 +133,43 @@ it.each([
     expected: ['First', 'Merged PR #1', 'Second', 'Card'],
   },
 ])('places a result $name', ({ createdAt, messages = mixedRows, expected }) => {
-  expect(renderRows({ actions: [action(1, createdAt)], messages })).toEqual(
-    expected,
-  )
+  expect(renderRows({ actions: [action(1, createdAt)], messages })).toEqual([
+    'Start of session',
+    ...expected,
+  ])
+})
+
+it.each([
+  {
+    name: 'marks the start above the first message once nothing older is left',
+    messages: [first],
+    hasOlderMessages: false,
+    loading: false,
+    expected: ['Start of session', 'First'],
+  },
+  {
+    name: 'leaves the start unmarked while older messages remain',
+    messages: [first],
+    hasOlderMessages: true,
+    loading: false,
+    expected: ['Load older messages', 'First'],
+  },
+  {
+    name: 'leaves the start unmarked while the conversation loads',
+    messages: [first],
+    hasOlderMessages: false,
+    loading: true,
+    expected: ['First'],
+  },
+  {
+    name: 'leaves the start unmarked without messages',
+    messages: [],
+    hasOlderMessages: false,
+    loading: false,
+    expected: ['No messages yet.'],
+  },
+])('$name', ({ expected, ...props }) => {
+  expect(renderRows({ actions: [], ...props })).toEqual(expected)
 })
 
 it.each([
@@ -147,7 +183,7 @@ it.each([
     name: 'goes above every row once nothing older is left',
     createdAt: at('09:00'),
     hasOlderMessages: false,
-    expected: ['Merged PR #1', 'Card', 'First'],
+    expected: ['Start of session', 'Merged PR #1', 'Card', 'First'],
   },
   {
     name: 'shows when it is as old as the oldest timed message',
@@ -175,7 +211,14 @@ it('orders results by position time, then start time, then id', () => {
       ],
       messages: [first, second],
     }),
-  ).toEqual(['First', 'Merged PR #1', 'Merged PR #2', 'Merged PR #3', 'Second'])
+  ).toEqual([
+    'Start of session',
+    'First',
+    'Merged PR #1',
+    'Merged PR #2',
+    'Merged PR #3',
+    'Second',
+  ])
 })
 
 it('places a result from the unloaded gap after the gap marker', () => {
@@ -187,6 +230,7 @@ it('places a result from the unloaded gap after the gap marker', () => {
       gapCount: 4,
     }),
   ).toEqual([
+    'Start of session',
     'First',
     '4 messages not loaded · they load when you scroll here',
     'Merged PR #1',
@@ -206,7 +250,7 @@ it('leaves out until-done results and results of other sessions', () => {
       ],
       messages: [first],
     }),
-  ).toEqual(['First'])
+  ).toEqual(['Start of session', 'First'])
 })
 
 it.each([
@@ -288,5 +332,5 @@ it.each<{ name: string; overrides: Partial<AsyncAction>; expected: string[] }>([
       actions: [action(1, createdAt, { kind: 'command', ...overrides })],
       messages: [{ label: 'First' }],
     }),
-  ).toEqual(expected)
+  ).toEqual(['Start of session', ...expected])
 })

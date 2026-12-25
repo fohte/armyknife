@@ -43,6 +43,7 @@ import { useConversationPaneScrolling } from '#components/use-conversation-pane-
 import { useConversationPaneTimeline } from '#components/use-conversation-pane-timeline'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
 import { useKeyboardDismiss } from '#components/use-keyboard-dismiss'
+import { MAX_LINKED_MESSAGE_PAGE_SIZE } from '#components/use-linked-message-window-pagination'
 import { useMobileMessageActions } from '#components/use-mobile-message-actions'
 import { useSessionReplyComposer } from '#components/use-session-reply-composer'
 import type { RewindMode } from '#types'
@@ -368,6 +369,13 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
               linkedWindow
                 ? linkedWindowOlderCursor != null
                 : start > 0 || (epoch !== undefined && olderCursor != null)
+            }
+            // A full linked window loses its cursor with messages still before it.
+            olderMessagesDropped={
+              linkedWindow &&
+              ((props.linkedWindowStart ?? 0) > 0 ||
+                (props.linkedWindowMessages?.length ?? 0) >=
+                  MAX_LINKED_MESSAGE_PAGE_SIZE)
             }
             loading={loading}
             loadingOlder={loadingOlder}

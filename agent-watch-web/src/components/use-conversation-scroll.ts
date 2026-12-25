@@ -77,6 +77,7 @@ export function useConversationScroll({
     start: number
     end: number
     epoch: string | undefined
+    loadingOlder: boolean
   } | null>(null)
   const previousChildLayoutRef = useRef<readonly ConversationChildLayout[]>([])
   const previousScrollTopRef = useRef(0)
@@ -132,6 +133,26 @@ export function useConversationScroll({
     const scrollContainer = scrollRef.current
     if (scrollContainer === null) return
     const previousMessages = previousMessagesRef.current
+    const messageItemsChanged =
+      previousMessages === null ||
+      messages.length !== previousMessages.messages.length ||
+      messages.some(
+        (message, index) => message !== previousMessages.messages[index],
+      )
+    // A dip shifts every position read below. It goes on through a render that
+    // leaves the conversation as it was, which then has to read none of them.
+    const dips = scrollContainer.getAnimations()
+    if (dips.length > 0) {
+      if (
+        !messageItemsChanged &&
+        start === previousMessages.start &&
+        epoch === previousMessages.epoch &&
+        loadingOlder === previousMessages.loadingOlder
+      ) {
+        return
+      }
+      for (const dip of dips) dip.cancel()
+    }
     const previousChildLayout = previousChildLayoutRef.current
     if (userScrollInputRef.current) {
       const userScrolledUp =
@@ -206,13 +227,13 @@ export function useConversationScroll({
       start >= previousMessages.start &&
       (epoch === previousMessages.epoch ||
         previousMessages.messages.length === 0)
-    const messageItemsChanged =
-      previousMessages === null ||
-      messages.length !== previousMessages.messages.length ||
-      messages.some(
-        (message, index) => message !== previousMessages.messages[index],
-      )
-    previousMessagesRef.current = { messages, start, end, epoch }
+    previousMessagesRef.current = {
+      messages,
+      start,
+      end,
+      epoch,
+      loadingOlder,
+    }
     const clearOffscreenCompensation = () => {
       if (
         !hasConversationScrollCompensation(
@@ -400,6 +421,8 @@ export function useConversationScroll({
   const onScroll = useCallback(() => {
     const scrollContainer = scrollRef.current
     if (scrollContainer === null) return
+    // A dip would shift the positions recorded here.
+    for (const dip of scrollContainer.getAnimations()) dip.cancel()
     if (
       programmaticScrollTopRef.current === scrollContainer.scrollTop &&
       !userScrollInputRef.current

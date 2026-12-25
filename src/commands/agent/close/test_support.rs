@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use chrono::{Duration, Utc};
 use rstest::fixture;
 
-use super::super::types::{Engine, Session, SessionStatus, TmuxInfo};
+use super::super::types::{BG_RUN_PENDING_TASK_MARKER, Engine, Session, SessionStatus, TmuxInfo};
 use super::CloseRuntime;
 use crate::shared::file_lock::LockedFile;
 
@@ -189,6 +189,14 @@ impl CloseRuntime for FakeRuntime {
         match &self.pending_bg_run {
             Ok(pending) => Ok(*pending),
             Err(error) => bail!(error.clone()),
+        }
+    }
+
+    fn include_pending_status(&self, session: &mut Session) {
+        if matches!(self.pending_bg_run, Ok(true)) {
+            session
+                .pending_bg_task_ids
+                .insert(BG_RUN_PENDING_TASK_MARKER.to_string());
         }
     }
 
