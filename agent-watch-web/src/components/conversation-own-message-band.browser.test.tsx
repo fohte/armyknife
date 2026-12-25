@@ -382,6 +382,167 @@ it('keeps your message in the middle and in the band until you scroll', async ()
   })
 })
 
+function dispatchOnScroll(event: Event, target?: string) {
+  const scroll = find('.conversation-scroll')
+  if (target === undefined) {
+    scroll.dispatchEvent(event)
+    return
+  }
+  const element = document.createElement(target)
+  scroll.append(element)
+  element.dispatchEvent(event)
+  element.remove()
+}
+
+function keyDown(key: string, modifiers: KeyboardEventInit = {}) {
+  return new KeyboardEvent('keydown', { bubbles: true, key, ...modifiers })
+}
+
+function pointerDown(x: number) {
+  const scroll = find('.conversation-scroll')
+  return new PointerEvent('pointerdown', {
+    bubbles: true,
+    clientX: scroll.getBoundingClientRect().left + x,
+  })
+}
+
+it.each([
+  {
+    name: 'a page key',
+    input: () => {
+      dispatchOnScroll(keyDown('PageUp'))
+    },
+    expected: firstBand,
+  },
+  {
+    name: 'the wheel',
+    input: () => {
+      dispatchOnScroll(new WheelEvent('wheel', { deltaY: -1 }))
+    },
+    expected: firstBand,
+  },
+  {
+    name: 'a press on the scrollbar',
+    input: () => {
+      dispatchOnScroll(
+        pointerDown(find('.conversation-scroll').clientWidth + 1),
+      )
+    },
+    expected: firstBand,
+  },
+  {
+    name: 'a zoom with the wheel',
+    input: () => {
+      dispatchOnScroll(new WheelEvent('wheel', { deltaY: -1, ctrlKey: true }))
+    },
+    expected: secondBand,
+  },
+  {
+    name: 'a press on the conversation',
+    input: () => {
+      dispatchOnScroll(pointerDown(10))
+    },
+    expected: secondBand,
+  },
+  {
+    name: 'a key with a modifier',
+    input: () => {
+      dispatchOnScroll(keyDown('ArrowUp', { metaKey: true }))
+    },
+    expected: secondBand,
+  },
+  {
+    name: 'an arrow key in a text field',
+    input: () => {
+      dispatchOnScroll(keyDown('ArrowUp'), 'textarea')
+    },
+    expected: secondBand,
+  },
+  {
+    name: 'Space on a button',
+    input: () => {
+      dispatchOnScroll(keyDown(' '), 'button')
+    },
+    expected: secondBand,
+  },
+])(
+  'keeps the message moved to until a scroll of yours: $name',
+  async ({ input, expected }) => {
+    await render()
+    await scrollTo(second, 'bottom', -1)
+    await press(go)
+    act(input)
+    await nextFrames()
+
+    expect(band()).toEqual(expected)
+  },
+)
+
+it.each([
+  { name: 'a link from outside', requestId: 1, expected: firstBand },
+  { name: 'a jump of its own', requestId: -1, expected: secondBand },
+])(
+  'stops or keeps showing the message moved to on $name',
+  async ({ requestId, expected }) => {
+    await render()
+    await scrollTo(second, 'bottom', -1)
+    await press(go)
+    await render({
+      linkedMessage: {
+        id: 'absent',
+        requestId,
+        onConsumed: () => undefined,
+      },
+    })
+
+    expect(band()).toEqual(expected)
+  },
+)
+
+it('stops showing the message moved to on Back to latest', async () => {
+  await render({
+    messages: [],
+    latestStart: 42,
+    linkedWindow: true,
+    linkedWindowMessages: messages,
+    linkedWindowStart: 0,
+    newerStart: 42,
+  })
+  await scrollTo(second, 'top', 40)
+  await press(go)
+  const moved = band()
+  await press('.conversation-back-to-latest')
+
+  const actual = () => ({ moved, after: band() })
+  expect(actual()).toEqual({ moved: firstBand, after: secondBand })
+})
+
+it('shows the message before the linked window, not one after it', async () => {
+  const latest = [ownMessage('second', 'Second request'), ...replies]
+  await render({
+    messages: latest,
+    latestStart: 100,
+    linkedWindow: true,
+    linkedWindowMessages: replies,
+    linkedWindowStart: 30,
+    newerStart: 50,
+    ownMessageSource: listSource(
+      latest,
+      [
+        { ...earlier, index: 10 },
+        { id: 'later', index: 60, timestamp, text: 'Later request' },
+      ],
+      { gap: { first: 50, end: 100, start: 30 } },
+    ),
+  })
+  act(() => {
+    find('.conversation-scroll').scrollTop = 0
+  })
+  await nextFrames()
+
+  expect(band()).toEqual(earlierBand)
+})
+
 it('steps between your messages and disables the arrow at the end', async () => {
   await render({ ownMessageSource: listSource(messages, []) })
   const atLatest = disabledArrows()

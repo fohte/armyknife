@@ -154,7 +154,8 @@ export function useOwnMessageList({
 
   useEffect(() => {
     if (!loaded || sync() !== null) return
-    // A failed request is made again by a key press, not by every refresh.
+    // A failed request is made again by a move the user asks for, not by every
+    // refresh.
     if (
       failedRef.current !== null &&
       failedRef.current.epoch === conversation.epoch

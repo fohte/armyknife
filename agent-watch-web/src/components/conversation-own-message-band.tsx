@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { subscribeUserScroll } from '#components/conversation-user-scroll'
 import { formatMessageTime } from '#components/message-time'
 import { OwnMessageBand } from '#components/own-message-band'
 import {
@@ -23,16 +24,6 @@ type BandMessage = OwnMessageKey & {
 // What stays in the band after a move from it: `from` until the message moved
 // to is on the page, then `to`.
 type Pin = { from: BandMessage; to: BandMessage; arrived: boolean }
-
-const SCROLL_KEYS = [
-  'ArrowDown',
-  'ArrowUp',
-  'End',
-  'Home',
-  'PageDown',
-  'PageUp',
-  ' ',
-]
 
 function fromEntry({
   id,
@@ -161,7 +152,6 @@ function useBandMessage(
       pinRef.current = null
       update()
     }
-    // The scrolls of the user, not those made to move or to keep the place.
     const onUserScroll = () => {
       // The band does not change until the message moved to has opened.
       if (
@@ -171,32 +161,6 @@ function useBandMessage(
         return
       }
       unpin()
-    }
-    const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey) onUserScroll()
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        !SCROLL_KEYS.includes(event.key) ||
-        (event.target instanceof Element &&
-          event.target.closest(
-            event.key === ' '
-              ? 'input, textarea, select, button, summary, [contenteditable]'
-              : 'input, textarea, select, [contenteditable]',
-          ) !== null)
-      ) {
-        return
-      }
-      onUserScroll()
-    }
-    // A press on the scrollbar.
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.target === scroll && event.offsetX >= scroll.clientWidth) {
-        onUserScroll()
-      }
     }
 
     const resizeObserver = new ResizeObserver(update)
@@ -220,20 +184,14 @@ function useBandMessage(
       characterData: true,
     })
     scroll.addEventListener('scroll', update, { passive: true })
-    scroll.addEventListener('wheel', onWheel, { passive: true })
-    scroll.addEventListener('touchmove', onUserScroll, { passive: true })
-    scroll.addEventListener('keydown', onKeyDown)
-    scroll.addEventListener('pointerdown', onPointerDown)
-    const unsubscribe = subscribeMoves(unpin)
+    const unsubscribeUserScroll = subscribeUserScroll(scroll, onUserScroll)
+    const unsubscribeMoves = subscribeMoves(unpin)
     update()
 
     return () => {
-      unsubscribe()
+      unsubscribeMoves()
+      unsubscribeUserScroll()
       scroll.removeEventListener('scroll', update)
-      scroll.removeEventListener('wheel', onWheel)
-      scroll.removeEventListener('touchmove', onUserScroll)
-      scroll.removeEventListener('keydown', onKeyDown)
-      scroll.removeEventListener('pointerdown', onPointerDown)
       mutationObserver.disconnect()
       resizeObserver.disconnect()
     }
