@@ -402,8 +402,8 @@ const replies: ChatItem[] = Array.from({ length: 20 }, (_, index) => ({
 
 it('keeps the read position when an older page has a long message', () => {
   const scroll = renderPane(replies, 1)
-  // Safari has no scroll anchoring, which would put back the position that a
-  // fold made too late moved.
+  // Safari before 27 has no scroll anchoring, which would put back the position
+  // that a fold made too late moved.
   scroll.style.overflowAnchor = 'none'
   act(() => {
     scroll.scrollTop = 30
@@ -460,8 +460,12 @@ it('opens a message in place when only its button is in view', async () => {
   const scroll = renderPane([...longLatest, ...replies], 0)
   await settle()
   act(() => {
+    // Inside the button, so that no part of the message stays in view for the
+    // browser to anchor on.
     scroll.scrollTop +=
-      toggle().getBoundingClientRect().top - scroll.getBoundingClientRect().top
+      toggle().getBoundingClientRect().top -
+      scroll.getBoundingClientRect().top +
+      4
     scroll.dispatchEvent(new Event('scroll'))
   })
   await settle()
