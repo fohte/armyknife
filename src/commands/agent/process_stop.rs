@@ -79,8 +79,8 @@ impl Stop {
         let killed = self.terminate(&groups, tree);
         // Members whose parent had already exited are not in the tree.
         for group in groups {
-            // SAFETY: the leader was verified, and a group ID is not reused while the group
-            // has members.
+            // SAFETY: kill does not access memory. The group ID stays ours while the group has
+            // members; one that emptied during the grace period is assumed not to be reused.
             let _ = unsafe { libc::kill(-group, libc::SIGKILL) };
         }
         let deadline = Instant::now() + KILLED_PROCESS_WAIT;
