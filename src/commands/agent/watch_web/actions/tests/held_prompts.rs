@@ -10,6 +10,7 @@ use tower::ServiceExt;
 use super::{ActionContext, action_context, post, post_empty, response_snapshot, session};
 use crate::commands::agent::store::{self, WatchWebPromptHold, held_prompts};
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
+use crate::commands::agent::watch_web::attachments;
 use crate::commands::agent::watch_web_user_marker;
 
 const SESSION_ID: &str = "fixture-session";
@@ -119,6 +120,13 @@ fn held(content: &str, hold: Option<WatchWebPromptHold>) -> (String, Option<Watc
     (content.to_owned(), hold)
 }
 
+fn sample_attachments() -> Value {
+    json!([
+        { "name": "notes.txt", "size": 5, "data": "aGVsbG8=" },
+        { "name": "diagram.png", "mimeType": "image/png", "size": 8, "data": "iVBORw0KGgo=" },
+    ])
+}
+
 async fn post_action(context: &ActionContext, number: u8, action: &str) -> Value {
     let response = context
         .router()
@@ -148,14 +156,13 @@ fn until_done_state(context: &ActionContext) -> (bool, Option<String>) {
     )
 }
 
-#[rstest]
-#[tokio::test]
-async fn holding_and_sending_now(action_context: ActionContext) {
+/// Holds a message for a running session that has an until-done wait.
+async fn hold_while_waiting_until_done(context: &ActionContext) -> Value {
     let mut running = session(SESSION_ID);
     running.status = SessionStatus::Running;
-    action_context.save_session(&running);
+    context.save_session(&running);
     store::set_watch_web_later_after_until_done_in(
-        &sessions_dir(&action_context),
+        &sessions_dir(context),
         SESSION_ID,
         "sample-task-id",
         &["sample-target".to_owned()],
@@ -164,7 +171,7 @@ async fn holding_and_sending_now(action_context: ActionContext) {
     )
     .unwrap();
 
-    let response = action_context
+    let response = context
         .router()
         .oneshot(post(
             "/sessions/fixture-session/messages",
@@ -172,26 +179,21 @@ async fn holding_and_sending_now(action_context: ActionContext) {
         ))
         .await
         .unwrap();
-    let held_response = response_snapshot(response, &action_context).await;
-    let held_state = (until_done_state(&action_context), holds(&action_context));
+    response_snapshot(response, context).await
+}
 
-    let sent = post_action(&action_context, 1, "send-now").await;
-    let sent_state = (
-        until_done_state(&action_context),
-        holds(&action_context),
-        calls(&action_context),
-    );
-    let again = post_action(&action_context, 1, "send-now").await["status"].clone();
-    let cancel_sent = post_action(&action_context, 1, "cancel").await["status"].clone();
+#[rstest]
+#[tokio::test]
+async fn holding_a_message_neither_sends_it_nor_ends_the_until_done_wait(
+    action_context: ActionContext,
+) {
+    let response = hold_while_waiting_until_done(&action_context).await;
 
     assert_eq!(
         (
-            held_response,
-            held_state,
-            sent,
-            sent_state,
-            again,
-            cancel_sent
+            response,
+            until_done_state(&action_context),
+            holds(&action_context),
         ),
         (
             json!({
@@ -199,18 +201,91 @@ async fn holding_and_sending_now(action_context: ActionContext) {
                 "body": { "ok": true, "queuedPromptId": "<message-id>" },
                 "calls": [],
             }),
-            (
-                (false, Some("sample-task-id".to_owned())),
-                vec![held("first", Some(WatchWebPromptHold::Held))],
-            ),
+            (false, Some("sample-task-id".to_owned())),
+            vec![held("first", Some(WatchWebPromptHold::Held))],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn send_now_delivers_a_held_message_while_the_session_is_busy(action_context: ActionContext) {
+    hold_while_waiting_until_done(&action_context).await;
+
+    let sent = post_action(&action_context, 1, "send-now").await;
+
+    assert_eq!(
+        (
+            sent,
+            until_done_state(&action_context),
+            holds(&action_context),
+            calls(&action_context),
+        ),
+        (
             json!({ "status": StatusCode::OK.as_u16(), "body": { "ok": true } }),
-            (
-                (true, None),
-                vec![held("first", None)],
-                vec!["first".to_owned()],
-            ),
+            (true, None),
+            vec![held("first", None)],
+            vec!["first".to_owned()],
+        ),
+    );
+}
+
+#[rstest]
+#[case::send_now("send-now")]
+#[case::cancel("cancel")]
+#[tokio::test]
+async fn delivered_message_is_no_longer_held(#[case] action: &str, action_context: ActionContext) {
+    hold_while_waiting_until_done(&action_context).await;
+    post_action(&action_context, 1, "send-now").await;
+
+    let status = post_action(&action_context, 1, action).await["status"].clone();
+
+    assert_eq!(
+        (status, calls(&action_context)),
+        (
             json!(StatusCode::CONFLICT.as_u16()),
-            json!(StatusCode::CONFLICT.as_u16()),
+            vec!["first".to_owned()]
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn held_message_is_delivered_with_its_attachments(action_context: ActionContext) {
+    save_running(&action_context);
+    action_context
+        .router()
+        .oneshot(post(
+            "/sessions/fixture-session/messages",
+            json!({
+                "content": "first",
+                "whenIdle": true,
+                "attachments": sample_attachments(),
+            }),
+        ))
+        .await
+        .unwrap();
+    let paths = store::watch_web_queued_prompts_from(&sessions_dir(&action_context), SESSION_ID)
+        .unwrap()
+        .into_iter()
+        .flat_map(|prompt| prompt.attachments)
+        .filter_map(|attachment| match attachment {
+            store::WatchWebQueuedAttachment::File { path, .. }
+            | store::WatchWebQueuedAttachment::Image { path, .. } => path.map(PathBuf::from),
+        })
+        .collect::<Vec<_>>();
+
+    save_idle(&action_context, Engine::Claude);
+    process(&action_context).await;
+
+    assert_eq!(
+        (paths.len(), calls(&action_context)),
+        (
+            2,
+            vec![attachments::append_paths_to_message(
+                "first".to_owned(),
+                &paths
+            )],
         ),
     );
 }
@@ -478,11 +553,11 @@ async fn abandoned_delivery_is_settled_without_sending_again(
     let transcript = action_context.temp_dir.path().join("transcript.jsonl");
     let line = if in_transcript {
         format!(
-            "{{\"content\":\"<!-- armyknife-queued-prompt-id:{} -->\"}}\n",
+            r#"{{"content":"<!-- armyknife-queued-prompt-id:{} -->"}}"#,
             message_id(1)
         )
     } else {
-        "{}\n".to_owned()
+        "{}".to_owned()
     };
     std::fs::write(&transcript, line).unwrap();
     let mut session = idle_session(Engine::Claude);
@@ -541,10 +616,7 @@ async fn another_process_neither_resends_nor_cancels_a_delivery_in_progress(
 #[tokio::test]
 async fn cancel_returns_the_message_again_when_repeated(action_context: ActionContext) {
     save_running(&action_context);
-    let attachments = json!([
-        { "name": "notes.txt", "size": 5, "data": "aGVsbG8=" },
-        { "name": "diagram.png", "mimeType": "image/png", "size": 8, "data": "iVBORw0KGgo=" },
-    ]);
+    let attachments = sample_attachments();
     action_context
         .router()
         .oneshot(post(

@@ -3141,6 +3141,39 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::claude(Engine::Claude)]
+    #[case::codex(Engine::Codex)]
+    #[tokio::test]
+    async fn messages_route_marks_a_given_up_held_prompt_undelivered(#[case] engine: Engine) {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture.jsonl");
+        std::fs::write(&transcript_path, "").unwrap();
+        let mut session = stored_session();
+        session.engine = engine;
+        session.transcript_path = Some(transcript_path);
+        let prompts = vec![WatchWebQueuedPrompt {
+            hold: Some(crate::commands::agent::store::WatchWebPromptHold::Undelivered),
+            ..saved_prompt(1, "Never sent.")
+        }];
+        let router = routes_with_queued_prompts_and_peer_out_messages(
+            move |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |_| Ok(None),
+            move |_| Ok(prompts.clone()),
+            |_| Ok(Vec::new()),
+            |_, _| Ok(()),
+        );
+
+        let (status, _, body) = message_response(&router).await;
+
+        let mut expected = queued_user_json(1, "Never sent.", false);
+        expected["undelivered"] = json!(true);
+        assert_eq!(
+            (status, body["messages"].clone()),
+            (StatusCode::OK, json!([expected])),
+        );
+    }
+
     #[test]
     fn missing_store_entry_has_no_messages_result() {
         assert_eq!(
