@@ -5428,6 +5428,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn background_task_output_events_read_the_path_from_the_transcript() {
+        let directory = tempfile::tempdir().unwrap();
+        let output_path = directory.path().join("task-output.log");
+        std::fs::write(&output_path, "fixture output").unwrap();
+        let transcript_path = directory.path().join("transcript.jsonl");
+        let records = [
+            json!({
+                "uuid": "fixture-bash-call-row",
+                "parentUuid": null,
+                "type": "assistant",
+                "timestamp": "2026-01-01T00:00:00Z",
+                "message": {"content": [{
+                    "type": "tool_use",
+                    "id": "fixture-bash-tool-use-id",
+                    "name": "Bash",
+                    "input": {"command": "watch fixture build", "run_in_background": true},
+                }]},
+            }),
+            json!({
+                "uuid": "fixture-bash-result-row",
+                "parentUuid": "fixture-bash-call-row",
+                "type": "user",
+                "sourceToolAssistantUUID": "fixture-bash-call-row",
+                "toolUseResult": {},
+                "message": {"content": [{
+                    "type": "tool_result",
+                    "tool_use_id": "fixture-bash-tool-use-id",
+                    "content": format!(
+                        "Command running in background with ID: fixture-task-id. Output is being written to: {}. You will be notified when it completes — do not poll that file or sleep while waiting.",
+                        output_path.display(),
+                    ),
+                }]},
+            }),
+        ];
+        std::fs::write(
+            &transcript_path,
+            records.map(|record| record.to_string()).join("\n"),
+        )
+        .unwrap();
+
+        let mut session = stored_session();
+        session.transcript_path = Some(transcript_path);
+        let loaders = RouteLoaders::new_with_background_task_output_event_stream(
+            |_| Ok(Vec::new()),
+            |_| Ok(Vec::new()),
+            |_, _| Ok(()),
+            |_| Ok(Vec::new()),
+            |_| Ok(Box::pin(stream::empty())),
+        );
+        let router = routes_with_proposals_and_peer_out_messages(
+            move |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |_| Ok(None),
+            loaders,
+        );
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/sessions/fixture-session/background-tasks/fixture-task-id/output/events")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let mut body = response.into_body().into_data_stream();
+        let event = body.next().await.unwrap().unwrap().to_vec();
+
+        assert_eq!(
+            (status, String::from_utf8(event).unwrap()),
+            (
+                StatusCode::OK,
+                indoc::indoc! {"
+                    data: {\"output\":\"fixture output\"}
+
+                "}
+                .to_owned(),
+            ),
+        );
+    }
+
+    #[tokio::test]
     async fn background_task_output_events_route_reports_unavailable_output() {
         let mut session = stored_session();
         session.engine = Engine::Codex;
