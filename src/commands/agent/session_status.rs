@@ -42,28 +42,34 @@ pub(crate) fn include_pending_status_with_cleanup(
     remove_empty_directory: bool,
 ) {
     match bg_tasks::tasks_dir() {
-        Ok(root) => include_pending_status_in_with_cleanup(session, &root, remove_empty_directory),
+        Ok(root) => {
+            include_pending_status_in_with_cleanup(session, &root, remove_empty_directory);
+        }
         Err(error) => apply_pending_status(session, Err(error)),
     }
 }
 
-pub(crate) fn include_pending_status_in(session: &mut Session, tasks_root: &std::path::Path) {
-    include_pending_status_in_with_cleanup(session, tasks_root, true);
+/// Returns how many registry tasks are pending. An unreadable registry counts as one.
+pub(crate) fn include_pending_status_in(
+    session: &mut Session,
+    tasks_root: &std::path::Path,
+) -> usize {
+    include_pending_status_in_with_cleanup(session, tasks_root, true)
 }
 
 pub(crate) fn include_pending_status_in_with_cleanup(
     session: &mut Session,
     tasks_root: &std::path::Path,
     remove_empty_directory: bool,
-) {
-    apply_pending_status(
-        session,
-        bg_tasks::has_pending_in_with_cleanup(
-            tasks_root,
-            &session.session_id,
-            remove_empty_directory,
-        ),
+) -> usize {
+    let count = bg_tasks::pending_count_in_with_cleanup(
+        tasks_root,
+        &session.session_id,
+        remove_empty_directory,
     );
+    let task_count = *count.as_ref().unwrap_or(&1);
+    apply_pending_status(session, count.map(|count| count > 0));
+    task_count
 }
 
 /// Like [`include_pending_status`], but ignores tasks that survive an agent restart. Only for

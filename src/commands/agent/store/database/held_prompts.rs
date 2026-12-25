@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::resolution_lock::lock_resolution_file;
 use super::{WatchWebQueuedAttachment, WatchWebQueuedPrompt, open_connection, validate_session_id};
@@ -57,7 +57,7 @@ pub(crate) fn insert(
     Ok(())
 }
 
-/// Also finds cancelled messages, which every other reader skips.
+/// Also finds cancelled messages.
 pub(crate) fn find(
     sessions_dir: &Path,
     session_id: &str,
@@ -104,13 +104,92 @@ pub(crate) fn finish(
     Ok(())
 }
 
+/// Cancels a held message. Also `true` when it was already cancelled.
 pub(crate) fn cancel(sessions_dir: &Path, session_id: &str, id: i64) -> Result<bool> {
     let updated = connection(sessions_dir, session_id)?.execute(
         "UPDATE watch_web_queued_prompt SET hold_state = 'cancelled'
-         WHERE session_id = ?1 AND id = ?2 AND hold_state = 'held'",
+         WHERE session_id = ?1 AND id = ?2 AND hold_state IN ('held', 'cancelled')",
         params![session_id, id],
     )?;
     Ok(updated == 1)
+}
+
+/// Cancels a message the agent has been handed but not read. Also `true` when it was already
+/// cancelled.
+pub(crate) fn cancel_handed_over(sessions_dir: &Path, session_id: &str, id: i64) -> Result<bool> {
+    let updated = connection(sessions_dir, session_id)?.execute(
+        "UPDATE watch_web_queued_prompt
+         SET hold_state = 'cancelled', awaiting_turn = 0
+         WHERE session_id = ?1 AND id = ?2 AND read_by_agent = 0
+             AND (hold_state = 'cancelled' OR (hold_state IS NULL AND resolved = 0))",
+        params![session_id, id],
+    )?;
+    Ok(updated == 1)
+}
+
+/// Records that the agent is reading a message. `false` when it was cancelled first.
+pub(crate) fn mark_read(sessions_dir: &Path, session_id: &str, message_id: &str) -> Result<bool> {
+    let connection = connection(sessions_dir, session_id)?;
+    connection.execute(
+        "UPDATE watch_web_queued_prompt SET read_by_agent = 1
+         WHERE session_id = ?1 AND message_id = ?2 AND hold_state IS NOT 'cancelled'",
+        params![session_id, message_id],
+    )?;
+    // A cancelled message never leaves that state, so this check cannot race a cancel.
+    let cancelled: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM watch_web_queued_prompt
+         WHERE session_id = ?1 AND message_id = ?2 AND hold_state = 'cancelled')",
+        params![session_id, message_id],
+        |row| row.get(0),
+    )?;
+    Ok(!cancelled)
+}
+
+/// Asks the hooks of the unread messages sent after a refused one to send them again, recording
+/// the `prompt_id` it was refused under.
+pub(crate) fn request_resend(
+    sessions_dir: &Path,
+    session_id: &str,
+    refused_message_id: &str,
+    prompt_id: &str,
+) -> Result<()> {
+    // Not the earlier ones: one that was itself sent again would be sent twice, out of order.
+    connection(sessions_dir, session_id)?.execute(
+        "UPDATE watch_web_queued_prompt SET resend_after_prompt_id = ?3
+         WHERE session_id = ?1 AND read_by_agent = 0 AND resolved = 0
+             AND (hold_state IS NULL OR hold_state = 'delivering')
+             AND sent_at > (SELECT sent_at FROM watch_web_queued_prompt
+                            WHERE session_id = ?1 AND message_id = ?2)",
+        params![session_id, refused_message_id, prompt_id],
+    )?;
+    Ok(())
+}
+
+/// Takes the request to send a message again, so that it is sent only once. `None` when there is
+/// none, or when the message was cancelled.
+pub(crate) fn take_resend_request(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+) -> Result<Option<String>> {
+    let connection = connection(sessions_dir, session_id)?;
+    let request = connection
+        .query_row(
+            "SELECT resend_after_prompt_id FROM watch_web_queued_prompt
+             WHERE session_id = ?1 AND message_id = ?2 AND hold_state IS NOT 'cancelled'",
+            params![session_id, message_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+    if request.is_some() {
+        connection.execute(
+            "UPDATE watch_web_queued_prompt SET resend_after_prompt_id = NULL
+             WHERE session_id = ?1 AND message_id = ?2",
+            params![session_id, message_id],
+        )?;
+    }
+    Ok(request)
 }
 
 /// Marks every held message undelivered, for a session that will not become idle again.

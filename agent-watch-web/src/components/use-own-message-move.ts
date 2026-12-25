@@ -29,6 +29,9 @@ export type OwnMessageSource = OwnMessageParts & {
   setError: (message: string) => void
 }
 
+// The space between messages, kept above the one moved to.
+const spaceAboveTargetPx = 14
+
 export function ownMessagesIn(scrollContainer: HTMLElement) {
   return Array.from(
     scrollContainer.querySelectorAll<HTMLElement>('[data-own-message="true"]'),
@@ -67,7 +70,8 @@ export function useOwnMessageMove(
   const moveCountRef = useRef(0)
   // Whether a move waits for the list.
   const waitingRef = useRef(false)
-  const listenersRef = useRef(new Set<() => void>())
+  const waitingListenersRef = useRef(new Set<(waiting: boolean) => void>())
+  const listenersRef = useRef(new Set<(target?: OwnMessageKey) => void>())
   const bounceRef = useRef<Animation | null>(null)
 
   const clearHighlight = useCallback(() => {
@@ -78,9 +82,32 @@ export function useOwnMessageMove(
     highlightRef.current = null
   }, [])
 
+  const setWaiting = useCallback((waiting: boolean) => {
+    waitingRef.current = waiting
+    for (const listener of waitingListenersRef.current) listener(waiting)
+  }, [])
+
+  const subscribeWaiting = useCallback(
+    (listener: (waiting: boolean) => void) => {
+      waitingListenersRef.current.add(listener)
+      return () => {
+        waitingListenersRef.current.delete(listener)
+      }
+    },
+    [],
+  )
+
   const abandon = useCallback(() => {
     moveCountRef.current += 1
-    waitingRef.current = false
+    setWaiting(false)
+  }, [setWaiting])
+
+  // Tells the listeners that the conversation has been moved, and to which own
+  // message if to one.
+  const announceMove = useCallback((target?: OwnMessageKey) => {
+    // A move must not be shown shifted by a dip still running.
+    bounceRef.current?.cancel()
+    for (const listener of listenersRef.current) listener(target)
   }, [])
 
   // Dips the conversation to show that no own message comes before it.
@@ -108,19 +135,35 @@ export function useOwnMessageMove(
       ) ?? null
   }, [scrollRef])
 
-  // Tells the listeners that the conversation has been moved.
-  const announceMove = useCallback(() => {
-    // A move must not be shown shifted by a dip still running.
-    bounceRef.current?.cancel()
-    for (const listener of listenersRef.current) listener()
+  const subscribeMoves = useCallback(
+    (listener: (target?: OwnMessageKey) => void) => {
+      listenersRef.current.add(listener)
+      return () => {
+        listenersRef.current.delete(listener)
+      }
+    },
+    [],
+  )
+
+  // Puts an own message at the top of the conversation, clear of the band,
+  // which the first of yours has no use for.
+  const place = useCallback((message: HTMLElement) => {
+    const list = sourceRef.current?.read()
+    const first = list?.complete === true ? list.entries[0] : undefined
+    const space = `${String(spaceAboveTargetPx)}px`
+    message.style.scrollMarginTop =
+      first !== undefined && isOwnMessageElement(first, message)
+        ? space
+        : `calc(var(--own-message-band-height, 0px) + ${space})`
+    message.scrollIntoView({ block: 'start', behavior: 'instant' })
+    message.style.scrollMarginTop = ''
   }, [])
 
-  const subscribeMoves = useCallback((listener: () => void) => {
-    listenersRef.current.add(listener)
-    return () => {
-      listenersRef.current.delete(listener)
-    }
-  }, [])
+  // For what takes the conversation from outside, so no move is waited for.
+  const giveUp = useCallback(() => {
+    abandon()
+    announceMove()
+  }, [abandon, announceMove])
 
   // Drops what has not happened yet, for a later move to take its place.
   const replace = useCallback(() => {
@@ -142,7 +185,7 @@ export function useOwnMessageMove(
         if (source.opening && openingRef.current === entry.id) return false
       }
       replace()
-      announceMove()
+      announceMove(entry)
       if (message === undefined) {
         if (entry.id === undefined) return false
         openingRef.current = entry.id
@@ -151,7 +194,7 @@ export function useOwnMessageMove(
         return true
       }
       lastTargetRef.current = message.dataset['messageId'] ?? message
-      message.scrollIntoView({ block: 'center', behavior: 'instant' })
+      place(message)
       clearHighlight()
       // Only one message is framed at a time, so drop the frame a link left.
       scrollContainer
@@ -169,7 +212,7 @@ export function useOwnMessageMove(
       }
       return true
     },
-    [announceMove, clearHighlight, replace, scrollRef],
+    [announceMove, clearHighlight, place, replace, scrollRef],
   )
 
   // Moves with `go` to what `find` picks, after loading the list when `find`
@@ -196,10 +239,10 @@ export function useOwnMessageMove(
       replace()
       const move = moveCountRef.current
       const askedAt = source.interruptions.current
-      waitingRef.current = true
+      setWaiting(true)
       void source.load().then((error) => {
         if (moveCountRef.current !== move) return
-        waitingRef.current = false
+        setWaiting(false)
         if (
           source.interruptions.current !== askedAt ||
           sourceRef.current?.linkOpening === true
@@ -212,7 +255,7 @@ export function useOwnMessageMove(
       })
       return true
     },
-    [replace],
+    [replace, setWaiting],
   )
 
   const isPending = useCallback(
@@ -240,6 +283,7 @@ export function useOwnMessageMove(
   return useMemo(
     () => ({
       moveTo,
+      place,
       request,
       abandon,
       isPending,
@@ -247,10 +291,13 @@ export function useOwnMessageMove(
       clearHighlight,
       bounce,
       announceMove,
+      giveUp,
       subscribeMoves,
+      subscribeWaiting,
     }),
     [
       moveTo,
+      place,
       request,
       abandon,
       isPending,
@@ -258,7 +305,9 @@ export function useOwnMessageMove(
       clearHighlight,
       bounce,
       announceMove,
+      giveUp,
       subscribeMoves,
+      subscribeWaiting,
     ],
   )
 }

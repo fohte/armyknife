@@ -29,6 +29,7 @@ const appTestFiles = [
   'src/use-until-done-feedback.browser.test.tsx',
   'src/use-pending-merge-retry-navigation.browser.test.tsx',
   'src/use-app-session-close.browser.test.tsx',
+  'src/app-workspace-session-confirmations.browser.test.tsx',
   'src/use-session-refresh-revisions.browser.test.tsx',
   'src/app-workspace.browser.test.tsx',
   'src/app-workspace-later-overlays.browser.test.tsx',

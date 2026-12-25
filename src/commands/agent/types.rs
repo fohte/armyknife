@@ -227,6 +227,9 @@ pub struct HookInput {
     pub source: Option<String>,
 
     // UserPromptSubmit event fields
+    /// Claude Code gives the prompts it reads inside a running turn that turn's ID.
+    #[serde(default)]
+    pub prompt_id: Option<String>,
     #[serde(default)]
     pub prompt: Option<String>,
 
