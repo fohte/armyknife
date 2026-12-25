@@ -8593,7 +8593,7 @@ it('links known session IDs in user, rich user, and assistant messages', () => {
       `?session=${linkedSession.id}&screen=conversation`,
       `?session=${linkedSession.id}&screen=conversation`,
     ],
-    selectedIds: [linkedSession.id],
+    selectedIds: [linkedSession.id, linkedSession.id, linkedSession.id],
   }
   const getActual = () => ({
     messageClasses: links.map((link) => link.closest('article')?.className),
