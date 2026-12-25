@@ -18,30 +18,37 @@ export function useLinkedMessageLookupFailure(
   const dropJumpRef = useRef(dropJump)
   dropJumpRef.current = dropJump
   // Dropping the jump refreshes again, which has to keep reporting the error.
-  const jumpError = useRef<string | null>(null)
+  const jumpError = useRef<{ message: string; request: string } | null>(null)
   useEffect(() => {
     jumpError.current = null
   }, [sessionId])
 
   // Returns the error that the refresh has to report.
-  const settleLookup = useCallback((lookup: LinkedMessageLookup | null) => {
-    const carried = jumpError.current
-    jumpError.current = null
-    if (lookup === null) return carried
-    const { messageResult, aroundFailure, aroundMessageId } = lookup
-    const failure =
-      messageResult.isErr() && !aroundFailure.messageNotFound
-        ? messageResult.error.message
-        : null
-    const drop = dropJumpRef.current
-    setFailedMessageId(
-      failure === null || drop !== undefined ? null : aroundMessageId,
-    )
-    if (failure === null || drop === undefined) return carried
-    jumpError.current = failure
-    drop()
-    return failure
-  }, [])
+  const settleLookup = useCallback(
+    (lookup: LinkedMessageLookup | null, request: string) => {
+      const carried = jumpError.current
+      // A refresh queued behind the failed one runs before the drop is rendered,
+      // so it has the same request and leaves the error for the one after it.
+      if (lookup !== null || carried?.request !== request)
+        jumpError.current = null
+      const carriedError = carried?.message ?? null
+      if (lookup === null) return carriedError
+      const { messageResult, aroundFailure, aroundMessageId } = lookup
+      const failure =
+        messageResult.isErr() && !aroundFailure.messageNotFound
+          ? messageResult.error.message
+          : null
+      const drop = dropJumpRef.current
+      setFailedMessageId(
+        failure === null || drop !== undefined ? null : aroundMessageId,
+      )
+      if (failure === null || drop === undefined) return carriedError
+      jumpError.current = { message: failure, request }
+      drop()
+      return failure
+    },
+    [],
+  )
 
   return { failedMessageId, settleLookup }
 }
