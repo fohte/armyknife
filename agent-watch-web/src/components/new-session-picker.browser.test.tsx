@@ -291,12 +291,27 @@ it('keeps Tab and Shift+Tab inside the dialog while writing', async () => {
   ])
 })
 
+it('keeps Tab inside the dialog after a setting had focus', async () => {
+  storeChosenDirectory()
+  await openPicker()
+  await act(async () => {
+    requireElement('[aria-label="Engine"]').focus()
+    // The closed list is mounted a tick after its button takes focus.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    requireElement('.new-session-restored-notice button').focus()
+  })
+
+  const field = 'Change directory, currently /Users/example/work/service'
+  expect(await focusAfter(tab)).toEqual(['Clear', field])
+})
+
+// A closed list stays in the DOM, hidden.
 const listOptions = () =>
   Array.from(
     document.querySelectorAll<HTMLElement>(
       '[data-slot="select-content"] [role="option"]',
     ),
-  )
+  ).filter((option) => option.checkVisibility())
 
 async function openModelList() {
   await act(async () => {

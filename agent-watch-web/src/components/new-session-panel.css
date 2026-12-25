@@ -126,9 +126,9 @@
   margin: 0;
 }
 
-/* The selectors nest under composer-shell to outrank composer.css, whose phone
-   rules cap the field's height. */
-.new-session-panel .composer-shell .composer-box {
+/* The doubled classes outrank composer.css's phone rules, which cap the
+   heights, regardless of load order. */
+.new-session-panel .composer-shell .composer-box.composer-box {
   max-height: none;
   padding: 12px 10px 10px;
   border: 1px solid var(--aw-border-control);
@@ -140,13 +140,13 @@
   outline-offset: 2px;
 }
 
-.new-session-panel .composer-shell .composer-attachments {
+.new-session-panel .composer-shell .composer-attachments.composer-attachments {
   max-height: none;
   overflow: visible;
   padding: 4px 6px 10px;
 }
 
-.new-session-panel .composer-shell .composer-input-slot {
+.new-session-panel .composer-shell .composer-input-slot.composer-input-slot {
   display: block;
   overflow: visible;
 }
@@ -171,7 +171,7 @@
   left: -1px;
 }
 
-.new-session-panel .composer-shell .composer-footer {
+.new-session-panel .composer-shell .composer-footer.composer-footer {
   flex-wrap: wrap;
   gap: 8px;
   padding: 0;

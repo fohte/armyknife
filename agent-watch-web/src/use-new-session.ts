@@ -289,7 +289,7 @@ export function useNewSession(active: boolean) {
         return
       }
       const { error: modelOptionsError, modelOptions } = engineOptions[engine]
-      // Without the model list the session starts with the default model.
+      // A failed model list hides the saved choice, so use the default model.
       const launchSelection =
         modelOptionsError === null
           ? selectionsRef.current[engine]

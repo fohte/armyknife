@@ -407,13 +407,14 @@ function requireFileInput() {
   return input
 }
 
-// Select lists are portaled out of the container.
+// Select lists are portaled out of the container, and a closed one stays in the
+// DOM, hidden.
 const listOptions = () =>
   Array.from(
     document.querySelectorAll<HTMLElement>(
       '[data-slot="select-content"] [role="option"]',
     ),
-  )
+  ).filter((option) => option.checkVisibility())
 
 async function findOption(label: string) {
   return vi.waitFor(() => {
@@ -1982,6 +1983,89 @@ it('starts with the default model while the model list is unavailable', async ()
   await act(async () => key('{Enter}'))
 
   expect(start.mock.calls).toEqual([[startRequest()]])
+})
+
+it('starts with the settings picked from the iPhone selects', async () => {
+  await renderPanel({
+    place: 'pane',
+    isMobile: true,
+    initial: { selectedDirectory },
+  })
+  const pick = (setting: string, value: string) =>
+    act(async () => {
+      await userEvent.selectOptions(
+        requireElement(`[aria-label="${setting}"]`),
+        value,
+      )
+    })
+
+  await pick('Engine', 'codex')
+  await pick('Model', 'fixture-model-comet')
+  await pick('Effort', 'low')
+  await act(async () => {
+    await userEvent.click(requireElement('[aria-label="Start session"]'))
+  })
+
+  const outcome = () => ({
+    settings: settingValues(),
+    startCalls: start.mock.calls,
+  })
+  expect(outcome()).toEqual({
+    settings: ['Codex', 'Comet', 'low', 'off'],
+    startCalls: [
+      [
+        {
+          ...startRequest('codex'),
+          model: 'fixture-model-comet',
+          reasoningEffort: 'low',
+        },
+      ],
+    ],
+  })
+})
+
+// Gives the form a height its long message overflows.
+function shrinkScroller() {
+  const scroller = requireElement('.new-session-panel-body')
+  Object.assign(scroller.style, {
+    flex: 'none',
+    height: '300px',
+    overflowY: 'auto',
+  })
+  return scroller
+}
+
+const longMessage = 'line\n'.repeat(40)
+
+it('keeps the scroll position while the message field is resized', async () => {
+  await renderPanel({
+    initial: { selectedDirectory, initialMessage: longMessage },
+  })
+  requireInput().blur()
+  const scroller = shrinkScroller()
+  scroller.scrollTop = 100
+
+  act(() => {
+    currentState?.setInitialMessage(`${longMessage}more`)
+  })
+
+  expect(scroller.scrollTop).toBe(100)
+})
+
+it('keeps the skill list inside the form when little room is above', async () => {
+  await renderPanel({
+    initial: { selectedDirectory, initialMessage: `${longMessage}/de` },
+  })
+  const scroller = shrinkScroller()
+  const input = requireInput()
+  input.setSelectionRange(input.value.length, input.value.length)
+
+  await act(async () => key('p'))
+
+  const list = requireElement('[aria-label="Available skills"]')
+  expect(
+    list.getBoundingClientRect().top >= scroller.getBoundingClientRect().top,
+  ).toBe(true)
 })
 
 it('disables the form while the session is launching', async () => {

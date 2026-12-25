@@ -18,7 +18,7 @@ export type ComposerProps = {
   sendState: ComposerSendState
   keyHint?: ReactNode
   keyHint2?: ReactNode
-  // Replaces the key hints in the footer.
+  // Replaces `keyHint` in the footer.
   footerControls?: ReactNode
   // Without it the send button submits the surrounding form.
   onSend?: () => void

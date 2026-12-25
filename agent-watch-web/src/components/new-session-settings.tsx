@@ -131,8 +131,9 @@ function SettingField({
         alignItemWithTrigger={false}
         aria-label={label}
         className="new-session-popup new-session-select-popup"
-        // Keeps the focus trap of the palette from pulling focus back.
-        data-covers-focus-traps=""
+        // Keeps the focus trap of the palette from pulling focus back. Only
+        // while open: Base UI leaves a closed list mounted once focused.
+        {...(open ? { 'data-covers-focus-traps': '' } : {})}
         sideOffset={6}
       >
         {options.map((option) => (

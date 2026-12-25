@@ -2,7 +2,7 @@
   display: contents;
 }
 
-/* Some rules repeat the attribute or class to outrank Tailwind and Composer. */
+/* Doubled classes outrank the Tailwind classes of @fohte/ui. */
 .new-session-setting {
   position: relative;
   display: flex;
