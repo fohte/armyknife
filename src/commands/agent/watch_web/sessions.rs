@@ -24,7 +24,7 @@ use crate::commands::agent::store;
 #[cfg(test)]
 use crate::commands::agent::tq_session_tasks::SessionTask as LinkedSessionTask;
 use crate::commands::agent::types::{
-    BG_RUN_PENDING_TASK_MARKER, DisplayStatus, Engine, Session, SessionStatus, WebUiRegistration,
+    DisplayStatus, Engine, Session, SessionStatus, WebUiRegistration,
 };
 use crate::commands::agent::user_turn::{UserTurnKind, user_turns};
 use crate::commands::agent::vibe::VibeState;
@@ -51,6 +51,8 @@ use self::blocker_summary::{
 };
 mod sorting;
 use self::sorting::sort_session_views;
+mod running_tasks;
+use self::running_tasks::RunningTaskCounts;
 mod recent_ended;
 use self::recent_ended::recent_ended_session_ids;
 use super::blockers::SessionBlockerView;
@@ -223,30 +225,6 @@ enum SessionActivityStatus {
     Working,
     Waiting,
     Stopped,
-}
-
-/// What closing the session would stop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RunningTaskCounts {
-    background_tasks: usize,
-    subagents: usize,
-}
-
-impl RunningTaskCounts {
-    fn new(session: &Session, registry_task_count: usize) -> Option<Self> {
-        let background_tasks = session
-            .pending_bg_task_ids
-            .iter()
-            .filter(|id| *id != BG_RUN_PENDING_TASK_MARKER)
-            .count()
-            + registry_task_count;
-        let subagents = session.pending_agent_task_ids.len();
-        (background_tasks + subagents > 0).then_some(Self {
-            background_tasks,
-            subagents,
-        })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -971,7 +949,8 @@ fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
 mod tests {
     use super::*;
     use crate::commands::agent::types::{
-        AgentStatus, AgentWait, MAIN_THREAD_AGENT_KEY, TmuxInfo, WaitTarget,
+        AgentStatus, AgentWait, BG_RUN_PENDING_TASK_MARKER, MAIN_THREAD_AGENT_KEY, TmuxInfo,
+        WaitTarget,
     };
     use crate::commands::agent::watch_web::blockers::{SessionBlockerKind, SessionBlockerState};
     use crate::infra::tq::{
