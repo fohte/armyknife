@@ -259,13 +259,12 @@ export function ConversationOwnMessageBand({
     source,
     move.subscribeMoves,
   )
-  // Whether a move waits for the list.
-  const [waiting, setWaiting] = useState(false)
+  const [waitingForList, setWaitingForList] = useState(false)
   const { subscribeWaiting } = move
-  useEffect(() => subscribeWaiting(setWaiting), [subscribeWaiting])
+  useEffect(() => subscribeWaiting(setWaitingForList), [subscribeWaiting])
   // The key keeps it in place when the band comes or goes.
   const loading =
-    waiting || source?.opening === true ? (
+    waitingForList || source?.opening === true ? (
       <OwnMessageLoading key="loading" />
     ) : null
   if (hidden || message === null) return loading
