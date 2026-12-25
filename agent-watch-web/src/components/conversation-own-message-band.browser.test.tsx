@@ -412,7 +412,8 @@ function atBandHeight(x: number) {
 }
 
 it('stays under the menu of the header', async () => {
-  await render()
+  // The header has no menu without an action to put in it.
+  await render({ onClose: () => undefined })
   await act(async () => {
     await userEvent.click(find('.conversation-more'))
   })
