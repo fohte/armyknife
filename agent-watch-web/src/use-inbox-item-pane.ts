@@ -100,12 +100,12 @@ export function useInboxItemPane({
         selectedId,
         selectedRow,
         open: openRef.current,
-        // Held while typing. Success from here and an ended session are not.
         openSettled:
-          !typing &&
+          typing === 'none' &&
           openRef.current !== null &&
           isSettled(openRef.current.item),
         succeededCount: (sessionId) => succeededCounts.get(sessionId) ?? 0,
+        typingSinceSend: typing === 'typed',
         picksFirst: phoneBack === undefined,
       })
     : null

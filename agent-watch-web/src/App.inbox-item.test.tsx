@@ -839,6 +839,44 @@ it.each([
   expect(readScreen()).toEqual(expected)
 })
 
+it.each([
+  { name: 'after the reply is sent', typesWhileSending: false },
+  { name: 'while the reply is being sent', typesWhileSending: true },
+])(
+  'keeps a settled item while the next reply, typed $name, has the focus',
+  async ({ typesWhileSending }) => {
+    let succeed: () => void = () => undefined
+    respondToOperation = () =>
+      new Promise((resolve) => {
+        succeed = () => {
+          resolve(json({}))
+        }
+      })
+    const finishSending = async () => {
+      succeed()
+      await settle()
+    }
+    await render([session('a', [1]), session('b', [1])])
+    await fillReply('Retry the sample job')
+    await act(async () => {
+      await userEvent.keyboard('{Enter}')
+    })
+    await settle()
+    if (!typesWhileSending) await finishSending()
+    await fillReply('Then check the sample logs')
+    if (typesWhileSending) await finishSending()
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+    const typing = readScreen()
+    await blur()
+
+    const screens = () => ({ typing, left: readScreen() })
+    expect(screens()).toEqual({
+      typing: itemScreen('Check a 1', null),
+      left: itemScreen('Check b 1', '1 of 1'),
+    })
+  },
+)
+
 it('shows the empty screen until an item arrives', async () => {
   await render([session('a', [], 'in_progress')])
   const nothing = readScreen()

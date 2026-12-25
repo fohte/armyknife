@@ -48,6 +48,7 @@ export function resolveInboxPane({
   open,
   succeededCount,
   openSettled = false,
+  typingSinceSend = false,
   picksFirst,
 }: {
   // The listed items, in the order of the list.
@@ -62,6 +63,9 @@ export function resolveInboxPane({
   succeededCount: (sessionId: string) => number
   // Whether nothing is left to do for the open item, wherever that was done.
   openSettled?: boolean
+  // Whether something typed since the latest send is still being typed, which
+  // keeps the success of that send from moving on.
+  typingSinceSend?: boolean
   // Whether to fall back to the first item or a conversation, as beside a list.
   // Moving on from an open item happens either way.
   picksFirst: boolean
@@ -119,7 +123,7 @@ export function resolveInboxPane({
     if (
       !openSettled &&
       sessionIds.has(selectedId) &&
-      succeededCount(selectedId) <= open.succeeded
+      (typingSinceSend || succeededCount(selectedId) <= open.succeeded)
     ) {
       return { type: 'item', open, listed: false, advanced: false }
     }

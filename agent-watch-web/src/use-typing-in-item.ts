@@ -7,9 +7,29 @@ const hasFocus = () =>
 // from the field before its click reaches the button.
 let pressing = false
 
-const isTyping = () => pressing || hasFocus()
+// Inputs into the item's fields, and how many of them preceded the latest send
+// that succeeded.
+let inputs = 0
+let sentInputs = 0
+
+export const countItemInputs = () => inputs
+
+// Takes the count read when the operation was sent, so that what is typed while
+// its result is awaited still counts as typed after it.
+export function markItemInputsSent(count: number) {
+  sentInputs = Math.max(sentInputs, count)
+}
+
+// `typed` once something has been typed since that send.
+function readTyping() {
+  if (!pressing && !hasFocus()) return 'none'
+  return inputs > sentInputs ? 'typed' : 'focused'
+}
 
 function subscribe(onChange: () => void) {
+  const input = () => {
+    if (hasFocus()) inputs += 1
+  }
   const press = () => {
     pressing = hasFocus()
   }
@@ -24,11 +44,13 @@ function subscribe(onChange: () => void) {
   const leave = () => {
     window.setTimeout(onChange)
   }
+  document.addEventListener('input', input, true)
   document.addEventListener('mousedown', press, true)
   document.addEventListener('mouseup', release, true)
   document.addEventListener('focusout', leave, true)
   return () => {
     pressing = false
+    document.removeEventListener('input', input, true)
     document.removeEventListener('mousedown', press, true)
     document.removeEventListener('mouseup', release, true)
     document.removeEventListener('focusout', leave, true)
@@ -38,5 +60,5 @@ function subscribe(onChange: () => void) {
 // Whether a text field of the Inbox item is being typed in. Swapping the item
 // then would send the next keys to another one.
 export function useTypingInItem() {
-  return useSyncExternalStore(subscribe, isTyping)
+  return useSyncExternalStore(subscribe, readTyping)
 }
