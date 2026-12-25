@@ -9253,7 +9253,6 @@ it.each([
 )
 
 it('finds the gap of a linked window when the conversation has grown since', async () => {
-  keepGapUnread()
   // The window counts from another message than the latest side, and the ten
   // messages that came in between put the estimate of its start off.
   const { aroundRequests } = await renderLatestOwnMessage(
