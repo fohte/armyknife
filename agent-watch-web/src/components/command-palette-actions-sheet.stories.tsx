@@ -85,3 +85,8 @@ export const Command: Story = {
   name: 'The sheet of a command offers to run it',
   args: { item: command, actions: getCommandPaletteActions(command) },
 }
+
+export const OpeningTerminal: Story = {
+  name: 'The terminal action of the sheet is disabled while the terminal opens',
+  args: { pendingFocusSessionId: session.id },
+}

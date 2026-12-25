@@ -126,10 +126,6 @@ export function CommandPalette({
       : 'Search its sessions'
 
   useEffect(() => {
-    inputRef.current?.focus()
-  }, [])
-
-  useEffect(() => {
     if (restartConfirmationSession !== null) return
     if (menu.item === null) {
       inputRef.current?.focus()

@@ -401,4 +401,8 @@
     gap: 10px;
     font-size: 9px;
   }
+
+  .command-palette-hints .command-palette-hint-legend {
+    display: none;
+  }
 }

@@ -23,7 +23,7 @@
 .command-palette-actions-sheet-menu {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--aw-border-row);
+  border-top: 1px solid var(--aw-border);
 }
 
 .command-palette-actions-sheet button {

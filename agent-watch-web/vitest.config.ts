@@ -68,6 +68,7 @@ const appTestFiles = [
   'src/components/async-action-item.browser.test.tsx',
   'src/components/agent-watch-nav.test.tsx',
   'src/components/command-palette.test.tsx',
+  'src/components/command-palette-long-press.test.tsx',
   'src/components/wait-palette.test.tsx',
   'src/command-palette-controller.browser.test.tsx',
   'src/session-history.browser.test.tsx',

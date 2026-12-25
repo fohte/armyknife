@@ -309,13 +309,20 @@ it('opens the sheet on a row of the sessions of a picked task', () => {
 it('opens the sheet with a contextmenu', () => {
   renderPalette()
 
-  act(() => {
-    row(sessionSheet.target).dispatchEvent(
-      new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
-    )
+  const contextMenu = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
   })
 
-  expect(sheet()).toEqual(sessionSheet)
+  act(() => {
+    row(sessionSheet.target).dispatchEvent(contextMenu)
+  })
+
+  const snapshot = () => ({
+    sheet: sheet(),
+    prevented: contextMenu.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({ sheet: sessionSheet, prevented: true })
 })
 
 it.each<[string, (target: HTMLElement) => void]>([
@@ -397,8 +404,12 @@ it('opens the session with a short press', () => {
   const mocks = handlers()
   renderPalette(mocks)
 
+  vi.useFakeTimers()
   pointer(row(sessionSheet.target), 'pointerdown')
   release(sessionSheet.target)
+  act(() => {
+    vi.advanceTimersByTime(500)
+  })
 
   const snapshot = () => ({ sheet: sheet(), calls: calls(mocks) })
   expect(snapshot()).toEqual({
@@ -429,11 +440,23 @@ it('leaves a long press and a contextmenu to the browser on a desktop', () => {
   })
 })
 
+const pickedTaskSheet = {
+  props: { initialPickedItemId: 'task:task-kite' },
+  title: sessionSheet.target,
+}
+
+const taskSheet = {
+  props: { initialQuery: '#kite' },
+  title: 'tq-2048 Build a kite',
+}
+
 it.each([
-  ['Cancel', () => choose('Cancel')],
-  ['Escape', () => pressKeys('{Escape}')],
+  ['Cancel', taskSheet, () => choose('Cancel')],
+  ['Escape', taskSheet, () => pressKeys('{Escape}')],
+  ['Cancel over a picked task', pickedTaskSheet, () => choose('Cancel')],
   [
     'a press outside it',
+    taskSheet,
     async () => {
       const overlay = container.querySelector('.mobile-sheet-overlay')
       if (overlay === null) throw new Error('Sheet was not rendered')
@@ -442,21 +465,24 @@ it.each([
       })
     },
   ],
-])('closes only the sheet with %s', async (_name, dismiss) => {
-  const mocks = handlers()
-  renderPalette({ initialQuery: '#kite', ...mocks })
-  const before = paletteState()
-  hold('tq-2048 Build a kite')
+])(
+  'closes only the sheet with %s',
+  async (_name, { props, title }, dismiss) => {
+    const mocks = handlers()
+    renderPalette({ ...props, ...mocks })
+    const before = paletteState()
+    hold(title)
 
-  await dismiss()
+    await dismiss()
 
-  const snapshot = () => ({
-    sheet: sheet(),
-    palette: paletteState(),
-    calls: calls(mocks),
-  })
-  expect(snapshot()).toEqual({ sheet: null, palette: before, calls: noCalls })
-})
+    const snapshot = () => ({
+      sheet: sheet(),
+      palette: paletteState(),
+      calls: calls(mocks),
+    })
+    expect(snapshot()).toEqual({ sheet: null, palette: before, calls: noCalls })
+  },
+)
 
 it('does not move the list or the scope with keys while the sheet is open', async () => {
   renderPalette()
@@ -516,7 +542,32 @@ it('replaces the sheet with the restart confirmation', async () => {
   const snapshot = () => ({
     sheet: sheet(),
     confirmation:
-      container.querySelector('.restart-session-confirmation') !== null,
+      document.body.querySelector('.restart-session-confirmation') !== null,
   })
   expect(snapshot()).toEqual({ sheet: null, confirmation: true })
+})
+
+it('focuses the sheet itself when it is open from the start', () => {
+  renderPalette({ initialSheetItemId: session.id })
+
+  expect(document.activeElement).toBe(
+    container.querySelector('.command-palette-actions-sheet'),
+  )
+})
+
+it('copies the session ID from the sheet without a clipboard API', async () => {
+  vi.stubGlobal('navigator', { platform: 'Linux x86_64' })
+  const copied: Array<string | null> = []
+  // execCommand copies the selection, which is gone once the focus moved.
+  vi.spyOn(document, 'execCommand').mockImplementation(() => {
+    const focused = document.activeElement
+    copied.push(focused instanceof HTMLTextAreaElement ? focused.value : null)
+    return true
+  })
+  renderPalette()
+  hold(sessionSheet.target)
+
+  await choose('Copy session ID')
+
+  expect(copied).toEqual(['session-kite'])
 })
