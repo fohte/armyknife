@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.1250](https://github.com/fohte/armyknife/compare/v0.1.1249...v0.1.1250) (2026-12-25)
+
+
+### Features
+
+* **agent-watch-web:** show merge band pull requests as reference links ([#3131](https://github.com/fohte/armyknife/issues/3131)) ([349729a](https://github.com/fohte/armyknife/commit/349729a3c45ff050ddb80d0aa16bba5d02a7eeb9))
+* **agent:** record processes left running after a pause ([#3133](https://github.com/fohte/armyknife/issues/3133)) ([6ff7e05](https://github.com/fohte/armyknife/commit/6ff7e0525ce721f05f99a8a7d08658abc1857a8f))
+* **agent:** treat dead tmux panes as normal panes ([#3135](https://github.com/fohte/armyknife/issues/3135)) ([9b50b8d](https://github.com/fohte/armyknife/commit/9b50b8df2c2a95d0fdb15d4c0ad0b070f33ec615))
+
+
+### Bug Fixes
+
+* **agent:** list timed-out Bash tasks in watch-web ([#3136](https://github.com/fohte/armyknife/issues/3136)) ([ead68c4](https://github.com/fohte/armyknife/commit/ead68c4e5f07d153372afa32273a194c80160406))
+* **tmux:** report that the pty limit has been reached ([#3134](https://github.com/fohte/armyknife/issues/3134)) ([0428c4b](https://github.com/fohte/armyknife/commit/0428c4ba7c4f08cb70a0966a5496c1849242b079))
+* **watch-web:** move on from a settled Inbox item ([#3137](https://github.com/fohte/armyknife/issues/3137)) ([388ff4f](https://github.com/fohte/armyknife/commit/388ff4f1dac78bbdba9b84a738e0cb1cd075fe30))
+
 ## [0.1.1249](https://github.com/fohte/armyknife/compare/v0.1.1248...v0.1.1249) (2026-12-25)
 
 
