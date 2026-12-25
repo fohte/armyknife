@@ -219,7 +219,7 @@ it.each(retryDepartures)(
         <AsyncActionFeedbackProvider>
           <SessionOperationProvider>
             <RetryNavigationHarness
-              departure={retryDepartures[0]}
+              departure={departure}
               onAction={() => Promise.resolve(true)}
             />
           </SessionOperationProvider>
