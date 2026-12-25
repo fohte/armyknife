@@ -3,6 +3,7 @@ import '#components/own-message-ticks.css'
 import {
   type MouseEvent,
   type PointerEvent,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -85,6 +86,17 @@ export function OwnMessageTicks({
   const fingerRef = useRef<number | null>(null)
   const prefixPath = useMemo(() => tickPath(prefix), [prefix])
   const latestPath = useMemo(() => tickPath(latest), [latest])
+
+  // A finger is never heard to lift from ticks that go away, or that change to
+  // those of the other layout.
+  useEffect(
+    () => () => {
+      fingerRef.current = null
+      onHold?.(false)
+      onPoint(null)
+    },
+    [isMobile, onHold, onPoint],
+  )
 
   const length = prefix.length + latest.length
   const at = (i: number) =>

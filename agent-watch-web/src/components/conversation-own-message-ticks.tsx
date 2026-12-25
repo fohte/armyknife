@@ -34,14 +34,6 @@ export function ConversationOwnMessageTicks({
   latestRef.current = { source, count }
   const scheduleRef = useRef<() => void>(() => undefined)
   const { shown, hold } = useTicksShownWhileScrolling(scrollRef, isMobile)
-  const drawn = view !== null && source.complete
-
-  // Ticks that go away under a finger never hear it lift.
-  useEffect(() => {
-    if (drawn) return
-    hold(false)
-    setPointed(null)
-  }, [drawn, hold])
 
   useEffect(() => {
     const scroll = scrollRef.current

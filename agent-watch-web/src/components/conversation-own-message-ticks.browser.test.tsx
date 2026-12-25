@@ -1066,3 +1066,26 @@ it('gives up a finger on ticks that go away', async () => {
   const actual = () => ({ held, released, rows: rows() })
   expect(actual()).toEqual({ held: 'hidden', released: 'auto', rows: [] })
 })
+
+it('takes a finger again after the layout changed under one', async () => {
+  await renderPhone()
+  await userScroll(300)
+  finger('pointerdown', 10)
+  // Turned sideways and back, with the finger down all along.
+  await render({ isMobile: false })
+  await render({ isMobile: true })
+  const back = rows()
+  await userScroll(200)
+  finger('pointerdown', 121, { pointerId: 2 })
+
+  const actual = () => ({ back, again: rows(), held: scrollOverflow() })
+  expect(actual()).toEqual({
+    back: [],
+    again: [
+      '01-02 11:30 | Request 60',
+      '01-02 11:30 | First request',
+      '* 01-02 11:30 | Second request',
+    ],
+    held: 'hidden',
+  })
+})
