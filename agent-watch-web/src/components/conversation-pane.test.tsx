@@ -7900,8 +7900,10 @@ function conversationServer(conversation: {
   unidentified?: number[]
   // How many messages the older page of a linked window brings.
   olderLength?: number
+  // Positions of tool summaries, all with the same content.
+  toolSummaries?: number[]
 }) {
-  const { engine, own, unidentified = [] } = conversation
+  const { engine, own, unidentified = [], toolSummaries = [] } = conversation
   const id = (position: number) => `fixture-message-${String(position)}`
   // The messages in `[first, end)` of a conversation of `length` messages, as
   // counted from `head`.
@@ -7923,6 +7925,15 @@ function conversationServer(conversation: {
         const position = first + offset
         const text = `Message ${String(position)}.`
         if (unidentified.includes(position)) return { type: 'narration', text }
+        if (toolSummaries.includes(position)) {
+          return {
+            type: 'tool_summary',
+            summary: 'Shell ×1',
+            operations: [
+              { tool: 'exec', target: 'node fixture.js', failed: false },
+            ],
+          }
+        }
         return {
           type: own.includes(position) ? 'user' : 'assistant',
           id: id(position),
@@ -8320,6 +8331,42 @@ it.each([
     })
   },
 )
+
+it('keeps an opened tool summary open when the gap brings an identical one', async () => {
+  keepGapUnread()
+  await renderLatestOwnMessage(
+    conversationServer({
+      engine: 'claude',
+      own: [299],
+      pagesLength: 300,
+      toolSummaries: [170, 250],
+    }),
+    'fixture-message-145',
+    'fixture-message-299',
+  )
+  await waitForState(() =>
+    highlightedMessageIds().includes('fixture-message-145'),
+  )
+  await act(async () =>
+    userEvent.click(
+      requireElement(
+        container.querySelector<HTMLElement>('.chat-tool-summary summary'),
+      ),
+    ),
+  )
+  await waitForState(
+    () => container.querySelector('.chat-tool-summary-collapse') !== null,
+  )
+
+  await readGapToEnd()
+
+  const openStates = () =>
+    Array.from(
+      container.querySelectorAll<HTMLDetailsElement>('.chat-tool-summary'),
+      (summary) => summary.open,
+    )
+  expect(openStates()).toEqual([false, true])
+})
 
 it.each([
   {

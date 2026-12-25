@@ -53,20 +53,20 @@ function mergeConversationTimelineMessages(
     .toSorted((left, right) => (left.index ?? 0) - (right.index ?? 0))
 }
 
-// Each range numbers its own repeated messages, so the same text without an id
-// gets the same key in two of them, and React then leaves stale rows behind.
-function withUniqueKey(
+// Each range numbers its repeats separately, so rows with the same content would
+// share a key, and React then leaves removed rows behind. The latest rows keep
+// their keys, or their open state would move to another row. The window and the
+// gap share a prefix, as rows move between them.
+function withLinkedKey(
   message: ConversationTimelineMessage,
   seenKeys: Set<string>,
 ): ConversationTimelineMessage {
   const { element } = message
   if (!isValidElement(element) || element.key === null) return message
-  let key = element.key
+  let key = `linked:${element.key}`
   while (seenKeys.has(key)) key = `${key}:again`
   seenKeys.add(key)
-  return key === element.key
-    ? message
-    : { ...message, element: cloneElement(element, { key }) }
+  return { ...message, element: cloneElement(element, { key }) }
 }
 
 export function createConversationTimelineGroups({
@@ -100,20 +100,16 @@ export function createConversationTimelineGroups({
     createConversationTimelineMessages(linkedWindow)
   const gapTimelineMessages = createConversationTimelineMessages(newer)
   const seenKeys = new Set<string>()
-  const uniquelyKeyed = (messages: readonly ConversationTimelineMessage[]) =>
-    messages.map((message) => withUniqueKey(message, seenKeys))
+  const linkedKeyed = (messages: readonly ConversationTimelineMessage[]) =>
+    messages.map((message) => withLinkedKey(message, seenKeys))
   return {
-    conversation: uniquelyKeyed(
-      linkedWindowActive
-        ? linkedWindowTimelineMessages
-        : latestTimelineMessages,
-    ),
+    conversation: linkedWindowActive
+      ? linkedKeyed(linkedWindowTimelineMessages)
+      : latestTimelineMessages,
     newer: linkedWindowActive
-      ? uniquelyKeyed(
-          mergeConversationTimelineMessages(
-            gapTimelineMessages,
-            shiftedLatestMessages,
-          ),
+      ? mergeConversationTimelineMessages(
+          linkedKeyed(gapTimelineMessages),
+          shiftedLatestMessages,
         )
       : [],
     gapCount: linkedWindowActive
