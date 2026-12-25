@@ -32,7 +32,7 @@ pub(super) enum Outcome {
     TooNew(DateTime<Utc>),
     /// Processes are kept for a connection, which can close.
     InUse,
-    /// The processes or their connections could not be listed.
+    /// The session could not be checked.
     Failed,
 }
 
@@ -124,11 +124,14 @@ struct Listings {
     cwds: Option<HashMap<u32, PathBuf>>,
 }
 
-/// The processes of one pass.
-struct Processes {
-    snapshot: ProcessSnapshot,
-    owners: HashMap<u32, String>,
-    listings: Listings,
+/// What a `Paused` session left running.
+struct Candidates {
+    session: Session,
+    /// All its processes, including those to be spared.
+    members: Vec<u32>,
+    spared: HashSet<u32>,
+    /// The start of each process that could be ended.
+    started: HashMap<u32, ProcessStartInfo>,
 }
 
 impl<H: Host> Pass<'_, H> {
@@ -172,41 +175,66 @@ impl<H: Host> Pass<'_, H> {
         let owners = self.host.owners(&snapshot, &mut |ids| {
             first_known_session(self.sessions_dir, &statuses, &mut current_ids, ids)
         })?;
-        let mut processes = Processes {
-            snapshot,
-            owners,
-            listings: Listings::default(),
-        };
+        // Every start is read before the first `lsof` run, which takes long
+        // enough for a PID to be reused.
+        let mut found = Vec::new();
         for session in due {
+            let id = session.session_id.clone();
+            match self.candidates(session, &snapshot, &owners) {
+                Ok(candidates) => found.push(candidates),
+                Err(error) => {
+                    outcomes.insert(id.clone(), failed(&id, &error));
+                }
+            }
+        }
+        let mut listings = Listings::default();
+        for candidates in found {
+            let id = candidates.session.session_id.clone();
             let outcome = self
-                .stop_session(&session, &mut processes, asked)
-                .unwrap_or_else(|error| failed(&session.session_id, &error));
-            outcomes.insert(session.session_id, outcome);
+                .stop_session(candidates, &snapshot, &mut listings, asked)
+                .unwrap_or_else(|error| failed(&id, &error));
+            outcomes.insert(id, outcome);
         }
         Ok(outcomes)
     }
 
-    fn stop_session(
+    fn candidates(
         &self,
-        session: &Session,
-        processes: &mut Processes,
-        asked: &mut Asked,
-    ) -> Result<Outcome> {
+        session: Session,
+        snapshot: &ProcessSnapshot,
+        owners: &HashMap<u32, String>,
+    ) -> Result<Candidates> {
         let id = session.session_id.as_str();
-        let Processes {
-            snapshot,
-            owners,
-            listings,
-        } = processes;
-        let serving = serving_crit_pids(self.crit_sessions_dir, session)?;
+        let serving = serving_crit_pids(self.crit_sessions_dir, &session)?;
         let members = snapshot.processes_of_session(id, None, owners, &serving);
-        let mut spared = snapshot.spared_processes(id, owners, &serving);
-        // Read before the listings, which take long enough for a PID to be reused.
+        let spared = snapshot.spared_processes(id, owners, &serving);
         let started = snapshot
             .outside_lineages(&members, &spared)
             .into_iter()
             .filter_map(|pid| Some((pid, self.host.start_info(pid)?)))
-            .collect::<HashMap<_, _>>();
+            .collect();
+        Ok(Candidates {
+            session,
+            members,
+            spared,
+            started,
+        })
+    }
+
+    fn stop_session(
+        &self,
+        candidates: Candidates,
+        snapshot: &ProcessSnapshot,
+        listings: &mut Listings,
+        asked: &mut Asked,
+    ) -> Result<Outcome> {
+        let Candidates {
+            session,
+            members,
+            mut spared,
+            started,
+        } = candidates;
+        let id = session.session_id.as_str();
         if started.is_empty() {
             return Ok(Outcome::Done);
         }
@@ -267,7 +295,20 @@ impl<H: Host> Pass<'_, H> {
             }
             return Ok(outcome);
         }
-        // Held while signaling, so that a resume cannot start in between.
+        self.signal(&session, targets, outcome, asked)
+    }
+
+    /// Returns `outcome` after sending SIGTERM to `targets`, unless the record
+    /// changed after `session` was read.
+    fn signal(
+        &self,
+        session: &Session,
+        targets: Vec<(u32, &ProcessStartInfo)>,
+        outcome: Outcome,
+        asked: &mut Asked,
+    ) -> Result<Outcome> {
+        let id = session.session_id.as_str();
+        // Held while signaling, so that the record cannot leave `Paused` in between.
         let lock = store::lock_session_for_update(self.sessions_dir, id)?;
         let Some(current) = lock
             .load()?

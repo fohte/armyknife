@@ -73,9 +73,9 @@ impl ProcessSnapshot {
         pids
     }
 
-    /// Returns the processes that ending what `session` left behind must spare,
-    /// along with their lineages: those that others use, and those of other
-    /// sessions.
+    /// Returns the processes that others use and those of other sessions. Ending
+    /// what `session` left behind must spare their lineages too, which
+    /// `outside_lineages` does.
     pub(crate) fn spared_processes(
         &self,
         session: &str,

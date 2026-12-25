@@ -37,6 +37,8 @@ struct FakeHost {
     /// Runs when the Unix sockets are listed, which is after the record is read.
     on_listing: Option<Box<dyn Fn()>>,
     listings: RefCell<Vec<&'static str>>,
+    /// The processes whose start was read after a listing.
+    late_starts: RefCell<Vec<u32>>,
     terminated: RefCell<Vec<u32>>,
 }
 
@@ -51,6 +53,7 @@ impl Default for FakeHost {
             failing: None,
             on_listing: None,
             listings: RefCell::default(),
+            late_starts: RefCell::default(),
             terminated: RefCell::default(),
         }
     }
@@ -105,6 +108,9 @@ impl Host for FakeHost {
     }
 
     fn start_info(&self, pid: u32) -> Option<ProcessStartInfo> {
+        if !self.listings.borrow().is_empty() {
+            self.late_starts.borrow_mut().push(pid);
+        }
         Some(ProcessStartInfo {
             token: format!("start-{pid}"),
             started_at: DateTime::UNIX_EPOCH,
@@ -307,6 +313,25 @@ fn dry_run_ends_nothing() {
         (host.terminated.into_inner(), asked),
         (vec![], Asked::default())
     );
+}
+
+#[rstest]
+fn reads_every_start_before_the_first_listing() {
+    let dir = sessions();
+    save(
+        dir.path(),
+        "also-paused",
+        SessionStatus::Paused,
+        TimeDelta::hours(1),
+    );
+    let host = FakeHost {
+        environments: vec![(20, "paused"), (30, "also-paused")],
+        ..FakeHost::default()
+    };
+
+    run(&host, dir.path(), false, &mut Asked::default());
+
+    assert_eq!(host.late_starts.into_inner(), Vec::<u32>::new());
 }
 
 #[rstest]
