@@ -9539,6 +9539,32 @@ it.each([
   },
 )
 
+it('takes Alt-ArrowUp again after Back to latest gave up the wait for the list', async () => {
+  const list = deferredResponse()
+  await renderLatestOwnMessage((url) => {
+    if (url.includes('/own-messages?')) return list.response
+    if (url.includes('around=fixture-own-60')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(60, 'A middle message.', 1, 39)),
+      )
+    }
+    return undefined
+  })
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await clickBackToLatest()
+
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  const waiting = loadingPlaceholders()
+  await list.resolve(ownMessageList([10, 60]))
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-60'))
+
+  const actual = () => ({ waiting, highlighted: highlightedMessageIds() })
+  expect(actual()).toEqual({
+    waiting: 1,
+    highlighted: ['fixture-own-60'],
+  })
+})
+
 it('drops the answer to Alt-ArrowUp while a link is opening', async () => {
   const list = deferredResponse()
   const linkedWindow = deferredResponse()
