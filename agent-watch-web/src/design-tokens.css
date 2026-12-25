@@ -180,6 +180,20 @@
   color: var(--aw-text-body);
 }
 
+/* The resting gray and red are hard to read on that background. The yellow is
+   readable, so the gray rule must not override it. */
+.inbox-filter-dialog
+  .inbox-filter-view-select:focus-visible
+  .inbox-filter-view-count:not(.is-needs-action, .is-error) {
+  color: var(--aw-text-body);
+}
+
+.inbox-filter-dialog
+  .inbox-filter-view-select:focus-visible
+  .inbox-filter-view-count.is-error {
+  color: #fca5a5;
+}
+
 .agent-watch-shell [data-slot='button'][class~='text-muted-foreground']:hover {
   color: var(--aw-text-body);
 }
