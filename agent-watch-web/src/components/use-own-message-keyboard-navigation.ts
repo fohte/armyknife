@@ -12,7 +12,8 @@ type UseOwnMessageKeyboardNavigationOptions = {
   scrollRef: { current: HTMLDivElement | null }
   source?: OwnMessageSource | undefined
   moves: ReturnType<typeof useOwnMessageMove>
-  // Returns whether there was anywhere to go.
+  // Moves to the latest. Returns false when it does nothing, at the bottom with
+  // no move on the way to give up.
   moveDownToLatest: (onTheWay: boolean) => boolean
 }
 

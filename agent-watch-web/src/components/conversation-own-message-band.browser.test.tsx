@@ -1138,6 +1138,11 @@ it.each([
     keys: ['ArrowDown', 'ArrowDown', 'ArrowUp'] as const,
     expected: { opened: [], highlighted: ['second'], latest: 0 },
   },
+  {
+    name: 'counts ↓ of the band at the bottom',
+    keys: ['band ↓'] as const,
+    expected: { opened: [], highlighted: ['second'], latest: 0 },
+  },
 ])('$name while the list loads', async ({ keys, expected }) => {
   const shown = [ownMessage('second', 'Second request'), ...replies]
   const complete = listSource(shown, [older, earlier])
@@ -1162,7 +1167,12 @@ it.each([
     onBackToLatest,
   })
   await press(previousArrow)
-  for (const key of keys) await altArrow(key)
+  // The conversation is still at the bottom.
+  const nextDisabled = isDisabled(nextArrow)
+  for (const key of keys) {
+    if (key === 'band ↓') await press(nextArrow)
+    else await altArrow(key)
+  }
   await act(async () => {
     loaded = true
     finishLoad(null)
@@ -1171,11 +1181,12 @@ it.each([
   await nextFrames()
 
   const actual = () => ({
+    nextDisabled,
     opened: open.mock.calls,
     highlighted: highlighted(),
     latest: onBackToLatest.mock.calls.length,
   })
-  expect(actual()).toEqual(expected)
+  expect(actual()).toEqual({ nextDisabled: false, ...expected })
 })
 
 it.each([
@@ -1463,6 +1474,37 @@ it('leaves Alt-ArrowDown to the browser at the bottom past your last message', a
 
   const actual = () => ({ taken, calls: onBackToLatest.mock.calls.length })
   expect(actual()).toEqual({ taken: false, calls: 0 })
+})
+
+it('stays put on a lone Alt-ArrowDown at the bottom once the list arrives', async () => {
+  const shown = [ownMessage('second', 'Second request'), ...replies]
+  let loaded = false
+  const load = vi.fn(() => {
+    loaded = true
+    return Promise.resolve(null)
+  })
+  const onBackToLatest = vi.fn()
+  await render({
+    messages: shown,
+    ownMessageSource: listSource(shown, [], {
+      latest: [],
+      complete: false,
+      read: () => ({
+        entries: loaded ? ownEntries(shown, 100, 0) : [],
+        complete: loaded,
+        gap: null,
+      }),
+      load,
+    }),
+    onBackToLatest,
+  })
+  await altArrow('ArrowDown')
+
+  const actual = () => ({
+    loads: load.mock.calls.length,
+    latest: onBackToLatest.mock.calls.length,
+  })
+  expect(actual()).toEqual({ loads: 1, latest: 0 })
 })
 
 it.each([

@@ -310,8 +310,13 @@ export function useOwnMessageMove(
             entry = from === null ? press.find() : neighbor(from, press.up)
           }
           if (entry === null && !press.up) {
+            // A further press down stays at the latest.
+            if (from !== 'latest') {
+              // With no move before it, the bottom is left as it is.
+              const onTheWay = from !== null
+              arrive = () => press.nowhere?.(onTheWay)
+            }
             from = 'latest'
-            arrive = () => press.nowhere?.(true)
           } else if (entry !== null && entry !== undefined) {
             const target = entry
             from = target

@@ -287,8 +287,9 @@ export function ConversationOwnMessageBand({
           source !== undefined &&
           ownNeighbor(source, opening ?? origin, true) === null
         }
-        // ↓ leads to the latest after your last message.
-        nextDisabled={opening === null && !away}
+        // ↓ leads to the latest after your last message, and a press made
+        // while one is loading counts from where that leads.
+        nextDisabled={loading === null && !away}
         onWheel={(event) => {
           forwardWheel(scrollRef.current, event)
         }}
