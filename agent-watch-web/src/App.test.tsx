@@ -577,7 +577,7 @@ it('scrolls the selected row into view when the hidden Inbox list comes back', (
       session('session-b', 'Second session'),
     ],
   })
-  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
+  clickButton('.repository-nav .nav-row-button:has([title="Second session"])')
   scrollIntoView.mockClear()
 
   clickButton('.view-switch-button')
@@ -587,7 +587,7 @@ it('scrolls the selected row into view when the hidden Inbox list comes back', (
     scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
   })
   expect(snapshot()).toEqual({
-    selectedTitle: 'First session',
+    selectedTitle: 'Second session',
     scrollOptions: [{ block: 'nearest' }],
   })
 })
