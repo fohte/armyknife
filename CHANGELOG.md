@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1247](https://github.com/fohte/armyknife/compare/v0.1.1246...v0.1.1247) (2026-12-25)
+
+
+### Bug Fixes
+
+* **watch-web:** stop showing a nonexistent 5h quota as unknown ([#3125](https://github.com/fohte/armyknife/issues/3125)) ([fb17713](https://github.com/fohte/armyknife/commit/fb177132f0de51ff933104b941e5026830fa7266))
+
 ## [0.1.1246](https://github.com/fohte/armyknife/compare/v0.1.1245...v0.1.1246) (2026-12-24)
 
 
