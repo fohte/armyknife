@@ -301,7 +301,7 @@ mod tests {
     #[case::exited(
         "",
         false,
-        Err("no response from claude: channel is empty and sending half is disconnected".to_string())
+        Err("no response from claude: channel is empty and sending half is closed".to_string())
     )]
     fn exchanges_one_control_request(
         #[case] output: &str,
