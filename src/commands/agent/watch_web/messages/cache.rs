@@ -245,12 +245,6 @@ pub(super) struct TranscriptParserCache {
 
 type TranscriptParserSlot = Arc<Mutex<Option<CachedTranscriptParser>>>;
 
-impl Default for TranscriptParserCache {
-    fn default() -> Self {
-        Self::new(MAX_CACHED_SESSIONS)
-    }
-}
-
 pub(super) struct CachedTranscriptParser {
     pub(super) fingerprint: TranscriptFingerprint,
     pub(super) tail: Vec<u8>,
@@ -434,7 +428,7 @@ mod tests {
 
     #[test]
     fn transcript_parser_cache_evicts_the_least_recently_used_session() {
-        let cache = TranscriptParserCache::default();
+        let cache = TranscriptParserCache::new(MAX_CACHED_SESSIONS);
         let slots = (0..MAX_CACHED_SESSIONS)
             .map(|index| cache.get_or_create_slot(&format!("fixture-session-{index}")))
             .collect::<Vec<_>>();
