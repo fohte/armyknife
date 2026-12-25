@@ -608,6 +608,8 @@ const cancelOnly = { busy: false, onCancel: () => undefined }
 
 const sendOnly = { busy: false, onSendNow: () => undefined }
 
+const sendAllOnly = { ...sendOnly, sendLabel: 'Send all 2 now' }
+
 export const OnlyQueuedMessage: Story = {
   name: 'The only queued message offers Send now and Cancel',
   args: { message: queuedMessage, held },
@@ -626,6 +628,11 @@ export const EarlierQueuedMessage: Story = {
 export const OnlyQueuedCodexMessage: Story = {
   name: 'The only queued Codex message offers only Send now',
   args: { message: queuedMessage, held: sendOnly },
+}
+
+export const LastOfQueuedCodexMessages: Story = {
+  name: 'The last of two queued Codex messages offers only to send both',
+  args: { message: queuedMessage, held: sendAllOnly },
 }
 
 export const EarlierQueuedCodexMessage: Story = {
@@ -660,6 +667,11 @@ export const PhoneEarlierQueuedMessage: Story = {
 export const PhoneOnlyQueuedCodexMessage: Story = {
   name: 'The only queued Codex message on an iPhone offers only Send now',
   args: { message: queuedMessage, held: sendOnly, isMobile: true },
+}
+
+export const PhoneLastOfQueuedCodexMessages: Story = {
+  name: 'The last of two queued Codex messages on an iPhone only sends both',
+  args: { message: queuedMessage, held: sendAllOnly, isMobile: true },
 }
 
 export const PhoneEarlierQueuedCodexMessage: Story = {

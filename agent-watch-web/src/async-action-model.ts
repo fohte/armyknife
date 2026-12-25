@@ -94,7 +94,7 @@ export type AsyncAction = {
     | 'work_type'
   status: AsyncActionStatus
   command?: string
-  // The message held for idle that the action is on.
+  // The held or queued message that the action is on.
   queuedPromptId?: string
   // The message the command is written in.
   commandMessageText?: string
