@@ -746,6 +746,8 @@ it.each([
 // The phone, with the clock the ticks hide by stopped.
 async function renderPhone(overrides: Overrides = {}) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  // Hit testing finds nothing at a right edge outside the window of the test.
+  container.style.width = '390px'
   await render({ isMobile: true, ...overrides })
 }
 
@@ -854,18 +856,6 @@ it('takes a touch at the right edge of the iPhone only while showing', async () 
   }
   const hidden = hit(27)
   await userScroll(300)
-  const mid = box('.conversation-timeline-area')
-  console.log(
-    JSON.stringify({
-      window: [window.innerWidth, window.innerHeight],
-      area: mid,
-      rail: box('.own-message-ticks'),
-      button: box('.conversation-back-to-latest'),
-      at: document
-        .elementFromPoint(mid.right - 27, mid.top + mid.height / 2)
-        ?.outerHTML.slice(0, 200),
-    }),
-  )
 
   const actual = () => ({ hidden, inside: hit(27), outside: hit(29) })
   expect(actual()).toEqual({ hidden: false, inside: true, outside: false })
