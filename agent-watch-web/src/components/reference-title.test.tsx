@@ -51,6 +51,12 @@ it.each([
     body: 'the retry change sample-org/example-service#2061',
   },
   {
+    name: 'a task URL and a link to a task',
+    title:
+      'https://tq.fohte.net/tasks/2048 and [#2049](https://tq.fohte.net/tasks/2049)',
+    body: 'tq-2048 and tq-2049',
+  },
+  {
     name: 'a command',
     title: '`! ls`',
     body: '<code>! ls</code>',

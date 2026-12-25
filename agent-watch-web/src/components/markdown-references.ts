@@ -3,6 +3,16 @@ import type {
   MarkdownNode,
   MarkdownRoot,
 } from '#components/markdown-message-types'
+import {
+  findCardUrlKeys,
+  findGithubUrlReferences,
+  findTaskUrlNumbers,
+  referenceOfUrl,
+  sessionIdSource,
+  toTaskNumber,
+} from '#components/markdown-reference-urls'
+
+export { githubReferenceOfUrl } from '#components/markdown-reference-urls'
 
 export type Reference =
   | { kind: 'session'; sessionId: string }
@@ -40,8 +50,7 @@ const referenceUrlPrefix = 'https://watch-reference.invalid/'
 // For a task, GitHub item or card that the message has mentioned before.
 const repeatedReferenceUrlPrefix = `${referenceUrlPrefix}!`
 
-const sessionIdPattern =
-  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
+const sessionIdPattern = new RegExp(sessionIdSource, 'gi')
 
 // The rule tq itself uses: not within a longer word, a path or a URL.
 const taskPattern = /(?<![\w/-])tq-(?<!:\/\/[!-~]*)(\d{1,9})(?![\w-])/gi
@@ -54,22 +63,6 @@ const cardPattern =
 // `<owner>/<repo>#<number>`, not within a longer path or a URL.
 const githubPattern =
   /(?<![\w./-])[a-z0-9][a-z0-9-]*\/[\w.-]+#(?<!:\/\/[!-~]*)[1-9]\d{0,8}(?![\w-])/gi
-
-// The URL of an issue or pull request itself, with no fragment, query or
-// sub-page.
-const githubUrlSource = String.raw`https://github\.com/([a-z0-9][a-z0-9-]*)/([\w.-]+)/(?:issues|pull)/([1-9]\d{0,8})(?![\w/?#-])`
-const githubUrlPattern = new RegExp(githubUrlSource, 'gi')
-const wholeGithubUrlPattern = new RegExp(`^${githubUrlSource}$`, 'i')
-
-// The `owner/repo#number` of the URL of an issue or pull request, which may
-// point at a comment in it.
-export function githubReferenceOfUrl(url: string): string | undefined {
-  const [, owner, repo, number] =
-    url.split('#')[0]?.match(wholeGithubUrlPattern) ?? []
-  return owner === undefined || repo === undefined || number === undefined
-    ? undefined
-    : `${owner}/${repo}#${number}`
-}
 
 // An ID that runs on into more hex digits is part of a longer string.
 function sessionIdsIn(value: string) {
@@ -93,21 +86,19 @@ export function isSessionId(value: string): boolean {
   return findSessionIds(value)[0] === value.toLowerCase()
 }
 
-const toTaskNumber = (digits: string) => String(Number(digits))
-
 export function findTaskNumbers(value: string): string[] {
-  return Array.from(value.matchAll(taskPattern), ([, digits = '']) =>
-    toTaskNumber(digits),
-  )
+  return [
+    ...Array.from(value.matchAll(taskPattern), ([, digits = '']) =>
+      toTaskNumber(digits),
+    ),
+    ...findTaskUrlNumbers(value),
+  ]
 }
 
 export function findGithubReferences(value: string): string[] {
   return [
     ...Array.from(value.matchAll(githubPattern), ([text]) => text),
-    ...Array.from(
-      value.matchAll(githubUrlPattern),
-      ([, owner = '', repo = '', number = '']) => `${owner}/${repo}#${number}`,
-    ),
+    ...findGithubUrlReferences(value),
   ]
 }
 
@@ -130,7 +121,10 @@ function cardsIn(value: string, writerId: string | null | undefined) {
 }
 
 export function findCardKeys(value: string, writerId: string | null): string[] {
-  return cardsIn(value, writerId).map(({ key }) => key)
+  return [
+    ...cardsIn(value, writerId).map(({ key }) => key),
+    ...findCardUrlKeys(value),
+  ]
 }
 
 // The key of the card that a message starts with.
@@ -252,6 +246,12 @@ export function splitReferences(
   return parts.length > 0 ? parts : [{ reference: null, text: value }]
 }
 
+// The reference that a text is, with nothing around it.
+function wholeReference(text: string, scope: ReferenceScope): Reference | null {
+  const [part] = splitReferences(text, scope)
+  return part?.text === text ? part.reference : null
+}
+
 // What two mentions of the same thing share.
 function mentionKey(
   reference: Exclude<Reference, { kind: 'session' }>,
@@ -276,18 +276,12 @@ function labelText(nodes: readonly MarkdownNode[]): string | null {
   return text
 }
 
-// Whether a label says no more than which issue or pull request it is.
-function onlyNames(
-  label: string,
-  owner: string,
-  repo: string,
-  number: string,
-): boolean {
-  const name = repo.replaceAll('.', String.raw`\.`)
-  return new RegExp(
-    String.raw`^(?:${owner}|${name}|#?${number}(?!\d)|pull\s+request|pr|issue|の|[()（）/\s])*$`,
-    'i',
-  ).test(label)
+// Whether a label says no more than what the URL points at.
+function onlyNames(label: string, url: string, names: string[]): boolean {
+  const words = [...names, 'の', String.raw`[()（）\s]`]
+  return new RegExp(`^(?:${words.join('|')})*$`, 'i').test(
+    label.replaceAll(url, ' '),
+  )
 }
 
 function hasImage(node: MarkdownNode): boolean {
@@ -331,17 +325,15 @@ export function remarkLinkReferences(scope: ReferenceScope) {
       children: [{ type: 'text', value: text }],
     })
 
-    // What takes the place of a link to an issue or pull request. Null for a
-    // link that stays as it is.
+    // What takes the place of a link to something that a bare reference names.
+    // Null for a link that stays as it is.
     const replaceLink = (node: MarkdownNode): MarkdownNode[] | null => {
-      const [, owner, repo, number] =
-        node.url?.match(wholeGithubUrlPattern) ?? []
-      if (owner === undefined || repo === undefined || number === undefined) {
-        return null
-      }
-      const text = `${owner}/${repo}#${number}`
-      if (scope.githubReferences?.has(text.toLowerCase()) !== true) return null
-      const reference: Reference = { kind: 'github', text }
+      const url = node.url ?? ''
+      const target = referenceOfUrl(url)
+      if (target === null) return null
+      const { text, names } = target
+      const reference = wholeReference(text, scope)
+      if (reference === null) return null
       const children = node.children ?? []
 
       if (scope.asWritten === true) {
@@ -352,10 +344,7 @@ export function remarkLinkReferences(scope: ReferenceScope) {
       }
 
       const label = labelText(children)
-      if (
-        label !== null &&
-        (label === node.url || onlyNames(label, owner, repo, number))
-      ) {
+      if (label !== null && onlyNames(label, url, names)) {
         return [referenceLink(reference, text)]
       }
       children.forEach(keepCodePlain)
@@ -369,9 +358,9 @@ export function remarkLinkReferences(scope: ReferenceScope) {
     // For inline code that is a GitHub reference and nothing else.
     const replaceCode = ({ value = '' }: MarkdownNode) => {
       if (scope.asWritten === true) return null
-      const [part] = splitReferences(value, scope)
-      return part?.reference?.kind === 'github' && part.text === value
-        ? [referenceLink(part.reference, value)]
+      const reference = wholeReference(value, scope)
+      return reference?.kind === 'github'
+        ? [referenceLink(reference, value)]
         : null
     }
 
@@ -437,7 +426,5 @@ export function referenceFromUrl(
   const prefix = isRepeatedReferenceUrl(url)
     ? repeatedReferenceUrlPrefix
     : referenceUrlPrefix
-  const text = url.slice(prefix.length)
-  const [part] = splitReferences(text, scope)
-  return part?.text === text ? part.reference : null
+  return wholeReference(url.slice(prefix.length), scope)
 }

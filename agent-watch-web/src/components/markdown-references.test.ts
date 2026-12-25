@@ -1,8 +1,9 @@
-import { expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { MarkdownNode } from '#components/markdown-message-types'
 import {
   findCardKeys,
+  findTaskNumbers,
   leadingCardKey,
   referenceFromUrl,
   remarkLinkReferences,
@@ -188,7 +189,11 @@ function transform(node: MarkdownNode, { asWritten = false } = {}) {
     type: 'root',
     children: [{ type: 'paragraph', children: [structuredClone(node)] }],
   }
-  remarkLinkReferences({ ...itemScope, asWritten })(tree)
+  remarkLinkReferences({
+    ...itemScope,
+    cardKeys: new Set([`${firstId}/proposal-4`]),
+    asWritten,
+  })(tree)
   return tree.children[0]?.children
 }
 
@@ -456,4 +461,128 @@ it('marks a card that a message mentions again, however it is written', () => {
       },
     ],
   })
+})
+
+const origin = 'https://watch.example.test'
+const taskUrl = 'https://tq.fohte.net/tasks/12'
+const sessionUrl = `${origin}/?session=${firstId}&screen=conversation`
+const cardUrl = `?session=${firstId}&message=proposal-4`
+const shortId = firstId.slice(0, 8)
+
+const referenceNode = (text: string) =>
+  linkNode(`https://watch-reference.invalid/${text}`, textNode(text))
+
+beforeEach(() => {
+  vi.stubGlobal('window', { location: { href: `${origin}/` } })
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+it.each([
+  ...[
+    taskUrl,
+    '12',
+    '#12',
+    'tq-12',
+    'タスク #12',
+    'task 12 (tq)',
+    `tq の tq-12 (${taskUrl})`,
+  ].map((label) => ({ url: taskUrl, label, reference: 'tq-12' })),
+  ...[
+    sessionUrl,
+    firstId,
+    shortId,
+    `session ${shortId}`,
+    `セッション（${firstId}）`,
+  ].map((label) => ({ url: sessionUrl, label, reference: firstId })),
+  ...[
+    cardUrl,
+    'proposal-4',
+    '#4',
+    'to-do 4',
+    `セッション ${shortId} の proposal-4`,
+    `${firstId}/proposal-4`,
+  ].map((label) => ({
+    url: cardUrl,
+    label,
+    reference: `${firstId}/proposal-4`,
+  })),
+])(
+  'replaces a link to $url labeled $label with the reference',
+  ({ url, label, reference }) => {
+    expect(transform(linkNode(url, textNode(label)))).toEqual([
+      referenceNode(reference),
+    ])
+  },
+)
+
+it.each([
+  { url: taskUrl, label: 'tq-123', reference: 'tq-12' },
+  { url: sessionUrl, label: 'the review', reference: firstId },
+  { url: cardUrl, label: 'todo-4', reference: `${firstId}/proposal-4` },
+])(
+  'keeps the label $label before the reference of $url',
+  ({ url, label, reference }) => {
+    expect(transform(linkNode(url, textNode(label)))).toEqual([
+      textNode(label),
+      textNode(' '),
+      referenceNode(reference),
+    ])
+  },
+)
+
+it.each([
+  `${taskUrl}/pages/1`,
+  `${taskUrl}#comment-1`,
+  `${taskUrl}?tab=pages`,
+  'https://tq.fohte.net/tasks/999',
+  `${origin}/?session=${unknownId}`,
+  `${origin}/?session=${firstId}&message=msg-1`,
+  `${origin}/?session=${firstId}&screen=item`,
+  `${origin}/?session=${firstId}&newSession=form`,
+  `${origin}/?session=${firstId}#top`,
+  `${origin}/docs?session=${firstId}`,
+  `https://other.example.test/?session=${firstId}`,
+  `?session=${firstId}&message=todo-9`,
+])('leaves a link to %s as it is', (url) => {
+  const node = linkNode(url, textNode('12'))
+
+  expect(transform(node)).toEqual([node])
+})
+
+it('changes only the URL of a link in a document', () => {
+  expect(
+    transform(linkNode(taskUrl, textNode('#12')), { asWritten: true }),
+  ).toEqual([
+    linkNode('https://watch-reference.invalid/tq-12', textNode('#12')),
+  ])
+})
+
+it('marks a task linked after it was written bare as repeated', () => {
+  const tree = {
+    type: 'root',
+    children: [textNode('tq-12 '), linkNode(taskUrl, textNode(taskUrl))],
+  }
+
+  remarkLinkReferences(itemScope)(tree)
+
+  expect(tree).toEqual({
+    type: 'root',
+    children: [
+      referenceNode('tq-12'),
+      textNode(' '),
+      linkNode('https://watch-reference.invalid/!tq-12', textNode('tq-12')),
+    ],
+  })
+})
+
+it('finds the tasks that only URLs name', () => {
+  expect(findTaskNumbers(`${taskUrl} ${taskUrl}/pages/1`)).toEqual(['12'])
+})
+
+it('finds the cards that only URLs name', () => {
+  expect(findCardKeys(`[a](${cardUrl}).`, null)).toEqual([
+    `${firstId}/proposal-4`,
+  ])
 })

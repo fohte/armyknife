@@ -12,6 +12,7 @@ import {
   findCardKeys,
   findGithubReferences,
   findSessionIds,
+  findTaskNumbers,
   referenceFromUrl,
   remarkLinkReferences,
 } from '#components/markdown-references'
@@ -36,6 +37,7 @@ const components: Components = {
 export function ReferenceTitle({ children }: { children: string }) {
   const scope = {
     sessionIds: new Set(findSessionIds(children)),
+    taskNumbers: new Set(findTaskNumbers(children)),
     githubReferences: new Set(
       findGithubReferences(children).map((text) => text.toLowerCase()),
     ),
