@@ -448,24 +448,22 @@ it('keeps the reading position when an older page reaches the start', async () =
     find('.conversation-scroll').scrollTop = 0
   })
   await nextFrames()
-  const read = () => ({
-    top: Math.round(
-      find('[data-message-id="second"]').getBoundingClientRect().top,
-    ),
-    start:
-      container.querySelector('.conversation-session-start')?.textContent ??
-      null,
-  })
-  const before = read()
+  const top = () =>
+    find('[data-message-id="second"]').getBoundingClientRect().top
+  const start = () =>
+    container.querySelector('.conversation-session-start')?.textContent ?? null
+  const before = { top: top(), start: start() }
   act(() => {
     find('.conversation-load-older').click()
   })
   await render(latest, { start: older.length, loadingOlder: true })
   await render([...older, ...latest], { start: 0 })
 
-  const actual = () => ({ before, after: read() })
-  expect(actual()).toEqual({
-    before: { top: before.top, start: null },
-    after: { top: before.top, start: 'Start of session' },
+  // scrollTop snaps to whole pixels while rows have fractional heights, so
+  // less than a pixel of difference is left. `|| 0` turns -0 into 0.
+  const actual = () => ({
+    start: [before.start, start()],
+    moved: Math.trunc(top() - before.top) || 0,
   })
+  expect(actual()).toEqual({ start: [null, 'Start of session'], moved: 0 })
 })
