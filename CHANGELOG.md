@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1264](https://github.com/fohte/armyknife/compare/v0.1.1263...v0.1.1264) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** overlay ⌘K row actions and open tq tasks ([#3196](https://github.com/fohte/armyknife/issues/3196)) ([2fc3b11](https://github.com/fohte/armyknife/commit/2fc3b1105bfaec99f681ba44dcc0ed541f9dc381))
+
 ## [0.1.1263](https://github.com/fohte/armyknife/compare/v0.1.1262...v0.1.1263) (2026-12-25)
 
 
