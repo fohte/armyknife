@@ -249,8 +249,7 @@
   font-size: 13px;
 }
 
-.later-menu-option:hover,
-.later-menu-option:focus-visible {
+.later-menu-option:hover {
   background: var(--aw-bg-active);
 }
 
