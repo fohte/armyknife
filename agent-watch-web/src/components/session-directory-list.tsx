@@ -116,7 +116,7 @@ export function SessionDirectoryList({
                         {formatDirectoryName(directory.path)}
                       </span>{' '}
                       {isMobile ? null : (
-                        <span className="session-directory-option-path is-monospace">
+                        <span className="session-directory-option-path">
                           {directory.path}
                         </span>
                       )}

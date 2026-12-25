@@ -82,7 +82,7 @@ export function DirectoryField({
           type="button"
         >
           <Folder aria-hidden="true" size={15} />
-          <span className="directory-field-path is-monospace">
+          <span className="directory-field-path">
             {formatDirectoryName(directory.path)}
           </span>
           <span className="directory-field-change">Change</span>
