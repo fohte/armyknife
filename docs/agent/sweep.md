@@ -30,7 +30,7 @@ A sweep closes the panes that hold only an idle shell, which returns their ptys.
 
 - it is on the default tmux server (`tmux -L default`) and its process is running
 - its terminal holds only its shell and the history `sqlite3` that the shell started
-- no session other than an `Ended` one is recorded in it, including archived sessions and sessions replaced by a rewind
+- no session other than an `Ended` one is recorded with its pane ID, whichever server the record names, including archived sessions and sessions replaced by a rewind
 - its session option names no session, an `Ended` one, or one recorded in another existing pane of the server whose option names it too
 - the later of its terminal's last input and its shell's start is at least 24 hours old
 - no client shows its window
