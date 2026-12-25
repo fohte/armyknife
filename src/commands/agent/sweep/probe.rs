@@ -16,7 +16,7 @@ use crate::infra::process::{ProcessSnapshot, ProcessStartInfo};
 use crate::shared::active_session::{DraftObservation, DraftProbe, TmuxDraftProbe};
 
 mod resolution;
-mod used_server;
+pub(super) mod used_server;
 
 use resolution::{
     ResumePidAction, ResumePidLookup, resolve_pane_process_pid,
@@ -294,7 +294,7 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
             }
         };
         let serving = serving_crit_pids(&crit_sessions_dir()?, session)?;
-        let pids = snapshot.processes_of_session(&session.session_id, pid, owners, &serving);
+        let pids = snapshot.processes_of_session(&session.session_id, Some(pid), owners, &serving);
         used_server::serves_outside_client(&pids, used_server::run_lsof)
     }
 

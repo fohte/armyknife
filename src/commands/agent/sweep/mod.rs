@@ -147,16 +147,16 @@ fn parse_pause_timeout(value: &str) -> Result<Duration> {
         .with_context(|| format!("invalid agent.auto_pause.timeout `{value}`"))
 }
 
-/// Idle time after which a running Codex session without a process is taken
-/// to be orphaned.
-fn orphan_timeout(config: &Config) -> Duration {
+/// `agent.auto_pause.timeout`, also when auto-pause is off, or 30 minutes if it is
+/// invalid.
+fn configured_pause_timeout(config: &Config) -> Duration {
     match auto_pause::parse_duration(&config.agent.auto_pause.timeout) {
         Ok(timeout) => timeout,
         Err(error) => {
             tracing::warn!(
                 event = "agent.sweep.auto_pause_timeout_invalid",
                 error = %error,
-                "Using the default timeout when checking for orphaned Codex sessions"
+                "Using the default timeout instead"
             );
             Duration::from_secs(30 * 60)
         }
@@ -173,7 +173,7 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
     let (auto_pause_on, timeout_str) = pause_setting(args, &config);
     let run_pause_pass = !daemon_startup;
     let auto_pause_stopped = run_pause_pass && auto_pause_on;
-    let orphan_timeout = orphan_timeout(&config);
+    let orphan_timeout = configured_pause_timeout(&config);
     let sessions_dir = store::sessions_dir()?;
     tracing::info!(
         event = "agent.sweep.start",
@@ -261,11 +261,17 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
             |warning| eprintln!("{warning}"),
         )
         .await;
-    // A starting daemon does this in its first cycle, to wait on what it finds.
+    // A starting daemon does this in its first cycle, to schedule later looks.
     if !daemon_startup {
         recover_sweep_pass(
             crit_sessions_dir().and_then(|crit_sessions| {
-                leftover_processes::record(&sessions_dir, &crit_sessions, None, args.dry_run)
+                leftover_processes::stop(
+                    &sessions_dir,
+                    &crit_sessions,
+                    None,
+                    args.dry_run,
+                    &mut Default::default(),
+                )
             }),
             "agent.sweep.leftover_processes_failed",
             "leftover process check failed",

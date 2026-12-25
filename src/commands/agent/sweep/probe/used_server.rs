@@ -13,7 +13,7 @@ use crate::infra::process::run_with_timeout;
 const LSOF_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Returns whether one of `pids` serves a connection from outside them.
-pub(super) fn serves_outside_client(
+pub(in super::super) fn serves_outside_client(
     pids: &[u32],
     run: impl FnOnce(Command) -> std::io::Result<Output>,
 ) -> Result<bool> {
@@ -37,22 +37,30 @@ pub(super) fn serves_outside_client(
         "-sTCP:LISTEN,ESTABLISHED",
         "-Fpn",
     ]);
-    let output = run(command).context("failed to inspect the session's connections")?;
+    Ok(has_outside_client(&lsof_output(command, run)?))
+}
+
+/// Returns what `command`, an `lsof` run, printed, unless it failed.
+pub(in super::super) fn lsof_output(
+    command: Command,
+    run: impl FnOnce(Command) -> std::io::Result<Output>,
+) -> Result<String> {
+    let output = run(command).context("failed to run lsof")?;
     // lsof also exits 1, after printing what it found, when one of the pids has
-    // no matching socket or has exited.
+    // no matching file or has exited.
     let complete =
         output.status.success() || (output.status.code() == Some(1) && output.stderr.is_empty());
     if !complete {
         bail!(
-            "lsof failed to inspect the session's connections: {} {}",
+            "lsof failed: {} {}",
             output.status,
             String::from_utf8_lossy(&output.stderr),
         );
     }
-    Ok(has_outside_client(&String::from_utf8_lossy(&output.stdout)))
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-pub(super) fn run_lsof(command: Command) -> std::io::Result<Output> {
+pub(in super::super) fn run_lsof(command: Command) -> std::io::Result<Output> {
     run_with_timeout(command, LSOF_TIMEOUT)
 }
 

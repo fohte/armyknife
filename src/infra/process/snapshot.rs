@@ -21,7 +21,6 @@ mod worktree;
 use command_line::resume_process_key;
 
 pub use caller::find_caller_pids_in_path;
-pub(crate) use session_processes::{SessionProcess, running_session_processes};
 pub use worktree::{ProcessInPath, SHELL_COMMANDS, find_non_shell_processes_in_path};
 pub(crate) use worktree::{WorktreeProcessInspection, inspect_worktree_processes};
 
@@ -389,7 +388,7 @@ pub(super) fn list_process_cwds() -> Option<HashMap<u32, PathBuf>> {
 /// Parses `lsof -Fpn` output, where each line is a single field prefixed
 /// with its identifier letter (`p` for pid, `n` for file name; other
 /// identifiers such as `f` for file descriptor are ignored).
-fn parse_lsof_cwd_output(text: &str) -> HashMap<u32, PathBuf> {
+pub(crate) fn parse_lsof_cwd_output(text: &str) -> HashMap<u32, PathBuf> {
     let mut result = HashMap::new();
     let mut current_pid: Option<u32> = None;
     for line in text.lines() {

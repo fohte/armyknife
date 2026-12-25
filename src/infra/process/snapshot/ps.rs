@@ -53,7 +53,7 @@ impl ProcessSnapshot {
     }
 
     #[cfg(test)]
-    pub(super) fn from_ps_outputs_with_groups(processes: &str, args: &str) -> Self {
+    pub(crate) fn from_ps_outputs_with_groups(processes: &str, args: &str) -> Self {
         let mut snapshot = Self::from_process_table(processes, true);
         snapshot.set_command_lines(parse_ps_args_output(args));
         snapshot
