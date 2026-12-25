@@ -36,7 +36,11 @@ function conversation(
 }
 
 function entry(position: number) {
-  return { id: `fixture-message-${String(position)}`, index: position }
+  return {
+    id: `fixture-message-${String(position)}`,
+    index: position,
+    text: 'A message.',
+  }
 }
 
 // Every own message the list stands for, the loaded ones included.
@@ -119,6 +123,32 @@ describe('advanceOwnMessageList', () => {
       expect(actual()).toEqual(expected)
     },
   )
+
+  it.each([
+    {
+      change: 'new messages',
+      head: 6,
+      next: conversation(6, 11, claudeFrom(6)),
+    },
+    {
+      change: 'an older page that holds nothing of the prefix',
+      head: 6,
+      next: conversation(5, 10, claudeFrom(5)),
+    },
+    {
+      change: 'dropping a reply',
+      head: 7,
+      next: conversation(8, 11, claudeFrom(7)),
+    },
+  ])('keeps the same prefix after $change', ({ head, next }) => {
+    const list = {
+      head,
+      prefix: [entry(0)],
+      conversation: conversation(head, 10, claudeFrom(head)),
+    }
+
+    expect(advanceOwnMessageList(list, next)?.prefix).toBe(list.prefix)
+  })
 
   it.each([
     {

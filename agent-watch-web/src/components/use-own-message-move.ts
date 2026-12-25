@@ -1,7 +1,33 @@
-import { useCallback, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
-import type { OwnMessageEntry } from '#components/own-message-list'
+import {
+  isSameOwnMessage,
+  type OwnMessageEntry,
+  type OwnMessageKey,
+  type OwnMessageParts,
+  type OwnMessages,
+} from '#components/own-message-list'
 import { conversationMessageHighlightDurationMs } from '#components/use-conversation-message-highlight'
+
+// How the moves reach the user's own messages, loaded or not.
+export type OwnMessageSource = OwnMessageParts & {
+  sessionId: string
+  gap: OwnMessages['gap']
+  // The list as it is now, which may be ahead of the parts.
+  read: () => OwnMessages
+  // Asks for the part of the list before the latest side, and resolves to the
+  // message of the error if it fails.
+  load: () => Promise<string | null>
+  open: (messageId: string) => void
+  // Gives up the message being opened.
+  cancel: () => void
+  opening: boolean
+  // A link from outside is opening, and takes the place of a move.
+  linkOpening: boolean
+  // Changes when what was asked for before is no longer wanted.
+  interruptions: { current: number }
+  setError: (message: string) => void
+}
 
 export function ownMessagesIn(scrollContainer: HTMLElement) {
   return Array.from(
@@ -10,29 +36,33 @@ export function ownMessagesIn(scrollContainer: HTMLElement) {
 }
 
 export function isOwnMessageElement(
-  entry: OwnMessageEntry,
+  message: OwnMessageKey,
   element: HTMLElement,
 ) {
-  const id = element.dataset['messageId']
-  return id === undefined
-    ? entry.id === undefined &&
-        String(entry.displayIndex) === element.dataset['conversationIndex']
-    : entry.id === id
+  return isSameOwnMessage(message, {
+    id: element.dataset['messageId'],
+    displayIndex: Number(element.dataset['conversationIndex']),
+  })
 }
 
-// Moves to an own message, on the page or not, and remembers it as the one that
-// the next move starts from.
+// Moves to own messages, on the page or not. Only the last move asked for
+// happens, and it is where the next move starts from.
 export function useOwnMessageMove(
   scrollRef: { current: HTMLDivElement | null },
-  open: (messageId: string) => void,
+  source: OwnMessageSource | undefined,
 ) {
-  const openRef = useRef(open)
-  openRef.current = open
+  const sourceRef = useRef(source)
+  sourceRef.current = source
   // The id, or the element of a message without one.
   const lastTargetRef = useRef<string | HTMLElement | null>(null)
   const highlightRef = useRef<{ message: HTMLElement; timeout: number } | null>(
     null,
   )
+  const openingRef = useRef<string | null>(null)
+  const moveCountRef = useRef(0)
+  // Whether a move waits for the list.
+  const waitingRef = useRef(false)
+  const listenersRef = useRef(new Set<() => void>())
 
   const clearHighlight = useCallback(() => {
     const highlight = highlightRef.current
@@ -42,18 +72,50 @@ export function useOwnMessageMove(
     highlightRef.current = null
   }, [])
 
+  const abandon = useCallback(() => {
+    moveCountRef.current += 1
+    waitingRef.current = false
+  }, [])
+
+  // Tells the listeners that the conversation has been moved.
+  const announceMove = useCallback(() => {
+    for (const listener of listenersRef.current) listener()
+  }, [])
+
+  const subscribeMoves = useCallback((listener: () => void) => {
+    listenersRef.current.add(listener)
+    return () => {
+      listenersRef.current.delete(listener)
+    }
+  }, [])
+
+  // Drops what has not happened yet, for a later move to take its place.
+  const replace = useCallback(() => {
+    abandon()
+    if (sourceRef.current?.opening === true) sourceRef.current.cancel()
+  }, [abandon])
+
+  // Returns whether it moves, which it does not to a message already opening.
   const moveTo = useCallback(
-    (entry: OwnMessageEntry) => {
+    (entry: OwnMessageKey) => {
       const scrollContainer = scrollRef.current
-      if (scrollContainer === null) return
+      if (scrollContainer === null) return false
+      const source = sourceRef.current
       const message = ownMessagesIn(scrollContainer).find((element) =>
         isOwnMessageElement(entry, element),
       )
       if (message === undefined) {
-        if (entry.id === undefined) return
+        if (entry.id === undefined || source === undefined) return false
+        if (source.opening && openingRef.current === entry.id) return false
+      }
+      replace()
+      announceMove()
+      if (message === undefined) {
+        if (entry.id === undefined) return false
+        openingRef.current = entry.id
         lastTargetRef.current = entry.id
-        openRef.current(entry.id)
-        return
+        source?.open(entry.id)
+        return true
       }
       lastTargetRef.current = message.dataset['messageId'] ?? message
       message.scrollIntoView({ block: 'center', behavior: 'instant' })
@@ -72,8 +134,52 @@ export function useOwnMessageMove(
           conversationMessageHighlightDurationMs,
         ),
       }
+      return true
     },
-    [clearHighlight, scrollRef],
+    [announceMove, clearHighlight, replace, scrollRef],
+  )
+
+  // Moves with `go` to what `find` picks, after loading the list when `find`
+  // cannot tell. Returns whether there is something to do.
+  const request = useCallback(
+    function request(
+      find: () => OwnMessageEntry | null | undefined,
+      go: (entry: OwnMessageEntry) => void,
+      mayLoad = true,
+    ): boolean {
+      const target = find()
+      if (target === null) return false
+      if (target !== undefined) {
+        go(target)
+        return true
+      }
+      const source = sourceRef.current
+      if (!mayLoad || source === undefined) return false
+      replace()
+      const move = moveCountRef.current
+      const askedAt = source.interruptions.current
+      waitingRef.current = true
+      void source.load().then((error) => {
+        if (moveCountRef.current !== move) return
+        waitingRef.current = false
+        if (
+          source.interruptions.current !== askedAt ||
+          sourceRef.current?.linkOpening === true
+        ) {
+          return
+        }
+        // The screen may have moved while waiting, so it is read again.
+        if (error === null) request(find, go, false)
+        else source.setError(error)
+      })
+      return true
+    },
+    [replace],
+  )
+
+  const isPending = useCallback(
+    () => waitingRef.current || sourceRef.current?.opening === true,
+    [],
   )
 
   const isLastTarget = useCallback((element: HTMLElement) => {
@@ -83,5 +189,36 @@ export function useOwnMessageMove(
       : element === lastTarget
   }, [])
 
-  return { moveTo, isLastTarget, clearHighlight }
+  const sessionId = source?.sessionId
+  useEffect(
+    () => () => {
+      abandon()
+      announceMove()
+      clearHighlight()
+    },
+    [abandon, announceMove, clearHighlight, sessionId],
+  )
+
+  return useMemo(
+    () => ({
+      moveTo,
+      request,
+      abandon,
+      isPending,
+      isLastTarget,
+      clearHighlight,
+      announceMove,
+      subscribeMoves,
+    }),
+    [
+      moveTo,
+      request,
+      abandon,
+      isPending,
+      isLastTarget,
+      clearHighlight,
+      announceMove,
+      subscribeMoves,
+    ],
+  )
 }

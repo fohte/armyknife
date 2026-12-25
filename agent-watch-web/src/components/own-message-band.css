@@ -23,25 +23,47 @@
   font-family: var(--font-sans);
 }
 
+/* The last arrow touches the edge of the screen. */
 .conversation-pane[data-mobile='true'] .own-message-band {
-  padding: 0 16px;
+  padding: 0 0 0 16px;
 }
 
 .own-message-band button {
-  display: flex;
-  min-width: 0;
   height: 100%;
-  flex: 1;
-  align-items: center;
-  gap: 10px;
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--aw-text-primary);
   cursor: pointer;
+}
+
+/* Keeps the whole focus ring of a button at the edge of the screen. */
+.own-message-band button:focus-visible {
+  outline-offset: -2px;
+}
+
+.own-message-band-go {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  color: var(--aw-text-primary);
   font-family: inherit;
   font-size: 13px;
   text-align: left;
+}
+
+.own-message-band-step {
+  display: grid;
+  width: var(--own-message-band-height);
+  flex: none;
+  place-items: center;
+  color: var(--aw-text-body);
+}
+
+.own-message-band button[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .own-message-band-from {
