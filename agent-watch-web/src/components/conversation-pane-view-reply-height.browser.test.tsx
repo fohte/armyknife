@@ -141,6 +141,10 @@ async function render(
       />,
     )
   })
+  // The scroll event of the first scroll to the latest message has to come
+  // while the reply still has that height, or the pane takes it for a scroll
+  // away from the latest message.
+  await nextFrames()
   const clipboard = new DataTransfer()
   const gif = Uint8Array.from(
     window.atob('R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='),
