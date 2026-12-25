@@ -1,4 +1,4 @@
-import { act, type ReactNode } from 'react'
+import { act, type ComponentProps, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -85,14 +85,27 @@ async function hover(element: Element, milliseconds: number) {
   })
 }
 
+function ListedSessionLink({
+  session,
+  ...props
+}: Omit<ComponentProps<typeof SessionLink>, 'sessionId'> & {
+  session: SessionLinkTarget
+}) {
+  return (
+    <MarkdownSessionLinksProvider sessions={[session]}>
+      <SessionLink {...props} sessionId={session.id} />
+    </MarkdownSessionLinksProvider>
+  )
+}
+
 it('updates the linked session elapsed label from the shared clock', async () => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-11-10T00:00:00.000Z'))
   render(
     <SessionElapsedStartedAtProvider value={Date.now()}>
-      <SessionLink open session={linkedSession}>
+      <ListedSessionLink open session={linkedSession}>
         sample-session
-      </SessionLink>
+      </ListedSessionLink>
     </SessionElapsedStartedAtProvider>,
   )
   const before = cardText()
@@ -109,7 +122,11 @@ it('updates the linked session elapsed label from the shared clock', async () =>
 })
 
 it('shows session details on hover', async () => {
-  render(<SessionLink session={linkedSession}>sample-session</SessionLink>)
+  render(
+    <ListedSessionLink session={linkedSession}>
+      sample-session
+    </ListedSessionLink>,
+  )
 
   const link = renderedLink()
   await hover(link, 250)
@@ -134,7 +151,11 @@ it('shows session details on hover', async () => {
 })
 
 it('keeps the card open while the pointer is over it', async () => {
-  render(<SessionLink session={linkedSession}>sample-session</SessionLink>)
+  render(
+    <ListedSessionLink session={linkedSession}>
+      sample-session
+    </ListedSessionLink>,
+  )
   await hover(renderedLink(), 250)
 
   const card = document.querySelector('.reference-card')
@@ -149,9 +170,9 @@ it.each([
   ['the start of the ID for an untitled session', '', 'aaaaaaaa'],
 ])('titled link shows the state icon and %s', (_, title, text) => {
   render(
-    <SessionLink titled session={{ ...linkedSession, title }}>
+    <ListedSessionLink titled session={{ ...linkedSession, title }}>
       sample-session
-    </SessionLink>,
+    </ListedSessionLink>,
   )
 
   const link = renderedLink()
@@ -164,7 +185,7 @@ it.each([
 
 it('hides unavailable session details', () => {
   render(
-    <SessionLink
+    <ListedSessionLink
       open
       session={{
         ...linkedSession,
@@ -176,7 +197,7 @@ it('hides unavailable session details', () => {
       }}
     >
       sample-session
-    </SessionLink>,
+    </ListedSessionLink>,
   )
 
   expect(cardText()).toBe(
@@ -188,7 +209,11 @@ it('hides unavailable session details', () => {
 // takes it to be heading elsewhere.
 it('keeps the card open while the pointer pauses on its way to it', async () => {
   container.style.padding = '300px'
-  render(<SessionLink session={linkedSession}>sample-session</SessionLink>)
+  render(
+    <ListedSessionLink session={linkedSession}>
+      sample-session
+    </ListedSessionLink>,
+  )
   const link = renderedLink()
   await hover(link, 250)
   const card = document.querySelector('.reference-card')
@@ -221,7 +246,7 @@ it('keeps the card open while the pointer pauses on its way to it', async () => 
 
 it('shortens a long repository owner while keeping its name visible', async () => {
   render(
-    <SessionLink
+    <ListedSessionLink
       open
       session={{
         ...linkedSession,
@@ -229,7 +254,7 @@ it('shortens a long repository owner while keeping its name visible', async () =
       }}
     >
       sample-session
-    </SessionLink>,
+    </ListedSessionLink>,
   )
   await act(async () => {
     await new Promise<void>((resolve) => {
@@ -287,9 +312,9 @@ it('updates elapsed time without changing the session target', () => {
       <SessionLinkElapsedSecondsContext.Provider
         value={new Map([[linkedSession.id, elapsedSeconds]])}
       >
-        <SessionLink open session={linkedSession}>
+        <ListedSessionLink open session={linkedSession}>
           sample-session
-        </SessionLink>
+        </ListedSessionLink>
       </SessionLinkElapsedSecondsContext.Provider>,
     )
   }
@@ -303,9 +328,13 @@ it('updates elapsed time without changing the session target', () => {
 it('opens the session when clicked while the card is visible', async () => {
   const onSelectSession = vi.fn<(id: string) => void>()
   render(
-    <SessionLink onSelectSession={onSelectSession} open session={linkedSession}>
+    <ListedSessionLink
+      onSelectSession={onSelectSession}
+      open
+      session={linkedSession}
+    >
       sample-session
-    </SessionLink>,
+    </ListedSessionLink>,
   )
 
   const link = renderedLink()
@@ -327,13 +356,13 @@ it('opens the session when clicked while the card is visible', async () => {
 it('shows the card in a sheet on a tap and opens the session from its button', async () => {
   const onSelectSession = vi.fn<(id: string) => void>()
   render(
-    <SessionLink
+    <ListedSessionLink
       sheet
       onSelectSession={onSelectSession}
       session={linkedSession}
     >
       sample-session
-    </SessionLink>,
+    </ListedSessionLink>,
   )
   const selectedIds = () => onSelectSession.mock.calls.map(([id]) => id)
   const sheet = () => document.querySelector('[role="dialog"]')
@@ -373,9 +402,12 @@ it.each([
 ] as const)('%s-click opens the session in a separate tab', (_, modifiers) => {
   const onSelectSession = vi.fn<(id: string) => void>()
   render(
-    <SessionLink onSelectSession={onSelectSession} session={linkedSession}>
+    <ListedSessionLink
+      onSelectSession={onSelectSession}
+      session={linkedSession}
+    >
       sample-session
-    </SessionLink>,
+    </ListedSessionLink>,
   )
 
   const link = renderedLink()
@@ -403,7 +435,11 @@ it.each([
 })
 
 it('shows the card when a keyboard user focuses the link', async () => {
-  render(<SessionLink session={linkedSession}>sample-session</SessionLink>)
+  render(
+    <ListedSessionLink session={linkedSession}>
+      sample-session
+    </ListedSessionLink>,
+  )
 
   await act(async () => userEvent.tab())
 

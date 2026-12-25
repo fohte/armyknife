@@ -704,7 +704,7 @@ it('keeps wide tables inside peer message content', () => {
               },
             ],
           }}
-          onSelectSession={() => undefined}
+          defaultOpen
         />
       </MarkdownSessionLinksProvider>,
     )

@@ -499,6 +499,10 @@ it('names a proposal without a session ID after the session that wrote it', asyn
     )
   })
   await settle()
+  act(() => {
+    container.querySelector<HTMLButtonElement>('.chat-peer-toggle')?.click()
+  })
+  await settle()
 
   const cardLinks = () =>
     Array.from(container.querySelectorAll('a[href*="message="]'), (link) => ({
