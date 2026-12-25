@@ -34,6 +34,9 @@ type MessageComposerProps = {
   isSending: boolean
   isProcessingAttachments: boolean
   isMobile: boolean
+  // Turns the phone reply into one line. Screens that leave it out always show
+  // the tall form.
+  keyboardClosed?: boolean
   canInterrupt: boolean
   isInterrupting?: boolean
   attachments: readonly ComposerAttachment[]
@@ -65,6 +68,7 @@ export function MessageComposer({
   isSending,
   isProcessingAttachments,
   isMobile,
+  keyboardClosed = false,
   canInterrupt,
   isInterrupting = false,
   attachments,
@@ -99,9 +103,11 @@ export function MessageComposer({
     onDraftChange: handleDraftChange,
     onKeyDown,
   })
+  const isThin = isMobile && keyboardClosed && attachments.length === 0
+  const suggestionsShown = skillCompletion.isOpen && !isThin
   const isSessionConversationActive = useSessionConversationKeyboardActive()
   useDismissableLayer(
-    skillCompletion.isOpen && isSessionConversationActive,
+    suggestionsShown && isSessionConversationActive,
     skillCompletion.dismiss,
     [skillCompletion.textareaRef, skillCompletion.suggestionsRef],
   )
@@ -110,14 +116,19 @@ export function MessageComposer({
     const textarea = skillCompletion.textareaRef.current
     if (textarea === null) return
 
-    // Keeps the conversation from resizing, and so scrolling, while the text is
-    // measured.
-    const { form } = textarea
-    if (form !== null) form.style.minHeight = `${String(form.offsetHeight)}px`
-    textarea.style.height = 'auto'
-    // CSS caps the height, and the cap changes with the phone keyboard.
-    textarea.style.height = `${String(textarea.scrollHeight)}px`
-    if (form !== null) form.style.minHeight = ''
+    if (isThin) {
+      // CSS fixes the height of the one-line form.
+      textarea.style.height = ''
+    } else {
+      // Keeps the conversation from resizing, and so scrolling, while the text
+      // is measured.
+      const { form } = textarea
+      if (form !== null) form.style.minHeight = `${String(form.offsetHeight)}px`
+      textarea.style.height = 'auto'
+      // CSS caps the height, and the cap changes with the phone keyboard.
+      textarea.style.height = `${String(textarea.scrollHeight)}px`
+      if (form !== null) form.style.minHeight = ''
+    }
     if (focusDraft === draft) {
       textarea.focus()
       textarea.setSelectionRange(draft.length, draft.length)
@@ -131,7 +142,7 @@ export function MessageComposer({
     ) {
       textarea.scrollTop = textarea.scrollHeight
     }
-  }, [draft, focusDraft, isMobile])
+  }, [draft, focusDraft, isMobile, isThin])
 
   useLayoutEffect(() => {
     if (focusRequestId === null || !actionsSettled) return
@@ -202,6 +213,7 @@ export function MessageComposer({
       aria-busy={isProcessingAttachments}
       data-actions-settled={actionsSettled ? 'true' : 'false'}
       data-mobile={isMobile ? 'true' : undefined}
+      data-thin={isThin ? 'true' : undefined}
       onSubmit={handleSubmit}
       // The phone keyboard stays up, so that nothing moves under the press.
       onMouseDown={isMobile ? keepFieldFocused : undefined}
@@ -228,7 +240,7 @@ export function MessageComposer({
                 disabled={isInterrupting}
                 onClick={onInterrupt}
               >
-                <CircleStop aria-hidden="true" size={18} />
+                <CircleStop aria-hidden="true" size={isThin ? 22 : 18} />
               </Button>
             ) : null}
             {onSendWhenIdle === undefined ? null : (
@@ -273,12 +285,12 @@ export function MessageComposer({
           disabled={disabled}
           rows={isMobile ? 1 : 2}
           {...skillCompletionTextareaAttributes({
-            isOpen: skillCompletion.isOpen,
+            isOpen: suggestionsShown,
             id: skillCompletion.suggestionsId,
             selectedIndex: skillCompletion.selectedSkillIndex,
           })}
         />
-        {skillCompletion.isOpen ? (
+        {suggestionsShown ? (
           <SkillSuggestionList
             ref={skillCompletion.suggestionsRef}
             id={skillCompletion.suggestionsId}
@@ -287,6 +299,12 @@ export function MessageComposer({
             selectedIndex={skillCompletion.selectedSkillIndex}
             onSelect={skillCompletion.selectSkill}
           />
+        ) : null}
+        {isThin && draft !== '' ? (
+          // A textarea cannot end its text with an ellipsis.
+          <div className="composer-thin-text" aria-hidden="true">
+            {draft.replaceAll('\n', ' ')}
+          </div>
         ) : null}
       </Composer>
       <input

@@ -13,6 +13,12 @@
   background: var(--aw-bg-surface);
 }
 
+/* The phone reply while its keyboard is closed. It stays before the rule below,
+   whose bottom padding wins. */
+.conversation-composer[data-mobile='true'][data-thin='true'] {
+  padding: 6px 10px;
+}
+
 .conversation-composer[data-mobile='true']:not(:has(+ .session-usage-row)) {
   padding-bottom: max(30px, env(safe-area-inset-bottom));
 }
@@ -74,4 +80,75 @@
   height: 44px;
   min-height: 44px;
   font-size: 13px;
+}
+
+/* The one-line form. */
+.conversation-composer[data-thin='true'] .composer-shell .composer-box {
+  max-height: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+}
+
+/* Puts the buttons of the footer on the row of the text. */
+.conversation-composer[data-thin='true'] .composer-shell .composer-footer {
+  display: contents;
+}
+
+.conversation-composer[data-thin='true'] .composer-shell .composer-key-hint,
+.conversation-composer[data-thin='true']
+  .composer-shell
+  .composer-when-idle-button[data-slot='button'],
+.conversation-composer[data-thin='true']
+  .composer-shell
+  .mobile-interrupt-button
+  ~ .composer-send-button[data-slot='button'] {
+  display: none;
+}
+
+.conversation-composer[data-thin='true']
+  .composer-shell
+  .composer-add-button[data-slot='button'] {
+  order: -1;
+  background: transparent;
+}
+
+.conversation-composer[data-thin='true']
+  .composer-shell
+  .mobile-interrupt-button[data-slot='button'] {
+  color: var(--aw-text-body);
+}
+
+.conversation-composer[data-thin='true'] .composer-shell .composer-input-slot {
+  position: relative;
+  min-width: 0;
+}
+
+/* The text is drawn by `.composer-thin-text`. */
+.conversation-composer[data-thin='true']
+  .composer-shell
+  .composer-input-slot
+  textarea {
+  height: 44px;
+  overflow: hidden;
+  padding: 9px 12px;
+  border: 1px solid var(--aw-border-control);
+  border-radius: 0;
+  color: transparent;
+  line-height: 24px;
+}
+
+.conversation-composer[data-thin='true'] .composer-thin-text {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: 10px 13px;
+  color: var(--aw-text-primary);
+  font-size: 16px;
+  line-height: 24px;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

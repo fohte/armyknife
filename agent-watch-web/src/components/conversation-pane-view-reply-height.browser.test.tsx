@@ -151,11 +151,13 @@ async function render(
       }),
     )
   })
-  await act(async () => {
-    await vi.waitFor(() =>
-      find(`.composer-attachment:nth-child(${String(images)})`),
-    )
-  })
+  if (images > 0) {
+    await act(async () => {
+      await vi.waitFor(() =>
+        find(`.composer-attachment:nth-child(${String(images)})`),
+      )
+    })
+  }
   await nextFrames()
 }
 
@@ -318,6 +320,73 @@ it('returns to its usual height without the keyboard and grows again with it', a
     grown: true,
     closed: resting,
     reopened: opened,
+  })
+})
+
+// What shows of the reply box, and of the conversation's end.
+function replyRow() {
+  const scroll = find('.conversation-scroll')
+  return {
+    form: height('.conversation-composer'),
+    text: height(message),
+    buttons: Array.from(
+      find('.conversation-composer').querySelectorAll('button[aria-label]'),
+    )
+      .filter((button) => button.checkVisibility())
+      .map((button) => button.getAttribute('aria-label')),
+    skills: container.querySelectorAll('[role="option"]').length,
+    value: textarea().value,
+    fromBottom: Math.round(
+      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight,
+    ),
+  }
+}
+
+it('is one line without the keyboard and keeps the draft for the next opening', async () => {
+  const draft = `${lines(5)} /sample`
+  await render(draft, { images: 0, error: null })
+  const field = textarea()
+  const resting = replyRow()
+  await openKeyboard()
+  const opened = replyRow()
+  await closeKeyboard()
+  const closed = replyRow()
+  const text = find('.composer-thin-text')
+
+  const actual = () => ({
+    resting,
+    opened: {
+      grown: opened.text > resting.text,
+      buttons: opened.buttons,
+      skills: opened.skills,
+      value: opened.value,
+      fromBottom: opened.fromBottom,
+    },
+    closed,
+    sameField: textarea() === field,
+    cut: text.scrollWidth > text.clientWidth,
+  })
+  // 6px above the 44px row, 30px under it and 1px of border.
+  const row = {
+    form: 81,
+    text: 44,
+    buttons: ['Add attachment', 'Interrupt'],
+    skills: 0,
+    value: draft,
+    fromBottom: 0,
+  }
+  expect(actual()).toEqual({
+    resting: row,
+    opened: {
+      grown: true,
+      buttons: ['Add attachment', 'Interrupt', 'Send message'],
+      skills: 8,
+      value: draft,
+      fromBottom: 0,
+    },
+    closed: row,
+    sameField: true,
+    cut: true,
   })
 })
 

@@ -274,3 +274,45 @@ export const MobileWhenIdleButtonIsDisabled: Story = {
   },
   decorators: [mobileViewportDecorator],
 }
+
+export const MobileReplyRowIsEmpty: Story = {
+  name: 'The iPhone reply is one empty line while the keyboard is closed',
+  args: {
+    isMobile: true,
+    keyboardClosed: true,
+  },
+  decorators: [mobileViewportDecorator],
+}
+
+export const MobileReplyRowCutsALongDraft: Story = {
+  name: 'The one-line iPhone reply cuts a long draft with an ellipsis',
+  args: {
+    isMobile: true,
+    keyboardClosed: true,
+    draft:
+      'Add bounded retries to the request client.\nKeep the original error when all attempts fail.',
+  },
+  decorators: [mobileViewportDecorator],
+}
+
+export const MobileReplyRowWhileATurnRuns: Story = {
+  name: 'The one-line iPhone reply offers only Interrupt while a turn runs',
+  args: {
+    isMobile: true,
+    keyboardClosed: true,
+    canInterrupt: true,
+    draft: 'Update the example notes when you are done.',
+    onSendWhenIdle: () => undefined,
+  },
+  decorators: [mobileViewportDecorator],
+}
+
+export const MobileReplyWithAnImageStaysTall: Story = {
+  name: 'The iPhone reply stays tall with an image while the keyboard is closed',
+  args: {
+    isMobile: true,
+    keyboardClosed: true,
+    attachments: [typedImage],
+  },
+  decorators: [mobileViewportDecorator],
+}

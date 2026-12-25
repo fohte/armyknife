@@ -514,7 +514,8 @@ function press(selector: string) {
   })
 }
 
-const sendButton = '.conversation-composer [aria-label="Send message"]'
+// A button that every form of the reply box shows.
+const addButton = '.conversation-composer [aria-label="Add attachment"]'
 
 function boundsOf(selector: string) {
   return requireElement(
@@ -530,15 +531,15 @@ function isInPane(selector: string) {
   )
 }
 
-it('keeps the send button on a very short phone screen with the merge list open', () => {
+it('keeps the reply box on a very short phone screen with the merge list open', () => {
   renderWithPullRequests(260)
   press('.merge-band-line')
   const snapshot = () => ({
     mergeRows: container.querySelectorAll('.merge-band-row').length,
-    sendButtonVisible: isInPane(sendButton),
+    addButtonVisible: isInPane(addButton),
   })
 
-  expect(snapshot()).toEqual({ mergeRows: 9, sendButtonVisible: true })
+  expect(snapshot()).toEqual({ mergeRows: 9, addButtonVisible: true })
 })
 
 const phone = { screen: 'phone', isMobile: true, height: 450, rowHeight: 52 }
@@ -581,7 +582,7 @@ it.each([
       '.merge-band-line',
       '.pending-cards',
       '.conversation-status-band',
-      sendButton,
+      addButton,
     ]
     const snapshot = () => ({
       opened: opened.map((selector) =>
