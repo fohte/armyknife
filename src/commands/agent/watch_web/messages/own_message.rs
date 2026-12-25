@@ -552,8 +552,8 @@ mod tests {
     #[case::long_line(user(None, &"あ".repeat(201)), &"あ".repeat(200))]
     fn summarizes_a_message_in_one_line(#[case] message: ChatItem, #[case] text: &str) {
         assert_eq!(
-            own_message_entry(0, &message).map(|entry| entry.text),
-            Some(text.to_owned()),
+            serde_json::to_value(own_message_entry(0, &message)).unwrap(),
+            json!({ "id": "fixture-message", "index": 0, "text": text }),
         );
     }
 
