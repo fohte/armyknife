@@ -22,9 +22,11 @@ use crate::shared::human_in_the_loop::{
 };
 use crate::shared::repo_language::copier_answers_path_for_repo_at;
 
+mod base_branch;
 mod base_dir;
 mod post_submit;
 
+use base_branch::resolve_base_branch;
 use base_dir::{ExternalCalls, SubmitRequest, repo_identity_at, run_in_base_dir};
 use post_submit::{
     GitHubSeriesSync, PostSubmitProcessor, SubmitEffects, body_for_existing_pr_update,
@@ -375,23 +377,15 @@ async fn run_impl_with_review_language_context<
         _ => None,
     };
     ensure_expected_pr_target_matches(context.expected_pr_target, update_target)?;
-    let base = match (&args.base, &draft.frontmatter.base, update_target) {
-        (None, Some(recorded), None) => {
-            let lower_pr = gh_client
-                .get_pr_for_branch(&target.owner, &target.repo, recorded)
-                .await?;
-            if lower_pr.is_some_and(|pr| pr.state == PrState::Merged) {
-                eprintln!(
-                    "Warning: The pull request of the recorded base branch {recorded} is already merged; using the default branch."
-                );
-                None
-            } else {
-                Some(recorded.clone())
-            }
-        }
-        _ => args.base.clone(),
-    };
-    // Fire pre-pr-submit hook before any network call. The hook script can
+    let base = resolve_base_branch(
+        gh_client,
+        &target,
+        args.base.as_deref(),
+        draft.frontmatter.base.as_deref(),
+        update_target,
+    )
+    .await?;
+    // Fire pre-pr-submit hook before writing to GitHub. The hook script can
     // inspect the title/body and abort submission with a non-zero exit, which
     // lets users enforce custom rules (e.g., forbid cross-org issue links).
     let context = HookContext {
@@ -2655,6 +2649,14 @@ mod tests {
         "feature/lower",
         true
     )]
+    #[case::recorded_base_without_a_pr_is_not_stacked(
+        "stack-recorded-no-pr",
+        None,
+        Some("feature/no-pr"),
+        "feature/no-pr",
+        "feature/no-pr",
+        false
+    )]
     #[case::no_record_uses_the_default_branch("stack-unrecorded", None, None, "main", "", false)]
     #[case::merged_record_uses_the_default_branch(
         "stack-recorded-merged",
@@ -2677,9 +2679,11 @@ mod tests {
         let ctx = env.mock.repo(&env.owner, &env.repo);
         ctx.list_pull_requests_empty_for_branch("feature/top").await;
         ctx.list_pull_requests_with_merged("feature/merged").await;
-        ctx.list_pull_requests_empty_for_branch("feature/lower")
+        ctx.list_pull_requests_with(17, "Base change", "Body", "feature/lower")
             .await;
-        ctx.list_open_pull_requests_with(17, "Base change", "Body", "feature/lower")
+        ctx.list_pull_requests_empty_for_branch("feature/no-pr")
+            .await;
+        ctx.list_open_pull_requests_empty_for_branch("feature/no-pr")
             .await;
         ctx.pull_request(18).create().await;
         ctx.stack(1).get_empty_for_pull_request(17).await;
@@ -2765,6 +2769,83 @@ mod tests {
                 vec![serde_json::json!(expected_base)],
                 vec![Some(expected_hook_base.to_string())],
                 expected_stack_requests,
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn submit_ignores_the_recorded_base_when_updating_a_pr() {
+        let env = setup_test_env_with_existing_pr(
+            "owner",
+            "repo_submit_update_recorded_base",
+            "feature/top",
+            42,
+            ExistingPrBody::Text("Old body"),
+            "Updated body",
+        )
+        .await;
+        let draft_path = create_approved_draft(
+            &env.owner,
+            &env.repo,
+            "feature/top",
+            "Updated title",
+            "Updated body",
+        );
+        let mut draft = DraftFile::from_path(draft_path.clone()).expect("draft file");
+        draft.record_base("feature/lower").expect("record base");
+        draft.save_approval().expect("save approval");
+        let args = SubmitArgs {
+            filepath: Some(draft_path),
+            base: None,
+            draft: false,
+            no_review: false,
+        };
+        let spy = HookSpy::default();
+        let hook = |name: &str, env: &[(&str, &str)]| {
+            spy.record(name, env);
+            Ok(())
+        };
+        let client = env.mock.client();
+
+        let result = run_impl(
+            &args,
+            &client,
+            &hook,
+            noop_config,
+            no_current_repo,
+            &NoopPostSubmitProcessor,
+            no_vibe_access,
+        )
+        .await;
+
+        let requests: Vec<(String, String)> = env
+            .mock
+            .received_requests()
+            .await
+            .iter()
+            .map(|request| (request.method.to_string(), request.url.path().to_string()))
+            .collect();
+        let hook_bases: Vec<Option<String>> = spy
+            .calls()
+            .iter()
+            .map(|call| lookup(&call.env, EnvVars::pr_base_name()).map(str::to_string))
+            .collect();
+        let repo_path = "/repos/owner/repo_submit_update_recorded_base";
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                hook_bases,
+                requests,
+            ),
+            (
+                Ok(()),
+                vec![Some(String::new())],
+                vec![
+                    ("GET".to_string(), repo_path.to_string()),
+                    ("GET".to_string(), format!("{repo_path}/pulls")),
+                    ("PATCH".to_string(), format!("{repo_path}/pulls/42")),
+                ],
             ),
         );
     }
