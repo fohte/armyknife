@@ -173,7 +173,7 @@ impl<H: Host> Pass<'_, H> {
         let snapshot = self.host.snapshot().context("failed to list processes")?;
         let mut current_ids = HashMap::new();
         let owners = self.host.owners(&snapshot, &mut |ids| {
-            first_known_session(self.sessions_dir, &statuses, &mut current_ids, ids)
+            live_or_first_known_session(self.sessions_dir, &statuses, &mut current_ids, ids)
         })?;
         // Every start is read before the first `lsof` run, which takes long
         // enough for a PID to be reused.
@@ -420,6 +420,32 @@ pub(super) fn first_known_session(
         }
     }
     Ok(None)
+}
+
+/// Like [`first_known_session`], but a session that is neither paused nor ended
+/// wins: an agent started within another session inherits the outer variables,
+/// and what it starts must not be ended when the outer session is paused.
+fn live_or_first_known_session(
+    sessions_dir: &Path,
+    statuses: &HashMap<String, Option<SessionStatus>>,
+    current_ids: &mut HashMap<String, String>,
+    ids: Vec<String>,
+) -> Result<Option<String>> {
+    let mut first = None;
+    for id in ids {
+        let Some(owner) = first_known_session(sessions_dir, statuses, current_ids, vec![id])?
+        else {
+            continue;
+        };
+        if !matches!(
+            statuses.get(&owner),
+            Some(Some(SessionStatus::Paused | SessionStatus::Ended))
+        ) {
+            return Ok(Some(owner));
+        }
+        first.get_or_insert(owner);
+    }
+    Ok(first)
 }
 
 /// Returns the Crit daemons serving the session's links.

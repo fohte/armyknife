@@ -46,7 +46,7 @@ Once a session has been `Paused` and its record unchanged for a minute, sweep as
 
 A process whose working directory cannot be read is not signaled either.
 
-The variables are `CODEX_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, and `ARMYKNIFE_SESSION_ID` in the environment a process was started with. They are checked in this order, and the process belongs to the first session in the store they name. Sweep takes no other variable from it.
+The variables are `CODEX_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, and `ARMYKNIFE_SESSION_ID` in the environment a process was started with. The process belongs to the first session in the store they name, in this order. When ending processes, a named session that is neither `Paused` nor `Ended` comes first, as an agent started within another session inherits the outer variables. Sweep takes no other variable from it.
 
 A session kept for a connection is looked at again after the idle timeout, at least a minute, and one whose processes or connections could not be listed after five minutes. Both apply to the resident process, which asks each process once; a one-shot run looks once, and it or a restarted resident process asks again. Dry-run prints the processes instead of signaling them. A command ends before the first word that looks like a variable assignment, and values of options and headers whose names suggest a credential are redacted; other secrets in the arguments, such as a password in a URL, are printed.
 

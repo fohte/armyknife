@@ -71,8 +71,8 @@ impl Host for FakeHost {
         owner_of: &mut dyn FnMut(Vec<String>) -> Result<Option<String>>,
     ) -> Result<HashMap<u32, String>> {
         let mut owners = HashMap::new();
-        for &(pid, session) in &self.environments {
-            if let Some(owner) = owner_of(vec![session.to_string()])? {
+        for &(pid, sessions) in &self.environments {
+            if let Some(owner) = owner_of(sessions.split(',').map(str::to_string).collect())? {
                 owners.insert(pid, owner);
             }
         }
@@ -174,6 +174,12 @@ fn run(host: &FakeHost, sessions_dir: &Path, dry_run: bool, asked: &mut Asked) -
 #[case::server_and_its_worker(FakeHost::default(), Outcome::Done, &[20, 21], &["tcp", "unix", "cwd"])]
 #[case::nothing_to_end(
     FakeHost { environments: vec![(30, "running")], ..FakeHost::default() },
+    Outcome::Done,
+    &[],
+    &[],
+)]
+#[case::server_of_a_running_session_within_the_paused_one(
+    FakeHost { environments: vec![(20, "paused,running")], ..FakeHost::default() },
     Outcome::Done,
     &[],
     &[],
@@ -533,6 +539,28 @@ fn names_the_session_that_started_a_process(#[case] ids: &[&str], #[case] owner:
 
     let found =
         first_known_session(dir.path(), &statuses, &mut HashMap::new(), ids).expect("session");
+
+    assert_eq!(found.as_deref(), owner);
+}
+
+#[rstest]
+#[case::running_session_wins(&["paused", "running"], Some("running"))]
+#[case::first_of_paused_and_ended(&["paused", "ended"], Some("paused"))]
+#[case::first_of_ended_and_paused(&["ended", "paused"], Some("ended"))]
+#[case::unknown_id_falls_through(&["unknown", "paused"], Some("paused"))]
+fn names_the_session_a_process_is_ended_with(#[case] ids: &[&str], #[case] owner: Option<&str>) {
+    let dir = sessions();
+    save(
+        dir.path(),
+        "ended",
+        SessionStatus::Ended,
+        TimeDelta::hours(1),
+    );
+    let statuses = store::all_session_statuses_from(dir.path()).expect("statuses");
+    let ids = ids.iter().map(|id| id.to_string()).collect();
+
+    let found = live_or_first_known_session(dir.path(), &statuses, &mut HashMap::new(), ids)
+        .expect("session");
 
     assert_eq!(found.as_deref(), owner);
 }
