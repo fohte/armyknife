@@ -104,14 +104,14 @@ export function MessageComposer({
     const textarea = skillCompletion.textareaRef.current
     if (textarea === null) return
 
+    // Keeps the conversation from resizing, and so scrolling, while the text is
+    // measured.
+    const { form } = textarea
+    if (form !== null) form.style.minHeight = `${String(form.offsetHeight)}px`
     textarea.style.height = 'auto'
-    const maxHeight = Number.parseFloat(
-      window.getComputedStyle(textarea).maxHeight,
-    )
-    const height = Number.isFinite(maxHeight)
-      ? Math.min(textarea.scrollHeight, maxHeight)
-      : textarea.scrollHeight
-    textarea.style.height = `${String(height)}px`
+    // CSS caps the height, and the cap changes with the phone keyboard.
+    textarea.style.height = `${String(textarea.scrollHeight)}px`
+    if (form !== null) form.style.minHeight = ''
     if (focusDraft === draft) {
       textarea.focus()
       textarea.setSelectionRange(draft.length, draft.length)

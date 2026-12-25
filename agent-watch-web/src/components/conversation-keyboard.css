@@ -27,3 +27,66 @@
 .conversation-pane[data-keyboard] .conversation-composer[data-mobile='true'] {
   padding-bottom: 8px;
 }
+
+/* The reply grows to what the keyboard leaves, and only the conversation gives
+   way to it. */
+.conversation-pane[data-keyboard='reply'] .conversation-timeline-area {
+  overflow: hidden;
+}
+
+.conversation-pane[data-keyboard='reply'] .conversation-composer {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.conversation-pane[data-keyboard='reply']
+  .conversation-composer
+  .composer-shell {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.conversation-pane[data-keyboard='reply'] .conversation-composer .composer-box {
+  min-height: 0;
+  max-height: none;
+}
+
+/* The text gives up its height long before the attachments do. */
+.conversation-pane[data-keyboard='reply']
+  .conversation-composer
+  .composer-input-slot {
+  flex-direction: column;
+  flex-shrink: 1000;
+}
+
+.conversation-pane[data-keyboard='reply']
+  .conversation-composer
+  .composer-input-slot
+  textarea {
+  max-height: none;
+}
+
+/* The skill list stays below the top of the screen, over the upper part of a
+   tall reply if need be. `--below` is what sits under the reply box. */
+.conversation-pane[data-keyboard='reply']
+  .conversation-pane-body:has(.composer-skill-suggestions) {
+  container-type: size;
+}
+
+.conversation-pane[data-keyboard='reply']
+  .conversation-composer
+  .composer-skill-suggestions {
+  --below: 40px;
+  --height: clamp(180px, calc(100cqh - 100% + 10px - var(--below)), 280px);
+
+  bottom: min(100% - 10px, 100cqh - var(--below) - var(--height));
+  max-height: var(--height);
+}
+
+.conversation-pane[data-keyboard='reply']
+  .conversation-composer:has(~ .conversation-error)
+  .composer-skill-suggestions {
+  --below: 80px;
+}

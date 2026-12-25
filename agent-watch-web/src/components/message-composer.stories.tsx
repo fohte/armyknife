@@ -1,3 +1,8 @@
+import '#components/conversation-keyboard.css'
+import '#components/conversation-pane.css'
+import '#components/conversation-pane-view.css'
+import '#components/session-view-panel-stack.css'
+
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
 import type { SessionUsage } from '#agent-usage'
@@ -184,4 +189,52 @@ export const InterruptRequestIsSending: Story = {
     canInterrupt: true,
     isInterrupting: true,
   },
+}
+
+// The conversation screen in the height left above the phone keyboard.
+const replyTypedDecorator: Decorator = (Story) => (
+  <section
+    className="conversation-pane"
+    data-mobile="true"
+    data-keyboard="reply"
+    style={{ width: 'min(390px, 100%)', height: '508px', flex: 'none' }}
+  >
+    <div className="conversation-pane-body">
+      <div className="conversation-timeline-area" />
+      <Story />
+    </div>
+  </section>
+)
+
+const typedImage = {
+  id: 'typed-image',
+  name: 'sample.gif',
+  size: 1024,
+  previewUrl: 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=',
+}
+
+export const MobileReplyGrowsWithItsText: Story = {
+  name: 'The iPhone reply grows to show an image and five typed lines',
+  args: {
+    isMobile: true,
+    attachments: [typedImage],
+    draft: Array.from(
+      { length: 5 },
+      (_, index) => `Sample line ${String(index + 1)}`,
+    ).join('\n'),
+  },
+  decorators: [replyTypedDecorator],
+}
+
+export const MobileReplyScrollsInside: Story = {
+  name: 'The iPhone reply fills the screen and scrolls a longer text inside',
+  args: {
+    isMobile: true,
+    attachments: [typedImage],
+    draft: Array.from(
+      { length: 40 },
+      (_, index) => `Sample line ${String(index + 1)}`,
+    ).join('\n'),
+  },
+  decorators: [replyTypedDecorator],
 }
