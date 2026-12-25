@@ -27,6 +27,13 @@ beforeEach(() => {
     preview: 'Sample preview',
     elapsedSeconds: 18,
     unread: false,
+    kind: null,
+    task: null,
+    repo: 'sample/repo',
+    project: 'sample',
+    parent: null,
+    ancestorSessionIds: [],
+    pullRequest: null,
   }
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal(
