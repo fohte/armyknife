@@ -421,6 +421,8 @@ export function useConversationScroll({
   const onScroll = useCallback(() => {
     const scrollContainer = scrollRef.current
     if (scrollContainer === null) return
+    // A dip would shift the positions recorded here.
+    for (const dip of scrollContainer.getAnimations()) dip.cancel()
     if (
       programmaticScrollTopRef.current === scrollContainer.scrollTop &&
       !userScrollInputRef.current

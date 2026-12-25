@@ -280,6 +280,42 @@ it('ends the dip when a message arrives during it', async () => {
   expect(dips()).toEqual([])
 })
 
+it('ends the dip on a scroll, so a later update leaves the read row in place', async () => {
+  const rows = [...replies, ...numberedReplies(21)]
+  await render([first, ...rows])
+  // The first press leads to the only own message.
+  press('ArrowUp')
+  await nextFrames()
+  press('ArrowUp')
+  for (const dip of dips()) {
+    dip.pause()
+    dip.currentTime = 120
+  }
+  const scroll = find('.conversation-scroll')
+  // Native scroll anchoring would hold the row on its own.
+  scroll.style.overflowAnchor = 'none'
+  act(() => {
+    scroll.scrollTop = 300
+    scroll.dispatchEvent(new Event('scroll'))
+  })
+  const dipping = dips().length
+  const row = container.querySelectorAll('.chat-assistant-message')[15]
+  if (row === undefined) throw new Error('Missing row')
+  // Against the conversation, which a dip moves along with the row.
+  const top = () =>
+    row.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+  const before = top()
+
+  await render([
+    first,
+    { type: 'assistant', text: 'Sample late reply' },
+    ...rows,
+  ])
+
+  const actual = () => ({ dipping, moved: Math.trunc(top() - before) || 0 })
+  expect(actual()).toEqual({ dipping: 0, moved: 0 })
+})
+
 it('keeps dipping through a render that leaves the conversation as it was', async () => {
   await render([first, reply])
   press('ArrowUp')
@@ -333,6 +369,8 @@ it('dips once the list the pane loads shows nothing earlier', async () => {
     await nextFrames()
     if (container.querySelector('.chat-assistant-message') !== null) break
   }
+  // The scroll event of following the latest message would end the dip.
+  await nextFrames()
 
   const waiting = press('ArrowUp')
   await act(async () => {
