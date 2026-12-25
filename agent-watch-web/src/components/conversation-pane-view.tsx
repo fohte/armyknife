@@ -12,6 +12,7 @@ import {
 } from '#async-action-feedback'
 import { useAgentUsageContext } from '#components/agent-usage-context'
 import { ConversationLinkMissingNotice } from '#components/conversation-link-missing-notice'
+import { ConversationOwnMessageBand } from '#components/conversation-own-message-band'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import { ConversationSelectionReply } from '#components/conversation-selection-reply'
@@ -23,7 +24,10 @@ import { PendingCards } from '#components/pending-cards'
 import { PinnableSessionInfoColumn } from '#components/pinnable-session-info-column'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
 import { SessionInfoSheet } from '#components/session-info-sheet'
-import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
+import {
+  SessionLinkElapsedSecondsContext,
+  useSessionElapsedSecondsById,
+} from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
 import { SessionViewPanelStack } from '#components/session-view-panel-stack'
 import {
@@ -210,13 +214,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     resumeFollowingLatest()
     onBackToLatest()
   }, [onBackToLatest, resumeFollowingLatest])
-  const sessionElapsedSecondsById = useMemo(
-    () =>
-      new Map(
-        sessions.map(({ id, elapsedSeconds }) => [id, elapsedSeconds] as const),
-      ),
-    [sessions],
-  )
+  const sessionElapsedSecondsById = useSessionElapsedSecondsById(sessions)
   // Keep memoized message props stable while the App selection callback changes.
   const onSelectSessionRef = useRef(onSelectSession)
   onSelectSessionRef.current = onSelectSession
@@ -348,6 +346,10 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
               onDismiss={onDismissLinkedMessageMissing}
             />
           ) : null}
+          <ConversationOwnMessageBand
+            scrollRef={conversationScrollRef}
+            hidden={keyboard !== null}
+          />
           <ConversationTimeline
             actions={actionFeedback?.actions ?? []}
             hasActiveTool={activeTool != null}
