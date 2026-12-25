@@ -122,7 +122,12 @@ export function useHeldPromptActions({
           'cancel',
           isCancelResponse,
         )
-        if (result.isOk()) {
+        // Cancel returns the same message every time, and a failed one can be
+        // retried after another has restored it.
+        if (
+          result.isOk() &&
+          cache?.isPromptCancelled(queuedPromptId) !== true
+        ) {
           cache?.markPromptCancelled(queuedPromptId)
           prependSessionAttachments(sessionId, result.value.attachments)
           prependComposerDraftForSession(sessionId, result.value.content)

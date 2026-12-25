@@ -206,6 +206,53 @@ it('cannot cancel again a cancelled message that is still shown', async () => {
   expect(snapshot()).toEqual({ draft: 'Held text', disabled: [true, true] })
 })
 
+it('restores a message once when a failed Cancel is retried after another', async () => {
+  let cancelRequests = 0
+  await renderPane(
+    () => [heldMessage],
+    () => {
+      cancelRequests += 1
+      return cancelRequests === 1
+        ? jsonResponse({ error: 'connection lost' }, 500)
+        : jsonResponse({
+            ok: true,
+            content: 'Held text',
+            attachments: [
+              { name: 'example-notes.txt', size: 4, data: window.btoa('note') },
+            ],
+          })
+    },
+  )
+  await waitFor(() => document.querySelector('.chat-held-cancel') !== null)
+  await act(async () => userEvent.click(find('.chat-held-cancel')))
+  await waitFor(() => document.querySelector('.async-action-error') !== null)
+  await act(async () => userEvent.click(find('.chat-held-cancel')))
+  await waitFor(() => replyField().value !== '')
+
+  await act(async () =>
+    userEvent.click(
+      find('.async-action-item--toast .async-action-controls button'),
+    ),
+  )
+  const succeeded = () =>
+    document.querySelectorAll('.async-action-item--success').length
+  await waitFor(() => succeeded() === 2)
+
+  const snapshot = () => ({
+    succeeded: succeeded(),
+    draft: replyField().value,
+    attachments: Array.from(
+      document.querySelectorAll('.attachment-preview-item span'),
+      (element) => element.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    succeeded: 2,
+    draft: 'Held text',
+    attachments: ['example-notes.txt'],
+  })
+})
+
 it.each([
   {
     name: '⌘↵ holds the message until the session is idle',
