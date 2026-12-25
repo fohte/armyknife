@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 56] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 57] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -562,5 +562,11 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 56] = [
                 UPDATE watch_web_queued_prompt SET hold_state = 'undelivered'
                     WHERE session_id = NEW.session_id AND hold_state = 'held';
             END;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_queued_prompt_read_by_agent",
+        "ALTER TABLE watch_web_queued_prompt
+            ADD COLUMN read_by_agent INTEGER NOT NULL DEFAULT 0;
+        UPDATE watch_web_queued_prompt SET resolved = 1 WHERE hold_state = 'cancelled';",
     ),
 ];

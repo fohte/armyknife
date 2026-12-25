@@ -4,7 +4,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use super::super::super::ChatItem;
+use super::super::super::{ChatItem, queued_prompt};
 use super::super::cards::{CardKind, CardTimeline, TimedCard, cards_from_sources};
 use super::super::{ToolSummary, append_assistant_text_with_id, classifier, operation_target};
 use super::events::{ClaudeEffect, TimedClaudeEvent};
@@ -218,6 +218,12 @@ fn render_timed_event(
                 id,
                 rewind_id,
             } => {
+                // Claude Code keeps the text of a prompt its hook dropped in a system record.
+                if record.get("type").and_then(Value::as_str) == Some("system")
+                    && queued_prompt::names_cancelled(text, context.additions.queued_prompts)
+                {
+                    continue;
+                }
                 let marker = use_user_marker
                     .then_some(context.additions.user_marker)
                     .flatten();

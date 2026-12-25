@@ -203,6 +203,12 @@ pub fn run(args: &HookArgs) -> Result<()> {
     }
     let config_cache = new_hook_config_cache();
     let result = process_hook_event_with_config_cache(event, input.clone(), config_cache.clone())?;
+    if result == ProcessResult::PromptCancelled {
+        // Exit status 2 makes Claude Code drop this prompt and carry on.
+        eprintln!("This message was cancelled in watch-web.");
+        crate::shared::run_journal::finish_exit_code(2);
+        std::process::exit(2);
+    }
     if delegated_question::handle_pre_tool_use(
         event,
         args.engine,
@@ -240,7 +246,10 @@ pub fn run(args: &HookArgs) -> Result<()> {
     }
     let block_reason = match result {
         ProcessResult::StopBlocked(reason) => Some(reason),
-        ProcessResult::SessionSaved | ProcessResult::SessionEnded | ProcessResult::Skipped => None,
+        ProcessResult::SessionSaved
+        | ProcessResult::SessionEnded
+        | ProcessResult::Skipped
+        | ProcessResult::PromptCancelled => None,
     };
     let marker = if event == HookEvent::SessionStart && args.engine == Engine::Claude {
         store::watch_web_user_marker(&session_id)?
@@ -344,6 +353,8 @@ enum ProcessResult {
     SessionEnded,
     /// Event was skipped (e.g., resume session-start)
     Skipped,
+    /// The prompt was cancelled in watch-web before the agent read it.
+    PromptCancelled,
     /// Stop was blocked because the agent must report its reason for stopping.
     StopBlocked(String),
 }
@@ -609,6 +620,11 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         env,
         config_cache,
     } = context;
+    // Before anything else: a cancelled prompt must leave the session and pane untouched.
+    if event == HookEvent::UserPromptSubmit && watch_web::is_cancelled_prompt(sessions_dir, &input)
+    {
+        return Ok(ProcessResult::PromptCancelled);
+    }
     session_env::refresh(input.engine, &input.session_id);
 
     // Claude's SessionEnd can confirm termination; Codex's hook does not

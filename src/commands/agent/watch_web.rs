@@ -64,6 +64,7 @@ use crate::infra::tq::{TqEvent, TqEventSubscription};
 use crate::shared::env_var::EnvVars;
 use crate::shared::executable_replacement::{ExecutableIdentity, ReplacementWatch};
 pub(super) use enrichment_updates::EnrichmentUpdates;
+pub(super) use messages::queued_prompt::id_from_content as queued_prompt_id;
 use session_store_watcher::SessionStoreWatcher;
 
 #[derive(Args, Clone, PartialEq, Eq)]

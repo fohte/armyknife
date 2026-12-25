@@ -104,13 +104,45 @@ pub(crate) fn finish(
     Ok(())
 }
 
+/// Cancels a held message. Also `true` when it was already cancelled.
 pub(crate) fn cancel(sessions_dir: &Path, session_id: &str, id: i64) -> Result<bool> {
     let updated = connection(sessions_dir, session_id)?.execute(
-        "UPDATE watch_web_queued_prompt SET hold_state = 'cancelled'
-         WHERE session_id = ?1 AND id = ?2 AND hold_state = 'held'",
+        "UPDATE watch_web_queued_prompt SET hold_state = 'cancelled', resolved = 1
+         WHERE session_id = ?1 AND id = ?2 AND hold_state IN ('held', 'cancelled')",
         params![session_id, id],
     )?;
     Ok(updated == 1)
+}
+
+/// Cancels a message the agent has been handed but not read. Also `true` when it was already
+/// cancelled.
+pub(crate) fn cancel_handed_over(sessions_dir: &Path, session_id: &str, id: i64) -> Result<bool> {
+    let updated = connection(sessions_dir, session_id)?.execute(
+        "UPDATE watch_web_queued_prompt
+         SET hold_state = 'cancelled', resolved = 1, awaiting_turn = 0
+         WHERE session_id = ?1 AND id = ?2 AND read_by_agent = 0
+             AND (hold_state = 'cancelled' OR (hold_state IS NULL AND resolved = 0))",
+        params![session_id, id],
+    )?;
+    Ok(updated == 1)
+}
+
+/// Records that the agent is reading a message. `false` when it was cancelled first.
+pub(crate) fn mark_read(sessions_dir: &Path, session_id: &str, message_id: &str) -> Result<bool> {
+    let connection = connection(sessions_dir, session_id)?;
+    connection.execute(
+        "UPDATE watch_web_queued_prompt SET read_by_agent = 1
+         WHERE session_id = ?1 AND message_id = ?2 AND hold_state IS NOT 'cancelled'",
+        params![session_id, message_id],
+    )?;
+    // A cancelled message never leaves that state, so this check cannot race a cancel.
+    let cancelled: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM watch_web_queued_prompt
+         WHERE session_id = ?1 AND message_id = ?2 AND hold_state = 'cancelled')",
+        params![session_id, message_id],
+        |row| row.get(0),
+    )?;
+    Ok(!cancelled)
 }
 
 /// Marks every held message undelivered, for a session that will not become idle again.

@@ -8,7 +8,7 @@ use super::super::{ChatItem, ParentSession, UserContentPart, claude_content_text
 use super::append_text_with_user_marker_and_image_directory;
 use super::classifier::{marked_user_body, user_text_without_session_context};
 use crate::commands::agent::peer_message::extract_peer_message;
-use crate::commands::agent::store::WatchWebQueuedPrompt;
+use crate::commands::agent::store::{WatchWebPromptHold, WatchWebQueuedPrompt};
 
 #[derive(Clone)]
 pub(super) struct QueueReplayEvent {
@@ -33,6 +33,8 @@ enum QueueOperation {
     Enqueue,
     Dequeue,
     Remove,
+    /// A `remove` without text, for a prompt that a hook refused.
+    DropByHook,
     PopAll,
 }
 
@@ -55,6 +57,13 @@ impl QueueReplayEvent {
             let operation = match record.get("operation").and_then(Value::as_str) {
                 Some("enqueue") => QueueOperation::Enqueue,
                 Some("dequeue") => QueueOperation::Dequeue,
+                Some("remove")
+                    if record.get("content").is_none()
+                        && record.get("reason").and_then(Value::as_str)
+                            == Some("dropped_by_hook") =>
+                {
+                    QueueOperation::DropByHook
+                }
                 Some("remove") => QueueOperation::Remove,
                 Some("popAll") => QueueOperation::PopAll,
                 _ => return None,
@@ -68,7 +77,9 @@ impl QueueReplayEvent {
                     .get("content")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                QueueOperation::Dequeue | QueueOperation::PopAll => None,
+                QueueOperation::Dequeue | QueueOperation::DropByHook | QueueOperation::PopAll => {
+                    None
+                }
             };
             return Some(Self {
                 kind: QueueRecordKind::Operation(operation),
@@ -184,6 +195,22 @@ impl Queue {
                         self.removed.push_back(removed);
                     }
                 }
+                QueueOperation::DropByHook => {
+                    // A stale entry would make the next `dequeue` take it instead of its own.
+                    let index = self
+                        .pending
+                        .iter()
+                        .position(|prompt| self.is_cancelled(prompt))
+                        // Claude Code can omit prompt text when enqueuing peer messages.
+                        .or_else(|| {
+                            self.pending
+                                .iter()
+                                .position(|prompt| prompt.content.is_none())
+                        });
+                    if let Some(index) = index {
+                        self.pending.remove(index);
+                    }
+                }
                 QueueOperation::PopAll => {
                     self.pending.clear();
                     self.removed.clear();
@@ -274,6 +301,17 @@ impl Queue {
             .iter()
             .filter(|prompt| prompt.message_id.is_some() && !prompt.is_held_back())
             .all(|prompt| self.delivered_prompt_ids.contains(&prompt.id))
+    }
+
+    fn is_cancelled(&self, prompt: &PendingPrompt) -> bool {
+        prompt
+            .content
+            .as_deref()
+            .and_then(super::super::queued_prompt::id_from_content)
+            .and_then(|message_id| self.queued_prompt_ids_by_message_id.get(message_id))
+            .is_some_and(|&index| {
+                self.queued_prompts[index].hold == Some(WatchWebPromptHold::Cancelled)
+            })
     }
 
     fn consume_removed_prompt(&mut self, prompt: &str) -> bool {
@@ -412,10 +450,82 @@ mod tests {
     use rstest::rstest;
 
     use super::super::claude::ParserAdditions;
-    use crate::commands::agent::store::{WatchWebQueuedAttachment, WatchWebQueuedPrompt};
-    use crate::commands::agent::watch_web::messages::{
-        BackgroundTask, ChatItem, ParentSession, PeerDirection, UserContentPart,
+    use crate::commands::agent::store::{
+        WatchWebPromptHold, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
     };
+    use crate::commands::agent::watch_web::messages::{
+        BackgroundTask, ChatItem, EventKind, ParentSession, PeerDirection, UserContentPart,
+    };
+
+    fn cancelled_prompt(id: i64) -> WatchWebQueuedPrompt {
+        WatchWebQueuedPrompt {
+            resolved: true,
+            hold: Some(WatchWebPromptHold::Cancelled),
+            ..saved_prompt(id, "Cancelled request.")
+        }
+    }
+
+    #[rstest]
+    #[case::before_claude_code_drops_it(
+        indoc! {r#"
+            {"type":"queue-operation","operation":"enqueue","content":"Cancelled request.\n<!-- armyknife-queued-prompt-id:fixture-message-8 -->"}
+        "#},
+        vec![queued_user_at("Waiting request.", "2026-01-01T00:00:00+00:00")]
+    )]
+    #[case::dropped_without_text(
+        indoc! {r#"
+            {"type":"queue-operation","operation":"enqueue","content":"Cancelled request.\n<!-- armyknife-queued-prompt-id:fixture-message-8 -->"}
+            {"type":"queue-operation","operation":"enqueue","content":"Typed in the terminal."}
+            {"type":"queue-operation","operation":"remove","reason":"dropped_by_hook"}
+            {"type":"system","subtype":"informational","content":"Original prompt: Cancelled request.\n<!-- armyknife-queued-prompt-id:fixture-message-8 -->"}
+        "#},
+        vec![
+            queued_user("Typed in the terminal."),
+            queued_user_at("Waiting request.", "2026-01-01T00:00:00+00:00"),
+        ]
+    )]
+    #[case::the_next_dequeue_takes_the_following_prompt(
+        indoc! {r#"
+            {"type":"queue-operation","operation":"enqueue","content":"Cancelled request.\n<!-- armyknife-queued-prompt-id:fixture-message-8 -->"}
+            {"type":"queue-operation","operation":"enqueue","content":"Typed in the terminal."}
+            {"type":"queue-operation","operation":"remove","reason":"dropped_by_hook"}
+            {"type":"queue-operation","operation":"dequeue"}
+        "#},
+        vec![queued_user_at("Waiting request.", "2026-01-01T00:00:00+00:00")]
+    )]
+    #[case::dropped_by_a_dequeue(
+        indoc! {r#"
+            {"type":"queue-operation","operation":"enqueue","content":"Cancelled request.\n<!-- armyknife-queued-prompt-id:fixture-message-8 -->"}
+            {"type":"queue-operation","operation":"enqueue","content":"Typed in the terminal."}
+            {"type":"queue-operation","operation":"dequeue"}
+            {"type":"system","subtype":"informational","content":"Original prompt: Cancelled request.\n<!-- armyknife-queued-prompt-id:fixture-message-8 -->"}
+        "#},
+        vec![
+            queued_user("Typed in the terminal."),
+            queued_user_at("Waiting request.", "2026-01-01T00:00:00+00:00"),
+        ]
+    )]
+    #[case::other_informational_records_stay(
+        indoc! {r#"
+            {"type":"system","subtype":"informational","content":"Fixture notice."}
+        "#},
+        vec![
+            ChatItem::Event {
+                kind: EventKind::System,
+                text: "Fixture notice.".to_owned(),
+                failed: false,
+                timestamp: None,
+            },
+            queued_user_at("Waiting request.", "2026-01-01T00:00:00+00:00"),
+        ]
+    )]
+    fn a_cancelled_prompt_never_shows(#[case] transcript: &str, #[case] expected: Vec<ChatItem>) {
+        let prompts = [saved_prompt(7, "Waiting request."), cancelled_prompt(8)];
+
+        let (messages, _, resolved_ids) = parse_with_saved_prompts(transcript, &prompts, None);
+
+        assert_eq!((messages, resolved_ids), (expected, Vec::new()));
+    }
 
     #[rstest]
     #[case::dequeue_consumes_the_oldest_item(

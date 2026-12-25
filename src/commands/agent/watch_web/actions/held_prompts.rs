@@ -51,6 +51,11 @@ pub(super) async fn hold(
         })
     })
     .await?;
+    process_if_idle(state, sessions_dir, session_id);
+    Ok(())
+}
+
+fn process_if_idle(state: &ActionState, sessions_dir: PathBuf, session_id: String) {
     tokio::spawn(restart_when_idle::process_pending(
         sessions_dir,
         state.runtime.clone(),
@@ -60,7 +65,6 @@ pub(super) async fn hold(
         state.restart_shutdown.clone(),
         session_id,
     ));
-    Ok(())
 }
 
 /// Delivers a held message. Returns false when it was no longer held.
@@ -275,24 +279,36 @@ pub(super) async fn send_now(
     Ok(Json(Success::new()))
 }
 
-/// Takes a held message back. Repeating the request returns the same message again.
+/// Takes back a message the agent has not read. Repeating the request returns the same message.
+///
+/// Does not wait for the session action lock, which a Codex delivery keeps until the message is
+/// read.
 pub(super) async fn cancel(
     State(state): State<ActionState>,
     RoutePath((id, message_id)): RoutePath<(String, String)>,
 ) -> Result<Json<CancelSuccess>, ApiError> {
-    let _guard = lock_session_action(&state.session_action_locks, &id).await;
     let session = load_session(state.clone(), id).await?;
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let session_id = session.session_id;
-    let prompt = find(sessions_dir.clone(), session_id.clone(), message_id).await?;
-    if !matches!(
-        prompt.hold,
-        Some(WatchWebPromptHold::Held | WatchWebPromptHold::Cancelled)
-    ) {
+    let prompt = find(sessions_dir.clone(), session_id.clone(), message_id.clone()).await?;
+    let cancellable = match prompt.hold {
+        Some(WatchWebPromptHold::Held | WatchWebPromptHold::Cancelled) => true,
+        // Only Claude Code can drop a message it has queued, through its prompt hook.
+        None if session.engine == Engine::Claude && prompt.action_event_kind.is_none() => {
+            is_queued(&state, sessions_dir.clone(), session_id.clone(), &message_id).await?
+                // A concurrent cancel also takes the message off the screen.
+                || find(sessions_dir.clone(), session_id.clone(), message_id)
+                    .await?
+                    .hold
+                    == Some(WatchWebPromptHold::Cancelled)
+        }
+        _ => false,
+    };
+    if !cancellable {
         return Err(not_held());
     }
-    // Read before cancelling, so that an unreadable file leaves the message held.
+    // Read before cancelling, so that an unreadable file leaves the message as it was.
     let stored = prompt.attachments.clone();
     let attachments = tokio::task::spawn_blocking(move || attachments::restore(&stored))
         .await
@@ -302,20 +318,54 @@ pub(super) async fn cancel(
                 "cannot cancel because an attachment is unavailable: {error:#}"
             ))
         })?;
-    if prompt.hold == Some(WatchWebPromptHold::Held) {
+    if prompt.hold != Some(WatchWebPromptHold::Cancelled) {
         let prompt_id = prompt.id;
-        let cancelled =
-            run_blocking(move || held_prompts::cancel(&sessions_dir, &session_id, prompt_id))
-                .await?;
+        let handed_over = prompt.hold.is_none();
+        let cancelled = run_blocking({
+            let sessions_dir = sessions_dir.clone();
+            let session_id = session_id.clone();
+            move || {
+                if handed_over {
+                    held_prompts::cancel_handed_over(&sessions_dir, &session_id, prompt_id)
+                } else {
+                    held_prompts::cancel(&sessions_dir, &session_id, prompt_id)
+                }
+            }
+        })
+        .await?;
         if !cancelled {
             return Err(not_held());
         }
+        // A cancelled delivery starts no turn, so an idle session may emit no further event.
+        process_if_idle(&state, sessions_dir, session_id);
     }
     Ok(Json(CancelSuccess {
         ok: true,
         content: prompt.content,
         attachments,
     }))
+}
+
+/// Whether the conversation still shows the message as queued. The transcript can show that the
+/// agent read it even when the hook failed to record that.
+async fn is_queued(
+    state: &ActionState,
+    sessions_dir: PathBuf,
+    session_id: String,
+    message_id: &str,
+) -> Result<bool, ApiError> {
+    let message_loaders = state.message_loaders.clone();
+    let message_id = message_id.to_owned();
+    run_blocking(move || {
+        super::super::messages::conversation_shows_queued_prompt(
+            &session_id,
+            |id| store::load_session_from(&sessions_dir, id),
+            |id| store::watch_web_user_marker_from(&sessions_dir, id),
+            &message_loaders,
+            &message_id,
+        )
+    })
+    .await
 }
 
 async fn find(

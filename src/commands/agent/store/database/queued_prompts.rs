@@ -22,11 +22,16 @@ pub(crate) struct WatchWebQueuedPrompt {
 }
 
 impl WatchWebQueuedPrompt {
-    /// Whether the server has kept the message back, so no transcript holds it.
+    /// Whether no transcript will show the message as delivered, because the server kept it back
+    /// or it was cancelled.
     pub(crate) fn is_held_back(&self) -> bool {
         matches!(
             self.hold,
-            Some(WatchWebPromptHold::Held | WatchWebPromptHold::Undelivered)
+            Some(
+                WatchWebPromptHold::Held
+                    | WatchWebPromptHold::Undelivered
+                    | WatchWebPromptHold::Cancelled
+            )
         )
     }
 }
