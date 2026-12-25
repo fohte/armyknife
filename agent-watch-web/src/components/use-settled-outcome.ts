@@ -42,19 +42,29 @@ export function useSettledOutcome({
   }, [cards, key])
   const lookup = useReference(cards, key)
 
-  const knownRef = useRef<{ key: string; at: string } | null>(null)
+  const knownRef = useRef<{
+    key: string
+    at: string
+    question: ReturnType<typeof findEndedQuestion>
+  } | null>(null)
   if (!settled) {
     knownRef.current = null
     return null
   }
   if (knownRef.current?.key !== item.key) {
-    knownRef.current = { key: item.key, at: new Date().toISOString() }
+    knownRef.current = {
+      key: item.key,
+      at: new Date().toISOString(),
+      question: undefined,
+    }
   }
+  // The first result stays: the same question may be asked, and answered, again.
+  knownRef.current.question ??= findEndedQuestion(messages, card)
 
   return settledOutcome({
     kind: waiting.kind,
     card: lookup?.status === 'found' ? lookup.value : undefined,
-    question: findEndedQuestion(messages, card),
+    question: knownRef.current.question,
     closedAt:
       waiting.kind === 'Merge'
         ? findItemPullRequest(sessions, item)?.pullRequest.closedAt

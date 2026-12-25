@@ -48,6 +48,8 @@ let cardSeqs: readonly number[]
 let otherCards: readonly ChatItem[]
 // What a lookup of proposals and to-dos finds.
 let cardRecords: readonly ReferencedCard[]
+// Whether the web can approve and reject permission requests.
+let offersPermission: boolean
 let chatMessages: readonly ChatItem[]
 let replyText: string
 
@@ -108,7 +110,10 @@ function askingSession(requestId?: string): Session {
   }
 }
 
-function askedQuestion(requestId?: string): ChatItem {
+function askedQuestion(
+  requestId?: string,
+  answer: string | null = null,
+): Extract<ChatItem, { type: 'question' }> {
   return {
     type: 'question',
     ...(requestId === undefined ? {} : { requestId }),
@@ -117,7 +122,7 @@ function askedQuestion(requestId?: string): ChatItem {
         question: 'Which sample region?',
         choices: [{ label: 'East' }, { label: 'West' }],
         multi_select: false,
-        answer: null,
+        answer,
       },
     ],
   }
@@ -256,6 +261,9 @@ const fetchMock: typeof fetch = (input, init) => {
       json({
         message: true,
         answerQuestion: true,
+        ...(offersPermission
+          ? { permission: { approve: true, reject: true } }
+          : {}),
         interrupt: false,
         openInTerminal: false,
         rewind: false,
@@ -481,6 +489,7 @@ beforeEach(() => {
   cardSeqs = [1, 2]
   otherCards = []
   cardRecords = []
+  offersPermission = false
   chatMessages = []
   replyText = 'First reply'
   window.history.replaceState(null, '', '/')
@@ -917,7 +926,9 @@ it.each([
         {
           question: 'Which sample region?',
           choices: [{ label: 'East' }, { label: 'West' }],
-          multi_select: true,
+          // A number key answers only a lone question that takes one choice,
+          // and a choice picked without being sent needs more than one.
+          multi_select: picked,
           answer: given,
         },
       ],
@@ -1033,7 +1044,167 @@ it('keeps the comment of a settled to-do open and its buttons shut', async () =>
   expect(actual()).toEqual({ disabled: [true, true], typing: true })
 })
 
+it('keeps how a question ended while the same one is asked and answered again', async () => {
+  cardSeqs = []
+  const ended = { ...askedQuestion(), cancelled: true }
+  chatMessages = [askedQuestion('sample-request')]
+  await render([askingSession('sample-request'), session('b', [1])])
+  await focus(replyField)
+  chatMessages = [ended]
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  const timedOut = readSettled().band
+  chatMessages = [ended, askedQuestion('sample-request-again')]
+  await publish([askingSession('sample-request-again'), session('b', [1])])
+  const askedAgain = readSettled().band
+  chatMessages = [ended, askedQuestion(undefined, 'West')]
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  const bands = () => ({
+    timedOut,
+    askedAgain,
+    answeredAgain: readSettled().band,
+  })
+  expect(bands()).toEqual({
+    timedOut: 'Question · no answer now',
+    askedAgain: 'Question · no answer now',
+    answeredAgain: 'Question · no answer now',
+  })
+})
+
+it.each([
+  {
+    name: 'a question',
+    waiting: askingSession(),
+    message: askedQuestion(),
+    band: 'Question · answered now',
+  },
+  {
+    name: 'a permission request',
+    waiting: waitingFor({
+      kind: 'Approve',
+      requestId: 'sample-request',
+      tool: 'Bash',
+    }),
+    message: {
+      type: 'permission' as const,
+      requestId: 'sample-request',
+      tool: 'Bash',
+      description: 'Run the sample script',
+    },
+    band: 'Approve · answered now',
+  },
+])(
+  'adds no control to $name that could not be answered here once settled',
+  async ({ waiting, message, band }) => {
+    cardSeqs = []
+    chatMessages = [message]
+    await render([waiting, session('b', [1])])
+    await focus(replyField)
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+    const actual = () => ({
+      band: readSettled().band,
+      controls: container.querySelectorAll(
+        '.inbox-item-pane :is(.chat-question-composer, .chat-question-actions, .permission-actions)',
+      ).length,
+    })
+    expect(actual()).toEqual({ band, controls: 0 })
+  },
+)
+
+it('starts no command from a settled card, and leaves a count to be cancelled', async () => {
+  respondToOperation = () => Promise.resolve(json({ cwd: '~/src/example' }))
+  cardSeqs = []
+  otherCards = [
+    {
+      type: 'todo',
+      seq: 1,
+      title: 'Check a 1',
+      detail: [
+        '```sh\necho first\n```',
+        '```sh\necho second\n```',
+        'Then `! echo inline`.',
+      ].join('\n\n'),
+      completed: false,
+      resolution: null,
+      comment: null,
+      createdAt: '2020-01-01T00:00:00.000Z',
+    },
+  ]
+  replyText = '```sh\necho reply\n```'
+  await render([session('a', [1]), session('b', [1])])
+  await clickElement(element('.chat-todo-card .code-block-run-button'))
+  await focus(replyField)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  await clickElement(element('.chat-todo-card .command-code'))
+
+  const disabled = (selector: string) =>
+    document.querySelector<HTMLButtonElement>(selector)?.disabled ?? null
+  const actual = () => ({
+    cardRun: disabled('.chat-todo-card .code-block-run-button'),
+    inlineRun: disabled('.command-frame-run'),
+    replyRun: disabled('.inbox-item-pane-reply .code-block-run-button'),
+    cancel: disabled('.chat-todo-card .code-block-cancel-button'),
+  })
+  expect(actual()).toEqual({
+    cardRun: true,
+    inlineRun: true,
+    replyRun: false,
+    cancel: false,
+  })
+})
+
+it('keeps the row of a settled item between its neighbours', async () => {
+  // Newest first, so that the sessions are listed as a, b, c.
+  const waitingSince = (id: string, second: number): Session => ({
+    ...session(id, []),
+    kind: 'Todo',
+    waitingItems: [
+      {
+        kind: 'Todo',
+        since: `2020-01-01T00:00:0${String(second)}.000Z`,
+        seq: 1,
+        title: `Check ${id} 1`,
+      },
+    ],
+  })
+  const a = waitingSince('a', 3)
+  const b = waitingSince('b', 2)
+  const c = waitingSince('c', 1)
+  cardSeqs = [1]
+  await render([a, b, c])
+  await press('j')
+  await focus(replyField)
+  await publish([a, session('b', [], 'in_progress'), c])
+
+  const actual = () => ({
+    rows: Array.from(
+      container.querySelectorAll('[data-session-row] .inbox-item-title'),
+      (title) => title.textContent,
+    ),
+    selected: readScreen().selectedRow,
+  })
+  expect(actual()).toEqual({
+    rows: ['Check a 1', 'Check b 1', 'Check c 1'],
+    selected: 'Check b 1',
+  })
+})
+
+it('shuts the way into crit from a settled review', async () => {
+  cardSeqs = []
+  await render([reviewSession(false), session('b', [1])])
+  await focus(replyField)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  const actual = () => ({
+    band: readSettled().band,
+    disabled: button('Review in crit →').disabled,
+  })
+  expect(actual()).toEqual({ band: 'Review · reviewed now', disabled: true })
+})
+
 it('shuts the buttons of a permission approved elsewhere', async () => {
+  offersPermission = true
   cardSeqs = []
   chatMessages = [
     {

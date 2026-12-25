@@ -2,7 +2,7 @@ import '#components/conversation-card.css'
 import '#components/permission-card.css'
 
 import { Button } from '@fohte/ui/button'
-import { useContext } from 'react'
+import { useContext, useRef } from 'react'
 
 import { OpenInTerminalAction } from '#components/open-in-terminal-action'
 import { formatPermissionCommand } from '#components/permission-command'
@@ -60,9 +60,10 @@ export function PermissionCard({
   const canReject =
     message.requestId !== undefined && actions?.permission?.reject === true
   const isSettled = useContext(SettledCardContext) !== null
-  // A settled request is offered no action any more, and keeps its buttons.
-  const hasPermissionActions =
-    canApprove || canReject || (isSettled && message.requestId !== undefined)
+  // A settled card keeps the buttons it had, and gains none.
+  const offeredRef = useRef(false)
+  if (!isSettled) offeredRef.current = canApprove || canReject
+  const hasPermissionActions = offeredRef.current
   const matchingPendingAction = pendingAction
   const permissionIdentity =
     message.requestId === undefined ? null : { requestId: message.requestId }

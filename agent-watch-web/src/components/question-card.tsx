@@ -111,6 +111,15 @@ export function QuestionCard({
     canAnswer &&
     singleChoiceQuestion !== undefined &&
     !isLocked
+  // A settled card keeps the controls it had, and gains none.
+  const controlsRef = useRef({ composer: false, actions: false })
+  if (!isSettled) {
+    controlsRef.current = {
+      composer: canAnswer,
+      actions: canAnswer && !resolved,
+    }
+  }
+  const controls = controlsRef.current
 
   const answers = () =>
     Object.fromEntries(
@@ -434,7 +443,7 @@ export function QuestionCard({
               })}
             </div>
             {/* Stays once settled, so what is being typed keeps the focus. */}
-            {canAnswer || isSettled ? (
+            {controls.composer ? (
               <div className="chat-question-composer">
                 <label htmlFor={draftId}>Or enter your own answer</label>
                 <textarea
@@ -462,7 +471,7 @@ export function QuestionCard({
         )
       })}
       {sendFailed ? <QuestionSendError /> : null}
-      {(canAnswer && !resolved) || isSettled ? (
+      {controls.actions ? (
         <div className="chat-question-actions">
           <Button
             type="button"

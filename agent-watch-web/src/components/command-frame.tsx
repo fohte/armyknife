@@ -2,7 +2,7 @@ import '#components/syntax-code-block.css'
 import '#components/command-frame.css'
 
 import { LoaderCircle, Play, TextAlignStart, X } from 'lucide-react'
-import type { ComponentProps } from 'react'
+import { type ComponentProps, useContext } from 'react'
 
 import { CodeBlockCopyButton } from '#components/code-block-copy-button'
 import {
@@ -13,6 +13,7 @@ import {
 } from '#components/code-block-toolbar'
 import { CommandOutput } from '#components/command-output'
 import { keepFocusOnRemoval } from '#components/keep-focus-on-removal'
+import { SettledCardContext } from '#components/settled-card-context'
 import type { CopyStatus } from '#components/use-copy-to-clipboard'
 
 type CommandFrameProps = Omit<ComponentProps<'div'>, 'children'> & {
@@ -41,6 +42,7 @@ export function CommandFrame({
   const result = ended === null ? null : describeEndedRun(ended)
   const live = state.status === 'running' || state.status === 'cancelling'
   const output = runOutput(state)
+  const isSettled = useContext(SettledCardContext) !== null
   return (
     <div
       {...props}
@@ -114,6 +116,7 @@ export function CommandFrame({
             type="button"
             className="command-frame-run"
             ref={run.runButtonRef}
+            disabled={isSettled}
             onClick={run.onRun}
           >
             <Play size={13} aria-hidden="true" />

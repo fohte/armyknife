@@ -34,7 +34,8 @@ export type SettledOutcome = {
 type QuestionMessage = Extract<ChatItem, { type: 'question' }>
 
 // The latest question of the conversation that asks what `asked` asked, once it
-// no longer waits. A waiting one has its request ID.
+// has a result: an answer, or that it ended without one. A waiting one has its
+// request ID, or neither of those.
 export function findEndedQuestion(
   messages: readonly ChatItem[],
   asked: ChatItem | undefined,
@@ -47,7 +48,11 @@ export function findEndedQuestion(
     (message): message is QuestionMessage =>
       message.type === 'question' && prompts(message) === wanted,
   )
-  return latest?.requestId === undefined ? latest : undefined
+  if (latest === undefined || latest.requestId !== undefined) return undefined
+  const ended =
+    latest.cancelled === true ||
+    latest.questions.some(({ answer }) => answer !== null)
+  return ended ? latest : undefined
 }
 
 // Falls back to the usual word of the kind while its result is not known.
