@@ -98,12 +98,14 @@ function replyField(): HTMLTextAreaElement {
   return field
 }
 
-// Renders the conversation, with `respond` answering the POST requests. Returns
-// a function that replaces the pane, as reselecting the session does.
+// Renders the conversation, with `respond` answering the POST requests. With
+// `linked`, it opens on a link to an older range that holds those messages.
+// Returns a function that replaces the pane, as reselecting the session does.
 async function renderPane(
   messages: () => ChatItem[],
   respond: (url: string, body: unknown) => Response | Promise<Response>,
   shownSession: Session = session,
+  linked?: ChatItem[],
 ) {
   vi.stubGlobal(
     'fetch',
@@ -115,13 +117,15 @@ async function renderPane(
         return Promise.resolve(respond(url, body))
       }
       if (url.includes('/messages?')) {
-        const current = messages()
+        const around = url.includes('around=')
+        const current = around && linked !== undefined ? linked : messages()
+        const start = around || linked === undefined ? 0 : 10
         return Promise.resolve(
           jsonResponse({
             messages: current,
             backgroundTasks: [],
-            start: 0,
-            total: current.length,
+            start,
+            total: linked === undefined ? current.length : 11,
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
           }),
@@ -142,6 +146,11 @@ async function renderPane(
               <ConversationPane
                 key={paneKey}
                 session={shownSession}
+                linkedMessage={
+                  linked === undefined
+                    ? null
+                    : { id: 'linked', onConsumed: () => undefined }
+                }
                 shouldSkipSessionTreeFetch
                 initialSessionTree={[]}
                 refreshKey={0}
@@ -573,4 +582,85 @@ it('does not bring back a message cancelled before its send has finished', async
     resolveSend(jsonResponse({ ok: true, queuedPromptId: sentId }))
     await send
   })
+})
+
+it('counts a message still being sent and disables its buttons', async () => {
+  let resolveSend: (response: Response) => void = () => undefined
+  const send = new Promise<Response>((resolve) => {
+    resolveSend = resolve
+  })
+  await renderPane(
+    () => [queuedMessage('first')],
+    () => send,
+  )
+  await waitFor(() => document.querySelector('.chat-held-actions') !== null)
+  await act(async () => userEvent.fill(replyField(), 'A message'))
+  await act(async () => userEvent.keyboard('{Enter}'))
+  await waitFor(() => rowButtons().length === 2)
+
+  expect(rowButtons()).toEqual([
+    ['Cancel'],
+    ['Send all 2 now (disabled)', 'Cancel (disabled)'],
+  ])
+  await act(async () => {
+    resolveSend(jsonResponse({ ok: true, queuedPromptId: 'sent-prompt' }))
+    await send
+  })
+})
+
+it('disables only the row being cancelled, then offers Send now on the one left', async () => {
+  let listed = ['first', 'second']
+  let resolveCancel: (response: Response) => void = () => undefined
+  const cancel = new Promise<Response>((resolve) => {
+    resolveCancel = resolve
+  })
+  await renderPane(
+    () => listed.map(queuedMessage),
+    () => cancel,
+  )
+  await waitFor(() => rowButtons().length === 2)
+
+  await act(async () => userEvent.click(find('.chat-held-cancel')))
+  const during = rowButtons()
+  listed = ['second']
+  await act(async () => {
+    resolveCancel(jsonResponse({ ok: true, content: 'first', attachments: [] }))
+    await cancel
+  })
+  await waitFor(() => rowButtons().length === 1)
+
+  const snapshot = () => ({ during, after: rowButtons() })
+  expect(snapshot()).toEqual({
+    during: [['Cancel (disabled)'], ['Send all 2 now', 'Cancel']],
+    after: [['Send now', 'Cancel']],
+  })
+})
+
+it.each([
+  {
+    name: 'counts the queued messages of every loaded range',
+    latestId: 'second',
+    buttons: [['Cancel'], ['Send all 2 now', 'Cancel']],
+  },
+  {
+    name: 'counts a queued message shown in two ranges once',
+    latestId: 'first',
+    buttons: [
+      ['Send now', 'Cancel'],
+      ['Send now', 'Cancel'],
+    ],
+  },
+])('$name', async ({ latestId, buttons }) => {
+  await renderPane(
+    () => [queuedMessage(latestId)],
+    cancelledResponse,
+    session,
+    [
+      { type: 'assistant', id: 'linked', text: 'Linked' },
+      queuedMessage('first'),
+    ],
+  )
+  await waitFor(() => rowButtons().length === 2)
+
+  expect(rowButtons()).toEqual(buttons)
 })
