@@ -76,7 +76,6 @@ fn record_with(
         let mut current_ids = HashMap::new();
         let mut owner_of = |ids: Vec<String>| {
             for id in ids {
-                // Whatever set the variable, this is not a session ID.
                 if store::validate_session_id(&id).is_err() {
                     continue;
                 }
@@ -120,8 +119,11 @@ fn record_with(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use chrono::DateTime;
     use rstest::rstest;
+    use serde_json::json;
     use tempfile::TempDir;
 
     use super::*;
@@ -136,16 +138,16 @@ mod tests {
         }
     }
 
+    fn session(session_id: &str, status: SessionStatus) -> Session {
+        Session {
+            session_id: session_id.to_string(),
+            status,
+            ..deferred_stop_delegate()
+        }
+    }
+
     fn save(sessions_dir: &Path, session_id: &str, status: SessionStatus) {
-        store::save_session_to(
-            sessions_dir,
-            &Session {
-                session_id: session_id.to_string(),
-                status,
-                ..deferred_stop_delegate()
-            },
-        )
-        .expect("save session");
+        store::save_session_to(sessions_dir, &session(session_id, status)).expect("save session");
     }
 
     fn saved(sessions_dir: &Path) -> Found {
@@ -185,12 +187,18 @@ mod tests {
     #[case::running_session_keeps_its_process(&["running", "paused"], None)]
     #[case::unknown_id_falls_through(&["unknown", "paused"], Some("paused"))]
     #[case::invalid_id_falls_through(&["../invalid", "paused"], Some("paused"))]
+    #[case::rewound_id_names_the_session_that_replaced_it(&["rewound"], Some("paused"))]
     fn saves_each_process_under_the_session_that_started_it(
         #[case] ids: &[&str],
         #[case] owner: Option<&str>,
     ) {
         let dir = TempDir::new().expect("temp dir");
-        save(dir.path(), "paused", SessionStatus::Paused);
+        store::save_rewind_sessions(
+            dir.path(),
+            &session("rewound", SessionStatus::Ended),
+            &session("paused", SessionStatus::Paused),
+        )
+        .expect("rewind session");
         save(dir.path(), "running", SessionStatus::Running);
 
         record_processes(dir.path(), &[ids], None, false);
@@ -201,6 +209,40 @@ mod tests {
                 .map(|owner| (owner.to_string(), vec![process(0)]))
                 .into_iter()
                 .collect(),
+        );
+    }
+
+    #[rstest]
+    fn tells_the_finder_which_crit_daemons_serve_each_session() {
+        let dir = TempDir::new().expect("temp dir");
+        let crit_dir = dir.path().join("crit");
+        fs::create_dir_all(&crit_dir).expect("create crit dir");
+        // This process stands in for a live daemon.
+        let pid = std::process::id();
+        fs::write(
+            crit_dir.join("fixture.json"),
+            json!({ "pid": pid, "port": 41001 }).to_string(),
+        )
+        .expect("write daemon registration");
+        store::save_session_to(
+            dir.path(),
+            &Session {
+                crit_urls: vec!["http://127.0.0.1:41001/review".to_string()],
+                ..session("paused", SessionStatus::Paused)
+            },
+        )
+        .expect("save session");
+        let mut serving = HashMap::new();
+
+        record_with(dir.path(), &crit_dir, None, false, |_, daemons| {
+            serving = daemons.clone();
+            Ok(Found::new())
+        })
+        .expect("record");
+
+        assert_eq!(
+            serving,
+            HashMap::from([("paused".to_string(), HashSet::from([pid]))]),
         );
     }
 

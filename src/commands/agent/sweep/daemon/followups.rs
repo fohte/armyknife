@@ -208,7 +208,8 @@ impl Followups {
         // Redelivery is the pass that awaits background task processes.
         let task_sessions = self.jobs.awaiting(Pass::Redelivery, pid);
         self.jobs.stop_awaiting(pid, |pass| match pass {
-            Pass::DeadSession => after(now, EXIT_GRACE),
+            // Exits close together are then handled by one look at the processes.
+            Pass::DeadSession | Pass::LeftoverProcesses => after(now, EXIT_GRACE),
             _ => Some(now),
         });
         // A task can end, leaving its session idle, with no record changing.
@@ -914,7 +915,7 @@ mod tests {
         let root = TempDir::new().expect("temp dir");
         let mut followups = followups(root.path());
         let now = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
-        for pass in [Pass::DeadSession, Pass::Redelivery] {
+        for pass in [Pass::DeadSession, Pass::LeftoverProcesses, Pass::Redelivery] {
             followups.jobs.watch(pass, "fixture-waiting", [4242]);
         }
         followups
@@ -927,11 +928,13 @@ mod tests {
             (
                 followups.jobs.take_due(Pass::Redelivery, now),
                 followups.jobs.take_due(Pass::DeadSession, now),
+                followups.jobs.take_due(Pass::LeftoverProcesses, now),
                 followups.next_deadline(),
                 followups.awaited_exits().collect::<Vec<_>>(),
             ),
             (
                 vec!["fixture-waiting".to_string()],
+                vec![],
                 vec![],
                 after(now, EXIT_GRACE),
                 vec![4343],

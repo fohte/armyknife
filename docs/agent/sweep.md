@@ -66,7 +66,7 @@ Set `agent.auto_pause.enabled: false` to disable automatic shutdown of idle `Sto
 - **Wait checks** run at daemon start, when a session with wait targets stops, and when a pull request it waits on changes. Targets that remain unsettled are checked again every five minutes.
 - **Notification retries** run when a session's status changes, a wait check saves a message, or a background task's process exits. A failed retry waits for the next such event.
 - **Local link cleanup** runs five minutes after a link is added and when the Crit daemon serving one exits. Other web UI servers are not waited on, so their links are cleared only at those times or at daemon start.
-- **Leftover processes** are looked for a minute after a session becomes `Paused`, when a listed process exits, and at daemon start, for every `Paused` session.
+- **Leftover processes** are looked for a minute after a session becomes `Paused` or a listed process exits, and at daemon start, for every `Paused` session.
 - **Review marker cleanup** runs when the processes holding a review exit.
 - **Temporary directory cleanup** runs a minute after a session ends. The directory of a deleted record is removed once it is old; other directories without a record are removed only at daemon start.
 
