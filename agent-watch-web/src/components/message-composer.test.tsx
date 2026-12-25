@@ -247,7 +247,7 @@ it('grows with the draft and scrolls after reaching half the viewport', () => {
   )
   const snapshotHeight = () => ({
     maxHeight,
-    height: Number.parseFloat(textarea.style.height),
+    height: Math.round(textarea.getBoundingClientRect().height),
     overflowY: window.getComputedStyle(textarea).overflowY,
   })
   const underCap = snapshotHeight()
@@ -264,7 +264,7 @@ it('grows with the draft and scrolls after reaching half the viewport', () => {
     },
     atCap: {
       maxHeight,
-      height: maxHeight,
+      height: Math.round(maxHeight),
       overflowY: 'auto',
     },
   })
