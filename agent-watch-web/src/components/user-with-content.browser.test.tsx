@@ -53,6 +53,11 @@ function snapshot() {
           }
           return [child]
         })
+        .flatMap((child) =>
+          child.classList.contains('chat-user-frame')
+            ? Array.from(child.children)
+            : [child],
+        )
         .map(
           (child) =>
             child.querySelector(':scope > * > * > .chat-user-message') ?? child,
@@ -143,113 +148,183 @@ it('bounds a large attached image in a 1000px conversation pane', async () => {
   expect(size).toEqual({ width: 560, height: 420 })
 })
 
-const outlined = {
-  border: '1px dashed rgb(113, 113, 122)',
-  background: 'rgba(0, 0, 0, 0)',
-  rightGap: 0,
-  narrowerThanColumn: true,
+function frameLayout() {
+  const frame = container.querySelector('.chat-user-frame')
+  if (frame === null) return null
+  const style = getComputedStyle(frame)
+  const bounds = frame.getBoundingClientRect()
+  return {
+    border: `${style.borderTopWidth} ${style.borderTopStyle} ${style.borderTopColor}`,
+    padding: style.padding,
+    gap: style.rowGap,
+    rightGap: Math.round(
+      container.getBoundingClientRect().right - bounds.right,
+    ),
+    parts: Array.from(frame.children, (part) => {
+      const text = part.querySelector('.chat-user-message') ?? part
+      return {
+        leftInset: Math.round(text.getBoundingClientRect().left - bounds.left),
+        border: getComputedStyle(part).borderTopStyle,
+        background: getComputedStyle(part).backgroundColor,
+      }
+    }),
+  }
 }
-const filled = {
-  border: 'none',
-  background: 'rgb(31, 31, 31)',
-  rightGap: 0,
-  narrowerThanColumn: true,
+
+function outlined(padding: string, partCount: number) {
+  return {
+    border: '1px dashed rgb(113, 113, 122)',
+    padding,
+    gap: '10px',
+    rightGap: 0,
+    parts: Array.from({ length: partCount }, () => ({
+      leftInset: 15,
+      border: 'none',
+      background: 'rgba(0, 0, 0, 0)',
+    })),
+  }
 }
-// The fill of an image is the image itself.
-const allFilled = [
-  filled,
-  { ...filled, background: 'rgba(0, 0, 0, 0)' },
-  filled,
-]
+
+const textPart = { type: 'text', text: 'Inspect these samples.' } as const
+const imagePart = {
+  type: 'image',
+  source: imageSource,
+  available: true,
+} as const
+const largeImagePart = { ...imagePart, source: largeImageSource }
+const filePart = { type: 'file', name: 'sample.html' } as const
+const longTextPart = {
+  type: 'text',
+  text: Array.from(
+    { length: 20 },
+    (_, index) => `Fixture line ${String(index + 1)}`,
+  ).join('\n'),
+} as const
 
 it.each([
   {
-    name: 'a queued message on a desktop',
+    name: 'a queued message that ends with a file on a desktop',
     type: 'queued_user' as const,
+    content: [textPart, imagePart, filePart],
     undelivered: false,
     isMobile: false,
-    expected: [outlined, outlined, outlined],
+    expected: outlined('10px 14px', 3),
   },
   {
-    name: 'a queued message on a phone',
+    name: 'a queued message that ends with a file on a phone',
     type: 'queued_user' as const,
+    content: [textPart, imagePart, filePart],
     undelivered: false,
     isMobile: true,
-    expected: [outlined, outlined, outlined],
+    expected: outlined('10px 14px', 3),
   },
   {
-    name: 'a read message on a desktop',
-    type: 'user_with_content' as const,
+    name: 'a queued message that ends with an image',
+    type: 'queued_user' as const,
+    content: [textPart, imagePart],
     undelivered: false,
     isMobile: false,
-    expected: allFilled,
+    expected: outlined('10px 14px 14px', 2),
   },
   {
-    name: 'an undelivered message on a desktop',
+    name: 'a queued message that ends with a folded text',
     type: 'queued_user' as const,
+    content: [longTextPart],
+    undelivered: false,
+    isMobile: false,
+    expected: outlined('10px 14px 0px', 1),
+  },
+  {
+    name: 'a read message',
+    type: 'user_with_content' as const,
+    content: [textPart, imagePart, filePart],
+    undelivered: false,
+    isMobile: false,
+    expected: null,
+  },
+  {
+    name: 'an undelivered message',
+    type: 'queued_user' as const,
+    content: [textPart, imagePart, filePart],
     undelivered: true,
     isMobile: false,
-    expected: allFilled,
+    expected: null,
   },
-])('frames each part of $name', ({ type, undelivered, isMobile, expected }) => {
-  container.style.cssText =
-    'display: flex; flex-direction: column; width: 600px'
-  container.className = 'conversation-scroll'
-  render(
-    {
-      type,
-      content: [
-        { type: 'text', text: 'Inspect these sample attachments.' },
-        { type: 'image', source: imageSource, available: true },
-        { type: 'file', name: 'sample.html' },
-      ],
-      ...(undelivered ? { undelivered: true } : {}),
-    },
-    { isMobile },
-  )
-
-  const frames = () =>
-    Array.from(
-      container.querySelectorAll(
-        '.message-actions > :is(.folded-user-text, .image-lightbox-trigger, .chat-user-file)',
-      ),
-      (part) => {
-        const style = getComputedStyle(part)
-        const bounds = part.getBoundingClientRect()
-        const column = container.getBoundingClientRect()
-        return {
-          border:
-            style.borderTopStyle === 'none' || style.borderTopWidth === '0px'
-              ? 'none'
-              : `${style.borderTopWidth} ${style.borderTopStyle} ${style.borderTopColor}`,
-          background: style.backgroundColor,
-          rightGap: Math.round(column.right - bounds.right),
-          narrowerThanColumn: bounds.width < column.width,
-        }
-      },
+])(
+  'outlines the whole of $name',
+  ({ type, content, undelivered, isMobile, expected }) => {
+    container.style.cssText =
+      'display: flex; flex-direction: column; width: 600px'
+    container.className = 'conversation-scroll'
+    render(
+      { type, content, ...(undelivered ? { undelivered: true } : {}) },
+      { isMobile },
     )
-  expect(frames()).toEqual(expected)
-})
 
-it('fits the outline of a queued message to a large image', async () => {
-  container.style.cssText =
-    'display: flex; flex-direction: column; width: 1000px'
+    expect(frameLayout()).toEqual(expected)
+  },
+)
+
+async function renderQueuedLargeImage(
+  width: number,
+  props: Partial<ComponentProps<typeof UserWithContent>> = {},
+  before: readonly (typeof longTextPart)[] = [],
+) {
+  container.style.cssText = `display: flex; flex-direction: column; width: ${String(width)}px`
   container.className = 'conversation-scroll'
-  render({
-    type: 'queued_user',
-    content: [{ type: 'image', source: largeImageSource, available: true }],
-  })
+  render({ type: 'queued_user', content: [...before, largeImagePart] }, props)
+  await container.querySelector<HTMLImageElement>('.chat-user-image')?.decode()
+}
 
-  const image = container.querySelector<HTMLImageElement>('.chat-user-image')
-  await image?.decode()
+function widthOf(selector: string) {
+  return Math.round(
+    container.querySelector(selector)?.getBoundingClientRect().width ?? 0,
+  )
+}
 
-  const widths = () => ({
-    frame: container
-      .querySelector('.image-lightbox-trigger')
-      ?.getBoundingClientRect().width,
-    image: image?.getBoundingClientRect().width,
-  })
-  expect(widths()).toEqual({ frame: 562, image: 560 })
+it.each([
+  {
+    name: 'a desktop',
+    width: 1000,
+    isMobile: false,
+    expected: { frame: 590, image: 560 },
+  },
+  {
+    name: 'a phone',
+    width: 390,
+    isMobile: true,
+    expected: { frame: 359, image: 329 },
+  },
+])(
+  'fits a large image inside the outline on $name',
+  async ({ width, isMobile, expected }) => {
+    await renderQueuedLargeImage(width, { isMobile })
+
+    const widths = () => ({
+      frame: widthOf('.chat-user-frame'),
+      image: widthOf('.chat-user-image'),
+    })
+    expect(widths()).toEqual(expected)
+  },
+)
+
+it('puts Show all right under its text at the full width of the outline', async () => {
+  await renderQueuedLargeImage(1000, {}, [longTextPart])
+
+  const layout = () => {
+    const top = container
+      .querySelector('.folded-user-text-toggle')
+      ?.getBoundingClientRect().top
+    const textBottom = container
+      .querySelector('.folded-user-text-clip')
+      ?.getBoundingClientRect().bottom
+    return {
+      frame: widthOf('.chat-user-frame'),
+      toggle: widthOf('.folded-user-text-toggle'),
+      gapBelowText: Math.round((top ?? 0) - (textBottom ?? 0)),
+    }
+  }
+  expect(layout()).toEqual({ frame: 590, toggle: 588, gapBelowText: 10 })
 })
 
 const sentAt = '2026-06-01T12:00:00Z'

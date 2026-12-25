@@ -230,7 +230,7 @@ export const FoldedQueuedPrompt: Story = {
 }
 
 export const QueuedPromptShowsItsFile: Story = {
-  name: 'A queued prompt outlines its text and its document attachment',
+  name: 'A queued prompt keeps its text and document name in one dashed frame',
   args: {
     message: {
       type: 'queued_user',
@@ -243,12 +243,29 @@ export const QueuedPromptShowsItsFile: Story = {
 }
 
 export const QueuedPromptShowsItsImage: Story = {
-  name: 'A queued prompt outlines its text and its image attachment',
+  name: 'A queued prompt keeps its text and image in one dashed frame',
   args: {
     message: {
       type: 'queued_user',
       content: [
         { type: 'text', text: 'Inspect this screenshot: ' },
+        {
+          type: 'image',
+          source:
+            'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22900%22%3E%3Crect width=%221200%22 height=%22900%22 fill=%22%23dbeafe%22/%3E%3C/svg%3E',
+          available: true,
+        },
+      ],
+    },
+  },
+}
+
+export const QueuedImageOnly: Story = {
+  name: 'A queued prompt with only an image has the same dashed frame',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [
         {
           type: 'image',
           source:

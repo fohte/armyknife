@@ -1,6 +1,6 @@
 import '#components/user-with-content.css'
 
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 
 import { CommandResult } from '#components/command-result'
 import { parseCommandResult } from '#components/command-result-message'
@@ -60,6 +60,16 @@ function UserImage({
       }}
     />
   )
+}
+
+function UserParts({
+  framed,
+  children,
+}: {
+  framed: boolean
+  children: ReactNode
+}) {
+  return framed ? <div className="chat-user-frame">{children}</div> : children
 }
 
 export function UserWithContent({
@@ -168,7 +178,6 @@ export function UserWithContent({
           : undefined
       }
       data-mobile={isMobile ? 'true' : undefined}
-      data-queued={unread && commandResult === null ? 'true' : undefined}
       aria-label={
         undeliveredState === 'no'
           ? undefined
@@ -266,41 +275,43 @@ export function UserWithContent({
         {...(onMobileMessageTap === undefined ? {} : { onMobileMessageTap })}
       >
         {commandResult === null ? (
-          content.map((part, partIndex) =>
-            part.type === 'text' ? (
-              isOwnMessage ? (
-                <FoldedUserText
-                  key={`text-${String(partIndex)}`}
-                  storageKey={
-                    textId === undefined
-                      ? undefined
-                      : JSON.stringify([sessionId, textId, partIndex])
-                  }
-                >
-                  <MarkdownMessage className="chat-user-message">
+          <UserParts framed={unread}>
+            {content.map((part, partIndex) =>
+              part.type === 'text' ? (
+                isOwnMessage ? (
+                  <FoldedUserText
+                    key={`text-${String(partIndex)}`}
+                    storageKey={
+                      textId === undefined
+                        ? undefined
+                        : JSON.stringify([sessionId, textId, partIndex])
+                    }
+                  >
+                    <MarkdownMessage className="chat-user-message">
+                      {part.text}
+                    </MarkdownMessage>
+                  </FoldedUserText>
+                ) : (
+                  <MarkdownMessage
+                    className="chat-user-message"
+                    key={`text-${String(partIndex)}`}
+                  >
                     {part.text}
                   </MarkdownMessage>
-                </FoldedUserText>
+                )
+              ) : part.type === 'image' ? (
+                <UserImage
+                  key={`image-${String(partIndex)}`}
+                  source={part.source}
+                  available={part.available}
+                />
               ) : (
-                <MarkdownMessage
-                  className="chat-user-message"
-                  key={`text-${String(partIndex)}`}
-                >
-                  {part.text}
-                </MarkdownMessage>
-              )
-            ) : part.type === 'image' ? (
-              <UserImage
-                key={`image-${String(partIndex)}`}
-                source={part.source}
-                available={part.available}
-              />
-            ) : (
-              <p className="chat-user-file" key={`file-${String(partIndex)}`}>
-                {part.name}
-              </p>
-            ),
-          )
+                <p className="chat-user-file" key={`file-${String(partIndex)}`}>
+                  {part.name}
+                </p>
+              ),
+            )}
+          </UserParts>
         ) : (
           <CommandResult
             result={commandResult}
