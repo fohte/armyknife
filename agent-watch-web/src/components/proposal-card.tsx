@@ -3,7 +3,14 @@ import '#components/descendant-card-source.css'
 import '#components/proposal-card.css'
 
 import { Button } from '@fohte/ui/button'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
 
 import {
   AttachmentPreviewList,
@@ -16,6 +23,7 @@ import { FileDropIndicator } from '#components/file-drop-indicator'
 import { WithoutMarkdownCommands } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
 import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
+import { SettledCardContext } from '#components/settled-card-context'
 import type { EncodedAttachment } from '#components/use-attachments'
 import { useAttachments } from '#components/use-attachments'
 import { cardDraftStorageKey, useDraft } from '#components/use-composer-draft'
@@ -121,7 +129,11 @@ export function ProposalCard({
   const cardRef = useRef<HTMLElement | null>(null)
   const isWithdrawn = resolution === 'withdrawn'
   const isAnswered = latestAnswer !== null || resolved || isWithdrawn
-  const isDisabled = isAnswered || isSubmitting
+  const settled = useContext(SettledCardContext)
+  const isDisabled = isAnswered || isSubmitting || settled !== null
+  // Not the local draft, which would pass for the answer given elsewhere.
+  const markedChoice =
+    settled !== null && latestAnswer === null ? settled.choice : selectedChoice
   const { isFileDragActive, ...fileDropHandlers } = useFileDrop(
     attachmentState.onPasteFiles,
     !isDisabled,
@@ -311,7 +323,7 @@ export function ProposalCard({
         {options.map((option, index) => (
           <div
             className="chat-proposal-option"
-            data-selected={selectedChoice === index ? 'true' : undefined}
+            data-selected={markedChoice === index ? 'true' : undefined}
             key={`${String(index)}-${option.label}`}
             role="presentation"
             onClick={(event) => {
@@ -324,7 +336,7 @@ export function ProposalCard({
               type="radio"
               name={proposalFieldId}
               value={String(index)}
-              checked={selectedChoice === index}
+              checked={markedChoice === index}
               disabled={isDisabled}
               onChange={() => {
                 setSelectedChoice(index)
@@ -396,7 +408,8 @@ export function ProposalCard({
               value={comment}
               {...(isPending ? { placeholder: 'Comment (optional)' } : {})}
               aria-label={isPending ? 'Comment (optional)' : undefined}
-              disabled={isDisabled}
+              // Not `isDisabled`: see `SettledCardContext`.
+              disabled={isAnswered || isSubmitting}
               onPaste={(event) => {
                 handleAttachmentPaste(event, attachmentState.onPasteFiles)
               }}
@@ -432,7 +445,7 @@ export function ProposalCard({
             variant="plain"
             className="aw-button aw-button--primary"
             disabled={
-              selectedChoice === null ||
+              markedChoice === null ||
               isDisabled ||
               attachmentState.isProcessingAttachments ||
               attachmentState.hasLimitError

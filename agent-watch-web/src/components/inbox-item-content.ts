@@ -1,3 +1,4 @@
+import type { CardType } from '#card-references'
 import type { ChatItem, ConversationResponse, WaitingItem } from '#types'
 
 type ImageSources = Readonly<Record<string, string | null>>
@@ -22,14 +23,19 @@ function withImages<Message extends ChatItem>(
   return { message, ...(imageSources === undefined ? {} : { imageSources }) }
 }
 
+export function cardTypeOf(kind: WaitingItem['kind']): CardType | null {
+  return kind === 'Proposal' ? 'proposal' : kind === 'Todo' ? 'todo' : null
+}
+
 function findCard(
   conversation: ConversationResponse,
   { kind, seq, requestId }: WaitingItem,
 ): InboxItemContent['card'] {
-  if (kind === 'Proposal' || kind === 'Todo') {
-    const type = kind === 'Proposal' ? 'proposal' : 'todo'
+  const cardType = cardTypeOf(kind)
+  if (cardType !== null) {
     const card = conversation.pendingDescendantCards?.find(
-      ({ own, item }) => own === true && item.type === type && item.seq === seq,
+      ({ own, item }) =>
+        own === true && item.type === cardType && item.seq === seq,
     )
     return card === undefined
       ? null

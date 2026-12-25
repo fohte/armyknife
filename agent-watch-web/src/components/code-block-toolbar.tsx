@@ -1,8 +1,9 @@
 import { Ban, Check, LoaderCircle, Play, X } from 'lucide-react'
-import type { Ref } from 'react'
+import { type Ref, useContext } from 'react'
 
 import { CodeBlockCopyButton } from '#components/code-block-copy-button'
 import { keepFocusOnRemoval } from '#components/keep-focus-on-removal'
+import { SettledCardContext } from '#components/settled-card-context'
 import type { CopyStatus } from '#components/use-copy-to-clipboard'
 
 export type CodeBlockRunState =
@@ -98,6 +99,7 @@ export function CodeBlockToolbar({
   run,
 }: CodeBlockToolbarProps) {
   const state = run?.state
+  const isSettled = useContext(SettledCardContext) !== null
   return (
     <div className="syntax-code-block-toolbar">
       {state?.status === 'counting' ? (
@@ -163,6 +165,7 @@ export function CodeBlockToolbar({
               type="button"
               className="code-block-run-button"
               ref={run.runButtonRef}
+              disabled={isSettled}
               onClick={run.onRun}
             >
               <Play size={13} aria-hidden="true" />

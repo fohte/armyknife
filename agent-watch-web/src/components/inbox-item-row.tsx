@@ -24,10 +24,13 @@ export function InboxItemRow({
   item,
   isMobile = false,
   closing = false,
+  settledLabel,
 }: {
   item: InboxItem
   isMobile?: boolean
   closing?: boolean
+  // Set on a settled item, in place of its kind.
+  settledLabel?: string | undefined
 }) {
   const { session, waiting } = item
   const result = inboxItemWaitResult(item)
@@ -48,11 +51,13 @@ export function InboxItemRow({
       : ''
 
   return (
-    <span className={`inbox-item-row${isMobile ? ' is-mobile' : ''}`}>
+    <span
+      className={`inbox-item-row${isMobile ? ' is-mobile' : ''}${settledLabel === undefined ? '' : ' is-settled'}`}
+    >
       <span
         className={`inbox-item-kind${waiting.kind === 'Error' ? ' is-error' : ''}`}
       >
-        {inboxKindLabel(waiting.kind)}
+        {settledLabel ?? inboxKindLabel(waiting.kind)}
       </span>
       <span className="inbox-item-body">
         <strong className="inbox-item-title" title={title}>

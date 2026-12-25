@@ -139,6 +139,11 @@ export const Closing: Story = {
   args: { closing: true },
 }
 
+export const Settled: Story = {
+  name: 'A settled item turns grey and says how it ended in place of its kind',
+  args: { settledLabel: 'Answered' },
+}
+
 export const IPhone: Story = {
   name: 'The iPhone row is roomier with larger text',
   args: { isMobile: true },

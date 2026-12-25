@@ -138,6 +138,26 @@
   background: var(--aw-color-success);
 }
 
+/* A settled item fades, apart from its reply box and what there is to read. */
+.inbox-item-pane[data-settled]
+  :is(.inbox-item-pane-kind, .inbox-item-pane-head h2) {
+  color: var(--aw-text-muted);
+}
+
+.inbox-item-pane[data-settled]
+  .inbox-item-pane-body
+  > :is(.pending-card-body, .inbox-item-pane-card, .inbox-item-merge) {
+  opacity: 0.45;
+}
+
+/* The whole card has faded already. */
+.inbox-item-pane[data-settled]
+  .inbox-item-pane-body
+  > :is(.pending-card-body, .inbox-item-pane-card)
+  button:disabled {
+  opacity: 1;
+}
+
 .inbox-item-pane-reply {
   margin: 0 16px;
   padding-top: 14px;

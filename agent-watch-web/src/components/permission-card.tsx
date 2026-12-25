@@ -2,9 +2,11 @@ import '#components/conversation-card.css'
 import '#components/permission-card.css'
 
 import { Button } from '@fohte/ui/button'
+import { useContext, useRef } from 'react'
 
 import { OpenInTerminalAction } from '#components/open-in-terminal-action'
 import { formatPermissionCommand } from '#components/permission-command'
+import { SettledCardContext } from '#components/settled-card-context'
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
 import { summarizeToolGroupItems, ToolSummary } from '#components/tool-summary'
 import type { ChatItem, OpenInTerminalStatus, SessionActions } from '#types'
@@ -57,7 +59,11 @@ export function PermissionCard({
     message.requestId !== undefined && actions?.permission?.approve === true
   const canReject =
     message.requestId !== undefined && actions?.permission?.reject === true
-  const hasPermissionActions = canApprove || canReject
+  const isSettled = useContext(SettledCardContext) !== null
+  // A settled card keeps the buttons it had, and gains none.
+  const offeredRef = useRef(false)
+  if (!isSettled) offeredRef.current = canApprove || canReject
+  const hasPermissionActions = offeredRef.current
   const matchingPendingAction = pendingAction
   const permissionIdentity =
     message.requestId === undefined ? null : { requestId: message.requestId }
@@ -110,7 +116,10 @@ export function PermissionCard({
             variant="plain"
             className="aw-button--primary"
             disabled={
-              !actionsReady || !canApprove || matchingPendingAction !== null
+              isSettled ||
+              !actionsReady ||
+              !canApprove ||
+              matchingPendingAction !== null
             }
             aria-busy={
               matchingPendingAction?.action === 'approve' &&
@@ -132,7 +141,10 @@ export function PermissionCard({
             variant="plain"
             className="aw-button--outline"
             disabled={
-              !actionsReady || !canReject || matchingPendingAction !== null
+              isSettled ||
+              !actionsReady ||
+              !canReject ||
+              matchingPendingAction !== null
             }
             aria-busy={
               matchingPendingAction?.action === 'reject' &&
@@ -150,7 +162,9 @@ export function PermissionCard({
               : 'Reject'}
           </Button>
         </div>
-      ) : (isCodex || message.requestId === undefined) && actions !== null ? (
+      ) : !isSettled &&
+        (isCodex || message.requestId === undefined) &&
+        actions !== null ? (
         <div className="conversation-terminal-fallback">
           <span>Review this permission in terminal.</span>
           {actions.openInTerminal ? (

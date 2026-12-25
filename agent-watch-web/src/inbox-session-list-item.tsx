@@ -31,6 +31,7 @@ function closeFailureReason(action: AsyncAction) {
 export const InboxSessionListItem = memo(function InboxSessionListItem({
   session,
   item,
+  settledLabel,
   selectedId,
   selectedGroupId = null,
   rowGroupId = null,
@@ -44,6 +45,7 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
   session: Session
   // Makes the row stand for one thing the session waits for.
   item?: InboxItem | undefined
+  settledLabel?: string | undefined
   selectedId: string | null
   selectedGroupId?: string | null
   rowGroupId?: string | null
@@ -247,6 +249,7 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
         ) : (
           <InboxItemRow
             item={item}
+            settledLabel={settledLabel}
             isMobile={isMobile}
             closing={
               closeAction?.status === 'closing' ||

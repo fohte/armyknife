@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { App } from '#App'
+import type { ReferencedCard } from '#referenced-items'
 import type { ChatItem, Session, SessionsResponse } from '#types'
 
 const capturedFeed = vi.hoisted(() => ({
@@ -43,6 +44,12 @@ let respondToOperation: () => Promise<Response>
 let operations: { path: string; body: unknown }[]
 // What the next conversation read returns.
 let cardSeqs: readonly number[]
+// The session's own cards other than the to-dos of `cardSeqs`.
+let otherCards: readonly ChatItem[]
+// What a lookup of proposals and to-dos finds.
+let cardRecords: readonly ReferencedCard[]
+// Whether the web can approve and reject permission requests.
+let offersPermission: boolean
 let chatMessages: readonly ChatItem[]
 let replyText: string
 
@@ -103,7 +110,10 @@ function askingSession(requestId?: string): Session {
   }
 }
 
-function askedQuestion(requestId?: string): ChatItem {
+function askedQuestion(
+  requestId?: string,
+  answer: string | null = null,
+): Extract<ChatItem, { type: 'question' }> {
   return {
     type: 'question',
     ...(requestId === undefined ? {} : { requestId }),
@@ -112,7 +122,7 @@ function askedQuestion(requestId?: string): ChatItem {
         question: 'Which sample region?',
         choices: [{ label: 'East' }, { label: 'West' }],
         multi_select: false,
-        answer: null,
+        answer,
       },
     ],
   }
@@ -198,11 +208,8 @@ function failure() {
 function conversation(sessionId: string) {
   return {
     messages: [...chatMessages, { type: 'assistant', text: replyText }],
-    pendingDescendantCards: cardSeqs.map((seq) => ({
-      sessionId,
-      sessionTitle: `Session ${sessionId}`,
-      own: true,
-      item: {
+    pendingDescendantCards: [
+      ...cardSeqs.map((seq) => ({
         type: 'todo',
         seq,
         title: `Check ${sessionId} ${String(seq)}`,
@@ -211,7 +218,13 @@ function conversation(sessionId: string) {
         resolution: null,
         comment: null,
         createdAt: '2020-01-01T00:00:00.000Z',
-      },
+      })),
+      ...otherCards,
+    ].map((item) => ({
+      sessionId,
+      sessionTitle: `Session ${sessionId}`,
+      own: true,
+      item,
     })),
     backgroundTasks: [],
     start: 0,
@@ -227,6 +240,9 @@ const fetchMock: typeof fetch = (input, init) => {
     'http://localhost',
   )
   const [, , , sessionId = '', resource] = url.pathname.split('/')
+  if (url.pathname === '/api/references') {
+    return Promise.resolve(json({ cards: { found: cardRecords, failed: [] } }))
+  }
   if (init?.method === 'POST') {
     operations.push({
       path: url.pathname,
@@ -245,6 +261,9 @@ const fetchMock: typeof fetch = (input, init) => {
       json({
         message: true,
         answerQuestion: true,
+        ...(offersPermission
+          ? { permission: { approve: true, reject: true } }
+          : {}),
         interrupt: false,
         openInTerminal: false,
         rewind: false,
@@ -342,6 +361,11 @@ function itemScreen(item: string, position: string | null) {
   }
 }
 
+// A settled item keeps its row, without a place in the list.
+function settledScreen(item: string) {
+  return { ...itemScreen(item, null), selectedRow: item }
+}
+
 function conversationScreen(conversation: string) {
   return {
     item: null,
@@ -408,12 +432,16 @@ async function clickElement(target: HTMLElement) {
   await settle()
 }
 
-async function click(label: string) {
-  const button = Array.from(container.querySelectorAll('button')).find(
-    (element) => element.textContent === label,
+function button(label: string) {
+  const found = Array.from(container.querySelectorAll('button')).find(
+    (candidate) => candidate.textContent === label,
   )
-  if (button === undefined) throw new Error(`Button not found: ${label}`)
-  await clickElement(button)
+  if (found === undefined) throw new Error(`Button not found: ${label}`)
+  return found
+}
+
+async function click(label: string) {
+  await clickElement(button(label))
 }
 
 async function clickRow(kind: 'item' | 'session') {
@@ -459,6 +487,9 @@ beforeEach(() => {
     Promise.resolve(new Response(null, { status: 204 }))
   operations = []
   cardSeqs = [1, 2]
+  otherCards = []
+  cardRecords = []
+  offersPermission = false
   chatMessages = []
   replyText = 'First reply'
   window.history.replaceState(null, '', '/')
@@ -776,7 +807,7 @@ it.each([
 
     const screens = () => ({ typing, left: readScreen() })
     expect(screens()).toEqual({
-      typing: itemScreen(title, null),
+      typing: settledScreen(title),
       left: itemScreen('Check b 1', '1 of 1'),
     })
   },
@@ -788,31 +819,532 @@ it('keeps a settled item while the focus moves to another of its fields', async 
   await publish([session('a', [], 'in_progress'), session('b', [1])])
   await focus(cardComment)
 
-  expect(readScreen()).toEqual(itemScreen('Check a 1', null))
+  expect(readScreen()).toEqual(settledScreen('Check a 1'))
 })
 
-it('sends what is pressed on a settled item while a field has the focus', async () => {
-  await render([session('a', [1]), session('b', [1])])
-  await focus('.inbox-item-pane textarea[aria-label="Message"]')
-  await publish([session('a', [], 'in_progress'), session('b', [1])])
-  const done = Array.from(container.querySelectorAll('button')).find(
-    (button) => button.textContent === 'Mark done',
-  )
-  if (done === undefined) throw new Error('Button not found: Mark done')
+// A press as the pointer makes it, which moves the focus before the click.
+async function pointerClick(label: string) {
   // Outside `act`, which would hold back rendering until the click ends.
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false)
-  await userEvent.click(done, { delay: 50 })
+  await userEvent.click(button(label), { delay: 50 })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   await settle()
+}
+
+const replyField = '.inbox-item-pane textarea[aria-label="Message"]'
+
+function readSettled() {
+  return {
+    ...readScreen(),
+    // The time of day depends on when the test runs.
+    band:
+      text('.settled-band-text')?.replace(/(?<=· [a-z ]+ )\d\d:\d\d/u, 'now') ??
+      null,
+    rowKind: text('[data-session-row][aria-current="true"] .inbox-item-kind'),
+    counts: [text('.inbox-title-count'), text('.inbox-item-group-count')],
+  }
+}
+
+const resolvedAt = '2020-01-01T10:20:00'
+
+function todoRecord(rejected?: boolean): ReferencedCard {
+  return {
+    reference: 'a/todo-1',
+    title: 'Check a 1',
+    state: 'done',
+    resolvedAt,
+    ...(rejected === undefined ? {} : { rejected }),
+  }
+}
+
+it.each([
+  {
+    name: 'done elsewhere',
+    records: [todoRecord()],
+    band: 'To-do · done Jan 1, 2020 10:20',
+    rowKind: 'Done',
+  },
+  {
+    name: 'rejected',
+    records: [todoRecord(true)],
+    band: 'To-do · rejected Jan 1, 2020 10:20',
+    rowKind: 'Rejected',
+  },
+  {
+    name: 'settled with no record to read',
+    records: [],
+    band: 'To-do · done now',
+    rowKind: 'Done',
+  },
+])(
+  'says above the reply box that a to-do was $name',
+  async ({ records, band, rowKind }) => {
+    cardRecords = records
+    await render([session('a', [1]), session('b', [1])])
+    await focus(replyField)
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+    expect(readSettled()).toEqual({
+      ...settledScreen('Check a 1'),
+      band,
+      rowKind,
+      counts: ['1', '1'],
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'its answer',
+    picked: false,
+    answer: 'East',
+    word: 'answered',
+    detail: ' · East',
+  },
+  {
+    name: 'its answer over the one picked here',
+    picked: true,
+    answer: 'East',
+    word: 'answered',
+    detail: ' · East',
+  },
+  {
+    name: 'that it got none',
+    picked: false,
+    answer: null,
+    word: 'no answer',
+    detail: '',
+  },
+])(
+  'says of a question ended elsewhere $name, and sends nothing from it',
+  async ({ picked, answer, word, detail }) => {
+    const asked = (
+      given: string | null,
+    ): Extract<ChatItem, { type: 'question' }> => ({
+      type: 'question',
+      questions: [
+        {
+          question: 'Which sample region?',
+          choices: [{ label: 'East' }, { label: 'West' }],
+          // A number key answers only a lone question that takes one choice,
+          // and a choice picked without being sent needs more than one.
+          multi_select: picked,
+          answer: given,
+        },
+      ],
+    })
+    cardSeqs = []
+    chatMessages = [{ ...asked(null), requestId: 'sample-request' }]
+    await render([askingSession('sample-request'), session('b', [1])])
+    if (picked) {
+      // The second choice, West.
+      await clickElement(
+        element('.chat-question-choice-row:nth-child(2) button'),
+      )
+    }
+    await focus(replyField)
+    chatMessages = [{ ...asked(answer), cancelled: answer === null }]
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+    await press('1')
+    await press('Escape', element('.chat-question-card'))
+
+    const actual = () => ({
+      band: readSettled().band,
+      pressed: Array.from(
+        container.querySelectorAll('.chat-question-choices button'),
+        (choice) => choice.getAttribute('aria-pressed'),
+      ),
+      sent: operations,
+    })
+    expect(actual()).toEqual({
+      band: `Question · ${word} now${detail}`,
+      pressed: [answer === null ? 'false' : 'true', 'false'],
+      sent: [],
+    })
+  },
+)
+
+it('marks the option chosen elsewhere and answers no proposal from a settled item', async () => {
+  cardSeqs = []
+  otherCards = [
+    {
+      type: 'proposal',
+      seq: 1,
+      title: 'Pick a sample',
+      summary: null,
+      options: ['Small', 'Large'].map((label) => ({
+        label,
+        description: null,
+        pros: [],
+        cons: [],
+        recommended: false,
+      })),
+      answer: null,
+      resolved: false,
+      resolution: null,
+      comment: null,
+      createdAt: '2020-01-01T00:00:00.000Z',
+    },
+  ]
+  cardRecords = [
+    {
+      reference: 'a/proposal-1',
+      title: 'Pick a sample',
+      state: 'answered',
+      resolvedAt,
+      options: [
+        { label: 'Small', chosen: false },
+        { label: 'Large', chosen: true },
+      ],
+    },
+  ]
+  await render([
+    waitingFor({ kind: 'Proposal', seq: 1, title: 'Pick a sample' }),
+  ])
+  // Picked but not sent, which must not read as the answer given elsewhere.
+  await clickElement(element('.chat-proposal-option'))
+  await focus('.chat-proposal-comment')
+  await publish([session('a', [], 'in_progress')])
+  await act(async () => {
+    await userEvent.keyboard('{Meta>}{Enter}{/Meta}')
+  })
+  await clickElement(element('.chat-proposal-option'))
 
   const actual = () => ({
-    ...readScreen(),
-    sent: operations.map(({ path }) => path),
+    band: readSettled().band,
+    checked: Array.from(
+      container.querySelectorAll<HTMLInputElement>(
+        '.chat-proposal-option input',
+      ),
+      (option) => option.checked,
+    ),
+    disabled: ['Choose', 'Ask for another option'].map(
+      (label) => button(label).disabled,
+    ),
+    typing: document.activeElement === element('.chat-proposal-comment'),
+    sent: operations,
   })
   expect(actual()).toEqual({
-    ...itemScreen('Check b 1', '1 of 1'),
-    sent: ['/api/sessions/a/todos/1/resolve'],
+    band: 'Proposal · answered Jan 1, 2020 10:20 · Large',
+    checked: [false, true],
+    disabled: [true, true],
+    typing: true,
+    sent: [],
   })
+})
+
+it('keeps the comment of a settled to-do open and its buttons shut', async () => {
+  await render([session('a', [1]), session('b', [1])])
+  await focus(cardComment)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  const actual = () => ({
+    disabled: ['Mark done', 'Reject'].map((label) => button(label).disabled),
+    typing: document.activeElement === element(cardComment),
+  })
+  expect(actual()).toEqual({ disabled: [true, true], typing: true })
+})
+
+it('keeps how a question ended while the same one is asked and answered again', async () => {
+  cardSeqs = []
+  const ended = { ...askedQuestion(), cancelled: true }
+  chatMessages = [askedQuestion('sample-request')]
+  await render([askingSession('sample-request'), session('b', [1])])
+  await focus(replyField)
+  chatMessages = [ended]
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  const timedOut = readSettled().band
+  chatMessages = [ended, askedQuestion('sample-request-again')]
+  await publish([askingSession('sample-request-again'), session('b', [1])])
+  const askedAgain = readSettled().band
+  chatMessages = [ended, askedQuestion(undefined, 'West')]
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  const bands = () => ({
+    timedOut,
+    askedAgain,
+    answeredAgain: readSettled().band,
+  })
+  expect(bands()).toEqual({
+    timedOut: 'Question · no answer now',
+    askedAgain: 'Question · no answer now',
+    answeredAgain: 'Question · no answer now',
+  })
+})
+
+// Without a request ID, a waiting question looks like one that ended with no
+// result, when the session is heard of before its conversation.
+it('says the answer of a question that arrives after it is settled', async () => {
+  cardSeqs = []
+  chatMessages = [askedQuestion()]
+  await render([askingSession(), session('b', [1])])
+  await focus(replyField)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  chatMessages = [askedQuestion(undefined, 'East')]
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  expect(readSettled().band).toBe('Question · answered now · East')
+})
+
+it.each([
+  {
+    name: 'a question',
+    waiting: askingSession(),
+    message: askedQuestion(),
+    band: 'Question · answered now',
+  },
+  {
+    name: 'a permission request',
+    waiting: waitingFor({
+      kind: 'Approve',
+      requestId: 'sample-request',
+      tool: 'Bash',
+    }),
+    message: {
+      type: 'permission' as const,
+      requestId: 'sample-request',
+      tool: 'Bash',
+      description: 'Run the sample script',
+    },
+    band: 'Approve · answered now',
+  },
+])(
+  'adds no control to $name that could not be answered here once settled',
+  async ({ waiting, message, band }) => {
+    cardSeqs = []
+    chatMessages = [message]
+    await render([waiting, session('b', [1])])
+    await focus(replyField)
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+    const actual = () => ({
+      band: readSettled().band,
+      controls: container.querySelectorAll(
+        '.inbox-item-pane :is(.chat-question-composer, .chat-question-actions, .permission-actions)',
+      ).length,
+    })
+    expect(actual()).toEqual({ band, controls: 0 })
+  },
+)
+
+it('starts no command from a settled card, and leaves a count to be cancelled', async () => {
+  respondToOperation = () => Promise.resolve(json({ cwd: '~/src/example' }))
+  cardSeqs = []
+  otherCards = [
+    {
+      type: 'todo',
+      seq: 1,
+      title: 'Check a 1',
+      detail: [
+        '```sh\necho first\n```',
+        '```sh\necho second\n```',
+        'Then `! echo inline`.',
+      ].join('\n\n'),
+      completed: false,
+      resolution: null,
+      comment: null,
+      createdAt: '2020-01-01T00:00:00.000Z',
+    },
+  ]
+  replyText = '```sh\necho reply\n```'
+  await render([session('a', [1]), session('b', [1])])
+  await clickElement(element('.chat-todo-card .code-block-run-button'))
+  await focus(replyField)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  await clickElement(element('.chat-todo-card .command-code'))
+
+  const disabled = (selector: string) =>
+    document.querySelector<HTMLButtonElement>(selector)?.disabled ?? null
+  // The command frame is portaled out of `container`.
+  const look = (selector: string) => {
+    const found = document.querySelector(selector)
+    if (found === null) return null
+    const { opacity, cursor } = getComputedStyle(found)
+    return { opacity, cursor }
+  }
+  const actual = () => ({
+    cardRun: disabled('.chat-todo-card .code-block-run-button'),
+    inlineRun: disabled('.command-frame-run'),
+    inlineRunLook: look('.command-frame-run'),
+    replyRun: disabled('.inbox-item-pane-reply .code-block-run-button'),
+    cancel: disabled('.chat-todo-card .code-block-cancel-button'),
+  })
+  expect(actual()).toEqual({
+    cardRun: true,
+    inlineRun: true,
+    inlineRunLook: { opacity: '0.45', cursor: 'default' },
+    replyRun: false,
+    cancel: false,
+  })
+})
+
+it('keeps both buttons of a question that could be answered here, shut once settled', async () => {
+  cardSeqs = []
+  chatMessages = [askedQuestion('sample-request')]
+  await render([askingSession('sample-request'), session('b', [1])])
+  await focus(replyField)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  const actual = () => ({
+    disabled: ['No answer (Esc)', 'Send answers'].map(
+      (label) => button(label).disabled,
+    ),
+    typing: document.activeElement === element(replyField),
+  })
+  expect(actual()).toEqual({ disabled: [true, true], typing: true })
+})
+
+it('keeps the row of a settled item between its neighbours', async () => {
+  // Newest first, so that the sessions are listed as a, b, c.
+  const waitingSince = (id: string, second: number): Session => ({
+    ...session(id, []),
+    kind: 'Todo',
+    waitingItems: [
+      {
+        kind: 'Todo',
+        since: `2020-01-01T00:00:0${String(second)}.000Z`,
+        seq: 1,
+        title: `Check ${id} 1`,
+      },
+    ],
+  })
+  const a = waitingSince('a', 3)
+  const b = waitingSince('b', 2)
+  const c = waitingSince('c', 1)
+  cardSeqs = [1]
+  await render([a, b, c])
+  await press('j')
+  await focus(replyField)
+  await publish([a, session('b', [], 'in_progress'), c])
+
+  const actual = () => ({
+    rows: Array.from(
+      container.querySelectorAll('[data-session-row] .inbox-item-title'),
+      (title) => title.textContent,
+    ),
+    selected: readScreen().selectedRow,
+  })
+  expect(actual()).toEqual({
+    rows: ['Check a 1', 'Check b 1', 'Check c 1'],
+    selected: 'Check b 1',
+  })
+})
+
+it('shuts the way into crit from a settled review', async () => {
+  cardSeqs = []
+  await render([reviewSession(false), session('b', [1])])
+  await focus(replyField)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  const actual = () => ({
+    band: readSettled().band,
+    disabled: button('Review in crit →').disabled,
+  })
+  expect(actual()).toEqual({ band: 'Review · reviewed now', disabled: true })
+})
+
+it('shuts the buttons of a permission approved elsewhere', async () => {
+  offersPermission = true
+  cardSeqs = []
+  chatMessages = [
+    {
+      type: 'permission',
+      requestId: 'sample-request',
+      tool: 'Bash',
+      description: 'Run the sample script',
+    },
+  ]
+  await render([
+    waitingFor({ kind: 'Approve', requestId: 'sample-request', tool: 'Bash' }),
+    session('b', [1]),
+  ])
+  await focus(replyField)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  const actual = () => ({
+    band: readSettled().band,
+    disabled: ['Approve', 'Reject'].map((label) => button(label).disabled),
+    sent: operations,
+  })
+  expect(actual()).toEqual({
+    band: 'Approve · answered now',
+    disabled: [true, true],
+    sent: [],
+  })
+})
+
+it('moves on from a settled item on Next item, which takes its band and row', async () => {
+  await render([session('a', [1]), session('b', [1])])
+  await focus(replyField)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  await pointerClick('Next item')
+
+  expect(readSettled()).toEqual({
+    ...itemScreen('Check b 1', '1 of 1'),
+    band: null,
+    rowKind: 'To-do',
+    counts: ['1', '1'],
+  })
+})
+
+it('says nothing of an item that only left the list', async () => {
+  await render([session('a', [1]), session('b', [1])])
+  await focus(replyField)
+  await publish([session('a', [1], 'in_progress'), session('b', [1])])
+
+  expect(readSettled()).toEqual({
+    ...itemScreen('Check a 1', null),
+    band: null,
+    rowKind: null,
+    counts: ['1', '1'],
+  })
+})
+
+it('says the same of an item settled here, once something is typed', async () => {
+  let succeed: () => void = () => undefined
+  respondToOperation = () =>
+    new Promise((resolve) => {
+      succeed = () => {
+        resolve(new Response(null, { status: 204 }))
+      }
+    })
+  await render([session('a', [1]), session('b', [1])])
+  await click('Mark done')
+  await fillReply('Then check the sample logs')
+  succeed()
+  await settle()
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+
+  expect(readSettled()).toEqual({
+    ...settledScreen('Check a 1'),
+    band: 'To-do · done now',
+    rowKind: 'Done',
+    counts: ['1', '1'],
+  })
+})
+
+it('says when a pull request was merged elsewhere', async () => {
+  await render([mergeSession()])
+  await focus(replyField)
+  await publish([
+    mergeSession(false, { state: 'Merged', closedAt: resolvedAt }),
+  ])
+
+  expect(readSettled()).toEqual({
+    ...settledScreen('PR #12 Limit the retries'),
+    band: 'Merge · merged Jan 1, 2020 10:20',
+    rowKind: 'Merged',
+    counts: ['0', '0'],
+  })
+})
+
+it('sends what is pressed outside the cards of a settled item', async () => {
+  await render([session('a', [1]), session('b', [1])])
+  await focus(replyField)
+  await publish([session('a', [], 'in_progress'), session('b', [1])])
+  await pointerClick('Open conversation ↗')
+
+  expect(readScreen()).toEqual(conversationScreen('Session a'))
 })
 
 it.each([
@@ -824,7 +1356,7 @@ it.each([
   {
     name: 'keeps a settled item whose reply failed while the field has the focus',
     respond: failure,
-    expected: itemScreen('Check a 1', null),
+    expected: settledScreen('Check a 1'),
   },
 ])('$name', async ({ respond, expected }) => {
   respondToOperation = respond
@@ -871,7 +1403,7 @@ it.each([
 
     const screens = () => ({ typing, left: readScreen() })
     expect(screens()).toEqual({
-      typing: itemScreen('Check a 1', null),
+      typing: settledScreen('Check a 1'),
       left: itemScreen('Check b 1', '1 of 1'),
     })
   },
@@ -2089,6 +2621,30 @@ describe('on a phone', () => {
       last: { screen: 'inbox', item: null },
     })
   })
+
+  it.each([
+    {
+      name: 'the next item',
+      others: [session('b', [1])],
+      left: { screen: 'item', item: 'Check b 1' },
+    },
+    {
+      name: 'the list, after the last one',
+      others: [],
+      left: { screen: 'inbox', item: null },
+    },
+  ])(
+    'moves from a settled item to $name on one press of Next item',
+    async ({ others, left }) => {
+      await render([session('a', [1]), ...others])
+      await clickRow('item')
+      await focus(replyField)
+      await publish([session('a', [], 'in_progress'), ...others])
+      await pointerClick('Next item')
+
+      expect(readShell()).toEqual(left)
+    },
+  )
 
   it('returns to the list after merging the last item', async () => {
     respondToOperation = () => Promise.resolve(json({ result: 'merged' }))

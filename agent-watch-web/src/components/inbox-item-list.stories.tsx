@@ -91,6 +91,15 @@ export const StarredAndOthers: Story = {
   name: 'Starred items come before the others and only the selected item is highlighted',
 }
 
+export const SettledItem: Story = {
+  name: 'A settled item stays selected in grey, outside the count of its group',
+  args: {
+    ...(firstKey === null
+      ? {}
+      : { settled: { key: firstKey, label: 'Answered' } }),
+  },
+}
+
 export const ProjectHeadings: Story = {
   name: 'The project sort puts a heading over the items of each project',
   args: {

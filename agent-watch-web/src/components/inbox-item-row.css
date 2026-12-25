@@ -87,6 +87,10 @@
   line-height: 22px;
 }
 
+.inbox-item-row.is-settled :is(.inbox-item-kind, .inbox-item-title) {
+  color: var(--aw-text-muted);
+}
+
 /* The left padding lines the reason up with the titles. */
 .inbox-item-close-failure {
   display: flex;
