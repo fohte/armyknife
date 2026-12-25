@@ -43,6 +43,7 @@ const appTestFiles = [
   'src/components/update-notice.test.tsx',
   'src/components/mobile-nav-drawer.test.tsx',
   'src/components/new-session-form.browser.test.tsx',
+  'src/components/new-session-starting.browser.test.tsx',
   'src/use-new-session.browser.test.tsx',
   'src/components/new-session-panel.browser.test.tsx',
   'src/components/new-session-picker.browser.test.tsx',

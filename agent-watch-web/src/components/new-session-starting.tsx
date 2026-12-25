@@ -24,7 +24,11 @@ export function NewSessionStarting({
   const timelineRef = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
-    timelineRef.current?.focus()
+    const timeline = timelineRef.current
+    if (timeline === null) return
+    timeline.focus()
+    // The starting row is below a message that may not fit.
+    timeline.scrollTop = timeline.scrollHeight
   }, [])
 
   return (
