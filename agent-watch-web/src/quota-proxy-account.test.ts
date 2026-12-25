@@ -159,6 +159,20 @@ describe('accountIssue', () => {
       }),
       expected: { kind: 'empty', note: 'no data yet' },
     },
+    {
+      name: 'an account with no 5h window and no 7d value has no data yet',
+      target: account({
+        quota: { observedAt: null, fiveHour: null, sevenDay: noWindow },
+      }),
+      expected: { kind: 'empty', note: 'no data yet' },
+    },
+    {
+      name: 'an account with no 5h window and a 7d value is healthy',
+      target: account({
+        quota: { observedAt: null, fiveHour: null, sevenDay: someWindow },
+      }),
+      expected: null,
+    },
   ])('$name', ({ target, expected }) => {
     expect(accountIssue(target, nowSeconds)).toEqual(expected)
   })
@@ -232,6 +246,17 @@ describe('accountFlag', () => {
         },
       }),
       expected: '5h unknown · 2d ago',
+    },
+    {
+      name: 'an account with no 5h window shows only its age, even with a full 7d window',
+      target: account({
+        quota: {
+          observedAt: observed(9 * 3_600),
+          fiveHour: null,
+          sevenDay: { ...someWindow, usedPercentage: 100 },
+        },
+      }),
+      expected: '9h ago',
     },
   ])('$name', ({ target, expected }) => {
     expect(accountFlag(target, null, nowSeconds)).toBe(expected)

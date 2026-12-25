@@ -61,13 +61,15 @@ export function QuotaProxyClaude({
           <path d="M4 2.5 7.5 6 4 9.5" />
         </svg>
       </button>
-      <QuotaWindow
-        engine="claude"
-        label="5h"
-        nowSeconds={nowSeconds}
-        segments={pool.fiveHour.segments}
-        window={pool.fiveHour.window}
-      />
+      {pool.fiveHour === null ? null : (
+        <QuotaWindow
+          engine="claude"
+          label="5h"
+          nowSeconds={nowSeconds}
+          segments={pool.fiveHour.segments}
+          window={pool.fiveHour.window}
+        />
+      )}
       <QuotaWindow
         engine="claude"
         label="7d"
@@ -100,14 +102,15 @@ export function QuotaProxyClaude({
                 </div>
                 {issue !== null ? null : (
                   <>
-                    {account.quota.fiveHour.usedPercentage === null ? null : (
+                    {typeof account.quota.fiveHour?.usedPercentage ===
+                    'number' ? (
                       <QuotaWindow
                         engine={name}
                         label="5h"
                         nowSeconds={nowSeconds}
                         window={windows.fiveHour}
                       />
-                    )}
+                    ) : null}
                     <QuotaWindow
                       engine={name}
                       label="7d"

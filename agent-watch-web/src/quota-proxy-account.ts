@@ -52,7 +52,7 @@ export function accountIssue(
     return { kind: 'error', note: 'auth error' }
   }
   const noData =
-    account.quota.fiveHour.usedPercentage === null &&
+    (account.quota.fiveHour?.usedPercentage ?? null) === null &&
     account.quota.sevenDay.usedPercentage === null
   if (
     failing &&
@@ -96,7 +96,7 @@ export function accountFlag(
   nowSeconds: number,
 ) {
   if (issue !== null) return issue.note
-  const fiveHourUnknown = account.quota.fiveHour.usedPercentage === null
+  const fiveHourUnknown = account.quota.fiveHour?.usedPercentage === null
   const sevenDayUsedUp =
     account.quota.sevenDay.usedPercentage !== null &&
     account.quota.sevenDay.usedPercentage >= 100 &&

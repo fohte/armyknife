@@ -22,11 +22,15 @@ function account(
   }
 }
 
-const accounts = [
+const noQuota = { status: null, usedPercentage: null, resetsAt: null }
+
+type FiveHour = CliproxyApiAccount['quota']['fiveHour']
+
+const accountsWith = (mainFiveHour: FiveHour, subFiveHour: FiveHour) => [
   {
-    ...account('weekly@example.com', {
+    ...account('main@example.com', {
       observedAt: new Date(nowSeconds * 1_000).toISOString(),
-      fiveHour: { status: null, usedPercentage: null, resetsAt: null },
+      fiveHour: mainFiveHour,
       sevenDay: {
         status: 'rejected',
         usedPercentage: 100,
@@ -44,11 +48,7 @@ const accounts = [
   },
   account('sub@example.com', {
     observedAt: new Date((nowSeconds - 9 * 3_600) * 1_000).toISOString(),
-    fiveHour: {
-      status: 'allowed',
-      usedPercentage: 40,
-      resetsAt: nowSeconds + 7_800,
-    },
+    fiveHour: subFiveHour,
     sevenDay: {
       status: 'allowed',
       usedPercentage: 30,
@@ -56,6 +56,8 @@ const accounts = [
     },
   }),
 ]
+
+const accounts = accountsWith(null, null)
 
 const meta = {
   component: QuotaProxyClaude,
@@ -77,11 +79,26 @@ export const AccountsAreCollapsedIntoOneRow: Story = {
 }
 
 export const AccountsAreListedWhenOpen: Story = {
-  name: 'The opened row marks the weekly limit without counting an issue',
+  name: 'The opened row shows only 7d for accounts with no 5h window',
   args: { defaultOpen: true },
 }
 
-const noQuota = { status: null, usedPercentage: null, resetsAt: null }
+export const UnknownFiveHourWindowIsFlagged: Story = {
+  name: 'The opened row flags an account whose 5h window is unknown',
+  args: { accounts: accountsWith(null, noQuota), defaultOpen: true },
+}
+
+export const FiveHourWindowIsPooled: Story = {
+  name: 'The opened row pools 5h and marks the unknown account that used up 7d',
+  args: {
+    accounts: accountsWith(noQuota, {
+      status: 'allowed',
+      usedPercentage: 40,
+      resetsAt: nowSeconds + 7_800,
+    }),
+    defaultOpen: true,
+  },
+}
 
 const accountsWithIssues = [
   ...accounts,

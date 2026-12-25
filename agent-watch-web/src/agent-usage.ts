@@ -47,7 +47,8 @@ export type CliproxyApiAccount = {
   cooldowns: unknown
   quota: {
     observedAt: string | null
-    fiveHour: CliproxyApiQuotaWindow
+    // null when the account has no 5h window.
+    fiveHour: CliproxyApiQuotaWindow | null
     sevenDay: CliproxyApiQuotaWindow
   }
 }
@@ -141,7 +142,8 @@ function isCliproxyApiAccount(value: unknown): value is CliproxyApiAccount {
     isRecord(value['quota']) &&
     (typeof value['quota']['observedAt'] === 'string' ||
       value['quota']['observedAt'] === null) &&
-    isCliproxyApiQuotaWindow(value['quota']['fiveHour']) &&
+    (value['quota']['fiveHour'] === null ||
+      isCliproxyApiQuotaWindow(value['quota']['fiveHour'])) &&
     isCliproxyApiQuotaWindow(value['quota']['sevenDay'])
   )
 }

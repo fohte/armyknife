@@ -37,11 +37,11 @@ type PoolAccount = {
 // A snapshot cannot tell how much was used after its reset, so an expired
 // window counts as unknown.
 function currentWindow(
-  window: CliproxyApiQuotaWindow,
+  window: CliproxyApiQuotaWindow | null,
   windowSeconds: number,
   nowSeconds: number,
 ): RateLimitWindow | null {
-  if (window.usedPercentage === null) return null
+  if (window === null || window.usedPercentage === null) return null
   if (window.resetsAt !== null && window.resetsAt <= nowSeconds) return null
   return {
     usedPercentage: window.usedPercentage,
@@ -167,6 +167,12 @@ export function buildProxyPool(
   const issues = poolAccounts.flatMap(({ issue }) =>
     issue === null ? [] : [issue],
   )
+  // Unknown windows alone never hide the 5h row; one must be known to be absent.
+  const hidesFiveHour =
+    accounts.some((account) => account.quota.fiveHour === null) &&
+    poolAccounts.every(
+      ({ account, issue }) => issue !== null || account.quota.fiveHour === null,
+    )
   return {
     accounts: poolAccounts,
     issues: {
@@ -182,21 +188,23 @@ export function buildProxyPool(
         )
         .join(', '),
     },
-    fiveHour: poolRow(
-      poolAccounts,
-      poolAccounts.map(({ issue, windows }) => {
-        if (issue !== null || windows.fiveHour === null) return null
-        return {
-          used: Math.max(
-            windows.fiveHour.usedPercentage,
-            windows.sevenDay?.usedPercentage ?? 0,
-          ),
-          paced: windows.fiveHour,
-        }
-      }),
-      fiveHourResets,
-      nowSeconds,
-    ),
+    fiveHour: hidesFiveHour
+      ? null
+      : poolRow(
+          poolAccounts,
+          poolAccounts.map(({ issue, windows }) => {
+            if (issue !== null || windows.fiveHour === null) return null
+            return {
+              used: Math.max(
+                windows.fiveHour.usedPercentage,
+                windows.sevenDay?.usedPercentage ?? 0,
+              ),
+              paced: windows.fiveHour,
+            }
+          }),
+          fiveHourResets,
+          nowSeconds,
+        ),
     sevenDay: poolRow(
       poolAccounts,
       poolAccounts.map(({ issue, windows }) => {

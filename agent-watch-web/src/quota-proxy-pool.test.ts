@@ -28,7 +28,7 @@ function window(
 
 function account(
   id: string,
-  fiveHour: CliproxyApiQuotaWindow,
+  fiveHour: CliproxyApiQuotaWindow | null,
   sevenDay: CliproxyApiQuotaWindow,
   observedAt: string | null = null,
 ): CliproxyApiAccount {
@@ -48,6 +48,7 @@ function account(
 // The elapsed share is rounded so the assertion does not depend on the
 // floating-point window length that stands in for the pool.
 function summarize(row: ReturnType<typeof buildProxyPool>['fiveHour']) {
+  if (row === null) return null
   return {
     used: row.window?.usedPercentage ?? null,
     resetsAt: row.window?.resetsAt ?? null,
@@ -234,6 +235,48 @@ describe('buildProxyPool', () => {
       },
       issues: { count: 0, worstKind: null, text: '' },
     })
+  })
+
+  const without = account('none@example.com', null, window(20, 439_200))
+  const unknown = account('unknown@example.com', noWindow, window(20, 439_200))
+  const failingWithout = { ...without, status: 'error' }
+  const failingUnknown = { ...unknown, status: 'error' }
+
+  it.each([
+    {
+      name: 'every account has no 5h window',
+      accounts: [without],
+      shown: false,
+    },
+    {
+      name: 'the only account that may have a 5h window has an issue',
+      accounts: [without, failingUnknown],
+      shown: false,
+    },
+    {
+      name: 'every account has an issue and one has no 5h window',
+      accounts: [failingWithout, failingUnknown],
+      shown: false,
+    },
+    {
+      name: 'a healthy account may have a 5h window',
+      accounts: [failingWithout, unknown],
+      shown: true,
+    },
+    {
+      name: 'a healthy account has a 5h window',
+      accounts: [without, both],
+      shown: true,
+    },
+    {
+      name: 'no account is known to lack a 5h window',
+      accounts: [failingUnknown],
+      shown: true,
+    },
+  ])('decides whether to show the 5h row when $name', (testCase) => {
+    const pool = buildProxyPool(testCase.accounts, nowSeconds)
+
+    expect(pool.fiveHour !== null).toBe(testCase.shown)
   })
 
   it('has no pool window when no account has a value', () => {

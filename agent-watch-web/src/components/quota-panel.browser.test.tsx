@@ -320,6 +320,34 @@ it('lists each account with its own windows when the claude heading is pressed',
   })
 })
 
+it('shows no 5h rows or flags when the accounts have no 5h window', () => {
+  renderProxyPanel({
+    error: null,
+    accounts: [
+      proxyAccount('main@example.com', {
+        observedAt: null,
+        fiveHour: null,
+        sevenDay: {
+          status: 'rejected',
+          usedPercentage: 100,
+          resetsAt: proxyNowSeconds + 262_800,
+        },
+      }),
+    ],
+  })
+  act(() => {
+    container.querySelector<HTMLButtonElement>('.quota-proxy-toggle')?.click()
+  })
+
+  expect(proxyPanelState(container)).toEqual({
+    directEngines: ['codex'],
+    toggle: 'claude1 account',
+    expanded: 'true',
+    pool: [['7d', '100%', '3d1h']],
+    accounts: [['main@example.com', '', [['7d', '100%', '3d1h']]]],
+  })
+})
+
 it('shows placeholders in the pooled rows when no account has a value', () => {
   renderProxyPanel({
     error: null,

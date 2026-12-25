@@ -40,7 +40,7 @@ mod permission_denied_locks;
 mod proposal_answer_locks;
 mod proposals;
 mod queued_prompts;
-mod request_fields;
+pub(super) mod request_fields;
 mod restart;
 mod restart_all;
 pub(super) mod restart_when_idle;
