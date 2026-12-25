@@ -96,6 +96,10 @@ it.each([
     )
   })
 
+  // The repository name is rendered a second time to measure its width.
+  for (const measure of container.querySelectorAll('.session-repo-measure')) {
+    measure.remove()
+  }
   const rows = Array.from(
     container.querySelectorAll('.session-info-sheet-summary > *'),
     (row) => row.textContent,
