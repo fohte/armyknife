@@ -265,6 +265,22 @@ it('fits everything above the keyboard and scrolls a longer text inside', async 
   })
 })
 
+it('stays where it is while the start of a tall reply is edited', async () => {
+  await render(lines(40))
+  await openKeyboard()
+  act(() => {
+    textarea().setSelectionRange(0, 0)
+    textarea().scrollTop = 0
+  })
+  await type('x')
+
+  const actual = () => ({
+    value: textarea().value,
+    scrollTop: textarea().scrollTop,
+  })
+  expect(actual()).toEqual({ value: `x${lines(40)}`, scrollTop: 0 })
+})
+
 it('keeps the latest message in view while a tall reply is typed', async () => {
   await render(lines(5))
   await openKeyboard()
