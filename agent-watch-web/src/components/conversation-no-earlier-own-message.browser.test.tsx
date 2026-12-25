@@ -77,6 +77,7 @@ function source(
   const entries = ownEntries([...messages], 0, 0)
   return {
     sessionId: session.id,
+    head: 0,
     prefix: [],
     latest: entries,
     complete: true,

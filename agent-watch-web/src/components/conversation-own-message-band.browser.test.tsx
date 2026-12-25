@@ -350,6 +350,7 @@ function listSource(
   const latest = ownEntries([...shown], 100, 0)
   return {
     sessionId: session.id,
+    head: 100,
     prefix,
     latest,
     complete: true,

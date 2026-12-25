@@ -1,4 +1,4 @@
-import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
+import { parentSessionLink } from '#components/parent-session-link'
 
 type ParentSession = { id: string; title: string | null }
 
@@ -14,23 +14,16 @@ export function ConversationParentLink({
   ariaLabel?: string
 }) {
   if (parent === null) return null
-  const title =
-    parent.title === null || parent.title.length === 0
-      ? UNTITLED_SESSION_TITLE
-      : parent.title
+  const { title, linkProps } = parentSessionLink(parent, onSelectSession)
 
   return (
     <a
+      {...linkProps}
       className={
         isMobile ? 'mobile-conversation-parent' : 'conversation-parent'
       }
-      href={`#${encodeURIComponent(parent.id)}`}
       title={title}
-      aria-label={ariaLabel ?? `Parent session: ${title}`}
-      onClick={(event) => {
-        event.preventDefault()
-        onSelectSession(parent.id)
-      }}
+      aria-label={ariaLabel ?? linkProps['aria-label']}
     >
       <span>{title}</span>
       <span aria-hidden="true">›</span>

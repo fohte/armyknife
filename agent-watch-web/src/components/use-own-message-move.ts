@@ -13,6 +13,8 @@ import { conversationMessageHighlightDurationMs } from '#components/use-conversa
 // How the moves reach the user's own messages, loaded or not.
 export type OwnMessageSource = OwnMessageParts & {
   sessionId: string
+  // The position of the first message of the latest side.
+  head: number
   gap: OwnMessages['gap']
   // The list as it is now, which may be ahead of the parts.
   read: () => OwnMessages

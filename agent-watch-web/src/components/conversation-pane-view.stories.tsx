@@ -9,6 +9,7 @@ import {
 } from '#components/pending-cards-fixtures.test'
 import { pendingCardKey } from '#components/pending-cards-model'
 import { SessionInfo } from '#components/session-info'
+import { SessionInfoSheetSummary } from '#components/session-info-sheet-summary'
 import { useSessionLinkTargets } from '#session-link-targets'
 import type { ChatItem, Session, SessionActions } from '#types'
 
@@ -725,7 +726,29 @@ export const IPhoneConversationShowsTheSessionInfoSheet: Story = {
     isMobile: true,
     sessionInfoOpen: true,
     backgroundTasks: runningSubagents,
-    sessionInfo: sessionInfo(true),
+    sessionInfo: (
+      <>
+        <SessionInfoSheetSummary
+          session={{ ...session, branch: 'feature/request-retry' }}
+          usage={{
+            sessionId: session.id,
+            engine: 'claude',
+            model: 'Sample 1.0',
+            effort: 'medium',
+            context: {
+              usedTokens: 84_300,
+              windowTokens: 200_000,
+              usedPercentage: 42,
+            },
+            rateLimits: { fiveHour: null, sevenDay: null },
+            version: '2.4.0',
+            observedAt: '2026-01-01T05:32:00.000Z',
+          }}
+          onSelectSession={() => undefined}
+        />
+        {sessionInfo(true)}
+      </>
+    ),
   },
   decorators: [iPhoneViewportDecorator],
 }

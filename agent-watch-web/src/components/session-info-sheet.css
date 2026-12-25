@@ -26,18 +26,25 @@
 
 .session-info-sheet-handle > header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   padding: 0 4px 0 16px;
 }
 
+/* The height limit leaves room for the content below a very long title. */
 .session-info-sheet-handle h2 {
-  overflow: hidden;
   min-width: 0;
+  max-height: calc(8lh + 20px);
   flex: 1;
   margin: 0;
+  padding: 10px 0;
   font-size: 15px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: 700;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.session-info-sheet-handle h2[data-overflowing] {
+  overflow-y: auto;
 }
 
 .session-info-sheet-handle button {
@@ -54,6 +61,13 @@
 }
 
 .session-info-sheet-content {
+  display: flex;
   min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.session-info-sheet-content > .session-info {
+  height: auto;
   flex: 1;
 }

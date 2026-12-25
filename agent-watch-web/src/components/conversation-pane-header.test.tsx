@@ -551,7 +551,7 @@ it('places the mobile Starred marker before the session title', () => {
 
   const snapshot = () =>
     Array.from(
-      requireElement(container.querySelector('.mobile-conversation-title-row'))
+      requireElement(container.querySelector('.mobile-conversation-title'))
         .children,
       (element) =>
         element.classList.contains('mobile-conversation-starred')
@@ -559,6 +559,30 @@ it('places the mobile Starred marker before the session title', () => {
           : 'title',
     )
   expect(snapshot()).toEqual(['star', 'title'])
+})
+
+it('leaves the parent, repository, branch, and task out of the phone header', () => {
+  const task = {
+    id: 'example-task',
+    number: 2048,
+    title: 'Sample task',
+    priority: 1,
+  }
+  renderHeader(
+    true,
+    vi.fn(() => Promise.resolve(true)),
+    {
+      ...session,
+      parent: { id: 'parent-session', title: 'Parent session' },
+      branch: 'feature/sample',
+      task,
+      tasks: [task, { ...task, id: 'example-other-task', number: 2049 }],
+    },
+  )
+
+  const snapshot = () =>
+    requireElement(container.querySelector('.conversation-header')).textContent
+  expect(snapshot()).toBe(session.title)
 })
 
 it('opens the session info from the mobile title without opening the actions menu', () => {

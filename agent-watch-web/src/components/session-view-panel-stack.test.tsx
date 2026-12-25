@@ -20,6 +20,7 @@ let root: Root | null = null
 
 const ownMessageSource: OwnMessageSource = {
   sessionId: 'sample-session',
+  head: 0,
   prefix: [],
   latest: [{ id: 'fixture-own', index: 0, text: 'A message.' }],
   complete: true,

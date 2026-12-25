@@ -206,25 +206,18 @@ export function ConversationPaneHeader({
             </button>
           </div>
           <div className="mobile-conversation-title">
-            <ConversationParentLink
-              parent={session.parent}
-              isMobile
-              onSelectSession={onSelectSession}
-            />
-            <div className="mobile-conversation-title-row">
-              {isToday ? (
-                <Star
-                  aria-label="Starred"
-                  className="mobile-conversation-starred"
-                  role="img"
-                  size={13}
-                />
-              ) : null}
-              {titleHeading}
-              {vibeMode === undefined ? null : (
-                <VibeIndicator mode={vibeMode} size={13} />
-              )}
-            </div>
+            {isToday ? (
+              <Star
+                aria-label="Starred"
+                className="mobile-conversation-starred"
+                role="img"
+                size={13}
+              />
+            ) : null}
+            {titleHeading}
+            {vibeMode === undefined ? null : (
+              <VibeIndicator mode={vibeMode} size={13} />
+            )}
           </div>
           <div className="mobile-conversation-header-actions">
             <ConversationHeaderActionsMenu
@@ -268,7 +261,6 @@ export function ConversationPaneHeader({
               />
             )}
           </div>
-          <ConversationHeaderContext {...contextProps} isMobile />
         </>
       ) : (
         <>
