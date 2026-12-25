@@ -12,7 +12,7 @@ import {
 import { useAgentUsageContext } from '#components/agent-usage-context'
 import { ConversationBackToLatest } from '#components/conversation-back-to-latest'
 import { ConversationLinkMissingNotice } from '#components/conversation-link-missing-notice'
-import { ConversationOwnMessageBand } from '#components/conversation-own-message-band'
+import { ConversationOwnMessageOverlays } from '#components/conversation-own-message-overlays'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import { ConversationSelectionReply } from '#components/conversation-selection-reply'
@@ -358,10 +358,10 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
               onDismiss={onDismissLinkedMessageMissing}
             />
           ) : null}
-          <ConversationOwnMessageBand
+          <ConversationOwnMessageOverlays
             scrollRef={conversationScrollRef}
-            hidden={keyboard !== null}
-            source={props.ownMessageSource}
+            bandHidden={keyboard !== null}
+            viewProps={props}
             move={ownMessageMove}
           />
           <ConversationTimeline

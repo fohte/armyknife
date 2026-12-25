@@ -221,5 +221,5 @@ export function useOwnMessageList({
     }
   }
 
-  return { prefix, latest, complete, gap, read, load }
+  return { head, prefix, latest, complete, gap, read, load }
 }

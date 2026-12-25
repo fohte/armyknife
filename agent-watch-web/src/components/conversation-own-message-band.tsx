@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { subscribeUserScroll } from '#components/conversation-user-scroll'
+import { forwardWheel } from '#components/forward-wheel'
 import { formatMessageTime } from '#components/message-time'
+import { observeConversation } from '#components/observe-conversation'
 import { OwnMessageBand } from '#components/own-message-band'
 import {
   type OwnMessageEntry,
@@ -139,13 +141,7 @@ function useBandMessage(
 
   useEffect(() => {
     const scroll = scrollRef.current
-    if (
-      scroll === null ||
-      typeof ResizeObserver === 'undefined' ||
-      typeof MutationObserver === 'undefined'
-    ) {
-      return
-    }
+    if (scroll === null) return
     const update = () => {
       let pin = pinRef.current
       if (pin !== null) {
@@ -193,27 +189,8 @@ function useBandMessage(
       unpin()
     }
 
-    const resizeObserver = new ResizeObserver(update)
-    resizeObserver.observe(scroll)
-    for (const child of scroll.children) resizeObserver.observe(child)
-    const mutationObserver = new MutationObserver((records) => {
-      for (const record of records) {
-        if (record.target !== scroll) continue
-        for (const node of record.removedNodes) {
-          if (node instanceof Element) resizeObserver.unobserve(node)
-        }
-        for (const node of record.addedNodes) {
-          if (node instanceof Element) resizeObserver.observe(node)
-        }
-      }
-      update()
-    })
-    mutationObserver.observe(scroll, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    })
-    scroll.addEventListener('scroll', update, { passive: true })
+    const unobserve = observeConversation(scroll, update)
+    if (unobserve === null) return
     const unsubscribeUserScroll = subscribeUserScroll(scroll, onUserScroll)
     const unsubscribeMoves = subscribeMoves(unpin)
     update()
@@ -221,9 +198,7 @@ function useBandMessage(
     return () => {
       unsubscribeMoves()
       unsubscribeUserScroll()
-      scroll.removeEventListener('scroll', update)
-      mutationObserver.disconnect()
-      resizeObserver.disconnect()
+      unobserve()
     }
   }, [scrollRef, subscribeMoves])
 
@@ -291,12 +266,7 @@ export function ConversationOwnMessageBand({
       previousDisabled={hasNone(true)}
       nextDisabled={hasNone(false)}
       onWheel={(event) => {
-        const scroll = scrollRef.current
-        // Ctrl with the wheel zooms the page.
-        if (scroll === null || event.ctrlKey) return
-        // The listeners of the scroll container have to see the wheel too.
-        scroll.dispatchEvent(new WheelEvent('wheel', event))
-        scroll.scrollBy({ top: event.deltaY })
+        forwardWheel(scrollRef.current, event)
       }}
       onSelect={() => {
         if (source?.linkOpening !== true) go(message, message)
