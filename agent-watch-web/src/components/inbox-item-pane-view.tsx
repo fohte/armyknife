@@ -128,13 +128,16 @@ export function InboxItemPaneView({
   useRevealedField(scrollRef, keyboard === 'card')
 
   // A press that closed the keyboard would bring the hidden rows back and move
-  // what is being pressed.
+  // what is being pressed. Some parts of a card are clickable without being
+  // controls.
   const keepKeyboard = (event: MouseEvent) => {
     // While replying, a press on plain text still closes the keyboard.
     if (
       keyboard === 'card' ||
       (event.target instanceof Element &&
-        event.target.closest('a, button, summary, label, input') !== null)
+        event.target.closest(
+          'a, button, summary, label, input, .chat-proposal-option, .chat-question-choice-description',
+        ) !== null)
     ) {
       keepFieldFocused(event)
     }

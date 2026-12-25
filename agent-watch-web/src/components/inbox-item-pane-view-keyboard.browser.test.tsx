@@ -117,12 +117,14 @@ async function nextFrames() {
 }
 
 type RenderOptions = Partial<FooterProps> & {
+  card?: ChatItem
   settled?: SettledOutcome | null
   onAction?: ComponentProps<typeof InboxItemPaneView>['cardProps']['onAction']
   onOpenConversation?: () => void
 }
 
 async function render({
+  card = todo,
   initialDraft = '',
   attached = false,
   sending = false,
@@ -150,7 +152,7 @@ async function render({
         position={{ number: 1, total: 2 }}
         onOpenConversation={onOpenConversation}
         onOpenReview={() => undefined}
-        content={{ card: { message: todo }, latestReply: null }}
+        content={{ card: { message: card }, latestReply: null }}
         settled={settled}
         cardProps={{
           actions: {
@@ -418,3 +420,81 @@ it('closes the keyboard once an answer of the card is sent', async () => {
   })
   expect(actual()).toEqual({ calls: 1, typing: false, shown: atRest })
 })
+
+it.each([
+  { name: 'the reply', field: message, kept: false },
+  { name: 'a comment', field: comment, kept: true },
+])(
+  'keeps the keyboard on a press of plain text while typing $name: $kept',
+  async ({ field, kept }) => {
+    await render()
+    await focus(field)
+    await click('.inbox-item-pane-meta')
+
+    expect(document.activeElement === find(field)).toBe(kept)
+  },
+)
+
+const question: ChatItem = {
+  type: 'question',
+  requestId: 'sample-question',
+  questions: [
+    {
+      question: 'Which sample result should be kept?',
+      choices: [{ label: 'First result', description: 'A sample result.' }],
+      multi_select: false,
+      answer: null,
+    },
+  ],
+}
+
+const proposal: ChatItem = {
+  type: 'proposal',
+  seq: 7,
+  title: 'Sample proposal',
+  summary: 'Select one sample option.',
+  options: [
+    {
+      label: 'First option',
+      description: 'A sample option.',
+      pros: [],
+      cons: [],
+      recommended: false,
+    },
+  ],
+  answer: null,
+  resolved: false,
+  resolution: null,
+  comment: null,
+}
+
+it.each([
+  {
+    name: 'the description of a choice',
+    card: question,
+    target: '.chat-question-choice-description',
+    done: { calls: 1, selected: false },
+  },
+  {
+    name: 'the description of an option',
+    card: proposal,
+    target: '.chat-proposal-option-description',
+    done: { calls: 0, selected: true },
+  },
+])(
+  'does what $name does on one press while replying',
+  async ({ card, target, done }) => {
+    const onAction = vi.fn(() => Promise.resolve(true))
+    await render({ card, onAction })
+    await focus(message)
+    await click(target)
+
+    const actual = () => ({
+      calls: onAction.mock.calls.length,
+      selected:
+        container.querySelector('.chat-proposal-option input:checked') !== null,
+      focused: document.activeElement === textarea(),
+    })
+    expect(actual()).toEqual({ ...done, focused: true })
+  },
+)
