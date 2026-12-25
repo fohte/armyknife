@@ -395,7 +395,7 @@ it('fits the empty phone sheet to its content and shows the dimmed backdrop', as
   expect(snapshot()).toEqual({
     emptyMessages: [
       'No recent activity.',
-      'Session results and command activity appear here.',
+      'Merge, Close and command results appear here.',
     ],
     contentSized: true,
     closeButtonHeight: 44,
