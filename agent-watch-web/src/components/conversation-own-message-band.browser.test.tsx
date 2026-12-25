@@ -991,6 +991,54 @@ it.each([
 
 it.each([
   {
+    name: 'moves on from the opening message',
+    prefix: [older, earlier],
+    expected: [['earlier'], ['older']],
+  },
+  {
+    name: 'opens the opening message again when nothing comes before it',
+    prefix: [earlier],
+    expected: [['earlier'], ['earlier']],
+  },
+])(
+  '$name once a list asked for while opening arrives',
+  async ({ prefix, expected }) => {
+    const shown = [ownMessage('second', 'Second request'), ...replies]
+    const complete = listSource(shown, prefix)
+    const open = vi.fn()
+    let lost = false
+    let finishLoad: (error: null) => void = () => undefined
+    const list = new Promise<null>((resolve) => {
+      finishLoad = resolve
+    })
+    const source = (opening: boolean) =>
+      listSource(shown, prefix, {
+        read: () =>
+          lost
+            ? { entries: complete.latest, complete: false, gap: null }
+            : complete.read(),
+        load: () => list,
+        open,
+        opening,
+      })
+    await render({ messages: shown, ownMessageSource: source(false) })
+    await press(previousArrow)
+    await render({ messages: shown, ownMessageSource: source(true) })
+    lost = true
+    await altArrow('ArrowUp')
+    await render({ messages: shown, ownMessageSource: source(false) })
+    await act(async () => {
+      lost = false
+      finishLoad(null)
+      await list
+    })
+
+    expect(open.mock.calls).toEqual(expected)
+  },
+)
+
+it.each([
+  {
     name: 'loads the list before moving back past the latest side',
     error: null,
     expected: { opened: [['earlier']], errors: [] },
