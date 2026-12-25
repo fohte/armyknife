@@ -1031,7 +1031,7 @@ it('restores each engine model and effort selection after switching', async () =
   })
 })
 
-it('passes the overridden engine model and effort selection to launch', async () => {
+it('passes the selected engine model and effort selection to launch', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div')
   document.body.append(container)
@@ -1070,12 +1070,11 @@ it('passes the overridden engine model and effort selection to launch', async ()
   act(() => {
     currentState?.chooseModelFor('codex', 'fixture-model-codex')
     currentState?.chooseEffortFor('codex', 'xhigh')
-    currentState?.setEngine('claude')
   })
   await flushRequests()
   const launchRequests: LaunchSessionRequest[] = []
   act(() => {
-    void currentState?.start((request) => launchRequests.push(request), 'codex')
+    void currentState?.start((request) => launchRequests.push(request))
   })
 
   expect(launchRequests).toEqual([
@@ -1088,6 +1087,56 @@ it('passes the overridden engine model and effort selection to launch', async ()
       initialMessage: '',
     },
   ])
+})
+
+it('launches without a model while the list is unavailable and keeps the saved one', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  container = document.createElement('div')
+  document.body.append(container)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((input) =>
+      Promise.resolve(
+        requestUrl(input).startsWith('/api/model-options')
+          ? Response.json({ error: 'Fixture failure' }, { status: 503 })
+          : Response.json({ skills: [], directories: [] }),
+      ),
+    ),
+  )
+  root = createRoot(container)
+
+  act(() => root?.render(<NewSessionHarness />))
+  await flushRequests()
+  act(() => {
+    currentState?.chooseDirectory({
+      path: '/fixture/project',
+      source: 'recent',
+    })
+    currentState?.chooseModelFor('claude', 'fixture-model-comet')
+    currentState?.chooseEffortFor('claude', 'high')
+  })
+  const launchRequests: LaunchSessionRequest[] = []
+  act(() => {
+    void currentState?.start((request) => launchRequests.push(request))
+  })
+
+  const outcome = () => ({
+    launchRequests,
+    selectedModel: currentState?.engineOptions.claude.selectedModel,
+    selectedEffort: currentState?.engineOptions.claude.selectedEffort,
+  })
+  expect(outcome()).toEqual({
+    launchRequests: [
+      {
+        directory: '/fixture/project',
+        engine: 'claude',
+        worktree: false,
+        initialMessage: '',
+      },
+    ],
+    selectedModel: 'fixture-model-comet',
+    selectedEffort: 'high',
+  })
 })
 
 it('retries a failed engine catalog and restores its selection', async () => {

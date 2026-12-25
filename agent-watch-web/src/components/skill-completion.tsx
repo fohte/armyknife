@@ -1,7 +1,7 @@
 import '#components/skill-completion.css'
 
 import type { ChangeEvent, KeyboardEvent, Ref, SyntheticEvent } from 'react'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import type { SkillSuggestion } from '#types'
 
@@ -198,6 +198,11 @@ export function SkillSuggestionList({
   selectedIndex: number
   onSelect: (skill: SkillSuggestion) => void
 }) {
+  // Keeps the highlighted skill in view as the arrows move through the list.
+  const scrollToSelected = useCallback((node: HTMLButtonElement | null) => {
+    node?.scrollIntoView({ block: 'nearest' })
+  }, [])
+
   if (completion === null || skills.length === 0) return null
 
   return (
@@ -211,6 +216,7 @@ export function SkillSuggestionList({
       {skills.map((skill, index) => (
         <li key={skill.name} role="presentation">
           <button
+            ref={index === selectedIndex ? scrollToSelected : undefined}
             id={`${id}-skill-${String(index)}`}
             className="composer-skill-option"
             type="button"

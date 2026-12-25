@@ -8,6 +8,7 @@ type NewSessionRestoredNoticeProps = {
   savedAt: string
   now?: Date
   isMobile: boolean
+  disabled?: boolean
   onClear: () => void
 }
 
@@ -15,6 +16,7 @@ export function NewSessionRestoredNotice({
   savedAt,
   now,
   isMobile,
+  disabled = false,
   onClear,
 }: NewSessionRestoredNoticeProps) {
   const time = formatMessageTime(savedAt, now)
@@ -29,6 +31,7 @@ export function NewSessionRestoredNotice({
       <RotateCcw aria-hidden="true" size={13} />
       <span>Restored your draft from {time}</span>
       <button
+        disabled={disabled}
         onClick={() => {
           onClear()
         }}

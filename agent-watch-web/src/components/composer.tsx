@@ -18,6 +18,11 @@ export type ComposerProps = {
   sendState: ComposerSendState
   keyHint?: ReactNode
   keyHint2?: ReactNode
+  // Replaces the key hints in the footer.
+  footerControls?: ReactNode
+  // Without it the send button submits the surrounding form.
+  onSend?: () => void
+  addLabel?: string
   statusText?: string
   statusRole?: 'status' | 'alert'
   sendLabel?: string
@@ -35,6 +40,9 @@ export function Composer({
   sendState,
   keyHint,
   keyHint2,
+  footerControls,
+  onSend,
+  addLabel = 'Add attachment',
   statusText,
   statusRole = 'status',
   sendLabel = 'Send message',
@@ -98,14 +106,15 @@ export function Composer({
               className="composer-add-button"
               type="button"
               variant="plain"
-              aria-label="Add attachment"
+              aria-label={addLabel}
+              title={addLabel}
               disabled={addDisabled}
               onClick={onAddAttachments}
             >
               <Plus aria-hidden="true" size={isMobile ? 22 : 18} />
             </Button>
           )}
-          <div className="composer-key-hint">{keyHint}</div>
+          {footerControls ?? <div className="composer-key-hint">{keyHint}</div>}
           {keyHint2 === undefined ? null : (
             <div className="composer-key-hint2">{keyHint2}</div>
           )}
@@ -113,7 +122,8 @@ export function Composer({
             {trailingAction}
             <Button
               className={`composer-send-button composer-send-button--${sendState}`}
-              type="submit"
+              type={onSend === undefined ? 'submit' : 'button'}
+              onClick={onSend}
               variant="plain"
               aria-label={sendLabel}
               disabled={sendState !== 'on'}

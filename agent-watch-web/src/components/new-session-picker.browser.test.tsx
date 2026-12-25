@@ -281,12 +281,57 @@ it('keeps Tab and Shift+Tab inside the dialog while writing', async () => {
   await openPicker()
   const field = 'Change directory, currently /Users/example/work/service'
 
-  expect(await focusAfter(shiftTab, shiftTab, tab)).toEqual([
+  // The checkbox is named by its label, so it has no text of its own.
+  expect(await focusAfter(shiftTab, shiftTab, shiftTab, tab)).toEqual([
     'First message',
+    '',
     field,
-    'high',
+    'Clear',
     field,
   ])
+})
+
+const listOptions = () =>
+  Array.from(
+    document.querySelectorAll<HTMLElement>(
+      '[data-slot="select-content"] [role="option"]',
+    ),
+  )
+
+async function openModelList() {
+  await act(async () => {
+    await userEvent.click(requireElement('[aria-label="Model"]'))
+  })
+  return vi.waitFor(() => {
+    const option = listOptions()[0]
+    if (option === undefined) throw new Error('The Model list is not open')
+    return option
+  })
+}
+
+it('shows the Model list above the dialog and closes only the list on an outside press', async () => {
+  storeChosenDirectory()
+  await openPicker()
+  const option = await openModelList()
+
+  const box = option.getBoundingClientRect()
+  const onTop = option.contains(
+    document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
+  )
+  const outside = document.elementFromPoint(5, 5)
+  if (outside === null) throw new Error('Nothing is outside the dialog')
+  await act(async () => {
+    await userEvent.click(outside, { position: { x: 5, y: 5 } })
+  })
+
+  const outcome = () => ({
+    onTop,
+    options: listOptions(),
+    dialog: container.querySelector('[role="dialog"]') !== null,
+  })
+  await vi.waitFor(() => {
+    expect(outcome()).toEqual({ onTop: true, options: [], dialog: true })
+  })
 })
 
 const clickDirectory = () =>

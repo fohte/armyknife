@@ -73,6 +73,7 @@ export function createNewSessionStoryState(
     setEngine: () => undefined,
     chooseModelFor: () => undefined,
     chooseEffortFor: () => undefined,
+    retryModelOptions: () => undefined,
     setWorktree: () => undefined,
     setInitialMessage: () => undefined,
     addAttachments: () => undefined,
