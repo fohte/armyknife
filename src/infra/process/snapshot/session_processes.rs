@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::super::identity::process_started_at;
 use super::ProcessSnapshot;
 use super::environ::session_id_env;
+use crate::commands::agent::bg_tasks::redact_command_arguments;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SessionProcess {
@@ -86,17 +87,18 @@ impl ProcessSnapshot {
                 continue;
             }
             // A process that has exited has no start time.
-            let (Some(command), Some(started_at)) = (self.command_line(pid), started_at(pid))
+            let (Some(command_line), Some(started_at)) = (self.command_line(pid), started_at(pid))
             else {
                 continue;
             };
+            let name = self.comm_basename(pid).unwrap_or_default();
             processes
                 .entry(session.clone())
                 .or_default()
                 .push(SessionProcess {
                     pid,
                     started_at,
-                    command: command.to_string(),
+                    command: reported_command(command_line, name),
                 });
         }
         for of_session in processes.values_mut() {
@@ -106,12 +108,55 @@ impl ProcessSnapshot {
     }
 }
 
+/// Returns what to save and print of a command line. It can go on into the
+/// environment, when a rewritten title left too few NULs after the arguments, so
+/// it ends before the first word that could be a variable.
+fn reported_command(command_line: &str, name: &str) -> String {
+    let words = command_line
+        .split_whitespace()
+        .take_while(|word| word.starts_with('-') || !word.contains('='))
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if words.is_empty() {
+        return name.to_string();
+    }
+    let mut redacted = redact_command_arguments(&words);
+    // A credential with spaces, such as a header's value, goes on in later words.
+    if let Some(end) = words.iter().zip(&redacted).position(|(a, b)| a != b) {
+        redacted.truncate(end + 1);
+    }
+    redacted.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use indoc::indoc;
     use rstest::rstest;
 
     use super::*;
+
+    #[rstest]
+    #[case::options_with_values_are_kept(
+        "node --inspect=9229 server.js",
+        "node --inspect=9229 server.js"
+    )]
+    #[case::ends_before_a_word_that_can_be_a_variable(
+        "ruby server.rb --flag SAMPLE_VALUE=sample HOME=/home/sample",
+        "ruby server.rb --flag"
+    )]
+    #[case::nothing_but_variables("SAMPLE_VALUE=sample", "sample-name")]
+    #[case::empty("", "sample-name")]
+    #[case::credential_option(
+        "node --api-key=fixture-secret server.js",
+        "node --api-key=[REDACTED]"
+    )]
+    #[case::credential_header("curl -H Authorization: Bearer fixture-secret", "curl -H [REDACTED]")]
+    fn reports_a_command_without_variables_or_credentials(
+        #[case] command_line: &str,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(reported_command(command_line, "sample-name"), expected);
+    }
 
     #[rstest]
     #[case::daemonized_server_without_its_workers(

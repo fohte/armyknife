@@ -39,7 +39,7 @@ fn macos_session_ids(args: &[u8]) -> Vec<String> {
         .map(|(argc, strings)| {
             // A process that rewrote its title pads the rest of its arguments with NULs.
             // shortcut: a title fewer than `argc - 1` bytes shorter than the arguments
-            // leaves too few, and the first variables are skipped with the arguments.
+            // leaves too few, so the first variables count as arguments and are not read.
             let environ = strings.skip(argc).skip_while(|entry| entry.is_empty());
             session_ids(environ.take_while(|entry| !entry.is_empty()))
         })
