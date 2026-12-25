@@ -81,6 +81,7 @@ export function useOwnMessageMove(
   const pressesRef = useRef<Press[] | null>(null)
   const waitingListenersRef = useRef(new Set<(waiting: boolean) => void>())
   const listenersRef = useRef(new Set<(target?: OwnMessageKey) => void>())
+  const bounceRef = useRef<Animation | null>(null)
 
   const clearHighlight = useCallback(() => {
     const highlight = highlightRef.current
@@ -115,8 +116,35 @@ export function useOwnMessageMove(
   // Tells the listeners that the conversation has been moved, and to which own
   // message if to one.
   const announceMove = useCallback((target?: OwnMessageKey) => {
+    // A move must not be shown shifted by a dip still running.
+    bounceRef.current?.cancel()
     for (const listener of listenersRef.current) listener(target)
   }, [])
+
+  // Dips the conversation to show that no own message comes before it.
+  const bounce = useCallback(() => {
+    bounceRef.current?.cancel()
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    // The clip grows with the dip, so nothing shows below the conversation.
+    const rest = {
+      transform: 'translateY(0px)',
+      clipPath: 'inset(0px 0px 0px 0px)',
+    }
+    bounceRef.current =
+      scrollRef.current?.animate(
+        [
+          { ...rest, easing: 'ease-out' },
+          {
+            transform: 'translateY(28px)',
+            clipPath: 'inset(0px 0px 28px 0px)',
+            offset: 120 / 450,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          },
+          rest,
+        ],
+        450,
+      ) ?? null
+  }, [scrollRef])
 
   const subscribeMoves = useCallback(
     (listener: (target?: OwnMessageKey) => void) => {
@@ -219,10 +247,16 @@ export function useOwnMessageMove(
   }, [])
 
   // Moves with `go` one message up or down, from the one being opened or else
-  // as `find` picks, after loading the list when that cannot be told. Returns
+  // as `find` picks, after loading the list when that cannot be told. Calls
+  // `nowhere` when there is nothing to pick and no move is on the way. Returns
   // whether the press is taken.
   const request = useCallback(
-    (up: boolean, find: Press['find'], go: Press['go']): boolean => {
+    (
+      up: boolean,
+      find: Press['find'],
+      go: Press['go'],
+      nowhere?: () => void,
+    ): boolean => {
       const press = { up, find, go }
       if (pressesRef.current !== null) {
         pressesRef.current.push(press)
@@ -230,7 +264,11 @@ export function useOwnMessageMove(
       }
       const opening = openingMessage()
       const target = opening === null ? find() : neighbor(opening, up)
-      if (target === null) return opening !== null
+      if (target === null) {
+        if (opening !== null) return true
+        nowhere?.()
+        return nowhere !== undefined
+      }
       if (target !== undefined) {
         go(target)
         return true
@@ -268,6 +306,8 @@ export function useOwnMessageMove(
         if (last !== null) last.go(last.entry)
         // The opening given up above is taken up again.
         else if (opening !== null) moveTo(opening)
+        // No press led anywhere, so the first one answers for them all.
+        else if (find() === null) nowhere?.()
       })
       return true
     },
@@ -307,6 +347,7 @@ export function useOwnMessageMove(
       isPending,
       isLastTarget,
       clearHighlight,
+      bounce,
       announceMove,
       giveUp,
       subscribeMoves,
@@ -322,6 +363,7 @@ export function useOwnMessageMove(
       isPending,
       isLastTarget,
       clearHighlight,
+      bounce,
       announceMove,
       giveUp,
       subscribeMoves,

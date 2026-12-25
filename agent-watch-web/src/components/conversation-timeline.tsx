@@ -31,6 +31,9 @@ type ConversationTimelineProps = {
   actionHandlers?: ConversationActionHandlers
   hasActiveTool: boolean
   hasOlderMessages: boolean
+  // Messages before the first one are gone from the page and cannot be asked
+  // for, so `hasOlderMessages` does not count them.
+  olderMessagesDropped?: boolean
   loading: boolean
   loadingOlder: boolean
   isMobile?: boolean
@@ -57,6 +60,7 @@ export function ConversationTimeline({
   actionHandlers,
   hasActiveTool,
   hasOlderMessages,
+  olderMessagesDropped = false,
   loading,
   loadingOlder,
   isMobile = false,
@@ -263,6 +267,12 @@ export function ConversationTimeline({
       ) : null}
       {!loading && messageCount === 0 && !hasActiveTool ? (
         <p className="conversation-status">No messages yet.</p>
+      ) : null}
+      {!loading &&
+      !hasOlderMessages &&
+      !olderMessagesDropped &&
+      messageCount > 0 ? (
+        <p className="conversation-session-start">Start of session</p>
       ) : null}
       <MarkdownCommandContextProvider
         sessionId={sessionId}
