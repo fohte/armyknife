@@ -8,6 +8,9 @@
   box-sizing: border-box;
   width: 100%;
   margin: 0;
+  padding: 10px 10px 8px;
+  border-top: 1px solid var(--aw-border);
+  background: var(--aw-bg-surface);
 }
 
 .conversation-composer[data-mobile='true']:not(:has(+ .session-usage-row)) {
