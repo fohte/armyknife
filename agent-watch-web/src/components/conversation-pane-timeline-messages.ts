@@ -53,10 +53,8 @@ function mergeConversationTimelineMessages(
     .toSorted((left, right) => (left.index ?? 0) - (right.index ?? 0))
 }
 
-// Each range numbers its repeats separately, so rows with the same content would
-// share a key, and React then leaves removed rows behind. The latest rows keep
-// their keys, or their open state would move to another row. The window and the
-// gap share a prefix, as rows move between them.
+// Keys are unique only within a range. Latest rows keep theirs to keep their
+// open state, and window and gap rows share a prefix as they move between them.
 function withLinkedKey(
   message: ConversationTimelineMessage,
   seenKeys: Set<string>,
