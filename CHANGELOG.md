@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1267](https://github.com/fohte/armyknife/compare/v0.1.1266...v0.1.1267) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** add an API that lists your own messages ([#3207](https://github.com/fohte/armyknife/issues/3207)) ([cdda6ef](https://github.com/fohte/armyknife/commit/cdda6efedf6a615aa4bec82667e7038d81d2dbae))
+
 ## [0.1.1266](https://github.com/fohte/armyknife/compare/v0.1.1265...v0.1.1266) (2026-12-25)
 
 
