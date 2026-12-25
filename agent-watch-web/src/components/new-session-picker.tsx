@@ -1,6 +1,7 @@
 import '#components/new-session.css'
 
 import { useLayoutEffect, useRef } from 'react'
+import { flushSync } from 'react-dom'
 
 import { NewSessionPanel } from '#components/new-session-panel'
 import { useFocusTrap } from '#components/use-focus-trap'
@@ -27,10 +28,13 @@ export function NewSessionPicker({
   onStart,
 }: NewSessionPickerProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const inputRef = useRef<HTMLElement | null>(null)
   // Without this the trap moves focus from the input to the first control.
   useLayoutEffect(() => {
-    inputRef.current = dialogRef.current?.querySelector('textarea') ?? null
+    inputRef.current =
+      dialogRef.current?.querySelector<HTMLElement>(
+        'input[role="combobox"], textarea',
+      ) ?? null
   }, [])
   useFocusTrap({
     containerRef: dialogRef,
@@ -38,6 +42,14 @@ export function NewSessionPicker({
     // Mobile focuses nothing on open.
     isActive: !isMobile,
   })
+
+  // iOS shows the keyboard only for focus moved while the tap is handled.
+  const openForm = () => {
+    flushSync(onOpenForm)
+    document
+      .querySelector<HTMLTextAreaElement>('.new-session-view textarea')
+      ?.focus()
+  }
 
   return (
     <div className="new-session-picker-overlay" onMouseDown={onClose}>
@@ -53,7 +65,7 @@ export function NewSessionPicker({
           launchPending={launchPending}
           {...(now === undefined ? {} : { now })}
           onClose={onClose}
-          onOpenForm={onOpenForm}
+          onOpenForm={openForm}
           onStart={onStart}
           place="palette"
           state={state}

@@ -99,7 +99,7 @@ export const DirectoryQueryHighlightsFirstMatch: Story = {
 }
 
 export const ClaudeCodeCanStart: Story = {
-  name: 'A chosen directory becomes a chip and Claude Code is highlighted to start',
+  name: 'A chosen directory fills the Directory field and Claude Code is highlighted to start',
   args: {
     ...paletteArgs,
     state: createNewSessionStoryState({
@@ -188,15 +188,41 @@ export const SkillSuggestionsWhileWriting: Story = {
   },
 }
 
-export const RestoredDraftWhileChoosing: Story = {
-  name: 'The restored draft notice appears under the input while choosing a directory',
+const changingDirectoryState = createNewSessionStoryState({
+  selectedDirectory: selectedDirectory ?? null,
+  initialMessage: 'Continue the unfinished task.',
+})
+
+export const ChangingDirectory: Story = {
+  name: 'The candidates cover the form while its directory is being changed',
   args: {
     ...paletteArgs,
+    defaultChangingDirectory: true,
+    state: changingDirectoryState,
+  },
+}
+
+export const IPhoneChangingDirectory: Story = {
+  name: 'On iPhone the candidates cover the form while its directory is being changed',
+  args: {
+    ...paneArgs,
+    isMobile: true,
+    defaultChangingDirectory: true,
+    state: changingDirectoryState,
+  },
+  decorators: [iPhoneLayoutDecorator],
+}
+
+export const IPhonePaneSearchWithImage: Story = {
+  name: 'The iPhone + screen searches with an image waiting for the first message',
+  args: {
+    ...paneArgs,
+    isMobile: true,
     state: createNewSessionStoryState({
-      directoryQuery: 'service',
-      restoredAt: '2026-05-06T12:03:00Z',
+      attachments: [firstExampleAttachment],
     }),
   },
+  decorators: [iPhoneLayoutDecorator],
 }
 
 export const SessionIsStarting: Story = {
@@ -245,7 +271,7 @@ export const LaunchError: Story = {
     ...paletteArgs,
     state: createNewSessionStoryState({
       selectedDirectory: selectedDirectory ?? null,
-      error: 'The session could not be started.',
+      launchError: 'The session could not be started.',
     }),
   },
 }
@@ -298,7 +324,7 @@ export const IPhonePaneWithThreeImages: Story = {
 }
 
 export const ImageBeforeChoosingDirectory: Story = {
-  name: 'An image pasted before choosing a directory stays while Start is off',
+  name: 'An image pasted while searching is listed as added to the first message',
   args: {
     ...paneArgs,
     state: createNewSessionStoryState({

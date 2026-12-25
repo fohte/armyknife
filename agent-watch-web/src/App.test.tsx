@@ -6,7 +6,11 @@ import { userEvent } from 'vitest/browser'
 import type { AgentUsage } from '#agent-usage'
 import { App } from '#App'
 import { formatMessageTime } from '#components/message-time'
-import { NEW_SESSION_DRAFT_STORAGE_KEY } from '#new-session-draft'
+import {
+  emptyNewSessionDraftFields,
+  encodeNewSessionDraft,
+  NEW_SESSION_DRAFT_STORAGE_KEY,
+} from '#new-session-draft'
 import { readSavedInboxViews } from '#saved-inbox-views'
 import { useSessionHistory } from '#session-history'
 import type {
@@ -1210,8 +1214,8 @@ async function startNewSessionFromForm() {
 }
 
 function pressEscapeInNewSessionInput() {
-  const input = container.querySelector<HTMLTextAreaElement>(
-    '.new-session-view textarea',
+  const input = container.querySelector<HTMLElement>(
+    '.new-session-view input[role="combobox"], .new-session-view textarea',
   )
   if (input === null) throw new Error('New session input was not rendered')
   input.focus()
@@ -4941,14 +4945,14 @@ it('opens the new-session form with c when no field has focus', () => {
   act(() => {
     shortcutEvent = dispatchKey(window, 'c')
   })
-  const firstMessage = container.querySelector<HTMLTextAreaElement>(
-    '.new-session-view textarea',
+  const search = container.querySelector<HTMLInputElement>(
+    '.new-session-view input[role="combobox"]',
   )
 
   let typingEvent: KeyboardEvent | null = null
-  if (firstMessage !== null) {
+  if (search !== null) {
     act(() => {
-      typingEvent = dispatchKey(firstMessage, 'c')
+      typingEvent = dispatchKey(search, 'c')
     })
   }
 
@@ -4956,14 +4960,14 @@ it('opens the new-session form with c when no field has focus', () => {
     openedPicker: container.querySelector('.new-session-picker') !== null,
     openedForm: container.querySelector('.new-session-view') !== null,
     shortcutPrevented: shortcutEvent?.defaultPrevented,
-    firstMessageRendered: firstMessage !== null,
+    searchRendered: search !== null,
     typingPrevented: typingEvent?.defaultPrevented ?? null,
   })
   expect(snapshot()).toEqual({
     openedPicker: false,
     openedForm: true,
     shortcutPrevented: true,
-    firstMessageRendered: true,
+    searchRendered: true,
     typingPrevented: false,
   })
 })
@@ -5519,6 +5523,44 @@ it('clears a directly loaded new-session form without leaving the page', () => {
   })
 })
 
+it('opens the + screen from the phone palette when the draft has a directory', async () => {
+  window.localStorage.setItem(
+    NEW_SESSION_DRAFT_STORAGE_KEY,
+    encodeNewSessionDraft(
+      {
+        ...emptyNewSessionDraftFields(),
+        directory: exampleLaunchDirectory,
+      },
+      '2026-05-06T12:03:00.000Z',
+    ),
+  )
+  vi.stubGlobal('fetch', createSessionLaunchFetcher(mockPendingResponse()))
+  renderMobileApp('Board')
+  publishSessions({ revision: 1, sessions: [] })
+  act(() => {
+    dispatchKey(window, 'k', { ctrlKey: true })
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Jump to a session, tq task or project, or type > for commands"]',
+  )
+  if (input === null) throw new Error('Palette input was not rendered')
+  await act(async () => {
+    await userEvent.type(input, 'New session')
+    await userEvent.keyboard('{Enter}{Enter}')
+  })
+
+  const snapshot = () => ({
+    pickerOpen: container.querySelector('.new-session-picker') !== null,
+    directory: container.querySelector('.directory-field-path')?.textContent,
+    url: window.location.search,
+  })
+  expect(snapshot()).toEqual({
+    pickerOpen: false,
+    directory: 'work/service',
+    url: '?view=board&newSession=form',
+  })
+})
+
 it('restores the previous screen when a new-session palette is dismissed with Back', async () => {
   vi.stubGlobal(
     'fetch',
@@ -5731,15 +5773,14 @@ it('restores the first message and notice after closing and reopening the form',
     '.new-session-view textarea',
   )
   const snapshot = () => ({
-    directory: container.querySelector('.new-session-panel-directory-chip span')
-      ?.textContent,
+    directory: container.querySelector('.directory-field-path')?.textContent,
     initialMessage: restoredMessage?.value,
     notice: container.querySelector('.new-session-restored-notice')
       ?.textContent,
     storedDraft,
   })
   expect(snapshot()).toEqual({
-    directory: 'service',
+    directory: 'work/service',
     initialMessage: 'Continue the unfinished setup.',
     notice: `Restored your draft from ${restoredTime}Clear`,
     storedDraft: {
@@ -5786,14 +5827,13 @@ it('restores a draft after switching to another session', async () => {
     '.new-session-view textarea',
   )
   const snapshot = () => ({
-    directory: container.querySelector('.new-session-panel-directory-chip span')
-      ?.textContent,
+    directory: container.querySelector('.directory-field-path')?.textContent,
     initialMessage: restoredMessage?.value,
     notice: container.querySelector('.new-session-restored-notice')
       ?.textContent,
   })
   expect(snapshot()).toEqual({
-    directory: 'service',
+    directory: 'work/service',
     initialMessage: 'Switch back to this draft.',
     notice: `Restored your draft from ${restoredTime}Clear`,
   })
@@ -5928,7 +5968,7 @@ it('opens a launched session from a new-session palette on the Board', async () 
   renderApp()
   publishSessions({ revision: 1, sessions: [] })
   await waitForDirectoryResults()
-  await act(async () => userEvent.keyboard('{Tab}'))
+  await act(async () => userEvent.keyboard('{Enter}'))
   await clickButtonAndFlush('[aria-label="Start session"]')
   publishSessions({
     revision: 2,
@@ -6290,7 +6330,7 @@ it('resets the form when history back hands a launch to Activity', async () => {
     '.new-session-view textarea',
   )
   const restoredDirectory = container.querySelector<HTMLElement>(
-    '.new-session-panel-directory-chip span',
+    '.directory-field-path',
   )
   const snapshot = () => ({
     formOpen: container.querySelector('.new-session-view') !== null,
@@ -6310,7 +6350,7 @@ it('resets the form when history back hands a launch to Activity', async () => {
   expect(snapshot()).toEqual({
     formOpen: true,
     directory: undefined,
-    initialMessage: '',
+    initialMessage: undefined,
     postCount: 1,
     toasts: [
       'Starting sessionKeep this message out of history/Users/example/work/service',

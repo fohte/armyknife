@@ -175,9 +175,9 @@ it('keeps Tab and Shift+Tab inside the dialog while searching directories', asyn
 
   expect(await focusAfter(shiftTab, tab, shiftTab, shiftTab)).toEqual([
     'Directory',
-    'Add attachment',
     'Directory',
-    'Add attachment',
+    'Directory',
+    'Directory',
     'Directory',
   ])
 })
@@ -194,40 +194,55 @@ it('keeps Tab and Shift+Tab inside the dialog while writing', async () => {
     ),
   )
   await openPicker()
-  const chip = 'Change directory, currently /Users/example/work/service'
+  const field = 'Change directory, currently /Users/example/work/service'
 
   expect(await focusAfter(shiftTab, shiftTab, tab)).toEqual([
     'First message',
-    chip,
+    field,
     'high',
-    chip,
+    field,
   ])
 })
 
+const clickDirectory = () =>
+  userEvent.click(
+    requireElement(
+      '[aria-label="Select directory /Users/example/work/service"]',
+    ),
+  )
+
 it.each([
-  { name: 'Enter', choose: () => userEvent.keyboard('{Enter}') },
   {
-    name: 'a click',
-    choose: () =>
-      userEvent.click(
-        requireElement(
-          '[aria-label="Select directory /Users/example/work/service"]',
-        ),
-      ),
+    name: 'Enter on PC stays in the dialog',
+    isMobile: false,
+    choose: () => userEvent.keyboard('{Enter}'),
+    dialog: true,
+  },
+  {
+    name: 'a click on PC stays in the dialog',
+    isMobile: false,
+    choose: clickDirectory,
+    dialog: true,
+  },
+  {
+    name: 'a tap on iPhone moves to the + screen',
+    isMobile: true,
+    choose: clickDirectory,
+    dialog: false,
   },
 ])(
-  'leaves focus on the form message after choosing a directory by $name',
-  async ({ choose }) => {
-    await openPicker()
+  'leaves focus on the form message after choosing a directory: $name',
+  async ({ isMobile, choose, dialog }) => {
+    await openPicker({ isMobile })
     await act(async () => {
       await choose()
     })
 
     const outcome = () => ({
-      picker: container.querySelector('[role="dialog"]'),
+      dialog: container.querySelector('[role="dialog"]') !== null,
       focused: focused(),
     })
-    expect(outcome()).toEqual({ picker: null, focused: 'First message' })
+    expect(outcome()).toEqual({ dialog, focused: 'First message' })
   },
 )
 

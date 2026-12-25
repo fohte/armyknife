@@ -54,7 +54,8 @@ function makeState(overrides: Partial<NewSessionState> = {}): NewSessionState {
     restoredAt: null,
     skillSuggestions: [],
     isLoadingDirectories: false,
-    error: null,
+    directoryError: null,
+    launchError: null,
     setLaunchError: () => undefined,
     setDirectoryQuery: () => undefined,
     chooseDirectory: () => undefined,
@@ -106,7 +107,7 @@ function PendingLaunchFocusForm() {
   const { request } = makePendingLaunch()
   const state = makeState({
     initialMessage: request.initialMessage ?? '',
-    error,
+    launchError: error,
     setLaunchError: setError,
     start: (onStart) => {
       onStart(request)

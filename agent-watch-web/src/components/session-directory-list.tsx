@@ -57,6 +57,8 @@ export function SessionDirectoryList({
       className="session-directory-results"
       ref={listRef}
       role="listbox"
+      // Chrome otherwise makes a scrolling list a tab stop.
+      tabIndex={focusStaysInInput ? -1 : undefined}
     >
       {error !== null && !isLoading ? (
         <p className="session-directory-feedback" role="alert">

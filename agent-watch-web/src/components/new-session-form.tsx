@@ -45,11 +45,11 @@ export function NewSessionForm({
       hadPendingLaunch.current = true
       return
     }
-    if (hadPendingLaunch.current && state.error !== null) {
+    if (hadPendingLaunch.current && state.launchError !== null) {
       viewRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
     }
     hadPendingLaunch.current = false
-  }, [launchPending, state.error])
+  }, [launchPending, state.launchError])
 
   return (
     <section

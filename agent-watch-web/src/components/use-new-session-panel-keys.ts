@@ -9,69 +9,25 @@ import {
 } from '#new-session-rows'
 import type { NewSessionState } from '#use-new-session'
 
-type PanelPlace = 'palette' | 'pane'
-
 type UseNewSessionPanelKeysArgs = {
   state: NewSessionState
-  place: PanelPlace
   activeRow: NewSessionRow
   setActiveRow: (row: NewSessionRow) => void
-  activeDirectoryIndex: number
-  setActiveDirectoryIndex: (index: number) => void
   launchPending: boolean
   isMobile: boolean
-  onOpenForm: () => void
   onStart: (request: LaunchSessionRequest) => void
 }
 
 export function useNewSessionPanelKeys({
   state,
-  place,
   activeRow,
   setActiveRow,
-  activeDirectoryIndex,
-  setActiveDirectoryIndex,
   launchPending,
   isMobile,
-  onOpenForm,
   onStart,
 }: UseNewSessionPanelKeysArgs) {
-  const choosingDirectory = state.selectedDirectory === null
-
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeKey(event)) return
-    if (choosingDirectory) {
-      if (event.key === 'Enter' && (event.shiftKey || event.altKey)) {
-        event.preventDefault()
-        return
-      }
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault()
-        const offset = event.key === 'ArrowDown' ? 1 : -1
-        setActiveDirectoryIndex(
-          Math.max(
-            0,
-            Math.min(
-              state.directories.length - 1,
-              activeDirectoryIndex + offset,
-            ),
-          ),
-        )
-        return
-      }
-      if (
-        event.key === 'Enter' ||
-        (event.key === 'Tab' && !event.shiftKey && place === 'palette')
-      ) {
-        event.preventDefault()
-        const directory = state.directories[activeDirectoryIndex]
-        if (directory === undefined) return
-        state.chooseDirectory(directory)
-        if (event.key === 'Enter' && place === 'palette') onOpenForm()
-        setActiveRow('engine')
-      }
-      return
-    }
 
     if (event.key === 'Enter') {
       handleComposeEnter(event, {
@@ -130,14 +86,6 @@ export function useNewSessionPanelKeys({
         )
         state.chooseEffortFor(state.engine, next)
       }
-      return
-    }
-
-    if (event.key === 'Backspace' && event.currentTarget.value === '') {
-      event.preventDefault()
-      state.chooseDirectory(null)
-      setActiveRow('engine')
-      return
     }
   }
 

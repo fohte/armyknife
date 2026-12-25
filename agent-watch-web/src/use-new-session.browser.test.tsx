@@ -345,7 +345,7 @@ const firstMessageAttachmentCases: {
       })
       return {
         attachments: attachmentSnapshot(),
-        launchError: currentState?.error,
+        launchError: currentState?.launchError,
       }
     },
     expected: {
