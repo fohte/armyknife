@@ -570,10 +570,11 @@ function openPhoneMergeList(
     pendingDescendantCards,
     isMobile: true,
   })
+}
+
+function press(selector: string) {
   act(() => {
-    requireElement(
-      container.querySelector<HTMLButtonElement>('.merge-band-line'),
-    ).click()
+    requireElement(container.querySelector<HTMLButtonElement>(selector)).click()
   })
 }
 
@@ -595,6 +596,7 @@ function isInPane(selector: string) {
 
 it('keeps the send button on a very short phone screen with the merge list open', () => {
   openPhoneMergeList(260)
+  press('.merge-band-line')
   const snapshot = () => ({
     mergeRows: container.querySelectorAll('.merge-band-row').length,
     sendButtonVisible: isInPane(sendButton),
@@ -603,22 +605,37 @@ it('keeps the send button on a very short phone screen with the merge list open'
   expect(snapshot()).toEqual({ mergeRows: 9, sendButtonVisible: true })
 })
 
-it('shrinks only the open merge list when a phone screen is short of room', () => {
-  openPhoneMergeList(450, [waitingTodo(1)])
-  // From the top of the screen down.
-  const stacked = [
-    '.merge-band-line',
-    '.pending-cards-line',
-    '.conversation-status-band',
-    sendButton,
-  ]
-  const snapshot = () => {
-    const list = requireElement(container.querySelector('.merge-band-list'))
-    return {
-      listScrolls: list.scrollHeight > list.clientHeight,
-      lineCut:
+it.each([
+  { opened: 'the merge list', lines: ['.merge-band-line'] },
+  { opened: 'a long to-do', lines: ['.pending-cards-line'] },
+  {
+    opened: 'the merge list and a long to-do',
+    lines: ['.merge-band-line', '.pending-cards-line'],
+  },
+])(
+  'cuts no line on a short phone screen with $opened open',
+  ({ lines: opened }) => {
+    // Long enough that the open card does not fit the screen.
+    const detail = 'Sample step.\n\n'.repeat(60)
+    openPhoneMergeList(450, [sampleTodo(parent, 1, { detail })])
+    opened.forEach(press)
+    // From the top of the screen down.
+    const stacked = [
+      '.merge-band-line',
+      '.pending-cards',
+      '.conversation-status-band',
+      sendButton,
+    ]
+    const snapshot = () => ({
+      opened: opened.map((selector) =>
+        container.querySelector(selector)?.getAttribute('aria-expanded'),
+      ),
+      mergeLineCut:
         boundsOf('.merge-band-line').bottom >
         boundsOf('.conversation-merge-band-slot').bottom,
+      todoLineCut:
+        boundsOf('.pending-cards-line').bottom >
+        boundsOf('.pending-cards').bottom,
       outsidePane: stacked.filter((selector) => !isInPane(selector)),
       overlapping: stacked.filter((selector, index) => {
         const next = stacked[index + 1]
@@ -626,13 +643,14 @@ it('shrinks only the open merge list when a phone screen is short of room', () =
           next !== undefined && boundsOf(selector).bottom > boundsOf(next).top
         )
       }),
-    }
-  }
+    })
 
-  expect(snapshot()).toEqual({
-    listScrolls: true,
-    lineCut: false,
-    outsidePane: [],
-    overlapping: [],
-  })
-})
+    expect(snapshot()).toEqual({
+      opened: opened.map(() => 'true'),
+      mergeLineCut: false,
+      todoLineCut: false,
+      outsidePane: [],
+      overlapping: [],
+    })
+  },
+)

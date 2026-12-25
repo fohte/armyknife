@@ -383,13 +383,30 @@
 /* The large shrink factor makes the open merge list give up its height before
    the pending cards below it lose any. */
 .conversation-merge-band-slot:has(> .merge-band > .merge-band-list) {
+  /* The list's border stays when the list has no height left. */
+  min-height: 38px;
   flex-shrink: 9999;
 }
 
-/* On a very short phone screen the line gives way to the send button. */
+/* On a very short phone screen the line gives way to the send button, unless
+   pending cards can give up the height instead. */
 .conversation-pane[data-mobile='true']
   .conversation-merge-band-slot:has(> .merge-band.is-fold) {
   min-height: 0;
+}
+
+.conversation-pane[data-mobile='true']
+  .conversation-merge-band-slot:has(> .merge-band.is-fold):has(
+    ~ .pending-cards
+  ) {
+  min-height: 45px;
+}
+
+.conversation-pane[data-mobile='true']
+  .conversation-merge-band-slot:has(> .merge-band > .merge-band-list):has(
+    ~ .pending-cards
+  ) {
+  min-height: 46px;
 }
 
 .conversation-load-older {
