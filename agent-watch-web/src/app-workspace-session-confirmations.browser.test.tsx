@@ -116,8 +116,8 @@ function requestedUrls() {
   return requests.map(({ url }) => url)
 }
 
-async function respond(response: Response) {
-  const request = requests.at(-1)
+async function respond(response: Response, requestIndex = -1) {
+  const request = requests.at(requestIndex)
   await act(async () => {
     request?.respond(response)
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -189,14 +189,22 @@ it('shows counted rows, then a retry after a failure, then the read list', async
       ?.click()
   })
   const retrying = dialog()
+  const focused = document.activeElement?.textContent
   await respond(conversation([benchmark]))
 
   const pending = {
     paragraphs: [questionBody, severalMore, shortcuts],
     running: counted,
   }
-  const snapshot = () => ({ loading, failed, retrying, loaded: dialog() })
+  const snapshot = () => ({
+    loading,
+    failed,
+    retrying,
+    focused,
+    loaded: dialog(),
+  })
   expect(snapshot()).toEqual({
+    focused: 'Cancel',
     loading: pending,
     failed: {
       paragraphs: [questionBody, severalMore, shortcuts],
@@ -229,6 +237,33 @@ it('keeps the list while reading it again, and drops it once nothing runs', asyn
     },
     readCount: 2,
     settled: { paragraphs: [questionBody, shortcuts], running: [] },
+  })
+})
+
+it('ignores a read that answers after a newer one', async () => {
+  open(session)
+  open({
+    ...session,
+    runningTaskCounts: { backgroundTasks: 2, subagents: 0 },
+  })
+  await respond(conversation([benchmark]))
+  await respond(conversation([]), 0)
+
+  expect(dialog()).toEqual({
+    paragraphs: [questionBody, oneMore, shortcuts],
+    running: oneListed,
+  })
+})
+
+it('does not bring back a dropped list while reading the next one', async () => {
+  open(session)
+  await respond(conversation([benchmark]))
+  open(idleSession)
+  open(session)
+
+  expect(dialog()).toEqual({
+    paragraphs: [questionBody, severalMore, shortcuts],
+    running: counted,
   })
 })
 

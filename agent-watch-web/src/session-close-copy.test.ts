@@ -61,7 +61,7 @@ it.each([
     },
   },
   {
-    name: 'waiting sessions with one background task',
+    name: 'waiting sessions with one running task',
     session: {
       ...session,
       category: 'waiting',

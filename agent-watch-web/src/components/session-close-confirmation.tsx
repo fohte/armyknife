@@ -60,7 +60,19 @@ function RunningWork({
           role="alert"
         >
           <span>Could not load what is still running.</span>
-          <button onClick={onRetry} type="button">
+          <button
+            onClick={(event) => {
+              // Retrying removes this button, and the dialog hears no keys once focus is on the body.
+              event.currentTarget
+                .closest('[role="alertdialog"]')
+                ?.querySelector<HTMLButtonElement>(
+                  '.confirm-dialog-actions button',
+                )
+                ?.focus()
+              onRetry?.()
+            }}
+            type="button"
+          >
             Retry
           </button>
         </div>
