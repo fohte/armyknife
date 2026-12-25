@@ -687,6 +687,7 @@ function LinkedMessageHighlightHarness({
     },
     messages,
     scrollRef,
+    placeOwnMessage: () => undefined,
   })
   return (
     <div ref={scrollRef}>
@@ -7658,8 +7659,8 @@ it('jumps between own messages with Alt-arrow shortcuts', () => {
     ],
     scrollTargets: [earlierMessage, laterMessage],
     scrollOptions: [
-      { block: 'center', behavior: 'instant' },
-      { block: 'center', behavior: 'instant' },
+      { block: 'start', behavior: 'instant' },
+      { block: 'start', behavior: 'instant' },
     ],
     highlightedMessages: [false, false, true],
     defaultPrevented: [true, true],

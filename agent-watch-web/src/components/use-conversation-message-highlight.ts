@@ -41,6 +41,8 @@ type UseConversationMessageHighlightOptions = {
   linkedMessage: LinkedConversationMessage | null
   messages: readonly ChatItem[]
   scrollRef: { current: HTMLDivElement | null }
+  // Scrolls to an own message opened by a move.
+  placeOwnMessage: (message: HTMLElement) => void
 }
 
 export function useConversationMessageHighlight({
@@ -51,6 +53,7 @@ export function useConversationMessageHighlight({
   linkedMessage,
   messages,
   scrollRef,
+  placeOwnMessage,
 }: UseConversationMessageHighlightOptions) {
   const highlightedMessage = useRef<HTMLElement | null>(null)
   const timeout = useRef<number | null>(null)
@@ -80,7 +83,9 @@ export function useConversationMessageHighlight({
         'data-conversation-message-highlighted',
       )
       if (shouldScroll) {
-        target.scrollIntoView({ block: 'center', behavior: 'instant' })
+        // A jump to an own message has a negative id.
+        if ((linkedMessage.requestId ?? 0) < 0) placeOwnMessage(target)
+        else target.scrollIntoView({ block: 'center', behavior: 'instant' })
       }
       target.setAttribute('data-conversation-message-highlighted', 'true')
       highlightedMessage.current = target
@@ -129,5 +134,6 @@ export function useConversationMessageHighlight({
     linkedMessageLookupFailed,
     messages,
     scrollRef,
+    placeOwnMessage,
   ])
 }

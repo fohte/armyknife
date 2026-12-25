@@ -88,6 +88,7 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     linkedMessage,
     messages: scrollMessages,
     scrollRef: conversationScroll.scrollRef,
+    placeOwnMessage: ownMessageMove.place,
   })
   useConversationCommandOutputHighlight({
     onMove: announceMove,
