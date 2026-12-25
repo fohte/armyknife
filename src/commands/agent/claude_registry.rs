@@ -165,7 +165,8 @@ fn turn_status_in(
         .ok()?
         .remove(session_id)?;
     match entry.status.as_deref()? {
-        "idle" => Some(TurnStatus::Idle),
+        // `shell`: the turn has ended, and only a background shell is still running.
+        "idle" | "shell" => Some(TurnStatus::Idle),
         "busy" => entry
             .status_updated_at
             .map(|since| TurnStatus::Busy { since }),
@@ -684,6 +685,10 @@ mod tests {
     #[rstest]
     #[case::idle(r#""status":"idle","statusUpdatedAt":1000"#, Some(TurnStatus::Idle))]
     #[case::idle_without_update_time(r#""status":"idle""#, Some(TurnStatus::Idle))]
+    #[case::background_shell_after_the_turn(
+        r#""status":"shell","statusUpdatedAt":1000"#,
+        Some(TurnStatus::Idle)
+    )]
     #[case::busy(
         r#""status":"busy","statusUpdatedAt":1000"#,
         Some(TurnStatus::Busy { since: 1000 })
