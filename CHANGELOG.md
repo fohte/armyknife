@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1260](https://github.com/fohte/armyknife/compare/v0.1.1259...v0.1.1260) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** grow the phone reply box up to the keyboard ([#3179](https://github.com/fohte/armyknife/issues/3179)) ([ab5b138](https://github.com/fohte/armyknife/commit/ab5b1389607e192dc974e54f3b9d678496d60d0d))
+
+
+### Bug Fixes
+
+* **watch-web:** show New session directory candidate paths from ~ ([#3181](https://github.com/fohte/armyknife/issues/3181)) ([38eed78](https://github.com/fohte/armyknife/commit/38eed7833de188203bec07a66851ed45148b1652))
+
 ## [0.1.1259](https://github.com/fohte/armyknife/compare/v0.1.1258...v0.1.1259) (2026-12-25)
 
 
