@@ -474,7 +474,8 @@ fn close_session_with_stop_and_close_warning_writer<R: CloseRuntime>(
     warning_writer: &mut impl io::Write,
 ) -> Result<()> {
     let plan = prepare_close_session(session, force, stop_and_close, runtime)?;
-    // After the checks, so that a refused close stops nothing, and before the agent exits.
+    // After the checks so that a refused close stops nothing, and before quitting the agent so
+    // that a task that cannot be stopped leaves the session open for a retry.
     if stop_and_close {
         runtime.stop_background_tasks(&session.session_id)?;
     }
@@ -591,6 +592,7 @@ mod tests {
         stop_and_close: bool,
         expected_error: Option<&'static str>,
         expected_ended_sessions: Vec<&'static str>,
+        expected_calls: Vec<Call>,
     }
 
     #[rstest]
@@ -640,6 +642,7 @@ mod tests {
             stop_and_close: false,
             expected_error: None,
             expected_ended_sessions: vec!["session-1"],
+            expected_calls: vec![],
         },
     )]
     #[case::active_session_is_rejected(
@@ -651,6 +654,7 @@ mod tests {
             stop_and_close: false,
             expected_error: Some("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command"),
             expected_ended_sessions: vec![],
+            expected_calls: vec![],
         },
     )]
     #[case::pending_tasks_are_rejected(
@@ -666,6 +670,7 @@ mod tests {
                 Finish the pending work, then retry this command.
             "}.trim_end()),
             expected_ended_sessions: vec![],
+            expected_calls: vec![],
         },
     )]
     #[case::recent_activity_is_rejected(
@@ -677,6 +682,7 @@ mod tests {
             stop_and_close: false,
             expected_error: Some("Could not check for an unsent draft in agent session `session-1`; recent activity prevents closing it, pass --force to close it"),
             expected_ended_sessions: vec![],
+            expected_calls: vec![],
         },
     )]
     #[case::forced_close_skips_safety_checks(
@@ -688,6 +694,7 @@ mod tests {
             stop_and_close: false,
             expected_error: None,
             expected_ended_sessions: vec!["session-1"],
+            expected_calls: vec![],
         },
     )]
     #[case::paused_close_skips_safety_checks(
@@ -699,7 +706,20 @@ mod tests {
             stop_and_close: false,
             expected_error: None,
             expected_ended_sessions: vec!["session-1"],
+            expected_calls: vec![],
         },
+    )]
+    #[case::stop_and_close_stops_tasks_of_a_paneless_session(
+        PanelessCloseCase {
+            status: SessionStatus::Stopped,
+            force: false,
+            pending_task: false,
+            recent_activity: false,
+            stop_and_close: true,
+            expected_error: None,
+            expected_ended_sessions: vec!["session-1"],
+            expected_calls: vec![stop_tasks_call()],
+        }
     )]
     #[case::stop_and_close_rejects_an_active_paneless_session(
         PanelessCloseCase {
@@ -710,6 +730,7 @@ mod tests {
             stop_and_close: true,
             expected_error: Some("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command"),
             expected_ended_sessions: vec![],
+            expected_calls: vec![],
         },
     )]
     #[case::stop_and_close_rejects_pending_paneless_work(
@@ -725,6 +746,7 @@ mod tests {
                 Finish the pending work, then retry this command.
             "}.trim_end()),
             expected_ended_sessions: vec![],
+            expected_calls: vec![],
         },
     )]
     fn close_handles_sessions_without_tmux_panes(
@@ -763,7 +785,7 @@ mod tests {
                     .into_iter()
                     .map(str::to_string)
                     .collect(),
-                vec![],
+                case.expected_calls,
             ),
         );
     }
