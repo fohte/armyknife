@@ -2,7 +2,6 @@ import { Result } from 'neverthrow'
 import type { Dispatch, SetStateAction } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { buildBoardProjects } from '#board-model'
 import {
   filterInboxItems,
   filterInboxSessions,
@@ -209,10 +208,6 @@ export function useAppSessionProjection({
     laterExpanded,
     listedItems,
   ])
-  const projects = useMemo(
-    () => buildBoardProjects(inboxSessions),
-    [inboxSessions],
-  )
   const inboxSort = useInboxSort({
     navigationItems: listedItems,
     navigationSessions: listedSessions,
@@ -227,7 +222,6 @@ export function useAppSessionProjection({
     toggleLaterGroup,
     savedViews,
     inboxSort,
-    projects,
     inboxItemCount: inboxItems.length,
     closableSessions,
   }

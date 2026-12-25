@@ -27,7 +27,6 @@ type UseAppSessionNavigationEffectsOptions = {
       groupId: string | null
     } | null,
   ) => void
-  view: SessionHistoryState['view']
   selectedSession: Session | undefined
   setLaterExpanded: Dispatch<SetStateAction<boolean>>
   laterSessionId: string | null
@@ -62,7 +61,6 @@ export function useAppSessionNavigationEffects({
   selectedGroupId,
   selectedInboxRow,
   setSelectedInboxRow,
-  view,
   selectedSession,
   setLaterExpanded,
   laterSessionId,
@@ -93,7 +91,7 @@ export function useAppSessionNavigationEffects({
     rowVisible: false,
   })
   useEffect(() => {
-    if (view !== 'inbox' || selectedId === null) {
+    if (selectedId === null) {
       lastScrollContext.current = {
         selectedId: null,
         selectedGroupId: null,
@@ -141,7 +139,6 @@ export function useAppSessionNavigationEffects({
     conversationOpen,
     selectedId,
     selectedGroupId,
-    view,
   ])
 
   const shownSessionId = selectedSession?.id ?? null
@@ -204,7 +201,6 @@ export function useAppSessionNavigationEffects({
     selectedId,
     selectedGroupId,
     setSelectedInboxRow,
-    view,
     conversationOpen,
     newSessionMode,
     navigate,

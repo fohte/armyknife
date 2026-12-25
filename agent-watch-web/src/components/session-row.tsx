@@ -54,7 +54,6 @@ type SessionRowProps = {
   session: SessionRowData
   density?: 'full' | 'compact'
   isMobile?: boolean
-  showWaitingReason?: boolean
   showAge?: boolean
   showStatus?: boolean
   showRole?: boolean
@@ -104,7 +103,6 @@ export const SessionRow = memo(function SessionRow({
   session,
   density = 'full',
   isMobile = false,
-  showWaitingReason = false,
   showAge = true,
   showStatus = true,
   showRole = true,
@@ -161,7 +159,7 @@ export const SessionRow = memo(function SessionRow({
           .join(' · ')
       : null
   const waitingReasonPreview =
-    session.category === 'waiting' && (density === 'full' || showWaitingReason)
+    session.category === 'waiting' && density === 'full'
       ? session.waitingReason
       : null
   const livePreview =
@@ -175,8 +173,7 @@ export const SessionRow = memo(function SessionRow({
   const rowPreview = [primaryPreview, todoLaterPreview]
     .filter((part): part is string => part !== null && part.length > 0)
     .join(' · ')
-  const showPreview =
-    density === 'full' || (session.category === 'waiting' && showWaitingReason)
+  const showPreview = density === 'full'
   const showMetaLine =
     showRole ||
     session.engine !== undefined ||

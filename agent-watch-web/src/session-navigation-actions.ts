@@ -53,7 +53,6 @@ export function createSessionNavigationActions({
       (current) => ({
         ...current,
         selectedId: sessionId,
-        view: 'inbox',
         conversationOpen: true,
         newSessionMode: null,
       }),

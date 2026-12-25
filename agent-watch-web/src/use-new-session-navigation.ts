@@ -31,7 +31,6 @@ export function useNewSessionNavigation({
         ...current,
         ...(mode === 'form'
           ? {
-              view: 'inbox' as const,
               selectedId: null,
               conversationOpen: false,
             }

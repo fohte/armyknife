@@ -149,7 +149,6 @@ function WorkspaceProbe({
   })
   const state: AppWorkspaceProps['state'] = {
     isMobile,
-    view: 'inbox',
     selectedId: selectedSession?.id ?? null,
     selectedGroupId: null,
     listSelection: {
@@ -179,8 +178,6 @@ function WorkspaceProbe({
     sessionInfoOpen: false,
     sessionTabRequest,
     pendingLaunch: null,
-    projects: [],
-    hideQuietProjects: false,
     inboxItemCount: sessions.length,
     composerFocusRequest: null,
     laterSession,
@@ -209,7 +206,6 @@ function WorkspaceProbe({
     setSessionInfoOpen: noop,
     setSessionTabRequest,
     onStart: noop,
-    setHideQuietProjects: noop,
     setCommandPaletteOpen: noop,
     toggleSessionInfo: noop,
     toggleToday: noop,

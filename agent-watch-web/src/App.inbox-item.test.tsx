@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { App } from '#App'
-import { openBoard } from '#open-board-fixtures.test'
 import type { ReferencedCard } from '#referenced-items'
 import type {
   ChatItem,
@@ -1769,16 +1768,6 @@ it.each([
     leave: () => leaveForSession('Check b 1'),
   },
   {
-    from: 'the toast on the Board',
-    button: 'Send back',
-    refused: 'send back',
-    surface: '.async-action-toast-stack',
-    leave: async () => {
-      openBoard()
-      await settle()
-    },
-  },
-  {
     from: 'the line in the conversation',
     button: 'Create PR',
     refused: 'create PR',
@@ -1862,7 +1851,7 @@ it('does not return to the refused draft again after opening it', async () => {
 
 it('stays where it is when the refused session is gone', async () => {
   await refuseSecondDraft('Create PR')
-  openBoard()
+  await leaveForSession('Check b 1')
   await publish([session('b', [1])])
   const readPlace = () => ({
     path: window.location.pathname + window.location.search,

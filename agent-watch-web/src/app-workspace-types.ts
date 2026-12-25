@@ -1,6 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react'
 
-import type { BoardProject } from '#board-model'
 import type { PaletteItem } from '#command-palette-model'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
 import type { SessionTabReference } from '#components/session-view-tabs'
@@ -25,7 +24,6 @@ import type { WaitPaletteState } from '#use-wait-palette'
 
 type AppWorkspaceState = {
   isMobile: boolean
-  view: 'inbox' | 'board'
   selectedId: string | null
   selectedGroupId: string | null
   // The row the list highlights.
@@ -58,8 +56,6 @@ type AppWorkspaceState = {
   sessionInfoOpen: boolean
   sessionTabRequest: SessionTabReference | null
   pendingLaunch: PendingLaunchView | null
-  projects: readonly BoardProject[]
-  hideQuietProjects: boolean
   inboxItemCount: number
   composerFocusRequest: { sessionId: string; requestId: number } | null
   laterSession: Session | undefined
@@ -94,7 +90,6 @@ type AppWorkspaceActions = {
   setSessionInfoOpen: Dispatch<SetStateAction<boolean>>
   setSessionTabRequest: Dispatch<SetStateAction<SessionTabReference | null>>
   onStart: (request: LaunchSessionRequest) => void
-  setHideQuietProjects: Dispatch<SetStateAction<boolean>>
   setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>
   toggleSessionInfo: () => void
   toggleToday: (id: string, isToday: boolean) => void

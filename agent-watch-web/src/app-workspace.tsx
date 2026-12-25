@@ -5,7 +5,6 @@ import { openMessageFromWorkspace } from '#app-workspace-message-navigation'
 import { AppWorkspaceSessionConfirmations } from '#app-workspace-session-confirmations'
 import type { AppWorkspaceProps } from '#app-workspace-types'
 import { AgentWatchNav } from '#components/agent-watch-nav'
-import { BoardView } from '#components/board-view'
 import { CommandPalette } from '#components/command-palette'
 import { InboxConversationPanes } from '#components/inbox-conversation-panes'
 import { MobileNavDrawer } from '#components/mobile-nav-drawer'
@@ -16,7 +15,7 @@ import { RestartAllDialog } from '#components/restart-all-dialog'
 import { UpdateNotice } from '#components/update-notice'
 import { sessionHref } from '#components/use-session-opener'
 import { listInboxItems } from '#inbox-items'
-import { isInboxListHidden, switchView } from '#session-history'
+import { isInboxListHidden, showInbox } from '#session-history'
 import { useAppWorkspaceSessionCallbacks } from '#use-app-workspace-session-callbacks'
 import { useNavFolds } from '#use-nav-folds'
 
@@ -45,9 +44,7 @@ export function AppWorkspace({
   const closeConfirmationSession = state.closeConfirmationSession
   const showMobileItem = state.isMobile && state.itemPane?.type === 'item'
   const openSession =
-    state.view === 'inbox' &&
-    state.newSessionMode !== 'form' &&
-    state.conversationOpen
+    state.newSessionMode !== 'form' && state.conversationOpen
       ? state.selectedSession
       : undefined
   // A desktop gives an open conversation or new session form the whole width.
@@ -108,7 +105,7 @@ export function AppWorkspace({
   }
   const navigation = (
     <AgentWatchNav
-      inboxActive={state.view === 'inbox' && !inboxHidden}
+      inboxActive={!inboxHidden}
       isMobile={state.isMobile}
       paletteShortcut={paletteShortcut}
       inboxItemCount={state.inboxItemCount}
@@ -116,7 +113,7 @@ export function AppWorkspace({
       openSession={openSession}
       folds={navFolds}
       onOpenInbox={() => {
-        actions.navigate((current) => switchView(current, 'inbox'))
+        actions.navigate(showInbox)
         actions.closeMobileNav()
       }}
       onSelectSession={actions.openSessionFromNavigation}
@@ -129,95 +126,75 @@ export function AppWorkspace({
   )
   const main = (
     <main className="agent-watch-main" ref={mainFocusRef} tabIndex={-1}>
-      {state.view === 'inbox' ? (
-        <InboxConversationPanes
-          inboxProps={inboxProps}
-          sessions={state.sessions}
-          selectedSession={state.selectedSession}
-          itemPane={state.itemPane}
-          linkedMessageId={state.messageId}
-          linkedMessageRequestId={state.linkedMessageRequestId}
-          onLinkedMessageConsumed={actions.clearLinkedMessage}
-          sessionRefreshRevisions={state.sessionRefreshRevisions}
-          isMobile={state.isMobile}
-          showMobileConversation={state.showMobileConversation}
-          inboxHidden={inboxHidden}
-          sessionInfoOpen={state.sessionInfoOpen}
-          sessionTabRequest={state.sessionTabRequest}
-          onSessionTabRequestHandled={() => {
-            actions.setSessionTabRequest(null)
-          }}
-          mobileNavOpen={state.mobileNavOpen}
-          onOpenNavigation={() => {
-            actions.setMobileNavOpen(true)
-          }}
-          onToggleSessionInfo={actions.toggleSessionInfo}
-          onCloseSessionInfo={() => {
-            actions.setSessionInfoOpen(false)
-          }}
-          onBack={actions.onBack}
-          newSessionPane={
-            state.newSessionMode === 'form' ? (
-              <NewSessionForm
-                isMobile={state.isMobile}
-                pendingLaunch={state.pendingLaunch}
-                mobileUpdateNotice={mobileUpdateNotice}
-                onClose={actions.closeNewSession}
-                onStart={actions.onStart}
-                state={newSession}
-              />
-            ) : undefined
+      <InboxConversationPanes
+        inboxProps={inboxProps}
+        sessions={state.sessions}
+        selectedSession={state.selectedSession}
+        itemPane={state.itemPane}
+        linkedMessageId={state.messageId}
+        linkedMessageRequestId={state.linkedMessageRequestId}
+        onLinkedMessageConsumed={actions.clearLinkedMessage}
+        sessionRefreshRevisions={state.sessionRefreshRevisions}
+        isMobile={state.isMobile}
+        showMobileConversation={state.showMobileConversation}
+        inboxHidden={inboxHidden}
+        sessionInfoOpen={state.sessionInfoOpen}
+        sessionTabRequest={state.sessionTabRequest}
+        onSessionTabRequestHandled={() => {
+          actions.setSessionTabRequest(null)
+        }}
+        mobileNavOpen={state.mobileNavOpen}
+        onOpenNavigation={() => {
+          actions.setMobileNavOpen(true)
+        }}
+        onToggleSessionInfo={actions.toggleSessionInfo}
+        onCloseSessionInfo={() => {
+          actions.setSessionInfoOpen(false)
+        }}
+        onBack={actions.onBack}
+        newSessionPane={
+          state.newSessionMode === 'form' ? (
+            <NewSessionForm
+              isMobile={state.isMobile}
+              pendingLaunch={state.pendingLaunch}
+              mobileUpdateNotice={mobileUpdateNotice}
+              onClose={actions.closeNewSession}
+              onStart={actions.onStart}
+              state={newSession}
+            />
+          ) : undefined
+        }
+        showMobileNewSession={state.newSessionMode === 'form'}
+        onLater={actions.onLater}
+        onCloseSession={actions.requestCloseSession}
+        onRestartSession={actions.restartSession}
+        onOptimisticSessionOperation={actions.dispatchSessionOperation}
+        onSelectSession={(id) => {
+          if (!actions.orderedSessions.some((session) => session.id === id)) {
+            return
           }
-          showMobileNewSession={state.newSessionMode === 'form'}
-          onLater={actions.onLater}
-          onCloseSession={actions.requestCloseSession}
-          onRestartSession={actions.restartSession}
-          onOptimisticSessionOperation={actions.dispatchSessionOperation}
-          onSelectSession={(id) => {
-            if (!actions.orderedSessions.some((session) => session.id === id)) {
-              return
-            }
-            actions.openSessionInInbox(id)
-          }}
-          onOpenSessionTab={(id, tabId) => {
-            if (!actions.orderedSessions.some((session) => session.id === id)) {
-              return
-            }
-            actions.setSessionTabRequest({ sessionId: id, tabId })
-            actions.openSessionInInbox(id)
-          }}
-          onSelectMessage={(sessionId, messageId) => {
-            openMessageFromWorkspace(
-              sessionId,
-              messageId,
-              actions.setSessionTabRequest,
-              actions.openMessageFromNavigation,
-            )
-          }}
-          onOpenStarredSession={actions.openSessionFromNavigation}
-          composerFocusRequest={state.composerFocusRequest}
-          onComposerFocusRequestHandled={actions.onComposerFocusRequestHandled}
-          mobileUpdateNotice={mobileUpdateNotice}
-        />
-      ) : (
-        <BoardView
-          error={state.error}
-          hideQuietProjects={state.hideQuietProjects}
-          loaded={state.loaded}
-          onHideQuietProjectsChange={actions.setHideQuietProjects}
-          onNewSession={() => {
-            actions.openNewSession('form')
-          }}
-          onSelectSession={actions.openSessionInInbox}
-          projects={state.projects}
-          isMobile={state.isMobile}
-          mobileUpdateNotice={mobileUpdateNotice}
-          onOpenNavigation={() => {
-            actions.setMobileNavOpen(true)
-          }}
-          onOpenPalette={actions.openMobilePalette}
-        />
-      )}
+          actions.openSessionInInbox(id)
+        }}
+        onOpenSessionTab={(id, tabId) => {
+          if (!actions.orderedSessions.some((session) => session.id === id)) {
+            return
+          }
+          actions.setSessionTabRequest({ sessionId: id, tabId })
+          actions.openSessionInInbox(id)
+        }}
+        onSelectMessage={(sessionId, messageId) => {
+          openMessageFromWorkspace(
+            sessionId,
+            messageId,
+            actions.setSessionTabRequest,
+            actions.openMessageFromNavigation,
+          )
+        }}
+        onOpenStarredSession={actions.openSessionFromNavigation}
+        composerFocusRequest={state.composerFocusRequest}
+        onComposerFocusRequestHandled={actions.onComposerFocusRequestHandled}
+        mobileUpdateNotice={mobileUpdateNotice}
+      />
     </main>
   )
 

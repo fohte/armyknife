@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { SessionView } from '#session-navigation'
-
 export type SessionHistoryState = {
   selectedId: string | null
   messageId: string | null
-  view: SessionView
   conversationOpen: boolean
   // Whether a phone shows one Inbox item as its own screen.
   itemOpen: boolean
@@ -27,14 +24,10 @@ export function isInboxListHidden({
   return conversationOpen || newSessionMode === 'form'
 }
 
-// Leaves a full-width conversation or new session form for the view itself.
-export function switchView(
-  current: SessionHistoryState,
-  view: SessionView,
-): SessionHistoryState {
+// Leaves a full-width conversation or new session form for the Inbox list.
+export function showInbox(current: SessionHistoryState): SessionHistoryState {
   return {
     ...current,
-    view,
     messageId: null,
     conversationOpen: false,
     itemOpen: false,
@@ -46,7 +39,6 @@ export function switchView(
 function withoutStaleItem(state: SessionHistoryState): SessionHistoryState {
   return state.itemOpen &&
     (state.selectedId === null ||
-      state.view === 'board' ||
       state.conversationOpen ||
       state.newSessionMode === 'form')
     ? { ...state, itemOpen: false }
@@ -70,7 +62,6 @@ function isSessionHistoryState(value: unknown): value is SessionHistoryState {
     (record['messageId'] === undefined ||
       record['messageId'] === null ||
       typeof record['messageId'] === 'string') &&
-    (record['view'] === 'inbox' || record['view'] === 'board') &&
     typeof record['conversationOpen'] === 'boolean' &&
     (record['itemOpen'] === undefined ||
       typeof record['itemOpen'] === 'boolean') &&
@@ -94,13 +85,11 @@ function readPreviousNavigation(value: unknown): SessionHistoryState | null {
 }
 
 function readSessionHistoryState(url: URL): SessionHistoryState {
-  const view = url.searchParams.get('view')
   const newSession = url.searchParams.get('newSession')
   const messageId = url.searchParams.get('message')
   return withoutStaleItem({
     selectedId: url.searchParams.get('session'),
     messageId,
-    view: view === 'board' ? 'board' : 'inbox',
     conversationOpen:
       url.searchParams.get('screen') === 'conversation' || messageId !== null,
     itemOpen: url.searchParams.get('screen') === 'item',
@@ -113,6 +102,7 @@ function sessionHistoryUrl(state: SessionHistoryState, currentUrl: URL): URL {
   const url = new URL(currentUrl)
   url.searchParams.delete('session')
   url.searchParams.delete('message')
+  // Old links carry `view`, which no screen reads.
   url.searchParams.delete('view')
   url.searchParams.delete('screen')
   url.searchParams.delete('newSession')
@@ -121,9 +111,6 @@ function sessionHistoryUrl(state: SessionHistoryState, currentUrl: URL): URL {
   }
   if (state.messageId !== null) {
     url.searchParams.set('message', state.messageId)
-  }
-  if (state.view === 'board') {
-    url.searchParams.set('view', 'board')
   }
   if (state.conversationOpen) {
     url.searchParams.set('screen', 'conversation')
@@ -214,7 +201,6 @@ export function useSessionHistory() {
         ...previousState,
         selectedId: sessionId,
         messageId,
-        view: 'inbox',
         conversationOpen: true,
         itemOpen: false,
         newSessionMode: null,
@@ -238,9 +224,7 @@ export function useSessionHistory() {
     if (
       previousNavigation?.itemOpen === true ||
       (currentState.selectedId !== null &&
-        currentState.view === 'inbox' &&
         previousNavigation?.selectedId === currentState.selectedId &&
-        previousNavigation.view === 'inbox' &&
         previousNavigation.messageId === null &&
         !previousNavigation.conversationOpen)
     ) {
@@ -260,7 +244,7 @@ export function useSessionHistory() {
   const backFromItem = useCallback(() => {
     const previousNavigation = readPreviousNavigation(window.history.state)
     if (
-      previousNavigation?.view === 'inbox' &&
+      previousNavigation !== null &&
       !previousNavigation.conversationOpen &&
       !previousNavigation.itemOpen &&
       previousNavigation.newSessionMode === null

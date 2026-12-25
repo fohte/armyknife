@@ -1,7 +1,7 @@
 import type { Dispatch, SetStateAction } from 'react'
 import { useCallback } from 'react'
 
-import { switchView, type useSessionHistory } from '#session-history'
+import { showInbox, type useSessionHistory } from '#session-history'
 import type { useSavedInboxViews } from '#use-saved-inbox-views'
 
 export function useAppNavigationActions({
@@ -51,7 +51,7 @@ export function useAppNavigationActions({
       const query = savedViews.selectView(id)
       if (query === null) return
       setInboxFilterQuery(query)
-      navigate((current) => switchView(current, 'inbox'))
+      navigate(showInbox)
     },
     [navigate, savedViews.selectView, setInboxFilterQuery],
   )
