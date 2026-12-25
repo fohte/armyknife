@@ -1046,7 +1046,8 @@ const opensFromTap: {
   },
   {
     name: 'the sheet of a command',
-    added: { type: 'assistant', text: 'Run `echo sample` next.' },
+    // With `!`, which needs no list of the shell commands from the server.
+    added: { type: 'assistant', text: 'Run `! echo sample` next.' },
     trigger: '.command-code',
     opened: '.mobile-sheet',
     close: () => {

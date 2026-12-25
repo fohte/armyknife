@@ -142,8 +142,9 @@ export function useKeyboardDismiss(isMobile: boolean) {
     },
     onTouchMove(event: TouchEvent) {
       const swipe = swipeRef.current
+      if (swipe === null || swipe.closed) return
       const touch = event.touches[0]
-      if (swipe === null || swipe.closed || touch === undefined) return
+      if (touch === undefined) return
       const dx = touch.clientX - swipe.x
       const dy = touch.clientY - swipe.y
       const longPressed =
