@@ -42,7 +42,7 @@ export function Composer({
   keyHint2,
   footerControls,
   onSend,
-  addLabel = 'Add attachment',
+  addLabel,
   statusText,
   statusRole = 'status',
   sendLabel = 'Send message',
@@ -106,7 +106,7 @@ export function Composer({
               className="composer-add-button"
               type="button"
               variant="plain"
-              aria-label={addLabel}
+              aria-label={addLabel ?? 'Add attachment'}
               title={addLabel}
               disabled={addDisabled}
               onClick={onAddAttachments}

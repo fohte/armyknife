@@ -25,6 +25,9 @@ let currentState: NewSessionState | null = null
 
 const noop = () => undefined
 
+let start = vi.fn<() => void>()
+let modelOptionsFail = false
+
 function Harness({
   isMobile,
   activityOpen,
@@ -66,7 +69,7 @@ function Harness({
           onOpenForm={() => {
             setMode('form')
           }}
-          onStart={() => undefined}
+          onStart={start}
         />
       ) : null}
       {mode === 'palette' && activityOpen ? (
@@ -124,7 +127,9 @@ async function openPicker({
   })
   await vi.waitFor(() => {
     expect(currentState?.isLoadingDirectories).toBe(false)
-    expect(currentState?.engineOptions.codex.modelOptions).not.toBeNull()
+    const codex = currentState?.engineOptions.codex
+    if (modelOptionsFail) expect(codex?.error).not.toBeNull()
+    else expect(codex?.modelOptions).not.toBeNull()
   })
 }
 
@@ -150,6 +155,8 @@ const manyDirectories = [
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  start = vi.fn<() => void>()
+  modelOptionsFail = false
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   container = document.createElement('div')
   document.body.append(container)
@@ -162,7 +169,11 @@ beforeEach(() => {
         : url.includes('/api/model-options')
           ? exampleModelOptions
           : { skills: [] }
-      return Promise.resolve(Response.json(body))
+      return Promise.resolve(
+        modelOptionsFail && url.includes('/api/model-options')
+          ? Response.json({ error: 'Fixture failure' }, { status: 503 })
+          : Response.json(body),
+      )
     }),
   )
 })
@@ -346,6 +357,87 @@ it('shows the Model list above the dialog and closes only the list on an outside
   })
   await vi.waitFor(() => {
     expect(outcome()).toEqual({ onTop: true, options: [], dialog: true })
+  })
+})
+
+it.each([{ setting: 'Engine' }, { setting: 'Model' }, { setting: 'Effort' }])(
+  'Tab on the open $setting list stays in the dialog and starts nothing',
+  async ({ setting }) => {
+    storeChosenDirectory()
+    await openPicker()
+    await act(async () => {
+      await userEvent.click(requireElement(`[aria-label="${setting}"]`))
+    })
+    await vi.waitFor(() => {
+      expect(listOptions().length).toBeGreaterThan(0)
+    })
+
+    await act(async () => {
+      await userEvent.keyboard('{Tab}')
+      // Let the list move the focus.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+
+    const outcome = () => ({
+      // The list is portaled out of the dialog, and counts as part of it.
+      inDialog:
+        document.activeElement?.closest(
+          '[role="dialog"], .new-session-popup',
+        ) != null,
+      startCalls: start.mock.calls,
+    })
+    expect(outcome()).toEqual({ inDialog: true, startCalls: [] })
+  },
+)
+
+const failedReason = () => document.querySelector('.new-session-model-failed p')
+
+async function openFailedModel() {
+  await act(async () => {
+    requireElement('[aria-label="Model"]').focus()
+    await userEvent.keyboard('{Enter}')
+  })
+  return vi.waitFor(() => {
+    const reason = failedReason()
+    if (reason === null) throw new Error('The failure reason is not shown')
+    return reason
+  })
+}
+
+async function reasonAndDialogClosedState() {
+  await vi.waitFor(() => {
+    expect(failedReason()).toBeNull()
+  })
+  return { dialog: container.querySelector('[role="dialog"]') !== null }
+}
+
+it('shows the model failure above the dialog and closes only it', async () => {
+  modelOptionsFail = true
+  storeChosenDirectory()
+  await openPicker()
+
+  const reason = await openFailedModel()
+  const box = reason.getBoundingClientRect()
+  const onTop = reason.contains(
+    document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
+  )
+  const outside = document.elementFromPoint(5, 5)
+  if (outside === null) throw new Error('Nothing is outside the dialog')
+  await act(async () => {
+    await userEvent.click(outside, { position: { x: 5, y: 5 } })
+  })
+  const afterPress = await reasonAndDialogClosedState()
+  await openFailedModel()
+  await act(async () => {
+    await userEvent.keyboard('{Escape}')
+  })
+  const afterEscape = await reasonAndDialogClosedState()
+
+  const outcome = () => ({ onTop, afterPress, afterEscape })
+  expect(outcome()).toEqual({
+    onTop: true,
+    afterPress: { dialog: true },
+    afterEscape: { dialog: true },
   })
 })
 

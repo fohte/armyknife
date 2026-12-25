@@ -146,12 +146,32 @@
   padding: 4px 6px 10px;
 }
 
+/* composer.css makes an item taller than its image, for the × button. Pulling
+   the item up by that much leaves the padding above as the gap to the image. */
+.new-session-panel .composer-shell .composer-attachment.composer-attachment {
+  margin-block: -5px 0;
+}
+
+.new-session-panel.is-mobile
+  .composer-shell
+  .composer-attachment.composer-attachment {
+  margin-block: -15px 0;
+}
+
+.new-session-panel .composer-attachment-preview:has(img) {
+  outline: 1px solid var(--aw-border-control);
+  outline-offset: -1px;
+}
+
 .new-session-panel .composer-shell .composer-input-slot.composer-input-slot {
   display: block;
   overflow: visible;
 }
 
-.new-session-panel .composer-shell .composer-input-slot textarea {
+.new-session-panel
+  .composer-shell
+  .composer-input-slot.composer-input-slot
+  textarea {
   min-height: 140px;
   max-height: none;
   padding: 4px 8px;
@@ -197,6 +217,10 @@
   padding-top: 6px;
   color: var(--aw-text-secondary);
   font-size: 11.5px;
+}
+
+.new-session-panel.is-mobile .composer-status {
+  font-size: 12.5px;
 }
 
 .new-session-panel .new-session-restored-notice {

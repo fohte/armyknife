@@ -264,7 +264,7 @@ export function NewSessionSettings({
           <PopoverTrigger
             aria-label="Model"
             autoFocus={focusedSetting === 'model'}
-            className="new-session-setting is-failed"
+            className={`new-session-setting is-failed${isMobile ? ' is-mobile' : ''}`}
             disabled={disabled}
             ref={model.ref}
           >

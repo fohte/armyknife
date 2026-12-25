@@ -143,6 +143,15 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     if (state.launchError !== null && !locked) inputRef.current?.focus()
   }, [inputRef, locked, state.launchError])
 
+  // A failed image preparation is reported as an attachment error, which also
+  // comes up while editing, so only the end of a launch moves the focus.
+  const wasLockedRef = useRef(locked)
+  useLayoutEffect(() => {
+    const unlocked = wasLockedRef.current && !locked
+    wasLockedRef.current = locked
+    if (unlocked && state.attachmentError !== null) inputRef.current?.focus()
+  }, [inputRef, locked, state.attachmentError])
+
   const chooseDirectory = (directory: SessionDirectory) => {
     state.chooseDirectory(directory)
     setIsChangingDirectory(false)

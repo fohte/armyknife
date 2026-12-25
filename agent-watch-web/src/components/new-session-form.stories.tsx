@@ -31,6 +31,16 @@ export const DraggingAFileOverTheNewSessionScreen: Story = {
   args: { fileDropActive: true },
 }
 
+export const DraggingAFileOverTheForm: Story = {
+  name: 'Dragging a file over the + screen form shows the drop overlay',
+  args: {
+    fileDropActive: true,
+    state: createNewSessionStoryState({
+      selectedDirectory: exampleSessionDirectories[0] ?? null,
+    }),
+  },
+}
+
 export const NewSessionTitleAndDirectoryList: Story = {
   name: 'The + screen shows the New session title above the directory list with Choose hints',
   args: {

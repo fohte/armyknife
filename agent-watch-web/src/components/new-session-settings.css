@@ -66,7 +66,8 @@
   color: var(--aw-text-primary);
 }
 
-.new-session-setting.is-native {
+.new-session-setting.is-native,
+.new-session-setting.is-mobile {
   height: 44px;
   max-width: 100%;
 }

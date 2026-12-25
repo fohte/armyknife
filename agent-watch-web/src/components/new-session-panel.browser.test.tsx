@@ -738,7 +738,7 @@ const keyCases: PanelCase[] = [
     },
   },
   {
-    name: 'ArrowDown selects the next skill instead of moving panel rows',
+    name: 'ArrowDown selects the next skill',
     initial: { selectedDirectory },
     action: async () => {
       await userEvent.type(requireInput(), '/de')
@@ -821,7 +821,7 @@ const keyCases: PanelCase[] = [
     },
   },
   {
-    name: 'Codex suggestions appear for a dollar query when Codex is highlighted',
+    name: 'Codex suggestions appear for a dollar query when Codex is selected',
     initial: {
       selectedDirectory,
       engine: 'codex',
@@ -1152,6 +1152,28 @@ const clickCases: PanelCase[] = [
       inputValue: 'task',
       selectedOption: null,
       settings: ['Codex', 'Comet', 'high', 'off'],
+    },
+  },
+  {
+    name: 'Switching the engine keeps the attached image',
+    initial: { selectedDirectory },
+    action: async () => {
+      await pasteFiles([
+        new File(['fixture image bytes'], 'diagram.png', { type: 'image/png' }),
+      ])
+      await chooseSetting('Engine', 'Codex')
+    },
+    snapshotFields: ['attachments', 'thumbnails'],
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: null,
+      settings: codexSettings,
+      attachments: ['diagram.png'],
+      thumbnails: ['diagram.png'],
     },
   },
   {
@@ -2093,6 +2115,243 @@ it('disables the form while the session is launching', async () => {
   ])
 })
 
+// The message field and the settings, then the send button.
+function disabledControls() {
+  return ['First message', 'Engine', 'Model', 'Effort', 'Start session'].map(
+    (name) => requireElement(`[aria-label="${name}"]`).matches(':disabled'),
+  )
+}
+
+const clickStart = () =>
+  act(async () => {
+    await userEvent.click(requireElement('[aria-label="Start session"]'))
+  })
+
+const textFile = () =>
+  new File(['fixture bytes'], 'brief.txt', { type: 'text/plain' })
+
+it.each(places)(
+  'locks the form while attachments are prepared for a launch: $place',
+  async ({ place }) => {
+    await renderPanel({ place, initial: { selectedDirectory } })
+    await act(async () => pasteFiles([textFile()]))
+    vi.spyOn(Blob.prototype, 'arrayBuffer').mockReturnValue(
+      new Promise(() => undefined),
+    )
+
+    await clickStart()
+    const preparing = {
+      disabled: disabledControls(),
+      status: statusSnapshot(),
+    }
+    await act(async () => {
+      await userEvent.keyboard('{Escape}')
+    })
+
+    const outcome = () => ({
+      preparing,
+      startCalls: start.mock.calls,
+      closeCalls: close.mock.calls,
+    })
+    expect(outcome()).toEqual({
+      preparing: {
+        disabled: [true, true, true, true, true],
+        status: { role: 'status', text: 'Preparing attachments…' },
+      },
+      startCalls: [],
+      closeCalls: [[]],
+    })
+  },
+)
+
+it.each(places)(
+  'focuses the message again when preparing a launch fails: $place',
+  async ({ place }) => {
+    await renderPanel({ place, initial: { selectedDirectory } })
+    await act(async () => pasteFiles([textFile()]))
+    let fail: (error: Error) => void = () => undefined
+    vi.spyOn(Blob.prototype, 'arrayBuffer').mockReturnValue(
+      new Promise((_, reject) => {
+        fail = reject
+      }),
+    )
+
+    await clickStart()
+    await act(() => {
+      fail(new Error('The file could not be read.'))
+      return Promise.resolve()
+    })
+
+    const outcome = () => ({
+      startCalls: start.mock.calls,
+      focused: focusedName(),
+      status: statusSnapshot(),
+    })
+    await vi.waitFor(() => {
+      expect(outcome()).toEqual({
+        startCalls: [],
+        focused: 'First message',
+        status: { role: 'alert', text: 'The file could not be read.' },
+      })
+    })
+  },
+)
+
+it('keeps the form editable but does not start while an image is processed', async () => {
+  await renderPanel({ initial: { selectedDirectory } })
+  // An image that never loads keeps the attachment in processing.
+  const images: HTMLImageElement[] = []
+  vi.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(
+    function (this: HTMLImageElement) {
+      images.push(this)
+    },
+  )
+  const clipboard = new DataTransfer()
+  clipboard.items.add(
+    new File(['fixture image bytes'], 'diagram.png', { type: 'image/png' }),
+  )
+  await act(() => {
+    requireInput().dispatchEvent(
+      new ClipboardEvent('paste', {
+        bubbles: true,
+        clipboardData: clipboard,
+      }),
+    )
+    return Promise.resolve()
+  })
+  await vi.waitFor(() => {
+    expect(images.length).toBe(1)
+  })
+
+  await act(async () => key('{Enter}'))
+  const snapshot = () => ({
+    disabled: disabledControls(),
+    status: statusSnapshot(),
+    startCalls: start.mock.calls.length,
+  })
+  const processing = snapshot()
+  // Attachments are queued across tests, so let this one finish.
+  await act(() => {
+    images.forEach((image) => image.dispatchEvent(new Event('error')))
+    return Promise.resolve()
+  })
+  await vi.waitFor(() => {
+    expect(currentState?.isProcessingAttachments).toBe(false)
+  })
+
+  expect(processing).toEqual({
+    disabled: [false, false, false, false, true],
+    status: { role: 'status', text: 'Preparing attachments…' },
+    startCalls: 0,
+  })
+})
+
+it.each([{ setting: 'Engine' }, { setting: 'Model' }, { setting: 'Effort' }])(
+  'Enter on the closed $setting select opens it without starting',
+  async ({ setting }) => {
+    await renderPanel({ initial: { selectedDirectory } })
+
+    await act(async () => {
+      requireElement(`[aria-label="${setting}"]`).focus()
+      await userEvent.keyboard('{Enter}')
+    })
+    await vi.waitFor(() => {
+      expect(listOptions().length).toBeGreaterThan(0)
+    })
+
+    expect(start.mock.calls).toEqual([])
+  },
+)
+
+it('Tab moves from the message along the footer controls', async () => {
+  await renderPanel({ initial: { selectedDirectory } })
+  requireInput().focus()
+
+  const sequence: (string | null)[] = []
+  for (let count = 0; count < 5; count += 1) {
+    await act(async () => {
+      await userEvent.keyboard('{Tab}')
+    })
+    sequence.push(focusedName())
+  }
+
+  expect(sequence).toEqual([
+    'Attach files',
+    'Engine',
+    'Model',
+    'Effort',
+    'Start session',
+  ])
+})
+
+function keyHints() {
+  return Array.from(
+    container.querySelectorAll('.new-session-panel-key-hints span'),
+    (hint) => hint.textContent,
+  )
+}
+
+const chooseHints = ['↑↓ Move', '↵ Choose', 'Esc Close']
+
+it.each([
+  {
+    name: 'while the directory is searched',
+    initial: {},
+    act: () => Promise.resolve(),
+    hints: chooseHints,
+  },
+  {
+    name: 'while skill suggestions are open',
+    initial: { selectedDirectory },
+    act: () => userEvent.type(requireInput(), '/de'),
+    hints: chooseHints,
+  },
+  {
+    name: 'while a list is open',
+    initial: { selectedDirectory },
+    act: async () => {
+      requireElement('[aria-label="Engine"]').focus()
+      await userEvent.keyboard(' ')
+      await highlight('Claude Code')
+    },
+    hints: chooseHints,
+  },
+  {
+    name: 'on Retry',
+    initial: { selectedDirectory },
+    modelOptions: 'failed' as const,
+    act: async () => {
+      await openFailedModel()
+      await userEvent.keyboard('{Tab}')
+    },
+    hints: ['Tab Retry', 'Esc Close'],
+  },
+  {
+    name: 'while a launch is pending',
+    initial: { selectedDirectory },
+    launchPending: true,
+    act: () => Promise.resolve(),
+    hints: ['Esc Close'],
+  },
+  {
+    name: 'after the focus leaves every control',
+    initial: { selectedDirectory },
+    act: () => {
+      const checkbox = requireElement('input[type="checkbox"]')
+      checkbox.focus()
+      checkbox.blur()
+      return Promise.resolve()
+    },
+    hints: ['Space Toggle', 'Tab Next field', 'Esc Close'],
+  },
+])('the key hints $name', async (testCase) => {
+  await renderPanel(testCase)
+
+  await act(async () => testCase.act())
+
+  expect(keyHints()).toEqual(testCase.hints)
+})
+
 it.each([
   {
     target: 'textarea',
@@ -2124,10 +2383,5 @@ it.each([
     requireElement(target).focus()
   })
 
-  expect(
-    Array.from(
-      container.querySelectorAll('.new-session-panel-key-hints span'),
-      (hint) => hint.textContent,
-    ),
-  ).toEqual(hints)
+  expect(keyHints()).toEqual(hints)
 })
