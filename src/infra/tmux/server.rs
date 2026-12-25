@@ -517,9 +517,11 @@ mod tests {
 
     use indoc::indoc;
     use rstest::rstest;
+    use serde_json::json;
 
     use super::*;
     use crate::infra::tmux::CommandFailedError;
+    use crate::shared::testing::capture_json_events;
 
     #[rstest]
     #[case::stopped_server(
@@ -836,6 +838,35 @@ mod tests {
         assert_eq!(
             parse_pane_process_info_output(output, None).map_err(|error| error.to_string()),
             expected,
+        );
+    }
+
+    #[test]
+    fn warns_about_each_pane_without_process() {
+        let output = indoc! {"
+            %47\t\t\t
+            %48\t7102\t\t
+            %49
+        "};
+
+        let (_, events) = capture_json_events(tracing::Level::WARN, || {
+            parse_pane_process_info_output(output, Some("/tmp/armyknife-test/private.sock"))
+        });
+
+        assert_eq!(
+            events,
+            vec![
+                json!({
+                    "event": "tmux.pane_without_process",
+                    "pane_id": "%47",
+                    "socket_path": "Some(\"/tmp/armyknife-test/private.sock\")",
+                }),
+                json!({
+                    "event": "tmux.pane_without_process",
+                    "pane_id": "%49",
+                    "socket_path": "Some(\"/tmp/armyknife-test/private.sock\")",
+                }),
+            ],
         );
     }
 }
