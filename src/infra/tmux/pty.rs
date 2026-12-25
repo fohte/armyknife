@@ -19,6 +19,8 @@ pub(super) fn limit_message(usage: &Option<PtyUsage>) -> String {
 
 /// Same as `to_string`, except that a pty shortage hidden under the outer
 /// contexts of an `anyhow::Error` stays visible.
+///
+/// It matches on the text because respawn errors carry the cause only as a string.
 pub(crate) fn error_message(error: &impl Display) -> String {
     let chain = format!("{error:#}");
     if chain.contains(CAUSE) {
