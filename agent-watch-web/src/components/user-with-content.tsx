@@ -9,6 +9,7 @@ import { ImageLightbox } from '#components/image-lightbox'
 import { MarkdownMessage } from '#components/markdown-message'
 import { MessageActions } from '#components/message-actions'
 import { formatMessageTime } from '#components/message-time'
+import { ownMessageFirstLine } from '#components/own-message-first-line'
 import type { ChatItem, RewindMode, Session, UserContentPart } from '#types'
 
 type UserMessage = Extract<
@@ -167,6 +168,11 @@ export function UserWithContent({
       }
       data-own-message={
         isOwnMessage && commandResult === null ? 'true' : undefined
+      }
+      data-own-message-first-line={
+        isOwnMessage && commandResult === null
+          ? ownMessageFirstLine(message)
+          : undefined
       }
       data-own-message-highlighted={navigationHighlighted ? 'true' : undefined}
       data-undelivered={
