@@ -1,0 +1,45 @@
+/* Laid over the conversation so that showing it does not move the messages. */
+.own-message-loading {
+  position: absolute;
+  /* Above the hover menu of a message. */
+  z-index: 5;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  height: 112px;
+  box-sizing: border-box;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  padding: 0 max(24px, calc((100% - 672px) / 2));
+  border-bottom: 1px dashed var(--aw-border-dashed);
+  background: var(--aw-bg-app);
+  /* The wheel still scrolls the conversation under it. */
+  pointer-events: none;
+}
+
+.conversation-pane[data-mobile='true'] .own-message-loading {
+  padding: 0 16px;
+}
+
+.own-message-band ~ .own-message-loading {
+  top: var(--own-message-band-height);
+}
+
+.own-message-loading > div {
+  width: 82%;
+  height: 10px;
+  flex: none;
+  background: var(--aw-border-row);
+}
+
+.own-message-loading > div:first-child {
+  width: 46%;
+  height: 38px;
+  align-self: flex-end;
+}
+
+.own-message-loading > div:last-child {
+  width: 64%;
+}

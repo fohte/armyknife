@@ -8,6 +8,7 @@ import {
   type OwnMessageKey,
   ownNeighbor,
 } from '#components/own-message-list'
+import { OwnMessageLoading } from '#components/own-message-loading'
 import {
   isOwnMessageElement,
   ownMessageKeyOf,
@@ -258,7 +259,15 @@ export function ConversationOwnMessageBand({
     source,
     move.subscribeMoves,
   )
-  if (hidden || message === null) return null
+  const [waitingForList, setWaitingForList] = useState(false)
+  const { subscribeWaiting } = move
+  useEffect(() => subscribeWaiting(setWaitingForList), [subscribeWaiting])
+  // The key keeps it in place when the band comes or goes.
+  const loading =
+    waitingForList || source?.opening === true ? (
+      <OwnMessageLoading key="loading" />
+    ) : null
+  if (hidden || message === null) return loading
 
   const go = (target: OwnMessageKey, to: BandMessage) => {
     if (move.moveTo(target)) pin(message, to)
@@ -285,35 +294,38 @@ export function ConversationOwnMessageBand({
     source !== undefined && ownNeighbor(source, message, up) === null
 
   return (
-    <OwnMessageBand
-      time={message.time}
-      text={message.text}
-      previousDisabled={hasNone(true)}
-      nextDisabled={hasNone(false)}
-      onWheel={(event) => {
-        const scroll = scrollRef.current
-        // Ctrl with the wheel zooms the page.
-        if (scroll === null || event.ctrlKey) return
-        // The listeners of the scroll container have to see the wheel too.
-        scroll.dispatchEvent(new WheelEvent('wheel', event))
-        scroll.scrollBy({ top: event.deltaY })
-      }}
-      onSelect={() => {
-        if (source?.linkOpening !== true) go(message, message)
-      }}
-      onPrevious={() => {
-        step(true)
-      }}
-      onNext={() => {
-        step(false)
-      }}
-      onFocusLost={() => {
-        const scroll = scrollRef.current
-        if (scroll === null) return
-        // The conversation of the iPhone takes no focus of its own.
-        if (!scroll.hasAttribute('tabindex')) scroll.tabIndex = -1
-        scroll.focus({ preventScroll: true })
-      }}
-    />
+    <>
+      <OwnMessageBand
+        time={message.time}
+        text={message.text}
+        previousDisabled={hasNone(true)}
+        nextDisabled={hasNone(false)}
+        onWheel={(event) => {
+          const scroll = scrollRef.current
+          // Ctrl with the wheel zooms the page.
+          if (scroll === null || event.ctrlKey) return
+          // The listeners of the scroll container have to see the wheel too.
+          scroll.dispatchEvent(new WheelEvent('wheel', event))
+          scroll.scrollBy({ top: event.deltaY })
+        }}
+        onSelect={() => {
+          if (source?.linkOpening !== true) go(message, message)
+        }}
+        onPrevious={() => {
+          step(true)
+        }}
+        onNext={() => {
+          step(false)
+        }}
+        onFocusLost={() => {
+          const scroll = scrollRef.current
+          if (scroll === null) return
+          // The conversation of the iPhone takes no focus of its own.
+          if (!scroll.hasAttribute('tabindex')) scroll.tabIndex = -1
+          scroll.focus({ preventScroll: true })
+        }}
+      />
+      {loading}
+    </>
   )
 }

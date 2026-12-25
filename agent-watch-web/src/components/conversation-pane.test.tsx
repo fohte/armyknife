@@ -9427,6 +9427,144 @@ it.each([
   },
 )
 
+function loadingPlaceholders() {
+  return container.querySelectorAll(
+    '[role="status"][aria-label="Loading your message"]',
+  ).length
+}
+
+it('keeps one placeholder from Alt-ArrowUp until the message has opened', async () => {
+  const list = deferredResponse()
+  const lookup = deferredResponse()
+  let asked = false
+  await renderLatestOwnMessage((url) => {
+    if (url.includes('/own-messages?')) return list.response
+    if (url.includes('around=fixture-own-60')) {
+      asked = true
+      return lookup.response
+    }
+    return undefined
+  })
+  // Counts the placeholders put on the page, to catch one that blinks.
+  let added = 0
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (
+          node instanceof Element &&
+          node.matches('[aria-label="Loading your message"]')
+        ) {
+          added += 1
+        }
+      }
+    }
+  })
+  observer.observe(container, { childList: true, subtree: true })
+
+  const before = loadingPlaceholders()
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  const waitingForList = loadingPlaceholders()
+  await list.resolve(ownMessageList([10, 60]))
+  await waitForState(() => asked)
+  const opening = loadingPlaceholders()
+  await lookup.resolve(ownMessagePage(60, 'A middle message.', 1, 39))
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-60'))
+  const opened = loadingPlaceholders()
+  dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
+  const movedToLoaded = loadingPlaceholders()
+  observer.disconnect()
+
+  const actual = () => ({
+    before,
+    waitingForList,
+    opening,
+    opened,
+    movedToLoaded,
+    added,
+  })
+  expect(actual()).toEqual({
+    before: 0,
+    waitingForList: 1,
+    opening: 1,
+    opened: 0,
+    movedToLoaded: 0,
+    added: 1,
+  })
+})
+
+it.each([
+  { waitingFor: 'list', ending: 'the list fails to load' },
+  { waitingFor: 'message', ending: 'the message fails to open' },
+  { waitingFor: 'list', ending: 'Back to latest is pressed' },
+  { waitingFor: 'message', ending: 'Back to latest is pressed' },
+  { waitingFor: 'list', ending: 'a link opens' },
+  { waitingFor: 'message', ending: 'a link opens' },
+])(
+  'removes the placeholder when $ending while waiting for the $waitingFor',
+  async ({ waitingFor, ending }) => {
+    const list = deferredResponse()
+    const lookup = deferredResponse()
+    let asked = false
+    await renderLatestOwnMessage((url) => {
+      if (url.includes('/own-messages?')) return list.response
+      if (url.includes('around=fixture-own-60')) {
+        asked = true
+        return lookup.response
+      }
+      if (url.includes('around=')) {
+        return new Promise<Response>(() => undefined)
+      }
+      return undefined
+    })
+    dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+    if (waitingFor === 'message') {
+      await list.resolve(ownMessageList([10, 60]))
+      await waitForState(() => asked)
+    }
+    const waiting = loadingPlaceholders()
+
+    if (ending === 'Back to latest is pressed') {
+      await clickBackToLatest()
+    } else if (ending === 'a link opens') {
+      renderPaneWithLink('fixture-own-3')
+    } else if (waitingFor === 'list') {
+      await list.resolve({}, 500)
+    } else {
+      await lookup.resolve({}, 500)
+    }
+    await waitForState(() => loadingPlaceholders() === 0)
+
+    const actual = () => ({ waiting, ended: loadingPlaceholders() })
+    expect(actual()).toEqual({ waiting: 1, ended: 0 })
+  },
+)
+
+it('takes Alt-ArrowUp again after Back to latest gave up the wait for the list', async () => {
+  const list = deferredResponse()
+  await renderLatestOwnMessage((url) => {
+    if (url.includes('/own-messages?')) return list.response
+    if (url.includes('around=fixture-own-60')) {
+      return Promise.resolve(
+        jsonResponse(ownMessagePage(60, 'A middle message.', 1, 39)),
+      )
+    }
+    return undefined
+  })
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  await clickBackToLatest()
+
+  dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  const waiting = loadingPlaceholders()
+  await list.resolve(ownMessageList([10, 60]))
+  await waitForState(() => highlightedMessageIds().includes('fixture-own-60'))
+
+  const actual = () => ({ waiting, highlighted: highlightedMessageIds() })
+  expect(actual()).toEqual({
+    waiting: 1,
+    highlighted: ['fixture-own-60'],
+  })
+})
+
 it('drops the answer to Alt-ArrowUp while a link is opening', async () => {
   const list = deferredResponse()
   const linkedWindow = deferredResponse()
