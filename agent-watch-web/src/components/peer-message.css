@@ -5,7 +5,7 @@
   line-height: 1.55;
 }
 
-/* Messages in a row take no gap of the conversation between them. */
+/* Offsets the conversation's 14px gap: messages in a row touch, or sit 8px apart on phones. */
 .conversation-scroll > .chat-peer-message + .chat-peer-message {
   margin-top: -14px;
 }
