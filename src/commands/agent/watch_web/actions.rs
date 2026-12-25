@@ -1593,6 +1593,7 @@ mod tests {
                     "calls": [],
                 }),
                 store::PermissionRequestWait::Decision {
+                    tool_name: Some("AskUserQuestion".to_string()),
                     decision: store::PermissionRequestDecision::Allow,
                     tool_input: question_request_input(),
                     answers: Some(question_answers()),
@@ -1647,6 +1648,7 @@ mod tests {
                     "calls": [],
                 }),
                 store::PermissionRequestWait::Decision {
+                    tool_name: Some("AskUserQuestion".to_string()),
                     decision: store::PermissionRequestDecision::Allow,
                     tool_input: question_request_input(),
                     answers: Some(answers),
@@ -1709,6 +1711,7 @@ mod tests {
                     "calls": [],
                 }),
                 store::PermissionRequestWait::Decision {
+                    tool_name: Some("AskUserQuestion".to_string()),
                     decision: store::PermissionRequestDecision::Allow,
                     tool_input,
                     answers: Some(answers),
@@ -1761,6 +1764,7 @@ mod tests {
                     "calls": [],
                 }),
                 store::PermissionRequestWait::Decision {
+                    tool_name: Some("AskUserQuestion".to_string()),
                     decision: store::PermissionRequestDecision::Deny {
                         message: "The user skipped this question in watch-web.".to_string(),
                         interrupt: false,
@@ -1937,6 +1941,7 @@ mod tests {
                     "calls": [],
                 }),
                 store::PermissionRequestWait::Decision {
+                    tool_name: Some("Bash".to_string()),
                     decision: expected_decision,
                     tool_input: json!({}),
                     answers: None,
@@ -2105,6 +2110,7 @@ mod tests {
                     "calls": [],
                 }),
                 store::PermissionRequestWait::Decision {
+                    tool_name: Some("Bash".to_string()),
                     decision: store::PermissionRequestDecision::Deny {
                         message: "Rejected from watch-web.".to_string(),
                         interrupt: false,
@@ -2248,6 +2254,7 @@ mod tests {
                     "calls": [],
                 }),
                 store::PermissionRequestWait::Decision {
+                    tool_name: Some("Bash".to_string()),
                     decision: expected_decision,
                     tool_input: json!({}),
                     answers: None,
