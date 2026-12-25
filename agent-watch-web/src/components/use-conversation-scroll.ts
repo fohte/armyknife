@@ -105,6 +105,22 @@ export function useConversationScroll({
     [],
   )
 
+  const clearCompensation = useCallback(
+    (scrollContainer: HTMLDivElement, wasAtBottom: boolean) => {
+      anchorExtraPaddingBottomRef.current =
+        clearOffscreenConversationScrollCompensation(
+          scrollContainer,
+          readConversationChildLayout(scrollContainer),
+          conversationAnchorOffsetsRef.current,
+          anchorExtraPaddingBottomRef.current,
+          recentResolutionCardsRef.current,
+          wasAtBottom,
+          setAnchoredScrollTop,
+        )
+    },
+    [setAnchoredScrollTop],
+  )
+
   useLayoutEffect(() => {
     pendingScrollAnchorRef.current = null
     followLatestRef.current = true
@@ -244,16 +260,7 @@ export function useConversationScroll({
       ) {
         return
       }
-      anchorExtraPaddingBottomRef.current =
-        clearOffscreenConversationScrollCompensation(
-          scrollContainer,
-          readConversationChildLayout(scrollContainer),
-          conversationAnchorOffsetsRef.current,
-          anchorExtraPaddingBottomRef.current,
-          recentResolutionCardsRef.current,
-          false,
-          setAnchoredScrollTop,
-        )
+      clearCompensation(scrollContainer, false)
     }
 
     const anchor = pendingScrollAnchorRef.current
@@ -367,6 +374,7 @@ export function useConversationScroll({
       readConversationChildLayout(scrollContainer)
     previousScrollTopRef.current = scrollContainer.scrollTop
   }, [
+    clearCompensation,
     epoch,
     loadingOlder,
     messages,
@@ -390,6 +398,7 @@ export function useConversationScroll({
     onPruneOldMessagesRef,
     recentResolutionCardsRef,
     conversationAnchorOffsetsRef,
+    clearCompensation,
   })
 
   const loadOlder = useCallback(() => {
@@ -448,16 +457,7 @@ export function useConversationScroll({
     ) {
       const wasAtBottom =
         !userScrolledUp && isConversationAtBottom(scrollContainer)
-      anchorExtraPaddingBottomRef.current =
-        clearOffscreenConversationScrollCompensation(
-          scrollContainer,
-          readConversationChildLayout(scrollContainer),
-          conversationAnchorOffsetsRef.current,
-          anchorExtraPaddingBottomRef.current,
-          recentResolutionCardsRef.current,
-          wasAtBottom,
-          setAnchoredScrollTop,
-        )
+      clearCompensation(scrollContainer, wasAtBottom)
     }
     const pendingAnchor = pendingScrollAnchorRef.current
     if (pendingAnchor !== null) {
@@ -475,7 +475,7 @@ export function useConversationScroll({
       !userScrolledUp && isConversationAtBottom(scrollContainer)
     if (followLatestRef.current) onPruneOldMessages()
     if (scrollContainer.scrollTop <= 120) loadOlder()
-  }, [loadOlder, onPruneOldMessages, setAnchoredScrollTop])
+  }, [clearCompensation, loadOlder, onPruneOldMessages])
 
   return { loadOlder, onScroll, resumeFollowingLatest, scrollRef }
 }

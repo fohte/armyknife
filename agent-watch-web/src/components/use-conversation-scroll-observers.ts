@@ -20,7 +20,7 @@ type UseConversationScrollObserversOptions = {
   programmaticScrollTopRef: MutableRef<number | null>
   userScrollInputRef: MutableRef<boolean>
   followLatestRef: MutableRef<boolean>
-  setAnchoredScrollTop: (container: HTMLDivElement, scrollTop: number) => void
+  clearCompensation: (container: HTMLDivElement, wasAtBottom: boolean) => void
   userLayoutChangeRef: MutableRef<boolean>
   userLayoutChangeTimeoutRef: MutableRef<number | null>
   onPruneOldMessagesRef: MutableRef<() => void>
@@ -39,7 +39,7 @@ export function useConversationScrollObservers({
   programmaticScrollTopRef,
   userScrollInputRef,
   followLatestRef,
-  setAnchoredScrollTop,
+  clearCompensation,
   userLayoutChangeRef,
   userLayoutChangeTimeoutRef,
   onPruneOldMessagesRef,
@@ -144,12 +144,16 @@ export function useConversationScrollObservers({
       if (scrollContainer.clientHeight === containerHeight) return
       containerHeight = scrollContainer.clientHeight
       if (!followLatestRef.current) return
-      // Its scroll event can come after the conversation has shrunk again, and
-      // must not read as a scroll away from the latest message.
-      setAnchoredScrollTop(
-        scrollContainer,
-        scrollContainer.scrollHeight - scrollContainer.clientHeight,
-      )
+      const previousScrollTop = scrollContainer.scrollTop
+      // Also drops the spacing that held a position, which would keep the
+      // latest message above the bottom.
+      clearCompensation(scrollContainer, true)
+      // The scroll event can come after the conversation has shrunk again, and
+      // must not read as a scroll away from the latest message. Removing the
+      // spacing can also move the conversation by itself.
+      if (scrollContainer.scrollTop !== previousScrollTop) {
+        programmaticScrollTopRef.current = scrollContainer.scrollTop
+      }
     })
     containerObserver.observe(scrollContainer)
 
