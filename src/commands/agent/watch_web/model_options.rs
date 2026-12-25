@@ -8,9 +8,17 @@ use axum::{Json, Router};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
+use super::claude_defaults::{self, ClaudeDefaults};
 use crate::commands::agent::codex_steer::Client as CodexClient;
 use crate::commands::agent::types::{Engine, ReasoningEffort};
 use crate::shared::config::{ResolvedLaunchOptions, load_config};
+
+const CLAUDE_MODELS: [(&str, &str); 4] = [
+    ("opus", "Opus"),
+    ("sonnet", "Sonnet"),
+    ("haiku", "Haiku"),
+    ("fable", "Fable"),
+];
 
 pub(super) fn router() -> Router {
     router_with_source(Arc::new(LiveModelOptionsSource))
@@ -35,13 +43,17 @@ struct LiveModelOptionsSource;
 
 impl ModelOptionsSource for LiveModelOptionsSource {
     fn load(&self, engine: Engine) -> anyhow::Result<ModelOptionsResponse> {
-        let config = load_config()?;
-        let resolved = config
-            .agent
-            .resolve_launch_options(None, Some(engine), None, None);
         match engine {
-            Engine::Claude => Ok(claude_options(resolved)),
-            Engine::Codex => codex_options(load_codex_model_list()?, resolved),
+            Engine::Claude => Ok(claude_options(claude_defaults::query(
+                &CLAUDE_MODELS.map(|(id, _)| id),
+            ))),
+            Engine::Codex => {
+                let resolved =
+                    load_config()?
+                        .agent
+                        .resolve_launch_options(None, Some(engine), None, None);
+                codex_options(load_codex_model_list()?, resolved)
+            }
         }
     }
 }
@@ -130,30 +142,43 @@ async fn model_options(
         })
 }
 
-fn claude_options(resolved: ResolvedLaunchOptions) -> ModelOptionsResponse {
-    let models = [
-        ("opus", "Opus", "medium"),
-        ("sonnet", "Sonnet", "medium"),
-        ("haiku", "Haiku", "medium"),
-        ("fable", "Fable", "medium"),
-    ]
-    .into_iter()
-    .map(|(id, label, default_effort)| ModelOption {
-        id: id.to_string(),
-        label: label.to_string(),
-        default_effort: Some(default_effort.to_string()),
-        efforts: ReasoningEffort::value_variants()
+fn claude_options(defaults: ClaudeDefaults) -> ModelOptionsResponse {
+    let effort =
+        |effort: &Option<String>| effort.as_deref().and_then(known_effort).map(str::to_string);
+    // Claude Code reports full model IDs, while the list offers aliases.
+    let default_model = defaults.default.as_ref().map(|default| {
+        CLAUDE_MODELS
             .iter()
-            .map(|effort| effort.as_str().to_string())
-            .collect(),
-    })
-    .collect();
+            .map(|(id, _)| *id)
+            .find(|id| {
+                defaults
+                    .by_alias
+                    .get(id)
+                    .is_some_and(|applied| applied.model == default.model)
+            })
+            .map_or_else(|| default.model.clone(), str::to_string)
+    });
+    let models = CLAUDE_MODELS
+        .iter()
+        .map(|(id, label)| ModelOption {
+            id: id.to_string(),
+            label: label.to_string(),
+            default_effort: defaults
+                .by_alias
+                .get(id)
+                .and_then(|applied| effort(&applied.effort)),
+            efforts: ReasoningEffort::value_variants()
+                .iter()
+                .map(|effort| effort.as_str().to_string())
+                .collect(),
+        })
+        .collect();
     ModelOptionsResponse {
-        default_model: resolved.model,
-        default_effort: resolved
-            .reasoning_effort
-            .map(|effort| effort.as_str().to_string())
-            .or_else(|| Some("medium".to_string())),
+        default_model,
+        default_effort: defaults
+            .default
+            .as_ref()
+            .and_then(|default| effort(&default.effort)),
         models,
     }
 }
@@ -219,9 +244,12 @@ fn known_effort(value: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::agent::watch_web::claude_defaults::AppliedSettings;
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
+    use rstest::rstest;
     use serde_json::{Value, json};
+    use std::collections::HashMap;
     use std::sync::Mutex;
     use tower::ServiceExt;
 
@@ -335,38 +363,67 @@ mod tests {
         );
     }
 
-    #[test]
-    fn returns_claude_aliases_with_documented_effort_defaults() {
-        let catalog = claude_options(ResolvedLaunchOptions {
-            engine: Engine::Claude,
-            model: None,
-            reasoning_effort: None,
-        });
+    fn applied(model: &str, effort: &str) -> AppliedSettings {
+        AppliedSettings {
+            model: model.to_string(),
+            effort: Some(effort.to_string()),
+        }
+    }
+
+    #[rstest]
+    #[case::default_is_an_alias(
+        ClaudeDefaults {
+            default: Some(applied("fixture-sonnet-id", "xhigh")),
+            by_alias: HashMap::from([
+                ("opus", applied("fixture-opus-id", "high")),
+                ("sonnet", applied("fixture-sonnet-id", "low")),
+                ("haiku", applied("fixture-haiku-id", "focused")),
+            ]),
+        },
+        Some("sonnet"),
+        Some("xhigh"),
+        [Some("high"), Some("low"), None, None]
+    )]
+    #[case::default_is_not_an_alias(
+        ClaudeDefaults {
+            default: Some(applied("fixture-pinned-id", "focused")),
+            by_alias: HashMap::from([("fable", applied("fixture-fable-id", "max"))]),
+        },
+        Some("fixture-pinned-id"),
+        None,
+        [None, None, None, Some("max")]
+    )]
+    #[case::nothing_could_be_asked(ClaudeDefaults::default(), None, None, [None; 4])]
+    fn builds_claude_options_from_the_applied_settings(
+        #[case] defaults: ClaudeDefaults,
+        #[case] default_model: Option<&str>,
+        #[case] default_effort: Option<&str>,
+        #[case] model_efforts: [Option<&str>; 4],
+    ) {
+        let models = [
+            ("opus", "Opus"),
+            ("sonnet", "Sonnet"),
+            ("haiku", "Haiku"),
+            ("fable", "Fable"),
+        ]
+        .into_iter()
+        .zip(model_efforts)
+        .map(|((id, label), effort)| ModelOption {
+            id: id.to_string(),
+            label: label.to_string(),
+            default_effort: effort.map(str::to_string),
+            efforts: ["low", "medium", "high", "xhigh", "max"]
+                .map(str::to_string)
+                .to_vec(),
+        })
+        .collect();
 
         assert_eq!(
-            catalog,
+            claude_options(defaults),
             ModelOptionsResponse {
-                default_model: None,
-                default_effort: Some("medium".to_string()),
-                models: ["opus", "sonnet", "haiku", "fable"]
-                    .into_iter()
-                    .map(|id| ModelOption {
-                        id: id.to_string(),
-                        label: match id {
-                            "opus" => "Opus",
-                            "sonnet" => "Sonnet",
-                            "haiku" => "Haiku",
-                            "fable" => "Fable",
-                            _ => unreachable!(),
-                        }
-                        .to_string(),
-                        default_effort: Some("medium".to_string()),
-                        efforts: ["low", "medium", "high", "xhigh", "max"]
-                            .into_iter()
-                            .map(str::to_string)
-                            .collect(),
-                    })
-                    .collect(),
+                default_model: default_model.map(str::to_string),
+                default_effort: default_effort.map(str::to_string),
+                models,
             },
         );
     }

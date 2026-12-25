@@ -66,6 +66,10 @@ Mutation requests and WebSocket upgrades require an `Origin` authority that matc
 
 watch-web has no user authentication. Its Host and Origin checks mitigate DNS rebinding and CSRF only; anyone who can reach an allowlisted host can send messages, approve permission requests, and execute commands. Put authentication on the proxy or tunnel before exposing the service.
 
+## New session defaults
+
+For Claude Code, the model and effort shown with nothing selected are the ones `claude` reports for your user settings. watch-web asks it without sending a prompt and outside the chosen directory, so project settings there are not reflected. A value it cannot get shows as **Default**.
+
 ## Session files and images
 
 Files attached in the browser are added to the prompt sent to the session. A message can include up to 16 files with a combined size of 50 MiB. watch-web stores uploaded files for 30 days, subject to a 1 GiB storage cap.
