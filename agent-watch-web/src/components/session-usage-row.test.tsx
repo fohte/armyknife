@@ -46,6 +46,18 @@ it.each([
     ),
   },
   {
+    name: 'shows a model without effort and context on a phone',
+    overrides: { effort: null, context: null },
+    expected: phoneRow(
+      '<span class="session-usage-model">Example Model</span>',
+    ),
+  },
+  {
+    name: 'shows an effort without model and context on a phone',
+    overrides: { model: null, context: null },
+    expected: phoneRow('<span>medium</span>'),
+  },
+  {
     name: 'omits a missing model and effort on a phone',
     overrides: { model: null, effort: null },
     expected: phoneRow(meter),

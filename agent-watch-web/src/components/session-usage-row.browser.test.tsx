@@ -1,3 +1,5 @@
+import '#index.css'
+
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -190,10 +192,10 @@ it.each([
     status: { ...pendingStatus, work_type: longName },
     valuesBelowRole: true,
   },
-])('$name', ({ rowUsage, status, valuesBelowRole }) => {
+])('$name', async ({ rowUsage, status, valuesBelowRole }) => {
   container.style.width = '390px'
-  // Design tokens are not loaded here, so define the font to keep text widths predictable.
-  container.style.setProperty('--font-mono', 'monospace')
+  // Whether the values wrap depends on the glyph widths of the app's own font.
+  await document.fonts.load("11.5px 'JetBrains Mono Variable'")
   root = createRoot(container)
   act(() => {
     root?.render(
