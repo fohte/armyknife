@@ -6,6 +6,11 @@ import {
 } from '#components/conversation-pane-data-helpers'
 import { isConversationResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
+import {
+  cutWindow,
+  latestHeadPosition,
+  sharedHeadPosition,
+} from '#components/linked-message-window-position'
 import type { ConversationResponse } from '#types'
 
 type MutableRef<T> = { current: T }
@@ -23,6 +28,8 @@ type UseLinkedMessageWindowPaginationOptions = {
   newerStartRef: MutableRef<number>
   newerCursorStartRef: MutableRef<number>
   latestCursorStartRef: MutableRef<number>
+  conversationRef: { readonly current: ConversationResponse }
+  moveLatestStart: (position: number) => void
   linkedWindowDisplayOffsetRef: MutableRef<number>
   linkedWindowRef: MutableRef<boolean>
   linkedWindowEpochRef: MutableRef<string | undefined>
@@ -44,7 +51,7 @@ type UseLinkedMessageWindowPaginationOptions = {
   shiftDisplayOffset: (count: number) => void
 }
 
-const MAX_LINKED_MESSAGE_PAGE_SIZE = 300
+export const MAX_LINKED_MESSAGE_PAGE_SIZE = 300
 
 function keepMessageImageSourcesFrom(
   sources: MessageImageSources | undefined,
@@ -66,6 +73,8 @@ export function useLinkedMessageWindowPagination({
   newerStartRef,
   newerCursorStartRef,
   latestCursorStartRef,
+  conversationRef,
+  moveLatestStart,
   linkedWindowDisplayOffsetRef,
   linkedWindowRef,
   linkedWindowEpochRef,
@@ -86,10 +95,18 @@ export function useLinkedMessageWindowPagination({
   exitLinkedWindow,
   shiftDisplayOffset,
 }: UseLinkedMessageWindowPaginationOptions) {
+  // Where `loadNewer` reads from.
+  const newerPosition = useCallback(
+    () => ({
+      from: newerCursorStartRef.current + newerMessagesRef.current.length,
+      epoch: linkedWindowEpochRef.current,
+    }),
+    [newerCursorStartRef, newerMessagesRef, linkedWindowEpochRef],
+  )
+
   const loadNewer = useCallback(() => {
     if (!linkedWindowRef.current || loadingNewerRef.current) return
-    const requestedEpoch = linkedWindowEpochRef.current
-    const from = newerCursorStartRef.current + newerMessagesRef.current.length
+    const { from, epoch: requestedEpoch } = newerPosition()
     if (from >= latestCursorStartRef.current) return
     loadingNewerRef.current = true
     setLoadingNewer(true)
@@ -120,11 +137,42 @@ export function useLinkedMessageWindowPagination({
           exitLinkedWindow()
           return
         }
-        const uniqueCount = Math.max(0, latestCursorStartRef.current - from)
+        const latestSide = conversationRef.current
+        const assumedHead = latestCursorStartRef.current
+        const sharedHead = sharedHeadPosition(response, latestSide)
+        const windowPage = windowConversationRef.current
+        // Messages without an id overlap the window unnoticed until here.
+        if (
+          windowPage !== null &&
+          sharedHead !== undefined &&
+          sharedHead < newerCursorStartRef.current
+        ) {
+          // Older pages of a new epoch move the positions of the window only.
+          const offset = linkedWindowDisplayOffsetRef.current
+          const cut = cutWindow(windowPage, sharedHead + offset)
+          setWindow(cut)
+          newerCursorStartRef.current = cut.start + cut.messages.length - offset
+        }
+        // A shared message tells where the latest side starts, which may also
+        // drop messages already read into the gap. Without one, the position
+        // only moves further, so that no message is skipped.
+        const latestHead =
+          // Without a latest page there is nothing to place.
+          latestSide.messages.length === 0
+            ? assumedHead
+            : Math.max(
+                newerCursorStartRef.current,
+                sharedHead ??
+                  Math.max(
+                    assumedHead,
+                    latestHeadPosition(response, latestSide, assumedHead),
+                  ),
+              )
+        if (latestHead !== assumedHead) moveLatestStart(latestHead)
         const allNewerMessages = [
           ...newerMessagesRef.current,
-          ...response.messages.slice(0, uniqueCount),
-        ]
+          ...response.messages,
+        ].slice(0, Math.max(0, latestHead - newerCursorStartRef.current))
         const allNewerImageSources = mergeMessageImageSources(
           newerMessageImageSourcesRef.current,
           response.messageImageSources,
@@ -212,14 +260,16 @@ export function useLinkedMessageWindowPagination({
     conversationSessionId,
     exitLinkedWindow,
     latestCursorStartRef,
+    conversationRef,
     linkedWindowDisplayOffsetRef,
-    linkedWindowEpochRef,
     linkedWindowOlderCursorRef,
     linkedWindowRef,
     loadingNewerRef,
+    moveLatestStart,
     newerCursorStartRef,
     newerMessageImageSourcesRef,
     newerMessagesRef,
+    newerPosition,
     newerRequestGeneration,
     newerStartRef,
     pageLimit,
@@ -356,5 +406,5 @@ export function useLinkedMessageWindowPagination({
     windowConversationRef,
   ])
 
-  return { loadNewer, loadWindowOlder }
+  return { loadNewer, loadWindowOlder, newerPosition }
 }

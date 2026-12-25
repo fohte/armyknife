@@ -5,16 +5,24 @@ import { isLinkTarget, messageHasId } from '#card-references'
 import { shiftMessageImageSources } from '#components/conversation-pane-data-helpers'
 import { isConversationResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
+import {
+  cutWindow,
+  latestHeadPosition,
+  sharedHeadPosition,
+  transcriptEnd,
+} from '#components/linked-message-window-position'
 import { useLinkedMessageWindowPagination } from '#components/use-linked-message-window-pagination'
 import type { ConversationResponse } from '#types'
 
 type UseLinkedMessageWindowOptions = {
   sessionId: string
   conversationSessionId: RefObject<string | null>
+  // The latest side as it is now.
+  conversationRef: RefObject<ConversationResponse>
   setLoading: (loading: boolean) => void
   setError: (message: string | null) => void
   clearErrors: () => void
-  onMessageMissing?: (messageId: string, requestId: number) => void
+  onMessageMissing: ((messageId: string, requestId: number) => void) | undefined
   pageLimit: number
 }
 
@@ -27,7 +35,7 @@ type RefreshLinkedMessageWindowOptions = {
   isCurrent: () => boolean
 }
 
-type LinkedMessageWindowRefresh =
+export type LinkedMessageWindowRefresh =
   | { kind: 'unchanged' }
   | {
       kind: 'lookup'
@@ -36,39 +44,10 @@ type LinkedMessageWindowRefresh =
       aroundMessageId: string
     }
 
-type ConversationMessage = ConversationResponse['messages'][number]
-
-function transcriptMessageCount(
-  messages: readonly ConversationMessage[],
-): number {
-  return messages.filter((message) => message.type !== 'queued_user').length
-}
-
-function transcriptEnd(response: ConversationResponse): number {
-  const transcriptCount = transcriptMessageCount(response.messages)
-  return (
-    response.start +
-    transcriptCount +
-    (response.newerCount ?? response.total - response.start - transcriptCount)
-  )
-}
-
-function firstSharedMessageIndex(
-  messages: readonly ConversationMessage[],
-  otherMessages: readonly ConversationMessage[],
-): number | undefined {
-  const otherIds = new Set(
-    otherMessages.flatMap((message) => ('id' in message ? [message.id] : [])),
-  )
-  const index = messages.findIndex(
-    (message) => 'id' in message && otherIds.has(message.id),
-  )
-  return index === -1 ? undefined : index
-}
-
 export function useLinkedMessageWindow({
   sessionId,
   conversationSessionId,
+  conversationRef,
   setLoading,
   setError,
   clearErrors,
@@ -91,6 +70,8 @@ export function useLinkedMessageWindow({
   const [latestStart, setLatestStart] = useState(0)
   const latestStartRef = useRef(latestStart)
   const latestCursorStartRef = useRef(latestStart)
+  // The latest side as it was last placed against the window.
+  const latestSideRef = useRef<ConversationResponse | null>(null)
   const linkedWindowDisplayOffsetRef = useRef(0)
   const [loadingNewer, setLoadingNewer] = useState(false)
   const [loadingNewerCount, setLoadingNewerCount] = useState(0)
@@ -145,6 +126,7 @@ export function useLinkedMessageWindow({
     latestCursorStartRef.current = 0
     latestStartRef.current = 0
     setLatestStart(0)
+    latestSideRef.current = null
     linkedWindowDisplayOffsetRef.current = 0
   }, [setGapMessages, setWindow])
 
@@ -166,57 +148,48 @@ export function useLinkedMessageWindow({
     setLatestStart(latestStartRef.current)
   }, [])
 
+  const moveLatestStart = useCallback((position: number) => {
+    latestCursorStartRef.current = position
+    latestStartRef.current = position + linkedWindowDisplayOffsetRef.current
+    setLatestStart(latestStartRef.current)
+  }, [])
+
   const alignLatestStart = useCallback(
     (latestConversation: ConversationResponse) => {
       if (!linkedWindowRef.current) return
       const current = windowConversationRef.current
       if (current === null || latestConversation.messages.length === 0) return
-      const overlappingIndex = firstSharedMessageIndex(
-        current.messages,
-        latestConversation.messages,
-      )
-      const latestConversationStart =
-        overlappingIndex === undefined
-          ? latestConversation.start
-          : current.start + overlappingIndex
-      const windowMessageEnd =
-        overlappingIndex !== undefined
-          ? current.start + overlappingIndex
-          : Math.min(
-              current.start + current.messages.length,
-              Math.max(current.start, latestConversationStart),
-            )
-      const windowMessages = current.messages.slice(
-        0,
-        windowMessageEnd - current.start,
-      )
-      if (windowMessages.length !== current.messages.length) {
-        setWindow({
-          ...current,
-          messages: windowMessages,
-        })
-      }
-      const cursorStart = current.start + windowMessages.length
+      const previous = latestSideRef.current
+      latestSideRef.current = latestConversation
+      // Matching the ends again would move the position by every message that
+      // has arrived since, so it is kept while the latest side starts the same.
+      const startsAsBefore =
+        previous !== null &&
+        previous.epoch === latestConversation.epoch &&
+        previous.start === latestConversation.start
+      const head =
+        sharedHeadPosition(current, latestConversation) ??
+        (startsAsBefore
+          ? latestCursorStartRef.current
+          : latestHeadPosition(current, latestConversation))
+      const window = cutWindow(current, head)
+      if (window !== current) setWindow(window)
+      const cursorStart = window.start + window.messages.length
       newerCursorStartRef.current = cursorStart
       newerStartRef.current = cursorStart + linkedWindowDisplayOffsetRef.current
       setNewerStart(newerStartRef.current)
-      latestCursorStartRef.current = Math.max(
-        cursorStart,
-        latestConversationStart,
-      )
-      latestStartRef.current =
-        latestCursorStartRef.current + linkedWindowDisplayOffsetRef.current
-      setLatestStart(latestStartRef.current)
+      moveLatestStart(Math.max(cursorStart, head))
     },
-    [setWindow],
+    [moveLatestStart, setWindow],
   )
 
-  const shiftLatestStart = useCallback((count: number) => {
-    if (!linkedWindowRef.current || count <= 0) return
-    latestCursorStartRef.current += count
-    latestStartRef.current += count
-    setLatestStart(latestStartRef.current)
-  }, [])
+  const shiftLatestStart = useCallback(
+    (count: number) => {
+      if (!linkedWindowRef.current || count <= 0) return
+      moveLatestStart(latestCursorStartRef.current + count)
+    },
+    [moveLatestStart],
+  )
 
   const refreshLinkedMessageWindow = useCallback(
     async (
@@ -243,13 +216,17 @@ export function useLinkedMessageWindow({
       if (
         linkedWindowRef.current &&
         (requestedLinkedMessageId === null ||
-          requestedLinkedMessageId === linkedWindowMessageIdRef.current)
+          (requestedLinkedMessageId === linkedWindowMessageIdRef.current &&
+            // A full window drops its oldest messages while pages are read.
+            windowConversationRef.current?.messages.some((message) =>
+              messageHasId(message, requestedLinkedMessageId),
+            ) === true))
       ) {
         return { kind: 'unchanged' }
       }
-      if (linkedWindowRef.current) exitLinkedWindow()
       if (requestedLinkedMessageId === null) return { kind: 'unchanged' }
       if (failedLinkedMessageIdRef.current === requestedLinkedMessageId) {
+        if (linkedWindowRef.current) exitLinkedWindow()
         return { kind: 'unchanged' }
       }
 
@@ -258,7 +235,10 @@ export function useLinkedMessageWindow({
         !loadedConversation.messages.some((message) =>
           isLinkTarget(message, requestedLinkedMessageId),
         )
-      if (!shouldLookupLinkedMessage) return { kind: 'unchanged' }
+      if (!shouldLookupLinkedMessage) {
+        if (linkedWindowRef.current) exitLinkedWindow()
+        return { kind: 'unchanged' }
+      }
 
       const aroundMessageId = requestedLinkedMessageId
       setLoading(true)
@@ -312,44 +292,29 @@ export function useLinkedMessageWindow({
 
       if (messageResult.isOk()) {
         const response = messageResult.value
-        const latestSideStartEstimate = Math.max(
-          response.start,
-          transcriptEnd(response) - pageLimit,
-        )
-        const overlappingIndex =
-          loadedConversation === null
-            ? undefined
-            : firstSharedMessageIndex(
-                response.messages,
-                loadedConversation.messages,
-              )
         const latestSideStart =
-          overlappingIndex === undefined
-            ? (loadedConversation?.start ?? latestSideStartEstimate)
-            : response.start + overlappingIndex
-        const windowMessages =
-          loadedConversation !== null &&
-          latestSideStart < response.start + response.messages.length
-            ? response.messages.slice(
-                0,
-                Math.max(0, latestSideStart - response.start),
-              )
-            : response.messages
+          loadedConversation === null
+            ? Math.max(response.start, transcriptEnd(response) - pageLimit)
+            : latestHeadPosition(response, loadedConversation)
+        const window =
+          loadedConversation === null
+            ? response
+            : cutWindow(response, latestSideStart)
+        // An open window stays on screen until here, and takes its pages along.
+        if (linkedWindowRef.current) exitLinkedWindow()
         linkedWindowRef.current = true
         linkedWindowMessageIdRef.current = aroundMessageId
         linkedWindowEpochRef.current = response.epoch
         linkedWindowOlderEpochRef.current = response.epoch
         linkedWindowOlderCursorRef.current = response.olderCursor
-        setWindow({ ...response, messages: windowMessages })
-        const cursorStart = response.start + windowMessages.length
+        latestSideRef.current = loadedConversation
+        setWindow(window)
+        const cursorStart = window.start + window.messages.length
         newerCursorStartRef.current = cursorStart
         newerStartRef.current =
           cursorStart + linkedWindowDisplayOffsetRef.current
         setNewerStart(newerStartRef.current)
-        latestCursorStartRef.current = Math.max(cursorStart, latestSideStart)
-        latestStartRef.current =
-          latestCursorStartRef.current + linkedWindowDisplayOffsetRef.current
-        setLatestStart(latestStartRef.current)
+        moveLatestStart(Math.max(cursorStart, latestSideStart))
       } else {
         exitLinkedWindow()
         if (!messageNotFound) {
@@ -361,39 +326,49 @@ export function useLinkedMessageWindow({
 
       return linkedMessageWindowRefresh
     },
-    [exitLinkedWindow, pageLimit, sessionId, setLoading, setWindow],
+    [
+      exitLinkedWindow,
+      moveLatestStart,
+      pageLimit,
+      sessionId,
+      setLoading,
+      setWindow,
+    ],
   )
 
-  const { loadNewer, loadWindowOlder } = useLinkedMessageWindowPagination({
-    sessionId,
-    pageLimit,
-    conversationSessionId,
-    windowConversationRef,
-    newerMessagesRef,
-    newerMessageImageSourcesRef,
-    newerStartRef,
-    newerCursorStartRef,
-    latestCursorStartRef,
-    linkedWindowDisplayOffsetRef,
-    linkedWindowRef,
-    linkedWindowEpochRef,
-    linkedWindowOlderEpochRef,
-    linkedWindowOlderCursorRef,
-    newerRequestGeneration,
-    olderRequestGeneration,
-    loadingNewerRef,
-    loadingWindowOlderRef,
-    setLoadingNewer,
-    setLoadingNewerCount,
-    setLoadingWindowOlder,
-    setNewerStart,
-    setWindow,
-    setGapMessages,
-    clearErrors,
-    setError,
-    exitLinkedWindow,
-    shiftDisplayOffset,
-  })
+  const { loadNewer, loadWindowOlder, newerPosition } =
+    useLinkedMessageWindowPagination({
+      sessionId,
+      pageLimit,
+      conversationSessionId,
+      windowConversationRef,
+      newerMessagesRef,
+      newerMessageImageSourcesRef,
+      newerStartRef,
+      newerCursorStartRef,
+      latestCursorStartRef,
+      conversationRef,
+      moveLatestStart,
+      linkedWindowDisplayOffsetRef,
+      linkedWindowRef,
+      linkedWindowEpochRef,
+      linkedWindowOlderEpochRef,
+      linkedWindowOlderCursorRef,
+      newerRequestGeneration,
+      olderRequestGeneration,
+      loadingNewerRef,
+      loadingWindowOlderRef,
+      setLoadingNewer,
+      setLoadingNewerCount,
+      setLoadingWindowOlder,
+      setNewerStart,
+      setWindow,
+      setGapMessages,
+      clearErrors,
+      setError,
+      exitLinkedWindow,
+      shiftDisplayOffset,
+    })
 
   useEffect(() => {
     exitLinkedWindow()
@@ -420,6 +395,7 @@ export function useLinkedMessageWindow({
     loadingNewerCount,
     loadingWindowOlder,
     newerMessages,
+    newerPosition,
     newerMessageImageSources: shiftMessageImageSources(
       newerMessageImageSourcesRef.current,
       linkedWindowDisplayOffsetRef.current,

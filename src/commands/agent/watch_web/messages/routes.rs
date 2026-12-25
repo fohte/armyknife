@@ -374,6 +374,10 @@ pub(in crate::commands::agent::watch_web) fn routes_with_proposals_and_peer_out_
             get(super::messages_api::get_messages),
         )
         .route(
+            "/sessions/{id}/own-message",
+            get(super::own_message::get_own_message),
+        )
+        .route(
             "/sessions/{id}/messages/events",
             get(super::transcript_events::get_transcript_events),
         )

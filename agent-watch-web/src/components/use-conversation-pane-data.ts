@@ -12,6 +12,7 @@ import { requestJson } from '#components/conversation-requests'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import { useConversationPaneActionsData } from '#components/use-conversation-pane-actions-data'
 import { useConversationPaneHistory } from '#components/use-conversation-pane-history'
+import { useLinkedMessageLookupFailure } from '#components/use-linked-message-lookup-failure'
 import { useLinkedMessageWindow } from '#components/use-linked-message-window'
 import { useTranscriptEventRefresh } from '#components/use-transcript-event-refresh'
 import type { useSessionOperations } from '#session-operation-context'
@@ -29,6 +30,8 @@ type UseConversationPaneDataOptions = {
   linkedMessageId?: string | null
   linkedMessageRequestId?: number
   onLinkedMessageMissing?: (messageId: string, requestId: number) => void
+  // Set while the linked message is a keyboard jump rather than a link.
+  dropLinkedMessageJump?: (() => void) | undefined
   refreshKey: number
   pendingOperations: ReturnType<
     typeof useSessionOperations
@@ -41,6 +44,7 @@ export function useConversationPaneData({
   linkedMessageId = null,
   linkedMessageRequestId = 0,
   onLinkedMessageMissing,
+  dropLinkedMessageJump,
   refreshKey,
   pendingOperations,
   confirm,
@@ -73,11 +77,13 @@ export function useConversationPaneData({
     number | null
   >(null)
   const [error, setError] = useState<string | null>(null)
-  const [failedLinkedMessageId, setFailedLinkedMessageId] = useState<
-    string | null
-  >(null)
+  const { failedMessageId: failedLinkedMessageId, settleLookup } =
+    useLinkedMessageLookupFailure(sessionId, dropLinkedMessageJump)
   const currentSessionId = useRef(sessionId)
   currentSessionId.current = sessionId
+  const linkRequest = `${String(linkedMessageRequestId)} ${String(linkedMessageId)}`
+  const linkRequestRef = useRef(linkRequest)
+  linkRequestRef.current = linkRequest
   const requestGeneration = useRef(0)
   const messagesRequestInFlight = useRef(false)
   const refreshQueued = useRef(false)
@@ -113,12 +119,11 @@ export function useConversationPaneData({
   const linkedMessageWindow = useLinkedMessageWindow({
     sessionId,
     conversationSessionId,
+    conversationRef,
     setLoading,
     setError,
     clearErrors,
-    ...(onLinkedMessageMissing === undefined
-      ? {}
-      : { onMessageMissing: onLinkedMessageMissing }),
+    onMessageMissing: onLinkedMessageMissing,
     pageLimit: INITIAL_MESSAGE_LIMIT,
   })
   const {
@@ -139,6 +144,7 @@ export function useConversationPaneData({
     loadingNewerCount,
     newerMessages,
     newerMessageImageSources,
+    newerPosition,
     newerStart,
     refreshLinkedMessageWindow,
   } = linkedMessageWindow
@@ -240,6 +246,9 @@ export function useConversationPaneData({
       loadedConversation === null
         ? `${sessionPath}/messages?limit=${String(INITIAL_MESSAGE_LIMIT)}${pendingPromptIdsQuery}`
         : `${sessionPath}/messages?from=${String(loadedConversation.start)}${epochQuery}${stableDigestQuery}${pendingPromptIdsQuery}`
+    // The link or jump can be dropped or replaced while its message is fetched.
+    const linkSuperseded = () =>
+      linkedMessageId !== null && linkRequestRef.current !== linkRequest
     try {
       const linkedRefreshRequest = refreshLinkedMessageWindow({
         sessionPath,
@@ -249,7 +258,8 @@ export function useConversationPaneData({
         pendingPromptIdsQuery,
         isCurrent: () =>
           requestGeneration.current === generation &&
-          currentSessionId.current === sessionId,
+          currentSessionId.current === sessionId &&
+          !linkSuperseded(),
       })
       const normalMessagesRequest = (async () =>
         await requestJson(normalMessagesUrl, isConversationResponse))()
@@ -264,14 +274,11 @@ export function useConversationPaneData({
       ) {
         return
       }
-      if (linkedRefresh.kind === 'lookup') {
-        const { messageResult, aroundFailure, aroundMessageId } = linkedRefresh
-        setFailedLinkedMessageId(
-          messageResult.isErr() && !aroundFailure.messageNotFound
-            ? aroundMessageId
-            : null,
-        )
-      }
+      const lookupError = settleLookup(
+        linkedRefresh.kind === 'lookup' && !linkSuperseded()
+          ? linkedRefresh
+          : null,
+      )
       let refreshedConversation: ConversationResponse | null = null
       if (messagesResult.isOk()) {
         const alreadyLoaded = conversationSessionId.current === sessionId
@@ -350,7 +357,7 @@ export function useConversationPaneData({
       }
       messagesError.current = messagesResult.isErr()
         ? messagesResult.error.message
-        : null
+        : lookupError
       setError(messagesError.current ?? actionsError.current)
       confirmPendingOperations(
         refreshedConversation ?? conversationRef.current,
@@ -375,6 +382,7 @@ export function useConversationPaneData({
     linkedMessageId,
     linkedMessageRequestId,
     sessionId,
+    settleLookup,
     updateConversation,
   ])
   refreshRef.current = refresh
@@ -463,6 +471,7 @@ export function useConversationPaneData({
     loadWindowOlder,
     newerMessages,
     newerMessageImageSources,
+    newerPosition,
     newerStart,
     latestStart,
     linkedWindow,

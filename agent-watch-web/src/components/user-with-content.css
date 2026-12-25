@@ -1,4 +1,6 @@
 .chat-user-group {
+  --chat-user-image-max-width: 560px;
+
   display: flex;
   max-width: 80%;
   align-self: flex-end;
@@ -27,7 +29,7 @@
 
 .chat-user-group .chat-user-image {
   display: block;
-  max-width: min(100%, 560px);
+  max-width: min(100%, var(--chat-user-image-max-width));
   max-height: 480px;
   border-radius: var(--aw-radius);
   object-fit: contain;
@@ -40,7 +42,12 @@
 }
 
 .chat-user-group[data-conversation-message-highlighted='true'],
-.chat-assistant-message[data-conversation-message-highlighted='true'],
+.chat-assistant-message[data-conversation-message-highlighted='true'] {
+  outline: 2px solid var(--aw-color-working);
+  outline-offset: 4px;
+  border-radius: var(--aw-radius);
+}
+
 [data-conversation-card-id][data-conversation-message-highlighted='true'] {
   outline: 1px solid #3b82f6;
   outline-offset: 4px;
@@ -117,6 +124,60 @@
   border-radius: var(--aw-radius);
   background: var(--aw-bg-popover);
   color: var(--aw-text-muted);
+}
+
+/* One outline around a whole queued message that is still waiting to be read. */
+.chat-user-frame {
+  display: flex;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  flex-direction: column;
+  align-self: flex-end;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px dashed var(--aw-border-dashed);
+  border-radius: var(--aw-radius);
+}
+
+.chat-user-frame:has(> .image-lightbox-trigger:last-child) {
+  padding-bottom: 14px;
+}
+
+/* The fold button ends at the outline. */
+.chat-user-frame:has(
+  > .folded-user-text:last-child > .folded-user-text-toggle:not([hidden])
+) {
+  padding-bottom: 0;
+}
+
+/* The negative margin takes the fold button to the full width of the frame. */
+.chat-user-frame > .folded-user-text {
+  margin: 0 -14px;
+  align-self: stretch;
+  background: transparent;
+}
+
+.chat-user-frame > .folded-user-text > .folded-user-text-body {
+  padding: 0 14px;
+}
+
+.chat-user-frame
+  > .folded-user-text:has(> .folded-user-text-toggle:not([hidden]))
+  > .folded-user-text-body {
+  padding-bottom: 10px;
+}
+
+.chat-user-frame > .chat-user-file,
+.chat-user-frame > .chat-image-unavailable {
+  padding: 0;
+  background: transparent;
+}
+
+/* Not `100%`: a percentage is ignored when the width of the frame is taken. */
+.chat-user-frame > .image-lightbox-trigger {
+  max-width: var(--chat-user-image-max-width);
 }
 
 .chat-user-group[data-undelivered='resend'],

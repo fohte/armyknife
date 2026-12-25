@@ -53,6 +53,11 @@ function snapshot() {
           }
           return [child]
         })
+        .flatMap((child) =>
+          child.classList.contains('chat-user-frame')
+            ? Array.from(child.children)
+            : [child],
+        )
         .map(
           (child) =>
             child.querySelector(':scope > * > * > .chat-user-message') ?? child,
@@ -143,19 +148,264 @@ it('bounds a large attached image in a 1000px conversation pane', async () => {
   expect(size).toEqual({ width: 560, height: 420 })
 })
 
-it('labels a queued prompt as You and keeps the user bubble style', () => {
-  const timestamp = '2026-06-01T12:00:00Z'
-  const localTime = formatMessageTime(timestamp, now) ?? 'invalid timestamp'
+function frameLayout() {
+  const frame = container.querySelector('.chat-user-frame')
+  if (frame === null) return null
+  const style = getComputedStyle(frame)
+  const bounds = frame.getBoundingClientRect()
+  // The top and bottom of what each part draws, without its own padding.
+  const contents = Array.from(frame.children, (part) => {
+    const text = part.querySelector('.chat-user-message') ?? part
+    // A folded text is cut by its clip, and the message reaches further.
+    const box = (
+      part.querySelector('.folded-user-text-clip') ?? part
+    ).getBoundingClientRect()
+    const { paddingTop, paddingBottom } = getComputedStyle(text)
+    return {
+      top: box.top + Number.parseFloat(paddingTop),
+      bottom: box.bottom - Number.parseFloat(paddingBottom),
+    }
+  })
+  return {
+    // From the top of the frame to its bottom, around and between the parts.
+    spaces: [...contents, { top: bounds.bottom, bottom: bounds.bottom }].map(
+      ({ top }, index) =>
+        Math.round(top - (contents[index - 1]?.bottom ?? bounds.top)),
+    ),
+    border: `${style.borderTopWidth} ${style.borderTopStyle} ${style.borderTopColor}`,
+    padding: style.padding,
+    gap: style.rowGap,
+    rightGap: Math.round(
+      container.getBoundingClientRect().right - bounds.right,
+    ),
+    parts: Array.from(frame.children, (part) => {
+      const text = part.querySelector('.chat-user-message') ?? part
+      return {
+        leftInset: Math.round(text.getBoundingClientRect().left - bounds.left),
+        border: getComputedStyle(part).borderTopWidth,
+        background: getComputedStyle(part).backgroundColor,
+      }
+    }),
+  }
+}
+
+function outlined(padding: string, partCount: number, spaceBelow = 11) {
+  return {
+    // The outline is 1px, the padding and the gap between parts 10px.
+    spaces: [11, ...Array<number>(partCount - 1).fill(10), spaceBelow],
+    border: '1px dashed rgb(113, 113, 122)',
+    padding,
+    gap: '10px',
+    rightGap: 0,
+    parts: Array.from({ length: partCount }, () => ({
+      leftInset: 15,
+      border: '0px',
+      background: 'rgba(0, 0, 0, 0)',
+    })),
+  }
+}
+
+const textPart = { type: 'text', text: 'Inspect these samples.' } as const
+const imagePart = {
+  type: 'image',
+  source: imageSource,
+  available: true,
+} as const
+const largeImagePart = { ...imagePart, source: largeImageSource }
+const tallImagePart = {
+  ...imagePart,
+  source:
+    'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22900%22 height=%221200%22/%3E',
+}
+const unavailableImagePart = { ...imagePart, available: false }
+const filePart = { type: 'file', name: 'sample.html' } as const
+const longTextPart = {
+  type: 'text',
+  text: Array.from(
+    { length: 20 },
+    (_, index) => `Fixture line ${String(index + 1)}`,
+  ).join('\n'),
+} as const
+
+it.each([
+  {
+    name: 'outlines the whole of a queued message that ends with a file on a desktop',
+    type: 'queued_user' as const,
+    content: [textPart, imagePart, filePart],
+    undelivered: false,
+    isMobile: false,
+    expected: outlined('10px 14px', 3),
+  },
+  {
+    name: 'outlines the whole of a queued message that ends with a file on a phone',
+    type: 'queued_user' as const,
+    content: [textPart, imagePart, filePart],
+    undelivered: false,
+    isMobile: true,
+    expected: outlined('10px 14px', 3),
+  },
+  {
+    name: 'outlines the whole of a queued message that ends with an image',
+    type: 'queued_user' as const,
+    content: [textPart, imagePart],
+    undelivered: false,
+    isMobile: false,
+    expected: outlined('10px 14px 14px', 2, 15),
+  },
+  {
+    name: 'outlines the whole of a queued message that ends with an unavailable image',
+    type: 'queued_user' as const,
+    content: [textPart, unavailableImagePart],
+    undelivered: false,
+    isMobile: false,
+    expected: outlined('10px 14px', 2),
+  },
+  {
+    name: 'outlines the whole of a queued message that ends with a short text',
+    type: 'queued_user' as const,
+    content: [textPart],
+    undelivered: false,
+    isMobile: false,
+    expected: outlined('10px 14px', 1),
+  },
+  {
+    name: 'outlines the whole of a queued message that ends with a folded text',
+    type: 'queued_user' as const,
+    content: [longTextPart],
+    undelivered: false,
+    isMobile: false,
+    // Below the text: 10px, the 32px fold button, and the outline.
+    expected: outlined('10px 14px 0px', 1, 43),
+  },
+  {
+    name: 'draws no outline around a read message',
+    type: 'user_with_content' as const,
+    content: [textPart, imagePart, filePart],
+    undelivered: false,
+    isMobile: false,
+    expected: null,
+  },
+  {
+    name: 'draws no outline around an undelivered message',
+    type: 'queued_user' as const,
+    content: [textPart, imagePart, filePart],
+    undelivered: true,
+    isMobile: false,
+    expected: null,
+  },
+])('$name', ({ type, content, undelivered, isMobile, expected }) => {
+  container.style.cssText =
+    'display: flex; flex-direction: column; width: 600px'
+  container.className = 'conversation-scroll'
+  render(
+    { type, content, ...(undelivered ? { undelivered: true } : {}) },
+    { isMobile },
+  )
+
+  expect(frameLayout()).toEqual(expected)
+})
+
+async function renderQueuedLargeImage(
+  width: number,
+  props: Partial<ComponentProps<typeof UserWithContent>> = {},
+  before: readonly (typeof longTextPart)[] = [],
+  image = largeImagePart,
+) {
+  container.style.cssText = `display: flex; flex-direction: column; width: ${String(width)}px`
+  container.className = 'conversation-scroll'
+  render({ type: 'queued_user', content: [...before, image] }, props)
+  await container.querySelector<HTMLImageElement>('.chat-user-image')?.decode()
+}
+
+function widthOf(selector: string) {
+  return Math.round(
+    container.querySelector(selector)?.getBoundingClientRect().width ?? 0,
+  )
+}
+
+it.each([
+  {
+    name: 'a large image on a desktop',
+    width: 1000,
+    isMobile: false,
+    image: largeImagePart,
+    expected: { frame: 590, image: { width: 560, height: 420 } },
+  },
+  {
+    name: 'a large image on a phone',
+    width: 390,
+    isMobile: true,
+    image: largeImagePart,
+    expected: { frame: 359, image: { width: 329, height: 247 } },
+  },
+  {
+    name: 'a tall image limited by its height',
+    width: 1000,
+    isMobile: false,
+    image: tallImagePart,
+    expected: { frame: 390, image: { width: 360, height: 480 } },
+  },
+])(
+  'fits the outline to $name',
+  async ({ width, isMobile, image, expected }) => {
+    await renderQueuedLargeImage(width, { isMobile }, [], image)
+
+    const sizes = () => {
+      const bounds = container
+        .querySelector('.chat-user-image')
+        ?.getBoundingClientRect()
+      return {
+        frame: widthOf('.chat-user-frame'),
+        image: {
+          width: Math.round(bounds?.width ?? 0),
+          height: Math.round(bounds?.height ?? 0),
+        },
+      }
+    }
+    expect(sizes()).toEqual(expected)
+  },
+)
+
+it('puts Show all right under its text at the full width of the outline', async () => {
+  await renderQueuedLargeImage(1000, {}, [longTextPart])
+
+  const layout = () => {
+    const top = container
+      .querySelector('.folded-user-text-toggle')
+      ?.getBoundingClientRect().top
+    const textBottom = container
+      .querySelector('.folded-user-text-clip')
+      ?.getBoundingClientRect().bottom
+    return {
+      frame: widthOf('.chat-user-frame'),
+      toggle: widthOf('.folded-user-text-toggle'),
+      gapBelowText: Math.round((top ?? 0) - (textBottom ?? 0)),
+    }
+  }
+  expect(layout()).toEqual({ frame: 590, toggle: 588, gapBelowText: 10 })
+})
+
+const sentAt = '2026-06-01T12:00:00Z'
+
+it.each([
+  { name: 'queued', undelivered: false, label: 'You · Queued' },
+  {
+    name: 'undelivered',
+    undelivered: true,
+    label: `You · ${formatMessageTime(sentAt, now) ?? 'invalid timestamp'}`,
+  },
+])('labels a $name prompt', ({ undelivered, label }) => {
   render({
     type: 'queued_user',
     content: [{ type: 'text', text: 'Please rerun the example check.' }],
-    timestamp,
+    timestamp: sentAt,
+    ...(undelivered ? { undelivered: true } : {}),
   })
 
   expect(snapshot()).toEqual([
     {
       className: 'chat-from',
-      text: `You · Queued · ${localTime}`,
+      text: label,
       source: null,
     },
     {

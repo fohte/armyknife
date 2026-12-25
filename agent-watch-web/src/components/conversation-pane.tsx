@@ -11,6 +11,10 @@ import { useConversationPaneSession } from '#components/use-conversation-pane-se
 import { useConversationPanels } from '#components/use-conversation-panels'
 import { useConversationSessionTabs } from '#components/use-conversation-session-tabs'
 import { useLinkedMessageMissingNotice } from '#components/use-linked-message-missing-notice'
+import {
+  ownMessageQuery,
+  useOwnMessageJump,
+} from '#components/use-own-message-jump'
 import { useReviewDocumentSummaries } from '#components/use-review-document-summaries'
 import {
   type SessionTreeCallbacks,
@@ -100,13 +104,15 @@ export function ConversationPane({
   onComposerFocusRequestHandled = () => undefined,
   mobileUpdateNotice,
 }: ConversationPaneProps) {
+  const ownMessageJump = useOwnMessageJump(session.id, linkedMessage)
+  const openedMessage = ownMessageJump.linkedMessage
   const {
     dismiss: dismissLinkedMessageMissing,
     isMissing: linkedMessageMissing,
     onMessageMissing: onLinkedMessageMissing,
   } = useLinkedMessageMissingNotice({
     sessionId: session.id,
-    linkedMessage,
+    linkedMessage: openedMessage,
   })
   const sessionLinkTargets = useSessionLinkTargets(sessions)
   const onSelectSessionRef = useRef(onSelectSession)
@@ -136,6 +142,7 @@ export function ConversationPane({
     loadWindowOlder,
     newerMessages,
     newerMessageImageSources,
+    newerPosition,
     newerStart,
     latestStart,
     loadingNewer,
@@ -172,7 +179,7 @@ export function ConversationPane({
   } = useConversationPaneSession({
     session,
     refreshKey,
-    linkedMessage,
+    linkedMessage: openedMessage,
     onLinkedMessageMissing,
     onOptimisticSessionOperation,
   })
@@ -256,7 +263,29 @@ export function ConversationPane({
   const conversationView = (
     <ConversationPaneView
       session={session}
-      linkedMessage={linkedMessage}
+      linkedMessage={openedMessage}
+      unloadedOwnMessages={{
+        sessionId: session.id,
+        query: (direction, acrossGap) =>
+          ownMessageQuery(direction, acrossGap, {
+            conversation,
+            linkedWindow,
+            linkedWindowStart,
+            linkedWindowEpoch,
+            linkedWindowOlderCursor,
+            linkedWindowMessages,
+            newerPosition,
+          }),
+        open: (messageId) => {
+          // A link that failed to open is never consumed, and would win.
+          if (linkedMessageLookupFailed) linkedMessage?.onConsumed()
+          ownMessageJump.open(messageId)
+        },
+        opening: ownMessageJump.opening,
+        linkOpening: linkedMessage !== null && !linkedMessageLookupFailed,
+        interruptions: ownMessageJump.interruptions,
+        setError: setPaneError,
+      }}
       linkedMessageMissing={linkedMessageMissing}
       onDismissLinkedMessageMissing={dismissLinkedMessageMissing}
       linkedMessageLookupPending={linkedMessageLookupPending}
@@ -284,7 +313,12 @@ export function ConversationPane({
       gapLoadingCount={loadingNewerCount}
       onLoadNewer={loadNewer}
       linkedWindow={linkedWindow}
-      onBackToLatest={exitLinkedWindow}
+      onBackToLatest={() => {
+        // Gives up whatever is still on its way, a link or a key press.
+        ownMessageJump.cancel()
+        linkedMessage?.onConsumed()
+        exitLinkedWindow()
+      }}
       {...(displayedConversation.messageImageSources === undefined
         ? {}
         : { messageImageSources: displayedConversation.messageImageSources })}

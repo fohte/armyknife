@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { cloneElement, isValidElement, type ReactNode } from 'react'
 
 import type { ChatItem } from '#types'
 
@@ -53,6 +53,20 @@ function mergeConversationTimelineMessages(
     .toSorted((left, right) => (left.index ?? 0) - (right.index ?? 0))
 }
 
+// Keys are unique only within a range. Latest rows keep theirs to keep their
+// open state, and window and gap rows share a prefix as they move between them.
+function withLinkedKey(
+  message: ConversationTimelineMessage,
+  seenKeys: Set<string>,
+): ConversationTimelineMessage {
+  const { element } = message
+  if (!isValidElement(element) || element.key === null) return message
+  let key = `linked:${element.key}`
+  while (seenKeys.has(key)) key = `${key}:again`
+  seenKeys.add(key)
+  return { ...message, element: cloneElement(element, { key }) }
+}
+
 export function createConversationTimelineGroups({
   conversation,
   newer,
@@ -83,13 +97,16 @@ export function createConversationTimelineGroups({
   const linkedWindowTimelineMessages =
     createConversationTimelineMessages(linkedWindow)
   const gapTimelineMessages = createConversationTimelineMessages(newer)
+  const seenKeys = new Set<string>()
+  const linkedKeyed = (messages: readonly ConversationTimelineMessage[]) =>
+    messages.map((message) => withLinkedKey(message, seenKeys))
   return {
     conversation: linkedWindowActive
-      ? linkedWindowTimelineMessages
+      ? linkedKeyed(linkedWindowTimelineMessages)
       : latestTimelineMessages,
     newer: linkedWindowActive
       ? mergeConversationTimelineMessages(
-          gapTimelineMessages,
+          linkedKeyed(gapTimelineMessages),
           shiftedLatestMessages,
         )
       : [],

@@ -2,6 +2,9 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { UserWithContent } from '#components/user-with-content'
 
+const largeImageSource =
+  'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22900%22%3E%3Crect width=%221200%22 height=%22900%22 fill=%22%23dbeafe%22/%3E%3C/svg%3E'
+
 const meta = {
   component: UserWithContent,
   args: {
@@ -37,8 +40,7 @@ export const FirstMessageShowsBoundedImage: Story = {
         { type: 'text', text: 'Inspect this screenshot.' },
         {
           type: 'image',
-          source:
-            'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22900%22%3E%3Crect width=%221200%22 height=%22900%22 fill=%22%23dbeafe%22/%3E%3C/svg%3E',
+          source: largeImageSource,
           available: true,
         },
       ],
@@ -189,9 +191,21 @@ export const RewindMenuShowsEngineOptions: Story = {
   },
 }
 
-export const QueuedPromptUsesUserMessageStyling: Story = {
-  name: 'A queued prompt uses the You message styling',
+export const QueuedPromptHasDashedOutline: Story = {
+  name: 'A queued prompt has a dashed outline and no send time',
   args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      timestamp: '2030-09-12T03:03:00.000Z',
+    },
+  },
+}
+
+export const PhoneQueuedPrompt: Story = {
+  name: 'A queued prompt on a phone has a dashed outline',
+  args: {
+    isMobile: true,
     message: {
       type: 'queued_user',
       content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
@@ -199,8 +213,39 @@ export const QueuedPromptUsesUserMessageStyling: Story = {
   },
 }
 
+export const FoldedQueuedPrompt: Story = {
+  name: 'A long queued prompt keeps its Show all button inside the outline',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [
+        {
+          type: 'text',
+          text: Array.from(
+            { length: 20 },
+            (_, index) => `Fixture line ${String(index + 1)}`,
+          ).join('\n'),
+        },
+      ],
+    },
+  },
+}
+
+export const QueuedPromptShowsItsFile: Story = {
+  name: 'A queued prompt keeps its text and document name in one dashed frame',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [
+        { type: 'text', text: 'Inspect this document.' },
+        { type: 'file', name: 'sample-layout.html' },
+      ],
+    },
+  },
+}
+
 export const QueuedPromptShowsItsImage: Story = {
-  name: 'A queued prompt shows its image attachment at full brightness',
+  name: 'A queued prompt keeps its text and image in one dashed frame',
   args: {
     message: {
       type: 'queued_user',
@@ -208,8 +253,41 @@ export const QueuedPromptShowsItsImage: Story = {
         { type: 'text', text: 'Inspect this screenshot: ' },
         {
           type: 'image',
-          source: 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=',
+          source: largeImageSource,
           available: true,
+        },
+      ],
+    },
+  },
+}
+
+export const QueuedImageOnly: Story = {
+  name: 'A queued prompt with only an image has the same dashed frame',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [
+        {
+          type: 'image',
+          source: largeImageSource,
+          available: true,
+        },
+      ],
+    },
+  },
+}
+
+export const QueuedPromptExplainsUnavailableImage: Story = {
+  name: 'A queued prompt explains its unavailable image inside the dashed frame',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [
+        { type: 'text', text: 'Inspect this screenshot.' },
+        {
+          type: 'image',
+          source: '/api/images/00000000-0000-4000-8000-000000000001.png',
+          available: false,
         },
       ],
     },
