@@ -1355,6 +1355,16 @@ it.each([
     expected: ['', 'Background tasks (2)', '·', 'Subagents (1)', '▸'],
   },
   {
+    name: 'mixed work between turns on a phone without a pending restart',
+    props: {
+      kind: 'background-tasks' as const,
+      backgroundTasks: runningWork,
+      restartPending: false,
+      isMobile: true,
+    },
+    expected: ['', 'Background tasks (2)', '·', 'Subagents (1)', '▸'],
+  },
+  {
     name: 'running work without a pending restart',
     props: {
       kind: 'working' as const,
@@ -1402,11 +1412,38 @@ it.each([
       'Survey the sample retry rules·2m 30s',
     ],
   },
-])('opens the counted work $name', async ({ kind, expected }) => {
+  {
+    name: 'between turns without a pending restart',
+    kind: 'background-tasks' as const,
+    restartPending: false,
+    expected: [
+      'Background tasks (2)',
+      'Rebuild the sample index·2m 8s',
+      'Check the sample bundle·1m 2s',
+      'Subagents (1)',
+      'Survey the sample retry rules·2m 30s',
+    ],
+  },
+  {
+    name: 'between turns on a phone without a pending restart',
+    kind: 'background-tasks' as const,
+    restartPending: false,
+    isMobile: true,
+    expected: [
+      'Background tasks (2)',
+      'Rebuild the sample index·2m 8s',
+      'Check the sample bundle·1m 2s',
+      'Subagents (1)',
+      'Survey the sample retry rules·2m 30s',
+    ],
+  },
+])('opens the counted work $name', async (testCase) => {
+  const { kind, restartPending = true, isMobile = false, expected } = testCase
   renderRunningWork({
     kind,
     backgroundTasks: runningWork,
-    restartPending: true,
+    restartPending,
+    isMobile,
   })
 
   await userEvent.click(page.getByRole('button'))
@@ -1633,16 +1670,76 @@ it('cuts a long reason rather than the counts', () => {
   expect(snapshot()).toEqual({ reason: true, counts: false })
 })
 
+it.each([
+  { width: 1024, isMobile: false },
+  { width: 390, isMobile: true },
+])(
+  'leaves a gap under a whole wait reason at $width px, not under a command',
+  async ({ width, isMobile }) => {
+    const { innerWidth, innerHeight } = window
+    onTestFinished(() => page.viewport(innerWidth, innerHeight))
+    await page.viewport(width, 844)
+    root = createRoot(container)
+    const gapUnderLead = (kind: 'waiting' | 'working') => {
+      act(() => {
+        root?.render(
+          <ConversationStatusBand
+            key={kind}
+            state={{ kind, detail: reason }}
+            elapsedSeconds={0}
+            activeTool={{ tool: 'exec', target: 'cargo test' }}
+            backgroundTasks={runningWork}
+            restartPending
+            isMobile={isMobile}
+            defaultExpanded
+          />,
+        )
+      })
+      const lead = container.querySelector(
+        '.conversation-status-band-running-lead',
+      )
+      return lead === null ? null : getComputedStyle(lead).paddingBottom
+    }
+
+    const snapshot = () => ({
+      waiting: gapUnderLead('waiting'),
+      working: gapUnderLead('working'),
+    })
+    expect(snapshot()).toEqual({ waiting: '10px', working: '0px' })
+  },
+)
+
+const bothLabels = ['Background tasks (2)', 'Subagents (1)']
+
 it.each(
   (['crit-review', 'draft-review', 'question', 'permission'] as const).flatMap(
-    (kind) => [
-      { kind, isMobile: false, width: 1024, lines: 1 },
-      { kind, isMobile: true, width: 390, lines: 2 },
-    ],
+    (kind) =>
+      [
+        { isMobile: false, width: 1024, linesForBoth: 1 },
+        { isMobile: true, width: 390, linesForBoth: 2 },
+      ].flatMap(({ linesForBoth, ...screen }) =>
+        [
+          {
+            running: 'both kinds',
+            tasks: runningWork,
+            expected: { labels: bothLabels, lines: linesForBoth },
+          },
+          {
+            running: 'a lone subagent',
+            tasks: subagentOnly,
+            expected: { labels: ['Subagents (1)'], lines: 1 },
+          },
+          {
+            running: 'only background tasks',
+            tasks: backgroundTasks,
+            expected: { labels: ['Background tasks (2)'], lines: 1 },
+          },
+        ].map((work) => ({ kind, ...screen, ...work })),
+      ),
   ),
 )(
-  'counts both kinds on the $kind button at $width px',
-  async ({ kind, isMobile, width, lines }) => {
+  'counts $running on the $kind button at $width px',
+  async ({ kind, isMobile, width, tasks, expected }) => {
     const { innerWidth, innerHeight } = window
     onTestFinished(() => page.viewport(innerWidth, innerHeight))
     await page.viewport(width, 844)
@@ -1653,7 +1750,7 @@ it.each(
           state={{ kind, detail: 'sample detail' }}
           elapsedSeconds={0}
           activeTool={undefined}
-          backgroundTasks={runningWork}
+          backgroundTasks={tasks}
           isMobile={isMobile}
         />,
       )
@@ -1671,9 +1768,6 @@ it.each(
         labels.map((label) => Math.round(label.getBoundingClientRect().top)),
       ).size,
     })
-    expect(snapshot()).toEqual({
-      labels: ['Background tasks (2)', 'Subagents (1)'],
-      lines,
-    })
+    expect(snapshot()).toEqual(expected)
   },
 )

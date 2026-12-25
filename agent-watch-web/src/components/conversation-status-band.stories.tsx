@@ -457,6 +457,14 @@ export const TheCritReviewCountsBothKinds: Story = {
   },
 }
 
+export const TheCritReviewCountsALoneSubagent: Story = {
+  name: 'The Crit review button counts a lone subagent as a subagent',
+  args: {
+    state: state('crit-review', 'crit · PR #318'),
+    backgroundTasks: runningWork.slice(2),
+  },
+}
+
 export const ThePhoneStacksBothKindsOnTheReviewButton: Story = {
   name: 'The phone review band stacks both counts inside the button',
   args: { ...TheCritReviewCountsBothKinds.args, isMobile: true },
