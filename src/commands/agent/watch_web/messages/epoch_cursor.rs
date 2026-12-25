@@ -618,7 +618,7 @@ mod tests {
     #[test]
     fn epoch_anchor_matches_questions_and_reports_after_they_gain_timestamps() {
         let messages = |timestamp: Option<String>| {
-            vec![
+            let mut messages = vec![
                 ChatItem::Question {
                     request_id: None,
                     cancelled: true,
@@ -632,7 +632,14 @@ mod tests {
                     text: "Fixture report.".to_owned(),
                     timestamp,
                 },
-            ]
+            ];
+            // A cursor anchors only on rows before the recent tail.
+            messages.extend((0..20).map(|index| ChatItem::Assistant {
+                id: None,
+                text: format!("Fixture message {index}."),
+                timestamp: None,
+            }));
+            messages
         };
         let cursor = MessageEpochCursor::from_messages(&messages(None)).unwrap();
 
