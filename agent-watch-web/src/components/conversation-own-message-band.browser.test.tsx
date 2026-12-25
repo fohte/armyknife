@@ -297,10 +297,23 @@ async function touchScroll() {
   await nextFrames()
 }
 
-function disabledArrows() {
-  return [previousArrow, nextArrow].map(
-    (arrow) => find(arrow).getAttribute('aria-disabled') === 'true',
+function isDisabled(selector: string) {
+  return find(selector).getAttribute('aria-disabled') === 'true'
+}
+
+function fromBottom() {
+  const scroll = find('.conversation-scroll')
+  return Math.round(
+    scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight,
   )
+}
+
+async function scrollUp(distance: number) {
+  act(() => {
+    const scroll = find('.conversation-scroll')
+    scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - distance
+  })
+  await nextFrames()
 }
 
 function focusLook(selector: string) {
@@ -365,10 +378,19 @@ function topOf(selector: string) {
   )
 }
 
-// Whether ↑ and ↓ are disabled when counting from the second of your messages,
-// which is the last one, and from the first.
-const fromSecond = [false, true]
-const fromFirst = [true, false]
+// Which of your two messages ↑ and ↓ count from: ↓ leads to the second from the
+// first, and to the latest from the second. It moves, so it comes last.
+async function countedFrom() {
+  const previousDisabled = isDisabled(previousArrow)
+  await press(nextArrow)
+  return {
+    previousDisabled,
+    nextLedTo: fromBottom() === 0 ? 'the latest' : highlighted().join(),
+  }
+}
+
+const fromSecond = { previousDisabled: false, nextLedTo: 'the latest' }
+const fromFirst = { previousDisabled: true, nextLedTo: 'second' }
 
 it('puts the message moved to under the band and counts from it until you scroll', async () => {
   const ownMessageSource = listSource(messages, [])
@@ -376,19 +398,23 @@ it('puts the message moved to under the band and counts from it until you scroll
   await scrollTo(second, 'bottom', -1)
   find(go).focus()
   await press(go)
-  const state = () => ({ band: band(), disabled: disabledArrows() })
+  const state = () => ({
+    band: band(),
+    previousDisabled: isDisabled(previousArrow),
+  })
   const moved = { top: topOf(second), ...state() }
   await render({ messages: [...messages, ...replies], ownMessageSource })
   const afterArrivals = state()
   const focused = document.activeElement === find(go)
   await touchScroll()
+  const scrolled = { band: band(), ...(await countedFrom()) }
 
-  const actual = () => ({ moved, afterArrivals, focused, scrolled: state() })
+  const actual = () => ({ moved, afterArrivals, focused, scrolled })
   expect(actual()).toEqual({
-    moved: { top: 50, band: firstBand, disabled: fromSecond },
-    afterArrivals: { band: firstBand, disabled: fromSecond },
+    moved: { top: 50, band: firstBand, previousDisabled: false },
+    afterArrivals: { band: firstBand, previousDisabled: false },
     focused: true,
-    scrolled: { band: firstBand, disabled: fromFirst },
+    scrolled: { band: firstBand, ...fromFirst },
   })
 })
 
@@ -505,7 +531,7 @@ it.each([
     act(input)
     await nextFrames()
 
-    expect(disabledArrows()).toEqual(expected)
+    expect(await countedFrom()).toEqual(expected)
   },
 )
 
@@ -528,7 +554,7 @@ it.each([
       },
     })
 
-    expect(disabledArrows()).toEqual(expected)
+    expect(await countedFrom()).toEqual(expected)
   },
 )
 
@@ -546,7 +572,7 @@ it('keeps the message moved to when an older page is loaded', async () => {
   // Stands for keeping the position, which is no scroll of yours.
   await scrollTo(second, 'top', movedTo)
 
-  expect(disabledArrows()).toEqual(fromSecond)
+  expect(await countedFrom()).toEqual(fromSecond)
 })
 
 it('forgets the message moved to on another session', async () => {
@@ -570,10 +596,12 @@ it('forgets the message moved to on another session', async () => {
   })
   await scrollTo('[data-message-id="fourth"]', 'bottom', -1)
 
-  const actual = () => ({ band: band(), disabled: disabledArrows() })
-  expect(actual()).toEqual({
+  const shownBand = band()
+
+  const actual = async () => ({ band: shownBand, ...(await countedFrom()) })
+  expect(await actual()).toEqual({
     band: ['You · Jan 2, 2020 11:30', 'Fourth request'],
-    disabled: fromSecond,
+    ...fromSecond,
   })
 })
 
@@ -627,19 +655,25 @@ it.each([
       messages: before,
       ownMessageSource: listSource(before, []),
     })
+    // ↓ is disabled at the bottom.
+    await scrollTo(first, 'bottom', -1)
     await press(nextArrow)
-    const moved = { band: band(), disabled: disabledArrows() }
+    const state = () => ({
+      band: band(),
+      previousDisabled: isDisabled(previousArrow),
+    })
+    const moved = state()
     await render({ messages: after, ownMessageSource: listSource(after, []) })
-    const grown = { band: band(), disabled: disabledArrows() }
+    const grown = state()
     await press(previousArrow)
 
     const actual = () => ({ moved, grown, back: highlighted() })
     expect(actual()).toEqual({
-      moved: { band: firstBand, disabled: fromSecond },
+      moved: { band: firstBand, previousDisabled: false },
       grown: {
         // Once read, the replies after it push it above the screen.
         band: read ? ['You · Jan 2, 2020 11:30', 'Queued request'] : firstBand,
-        disabled: fromSecond,
+        previousDisabled: false,
       },
       back: ['first'],
     })
@@ -659,16 +693,20 @@ it('forgets a queued message moved to that is taken back', async () => {
     messages: before,
     ownMessageSource: listSource(before, []),
   })
+  await scrollTo(second, 'bottom', -1)
   await press(nextArrow)
-  const state = () => ({ band: band(), disabled: disabledArrows() })
+  const state = () => ({
+    band: band(),
+    previousDisabled: isDisabled(previousArrow),
+  })
   const moved = state()
   await render({ messages, ownMessageSource: listSource(messages, []) })
 
   const actual = () => ({ moved, after: state() })
   expect(actual()).toEqual({
-    moved: { band: secondBand, disabled: fromSecond },
+    moved: { band: secondBand, previousDisabled: false },
     // Counts from the message in the band again.
-    after: { band: secondBand, disabled: fromSecond },
+    after: { band: secondBand, previousDisabled: false },
   })
 })
 
@@ -747,11 +785,11 @@ it('stops showing the message moved to on Back to latest', async () => {
 
   const actual = () => ({
     moved,
-    after: { band: band(), disabled: disabledArrows() },
+    after: { band: band(), previousDisabled: isDisabled(previousArrow) },
   })
   expect(actual()).toEqual({
     moved: null,
-    after: { band: secondBand, disabled: fromSecond },
+    after: { band: secondBand, previousDisabled: false },
   })
 })
 
@@ -1069,6 +1107,165 @@ it('keeps one placeholder with the band while its up arrow loads and opens', asy
     opening: { bands: 1, placeholders: 1 },
     opened: [['earlier']],
   })
+})
+
+// Returns whether a key press was taken from the browser.
+async function askForNext(how: 'band' | 'key') {
+  if (how === 'band') {
+    await press(nextArrow)
+    return false
+  }
+  const event = new KeyboardEvent('keydown', {
+    key: 'ArrowDown',
+    altKey: true,
+    cancelable: true,
+  })
+  act(() => {
+    window.dispatchEvent(event)
+  })
+  await nextFrames()
+  return event.defaultPrevented
+}
+
+it.each([
+  { name: 'the band', how: 'band' as const, taken: false },
+  { name: 'Alt-ArrowDown', how: 'key' as const, taken: true },
+])(
+  'moves to the latest past your last message with $name',
+  async ({ how, taken }) => {
+    const onBackToLatest = vi.fn()
+    await render({
+      ownMessageSource: listSource(messages, []),
+      onBackToLatest,
+    })
+    await scrollTo(second, 'bottom', -1)
+    const prevented = await askForNext(how)
+
+    const actual = () => ({
+      prevented,
+      fromBottom: fromBottom(),
+      calls: onBackToLatest.mock.calls.length,
+    })
+    expect(actual()).toEqual({ prevented: taken, fromBottom: 0, calls: 1 })
+  },
+)
+
+it('moves to the latest with Alt-ArrowDown with no message of yours', async () => {
+  await render({
+    messages: replies,
+    ownMessageSource: listSource(replies, []),
+  })
+  await scrollUp(300)
+  const taken = await askForNext('key')
+
+  const actual = () => ({ taken, fromBottom: fromBottom() })
+  expect(actual()).toEqual({ taken: true, fromBottom: 0 })
+})
+
+it('leaves Alt-ArrowDown to the browser at the bottom past your last message', async () => {
+  const onBackToLatest = vi.fn()
+  await render({ ownMessageSource: listSource(messages, []), onBackToLatest })
+  const taken = await askForNext('key')
+
+  const actual = () => ({ taken, calls: onBackToLatest.mock.calls.length })
+  expect(actual()).toEqual({ taken: false, calls: 0 })
+})
+
+it.each([
+  { name: 'the band', how: 'band' as const },
+  { name: 'Alt-ArrowDown', how: 'key' as const },
+])('loads the list before moving to the latest with $name', async ({ how }) => {
+  const shown = [ownMessage('second', 'Second request'), ...replies]
+  let loaded = false
+  const load = vi.fn(() => {
+    loaded = true
+    return Promise.resolve(null)
+  })
+  await render({
+    messages: shown,
+    ownMessageSource: listSource(shown, [], {
+      latest: [],
+      complete: false,
+      read: () => ({
+        entries: loaded ? ownEntries(shown, 100, 0) : [],
+        complete: loaded,
+        gap: null,
+      }),
+      load,
+    }),
+  })
+  await scrollTo(second, 'bottom', -1)
+  await askForNext(how)
+
+  const actual = () => ({
+    loads: load.mock.calls.length,
+    fromBottom: fromBottom(),
+  })
+  expect(actual()).toEqual({ loads: 1, fromBottom: 0 })
+})
+
+it.each([
+  {
+    name: 'a scroll',
+    start: () => Promise.resolve(),
+    change: () => scrollTo(second, 'bottom', -1),
+    expected: { before: true, after: false },
+  },
+  {
+    name: 'a message that grows',
+    // A scroll of yours near the bottom stops following the latest.
+    start: async () => {
+      find('.conversation-scroll').dispatchEvent(
+        new WheelEvent('wheel', { deltaY: -1 }),
+      )
+      await scrollUp(10)
+    },
+    change: async () => {
+      find('.conversation-scroll > :last-child').style.paddingBottom = '200px'
+      await nextFrames()
+    },
+    expected: { before: true, after: false },
+  },
+  {
+    name: 'a taller conversation',
+    start: () => scrollUp(100),
+    change: async () => {
+      container.style.height = '800px'
+      await nextFrames()
+    },
+    expected: { before: false, after: true },
+  },
+])(
+  'updates whether ↓ is disabled on $name',
+  async ({ start, change, expected }) => {
+    await render({ ownMessageSource: listSource(messages, []) })
+    await start()
+    const before = isDisabled(nextArrow)
+    await change()
+
+    const actual = () => ({ before, after: isDisabled(nextArrow) })
+    expect(actual()).toEqual(expected)
+  },
+)
+
+it('never enables ↓ while replies arrive at the latest', async () => {
+  const ownMessageSource = listSource(messages, [])
+  await render({ ownMessageSource })
+  let enabled = false
+  const observer = new MutationObserver(() => {
+    enabled ||= !isDisabled(nextArrow)
+  })
+  observer.observe(container, {
+    attributes: true,
+    attributeFilter: ['aria-disabled'],
+    subtree: true,
+  })
+
+  await render({ messages: [...messages, ...replies], ownMessageSource })
+  observer.disconnect()
+
+  const actual = () => ({ enabled, fromBottom: fromBottom() })
+  expect(actual()).toEqual({ enabled: false, fromBottom: 0 })
 })
 
 it('hands the focus to the conversation when the band goes away', async () => {

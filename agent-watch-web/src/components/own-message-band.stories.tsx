@@ -59,8 +59,8 @@ export const DesktopFirstMessage: Story = {
   args: { previousDisabled: true },
 }
 
-export const IPhoneLastMessage: Story = {
-  name: 'The iPhone band of your last message has its down arrow disabled',
+export const IPhoneAtLatest: Story = {
+  name: 'The iPhone band at the bottom of the conversation has its down arrow disabled',
   args: { nextDisabled: true },
   decorators: [iPhoneDecorator],
 }

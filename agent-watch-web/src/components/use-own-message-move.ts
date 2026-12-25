@@ -188,15 +188,17 @@ export function useOwnMessageMove(
   )
 
   // Moves with `go` to what `find` picks, after loading the list when `find`
-  // cannot tell. Returns whether there is something to do.
+  // cannot tell, or calls `nowhere` when there is nothing to pick. Returns
+  // whether there is something to do.
   const request = useCallback(
     function request(
       find: () => OwnMessageEntry | null | undefined,
       go: (entry: OwnMessageEntry) => void,
+      nowhere?: () => boolean,
       mayLoad = true,
     ): boolean {
       const target = find()
-      if (target === null) return false
+      if (target === null) return nowhere?.() ?? false
       if (target !== undefined) {
         go(target)
         return true
@@ -217,7 +219,7 @@ export function useOwnMessageMove(
           return
         }
         // The screen may have moved while waiting, so it is read again.
-        if (error === null) request(find, go, false)
+        if (error === null) request(find, go, nowhere, false)
         else source.setError(error)
       })
       return true

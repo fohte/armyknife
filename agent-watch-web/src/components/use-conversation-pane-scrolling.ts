@@ -1,7 +1,8 @@
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { mergeConversationMessageRanges } from '#components/conversation-pane-timeline-messages'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
+import { isConversationAtBottom } from '#components/conversation-scroll-anchor'
 import { useConversationCommandOutputHighlight } from '#components/use-conversation-command-output-highlight'
 import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
 import { useConversationMessageKeyboardNavigation } from '#components/use-conversation-message-keyboard-navigation'
@@ -30,6 +31,7 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     loadingOlder = false,
     onLoadOlder = () => undefined,
     onPruneOldMessages = () => undefined,
+    onBackToLatest = () => undefined,
     session,
     start = 0,
     epoch,
@@ -103,13 +105,35 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     isMobile,
     scrollRef: conversationScroll.scrollRef,
   })
+  const { resumeFollowingLatest, scrollRef } = conversationScroll
+  const handleBackToLatest = useCallback(() => {
+    giveUp()
+    resumeFollowingLatest()
+    onBackToLatest()
+  }, [giveUp, onBackToLatest, resumeFollowingLatest])
+  const handleBackToLatestRef = useRef(handleBackToLatest)
+  handleBackToLatestRef.current = handleBackToLatest
+  // Where a move down leads with no own message of yours left. It stays the
+  // same function, so that the key listener does not give up a waiting move.
+  const moveDownToLatest = useCallback(() => {
+    const scroll = scrollRef.current
+    if (scroll === null || isConversationAtBottom(scroll)) return false
+    handleBackToLatestRef.current()
+    return true
+  }, [scrollRef])
   useOwnMessageKeyboardNavigation({
     isConversationTabActive: activeSessionTabId === 'conversation',
     isMobile,
     scrollRef: conversationScroll.scrollRef,
     source: ownMessageSource,
     moves: ownMessageMove,
+    moveDownToLatest,
   })
 
-  return { ...conversationScroll, ownMessageMove }
+  return {
+    ...conversationScroll,
+    ownMessageMove,
+    handleBackToLatest,
+    moveDownToLatest,
+  }
 }

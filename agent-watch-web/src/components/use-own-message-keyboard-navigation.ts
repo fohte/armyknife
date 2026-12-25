@@ -12,6 +12,8 @@ type UseOwnMessageKeyboardNavigationOptions = {
   scrollRef: { current: HTMLDivElement | null }
   source?: OwnMessageSource | undefined
   moves: ReturnType<typeof useOwnMessageMove>
+  // Returns whether there was anywhere to go.
+  moveDownToLatest: () => boolean
 }
 
 export function useOwnMessageKeyboardNavigation({
@@ -20,6 +22,7 @@ export function useOwnMessageKeyboardNavigation({
   scrollRef,
   source,
   moves,
+  moveDownToLatest,
 }: UseOwnMessageKeyboardNavigationOptions) {
   const sourceRef = useRef(source)
   sourceRef.current = source
@@ -46,6 +49,7 @@ export function useOwnMessageKeyboardNavigation({
         (target) => {
           moves.moveTo(target)
         },
+        up ? undefined : moveDownToLatest,
       )
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -90,5 +94,12 @@ export function useOwnMessageKeyboardNavigation({
       moves.abandon()
       moves.clearHighlight()
     }
-  }, [isConversationTabActive, isMobile, moves, scrollRef, sessionId])
+  }, [
+    isConversationTabActive,
+    isMobile,
+    moveDownToLatest,
+    moves,
+    scrollRef,
+    sessionId,
+  ])
 }
