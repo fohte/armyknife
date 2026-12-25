@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1262](https://github.com/fohte/armyknife/compare/v0.1.1261...v0.1.1262) (2026-12-25)
+
+
+### Features
+
+* **watch-web:** keep Inbox item, input on typing ([#3190](https://github.com/fohte/armyknife/issues/3190)) ([e882e57](https://github.com/fohte/armyknife/commit/e882e57e67bf1544f079da79b6a36e0de5b1deb6))
+* **watch-web:** label default Model and Effort ([#3189](https://github.com/fohte/armyknife/issues/3189)) ([95b4199](https://github.com/fohte/armyknife/commit/95b4199f6282e09cd5c0b6806a7ce6ff77d6cafe))
+* **watch-web:** list a task or project's sessions from ⌘K ([#3185](https://github.com/fohte/armyknife/issues/3185)) ([aa37ca6](https://github.com/fohte/armyknife/commit/aa37ca600c15801ae274905f31e3933730ee490f))
+
+
+### Bug Fixes
+
+* **watch-web:** align last used times in New session directory rows ([#3187](https://github.com/fohte/armyknife/issues/3187)) ([b0758af](https://github.com/fohte/armyknife/commit/b0758af977548d8926d1a1d06f26341535b8548d))
+
 ## [0.1.1261](https://github.com/fohte/armyknife/compare/v0.1.1260...v0.1.1261) (2026-12-25)
 
 
