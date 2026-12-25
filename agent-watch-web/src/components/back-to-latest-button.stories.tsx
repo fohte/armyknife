@@ -39,6 +39,12 @@ export const AwayFromLatest: Story = {
   decorators: [desktopDecorator],
 }
 
+export const TooltipOpen: Story = {
+  name: 'A tooltip above the arrow reads Back to latest with its key',
+  args: { tooltipOpen: true },
+  decorators: [desktopDecorator],
+}
+
 export const IPhoneAwayFromLatest: Story = {
   name: 'The iPhone shows a larger square arrow at the bottom right',
   decorators: [iPhoneDecorator],

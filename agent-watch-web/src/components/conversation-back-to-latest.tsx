@@ -8,9 +8,11 @@ import { isConversationAtBottom } from '#components/conversation-scroll-anchor'
 export function ConversationBackToLatest({
   scrollRef,
   onClick,
+  isMobile,
 }: {
   scrollRef: { current: HTMLDivElement | null }
   onClick: () => void
+  isMobile: boolean
 }) {
   const [shown, setShown] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -69,5 +71,7 @@ export function ConversationBackToLatest({
     }
   }, [scrollRef])
 
-  return shown ? <BackToLatestButton ref={buttonRef} onClick={onClick} /> : null
+  return shown ? (
+    <BackToLatestButton ref={buttonRef} isMobile={isMobile} onClick={onClick} />
+  ) : null
 }

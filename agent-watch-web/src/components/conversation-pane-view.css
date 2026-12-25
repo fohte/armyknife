@@ -457,6 +457,22 @@
   height: 44px;
 }
 
+/* The tooltip is portaled out of the pane. Its arrow reads the same variables
+   as its body. */
+.conversation-back-to-latest-tooltip {
+  --foreground: var(--aw-bg-pressed);
+  --background: var(--aw-text-primary);
+  --muted: var(--aw-bg-active);
+  --muted-foreground-strong: var(--aw-text-body);
+  --tooltip-arrow-offset: -50%;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 30%);
+}
+
+.conversation-back-to-latest-tooltip kbd {
+  border: 0;
+  line-height: 16px;
+}
+
 .conversation-error {
   width: 100%;
   box-sizing: border-box;
