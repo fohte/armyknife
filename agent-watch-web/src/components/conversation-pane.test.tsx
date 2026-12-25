@@ -8135,6 +8135,34 @@ function keepGapUnread() {
   })
 }
 
+// Moves down, up twice and down twice, and returns where each move led.
+async function walkOwnMessages() {
+  keepGapUnread()
+  const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+  const keys = [
+    'ArrowDown',
+    'ArrowUp',
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowDown',
+  ] as const
+  for (const [step, key] of keys.entries()) {
+    dispatchKeyInAct(window, key, { altKey: true })
+    await waitForState(() => scrollIntoView.mock.contexts.length > step)
+  }
+  return scrollIntoView.mock.contexts.map((element) =>
+    element instanceof HTMLElement ? element.dataset['messageId'] : null,
+  )
+}
+
+function loadOlderMessages() {
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.conversation-load-older')
+      ?.click()
+  })
+}
+
 async function jumpToOwnMessage(
   key: 'ArrowUp' | 'ArrowDown',
   position: number,
@@ -8996,40 +9024,68 @@ it.each([{ engine: 'claude' as const }, { engine: 'codex' as const }])(
     renderCachedPane()
     await waitForMessagePage(() => true, 'fixture-message-299')
     await settle()
-    act(() => {
-      container
-        .querySelector<HTMLButtonElement>('.conversation-load-older')
-        ?.click()
-    })
+    loadOlderMessages()
     await waitForState(() =>
       renderedMessageIds().includes('fixture-message-100'),
     )
-    keepGapUnread()
-    const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
 
-    const keys = [
-      'ArrowDown',
-      'ArrowUp',
-      'ArrowUp',
-      'ArrowDown',
-      'ArrowDown',
-    ] as const
-    for (const [step, key] of keys.entries()) {
-      dispatchKeyInAct(window, key, { altKey: true })
-      await waitForState(() => scrollIntoView.mock.contexts.length > step)
-    }
+    const movedTo = await walkOwnMessages()
 
-    const actual = () => ({
-      movedTo: scrollIntoView.mock.contexts.map((element) =>
-        element instanceof HTMLElement ? element.dataset['messageId'] : null,
-      ),
-      requests: ownMessageRequests().length,
-    })
+    const actual = () => ({ movedTo, requests: ownMessageRequests().length })
     expect(actual()).toEqual({
       movedTo: [299, 150, 10, 150, 299].map(
         (position) => `fixture-message-${String(position)}`,
       ),
       requests: 1,
+    })
+  },
+)
+
+it.each([
+  { engine: 'claude' as const, query: 'before=0&epoch=latest-200' },
+  { engine: 'codex' as const, query: 'before=200' },
+])(
+  'neither skips nor repeats own messages of a $engine session after old ones are dropped',
+  async ({ engine, query }) => {
+    const conversation = {
+      engine,
+      own: [50, 150, 299],
+      latestLength: 300,
+      latestOlderLength: 100,
+      aroundLength: 301,
+    }
+    const ownMessageRequests = stubConversation(
+      conversationServer(conversation),
+    )
+    renderCachedPane()
+    await waitForMessagePage(() => true, 'fixture-message-299')
+    await settle()
+    for (const first of [100, 0]) {
+      loadOlderMessages()
+      await waitForState(() =>
+        renderedMessageIds().includes(`fixture-message-${String(first)}`),
+      )
+    }
+
+    // One more message than the pane holds makes it drop the oldest ones.
+    conversation.latestLength = 301
+    renderCachedPane({ refreshKey: 1 })
+    await waitForState(() => {
+      const ids = renderedMessageIds()
+      return (
+        ids.includes('fixture-message-300') &&
+        !ids.includes('fixture-message-100')
+      )
+    })
+
+    const movedTo = await walkOwnMessages()
+
+    const actual = () => ({ movedTo, requests: ownMessageRequests() })
+    expect(actual()).toEqual({
+      movedTo: [299, 150, 50, 150, 299].map(
+        (position) => `fixture-message-${String(position)}`,
+      ),
+      requests: [`/api/sessions/sample-session/own-messages?${query}`],
     })
   },
 )
