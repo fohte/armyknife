@@ -157,7 +157,6 @@ it.each([
     name: 'dips on Alt-ArrowUp at the oldest own message',
     messages: [first, reply],
     key: 'ArrowUp' as const,
-    repeat: false,
     reducedMotion: false,
     expected: { prevented: true, dips: 1 },
   },
@@ -165,23 +164,13 @@ it.each([
     name: 'dips on Alt-ArrowUp without any own message',
     messages: [reply],
     key: 'ArrowUp' as const,
-    repeat: false,
     reducedMotion: false,
     expected: { prevented: true, dips: 1 },
-  },
-  {
-    name: 'holds still while the key is held',
-    messages: [first, reply],
-    key: 'ArrowUp' as const,
-    repeat: true,
-    reducedMotion: false,
-    expected: { prevented: true, dips: 0 },
   },
   {
     name: 'holds still with reduced motion',
     messages: [first, reply],
     key: 'ArrowUp' as const,
-    repeat: false,
     reducedMotion: true,
     expected: { prevented: true, dips: 0 },
   },
@@ -189,15 +178,33 @@ it.each([
     name: 'leaves Alt-ArrowDown without a later message to the browser',
     messages: [first, reply],
     key: 'ArrowDown' as const,
-    repeat: false,
     reducedMotion: false,
     expected: { prevented: false, dips: 0 },
   },
-])('$name', async ({ messages, key, repeat, reducedMotion, expected }) => {
+])('$name', async ({ messages, key, reducedMotion, expected }) => {
   await render(messages)
   if (reducedMotion) preferReducedMotion()
 
-  expect(press(key, repeat)).toEqual(expected)
+  expect(press(key)).toEqual(expected)
+})
+
+it('dips once when a held key runs out of messages', async () => {
+  await render([first, ...replies])
+  const moved = press('ArrowUp')
+  await nextFrames()
+
+  const ranOut = press('ArrowUp', true)
+  for (const dip of dips()) dip.cancel()
+  const stillHeld = press('ArrowUp', true)
+  const pressedAgain = press('ArrowUp')
+
+  const actual = () => ({ moved, ranOut, stillHeld, pressedAgain })
+  expect(actual()).toEqual({
+    moved: { prevented: true, dips: 0 },
+    ranOut: { prevented: true, dips: 1 },
+    stillHeld: { prevented: true, dips: 0 },
+    pressedAgain: { prevented: true, dips: 1 },
+  })
 })
 
 it('dips 28px in 120 ms without scrolling the conversation', async () => {
