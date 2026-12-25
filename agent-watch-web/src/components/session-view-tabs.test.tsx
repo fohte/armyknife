@@ -181,8 +181,13 @@ it('leaves the tabs as they are after a mouse click', async () => {
   expect(afterClicks).toEqual([restingStyles, restingStyles, restingStyles])
 })
 
-it('widens each tab by 8px beside its text while the underline keeps the text width', () => {
-  const layout = renderTabs().map((button) => {
+it('widens each tab by 8px without moving its text or underline in the tab list', () => {
+  const buttons = renderTabs()
+  const list = container.querySelector('[role="tablist"]')
+  if (!list) throw new Error('Expected a tab list')
+  const listRect = list.getBoundingClientRect()
+  let previousTextRight = listRect.left
+  const layout = buttons.map((button) => {
     const label = button.querySelector('.session-view-tab-label')
     const first = label?.firstElementChild
     const last = label?.lastElementChild
@@ -191,7 +196,11 @@ it('widens each tab by 8px beside its text while the underline keeps the text wi
     const underline = label.getBoundingClientRect()
     const textLeft = first.getBoundingClientRect().left
     const textRight = last.getBoundingClientRect().right
+    const fromPreviousText = Math.round(textLeft - previousTextRight)
+    previousTextRight = textRight
     return {
+      fromPreviousText,
+      underlineAboveListBottom: Math.round(listRect.bottom - underline.bottom),
       leftOfText: Math.round(textLeft - outer.left),
       rightOfText: Math.round(outer.right - textRight),
       underlineBeforeText: Math.round(textLeft - underline.left),
@@ -207,10 +216,16 @@ it('widens each tab by 8px beside its text while the underline keeps the text wi
     underlineBeforeText: 0,
     underlineAfterText: 0,
     underlineWidth: '2px',
+    // The 1px bottom border of the tab list.
+    underlineAboveListBottom: 1,
   }
-  const unselected = { ...expected, underlineColor: transparent }
+  const unselected = {
+    ...expected,
+    fromPreviousText: 22,
+    underlineColor: transparent,
+  }
   expect(layout).toEqual([
-    { ...expected, underlineColor: bright },
+    { ...expected, fromPreviousText: 24, underlineColor: bright },
     unselected,
     unselected,
   ])
