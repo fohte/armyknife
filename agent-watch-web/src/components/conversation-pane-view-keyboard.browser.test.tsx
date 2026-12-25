@@ -744,7 +744,7 @@ it.each([
     await render()
     await openItem()
     await focus(comment)
-    // The reply box is hidden, so the conversation closes at the pane's bottom.
+    // The reply box is hidden, so the keyboard starts at the pane's bottom.
     const y = paneBottom()
     const states: boolean[] = []
     touch(find(from), 'touchstart', [{ x: 20, y: y - 100 }])
@@ -856,6 +856,19 @@ it.each(keptSwipes)(
     expect(focusedOn(message)).toEqual(true)
   },
 )
+
+it('closes the keyboard by a slow swipe that starts to move at once', async () => {
+  await render()
+  await focus(message)
+  const y = composerTop()
+  const target = lastMessage()
+  touch(target, 'touchstart', [{ x: 20, y: y - 100 }])
+  touch(target, 'touchmove', [{ x: 20, y: y - 90 }])
+  await new Promise((resolve) => setTimeout(resolve, 450))
+  touch(target, 'touchmove', [{ x: 20, y: y + 1 }])
+
+  expect(focusedOn(message)).toEqual(false)
+})
 
 it('closes the keyboard only once in a swipe', async () => {
   await render()
