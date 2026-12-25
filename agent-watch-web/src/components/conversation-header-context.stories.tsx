@@ -1,5 +1,4 @@
 import '#components/conversation-pane-view.css'
-import '#components/mobile-conversation-layout.css'
 
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
@@ -11,13 +10,6 @@ const primaryTask: SessionTask = {
   number: 73,
   title: 'Stabilize queue recovery',
   priority: 2,
-}
-
-const secondaryTask: SessionTask = {
-  id: 'story-secondary-task',
-  number: 81,
-  title: 'Document retry handling',
-  priority: 3,
 }
 
 const desktopSession: Session = {
@@ -41,13 +33,6 @@ const desktopSession: Session = {
   pullRequest: null,
 }
 
-const mobileSession: Session = {
-  ...desktopSession,
-  id: 'story-mobile-session',
-  task: primaryTask,
-  tasks: [primaryTask, secondaryTask],
-}
-
 const meta = {
   component: ConversationHeaderContext,
   args: {
@@ -55,12 +40,8 @@ const meta = {
     onOpenTasks: () => undefined,
   },
   decorators: [
-    (Story, context) => (
-      <div
-        className="conversation-pane"
-        data-mobile={context.args.isMobile === true}
-        style={{ width: context.args.isMobile === true ? 390 : 680 }}
-      >
+    (Story) => (
+      <div className="conversation-pane" style={{ width: 680 }}>
         <Story />
       </div>
     ),
@@ -72,12 +53,4 @@ type Story = StoryObj<typeof meta>
 
 export const DesktopContextShowsTheBranch: Story = {
   name: 'The desktop context shows the task, repository, and branch',
-}
-
-export const MobileContextShowsTheTaskCount: Story = {
-  name: 'The mobile context shows the task count and full repository label',
-  args: {
-    isMobile: true,
-    session: mobileSession,
-  },
 }

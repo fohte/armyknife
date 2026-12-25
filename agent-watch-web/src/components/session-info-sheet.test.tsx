@@ -7,6 +7,7 @@ import {
   useAsyncActionStarter,
 } from '#async-action-feedback'
 import { SessionInfoSheet } from '#components/session-info-sheet'
+import { SessionInfoSheetSummary } from '#components/session-info-sheet-summary'
 
 let container: HTMLDivElement
 let root: Root
@@ -73,6 +74,34 @@ it('closes from the close button', () => {
   })
 
   expect(onClose.mock.calls).toEqual([[]])
+})
+
+it.each([
+  {
+    description: 'leaves a short title to the swipe',
+    title: 'Fixture session',
+    expected: { overflowY: 'visible', contentKeepsHalf: true },
+  },
+  {
+    description: 'scrolls a very long title and keeps room for the content',
+    title: 'Review recurring delivery failures '.repeat(80),
+    expected: { overflowY: 'auto', contentKeepsHalf: true },
+  },
+])('$description', ({ title, expected }) => {
+  render(
+    <SessionInfoSheet title={title} onClose={() => undefined}>
+      <p>Fixture info</p>
+    </SessionInfoSheet>,
+  )
+  const heading = element('.session-info-sheet-handle h2')
+  const dialog = element('[role="dialog"]')
+  const content = element('.session-info-sheet-content')
+
+  const snapshot = () => ({
+    overflowY: window.getComputedStyle(heading).overflowY,
+    contentKeepsHalf: content.clientHeight > dialog.clientHeight / 2,
+  })
+  expect(snapshot()).toEqual(expected)
 })
 
 it.each([
@@ -161,6 +190,46 @@ it('keeps the drag when a second finger touches the handle', () => {
     whileDragging,
   })
   expect(snapshot()).toEqual({ closes: 1, whileDragging: 'translateY(90px)' })
+})
+
+it('keeps the worktree path popup above the sheet and stays open when it is pressed', async () => {
+  const onClose = vi.fn()
+  render(
+    <SessionInfoSheet title="Fixture session" onClose={onClose}>
+      <SessionInfoSheetSummary
+        session={{
+          parent: null,
+          repo: 'example/service',
+          branch: 'feature/sample',
+          worktreePath: '/work/example/service',
+        }}
+        usage={null}
+        onSelectSession={() => undefined}
+        worktreePathTooltipOpen
+      />
+    </SessionInfoSheet>,
+  )
+  const popup = () =>
+    document.querySelector('.conversation-worktree-path-popup')
+  const onTop = await vi.waitUntil(() => {
+    const box = popup()?.getBoundingClientRect()
+    return (
+      box !== undefined &&
+      popup()?.contains(
+        document.elementFromPoint(
+          box.x + box.width / 2,
+          box.y + box.height / 2,
+        ),
+      )
+    )
+  })
+
+  act(() => {
+    popup()?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  })
+
+  const snapshot = () => ({ onTop, closes: onClose.mock.calls.length })
+  expect(snapshot()).toEqual({ onTop: true, closes: 0 })
 })
 
 function FailedActionStarter() {

@@ -91,7 +91,18 @@ export function SessionInfoSheet({
       >
         <span className="session-info-sheet-grabber" aria-hidden="true" />
         <header>
-          <h2>{title}</h2>
+          <h2
+            ref={(heading) => {
+              // A scroller takes touches from the swipe even with nothing to
+              // scroll, so only an overflowing title becomes one.
+              heading?.toggleAttribute(
+                'data-overflowing',
+                heading.scrollHeight > heading.clientHeight,
+              )
+            }}
+          >
+            {title}
+          </h2>
           <button
             aria-label="Close session info"
             type="button"
