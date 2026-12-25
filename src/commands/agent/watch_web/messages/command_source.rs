@@ -127,6 +127,7 @@ mod tests {
                     multi_select: false,
                     answer: None,
                 }],
+                timestamp: None,
             },
             ChatItem::Proposal {
                 seq: 1,

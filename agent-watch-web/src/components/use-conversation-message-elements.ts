@@ -86,8 +86,8 @@ function getConversationMessageIdentity(message: ChatItem): string {
       return `${message.type}:${message.sourceSession?.id ?? ''}:${String(message.seq)}`
     case 'question':
       return message.requestId === undefined
-        ? `${message.type}:${JSON.stringify(
-            message.questions.map((question) => [
+        ? `${message.type}:${JSON.stringify([
+            ...message.questions.map((question) => [
               question.header ?? '',
               question.question,
               String(question.multi_select),
@@ -96,7 +96,8 @@ function getConversationMessageIdentity(message: ChatItem): string {
                 choice.description ?? '',
               ]),
             ]),
-          )}`
+            ...(message.timestamp === undefined ? [] : [message.timestamp]),
+          ])}`
         : `${message.type}:${message.requestId}`
     case 'permission':
       return message.requestId === undefined

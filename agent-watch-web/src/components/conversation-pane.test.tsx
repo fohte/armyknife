@@ -22216,12 +22216,28 @@ const lookalikeRows = [
       timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
     }),
   },
+  {
+    type: 'question',
+    row: (minute: number): ChatItem => ({
+      type: 'question',
+      cancelled: true,
+      questions: [
+        {
+          question: 'Should the sample report include a chart?',
+          choices: [{ label: 'Yes' }, { label: 'No' }],
+          multi_select: false,
+          answer: null,
+        },
+      ],
+      timestamp: `2030-01-02T03:0${String(minute)}:00Z`,
+    }),
+  },
 ]
 
 function foldToggles() {
   return Array.from(
     container.querySelectorAll<HTMLElement>(
-      '.chat-tool-summary > summary, .markdown-details-summary',
+      '.chat-tool-summary > summary, .markdown-details-summary, .chat-ended-question-toggle',
     ),
   )
 }

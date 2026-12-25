@@ -3448,6 +3448,7 @@ mod tests {
                     multi_select: false,
                     answer: None,
                 }],
+                timestamp: None,
             })
             .unwrap(),
             json!({
@@ -3521,6 +3522,7 @@ mod tests {
                     multi_select: true,
                     answer: None,
                 }],
+                timestamp: None,
             }])
         );
     }
@@ -3570,6 +3572,7 @@ mod tests {
                         multi_select: true,
                         answer: None,
                     }],
+                    timestamp: None,
                 },
                 ChatItem::Permission {
                     request_id: Some("permission-request-subagent".to_string()),
@@ -3686,6 +3689,7 @@ mod tests {
                         multi_select: true,
                         answer: None,
                     }],
+                    timestamp: None,
                 },
             ],
         );

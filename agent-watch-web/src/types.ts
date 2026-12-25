@@ -291,6 +291,7 @@ export type ChatItem =
       requestId?: string
       cancelled?: boolean
       questions: QuestionPrompt[]
+      timestamp?: string
     }
   | {
       type: 'proposal'
