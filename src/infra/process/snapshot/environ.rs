@@ -19,15 +19,10 @@ pub(super) fn session_id_env(pid: u32) -> Vec<String> {
 
     #[cfg(target_os = "macos")]
     {
-        use super::super::ancestry::{process_args, split_macos_process_args};
-
-        let Some(args) = libc::pid_t::try_from(pid).ok().and_then(process_args) else {
-            return Vec::new();
-        };
-        split_macos_process_args(&args)
-            .map(|(argc, strings)| {
-                session_ids(strings.skip(argc).take_while(|entry| !entry.is_empty()))
-            })
+        libc::pid_t::try_from(pid)
+            .ok()
+            .and_then(super::super::ancestry::process_args)
+            .map(|args| macos_session_ids(&args))
             .unwrap_or_default()
     }
 
@@ -36,6 +31,19 @@ pub(super) fn session_id_env(pid: u32) -> Vec<String> {
         let _ = pid;
         Vec::new()
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_session_ids(args: &[u8]) -> Vec<String> {
+    super::super::ancestry::split_macos_process_args(args)
+        .map(|(argc, strings)| {
+            // A process that rewrote its title pads the rest of its arguments with NULs.
+            // shortcut: a title fewer than `argc - 1` bytes shorter than the arguments
+            // leaves too few, and the first variables are skipped with the arguments.
+            let environ = strings.skip(argc).skip_while(|entry| entry.is_empty());
+            session_ids(environ.take_while(|entry| !entry.is_empty()))
+        })
+        .unwrap_or_default()
 }
 
 fn session_ids<'a>(environ: impl Iterator<Item = &'a [u8]> + Clone) -> Vec<String> {
@@ -57,7 +65,31 @@ mod tests {
 
     use rstest::rstest;
 
-    use super::session_id_env;
+    use super::{macos_session_ids, session_id_env};
+
+    #[rstest]
+    #[case::argument_naming_a_variable_is_not_read(
+        "sample\0CODEX_SESSION_ID=sample-argument\0ARMYKNIFE_SESSION_ID=sample-env\0\0",
+        &["sample-env"]
+    )]
+    #[case::nuls_left_by_a_rewritten_title(
+        "title\0\0\0\0\0\0ARMYKNIFE_SESSION_ID=sample-env\0\0",
+        &["sample-env"]
+    )]
+    #[case::stops_at_the_end_of_the_environment(
+        "sample\0--flag\0PATH=/bin\0\0ARMYKNIFE_SESSION_ID=sample-after\0",
+        &[]
+    )]
+    fn reads_the_environment_after_two_arguments(#[case] strings: &str, #[case] expected: &[&str]) {
+        let args = [
+            2_i32.to_ne_bytes().as_slice(),
+            b"/bin/sample\0\0",
+            strings.as_bytes(),
+        ]
+        .concat();
+
+        assert_eq!(macos_session_ids(&args), expected);
+    }
 
     #[rstest]
     #[ignore = "spawned as a process to read by the test below"]

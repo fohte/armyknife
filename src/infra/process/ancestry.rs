@@ -162,8 +162,9 @@ pub(super) fn process_args(pid: libc::pid_t) -> Option<Vec<u8>> {
 }
 
 /// Splits a `KERN_PROCARGS2` area into `argc` and the NUL-terminated strings
-/// after the executable path: `argc` arguments, then the environment. The caller
-/// must stop the environment at the first empty string.
+/// after the executable path: `argc` arguments, then the environment up to an
+/// empty string. A process that rewrote its title can leave more empty strings
+/// before the environment.
 #[cfg(any(target_os = "macos", test))]
 pub(super) fn split_macos_process_args(
     args: &[u8],

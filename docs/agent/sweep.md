@@ -31,6 +31,7 @@ These are not listed:
 
 - processes whose environment cannot be read: other users' processes and, on macOS with SIP, restricted ones, which OS binaries such as `/bin/zsh` or `/bin/sleep` are expected to be
 - processes started without any of the variables, for example with a cleared environment
+- on macOS, processes that rewrote their title to one longer than their arguments, or only a few bytes shorter, which overwrites variables or hides them
 - armyknife and what runs under it, such as background tasks
 - Crit daemons serving the session's links
 - the Codex app server that sessions share; the commands it runs are listed
