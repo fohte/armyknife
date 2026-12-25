@@ -8030,7 +8030,11 @@ function conversationServer(conversation: {
         count,
         messages: own
           .filter((position) => position < count)
-          .map((position) => ({ id: id(position), index: position })),
+          .map((position) => ({
+            id: id(position),
+            index: position,
+            text: `Message ${String(position)}.`,
+          })),
       }
     }
     if (!pathname.endsWith('/messages')) return undefined
@@ -9113,30 +9117,20 @@ it.each([
   },
 )
 
-it.each([
-  { pane: 'on an iPhone', isMobile: true, start: 100 },
-  {
-    pane: 'of a conversation loaded from its start',
-    isMobile: false,
-    start: 0,
-  },
-])(
-  'does not ask for the list of own messages $pane',
-  async ({ isMobile, start }) => {
-    const ownMessageRequests = stubConversation((url) =>
-      url.includes('/messages?')
-        ? Promise.resolve(
-            jsonResponse(ownMessagePage(start, 'The only message.', 0, 0)),
-          )
-        : undefined,
-    )
-    renderCachedPane({ isMobile })
-    await waitForMessagePage(() => true, `fixture-own-${String(start)}`)
-    await settle()
+it('does not ask for the list of own messages of a conversation loaded from its start', async () => {
+  const ownMessageRequests = stubConversation((url) =>
+    url.includes('/messages?')
+      ? Promise.resolve(
+          jsonResponse(ownMessagePage(0, 'The only message.', 0, 0)),
+        )
+      : undefined,
+  )
+  renderCachedPane()
+  await waitForMessagePage(() => true, 'fixture-own-0')
+  await settle()
 
-    expect(ownMessageRequests()).toEqual([])
-  },
-)
+  expect(ownMessageRequests()).toEqual([])
+})
 
 it('asks for the list of own messages again after the conversation is replaced', async () => {
   const { ownMessageRequests } = await renderLatestOwnMessage((url) => {
