@@ -507,7 +507,7 @@ fn wait_for_name(host: &dyn Host, session_id: &str) -> Result<String> {
 mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
     use chrono::Utc;
     use rstest::{fixture, rstest};
@@ -606,6 +606,8 @@ mod tests {
         now: AtomicI64,
         live_agent_in_pane: bool,
         pane_agent_query_error: bool,
+        /// Makes the next respawn fail inside tmux.
+        fail_next_respawn: AtomicBool,
         pane_exists: bool,
         layout_opens: Mutex<Vec<String>>,
         /// Whether the agent is up as soon as the pane is respawned. A real
@@ -635,6 +637,7 @@ mod tests {
                 now: AtomicI64::new(1_000_000),
                 live_agent_in_pane: false,
                 pane_agent_query_error: false,
+                fail_next_respawn: AtomicBool::new(false),
                 pane_exists: true,
                 layout_opens: Mutex::new(Vec::new()),
             }
@@ -712,6 +715,11 @@ mod tests {
             self
         }
 
+        fn with_failing_respawn(self) -> Self {
+            self.fail_next_respawn.store(true, Ordering::SeqCst);
+            self
+        }
+
         fn advance_clock(&self, secs: i64) {
             self.now.fetch_add(secs, Ordering::SeqCst);
         }
@@ -772,6 +780,9 @@ mod tests {
             let cmd = *self.pane_cmd.lock().expect("pane lock");
             if cmd != "zsh" {
                 return Err(RespawnError::PaneBusy(cmd.to_string()));
+            }
+            if self.fail_next_respawn.swap(false, Ordering::SeqCst) {
+                return Err(RespawnError::RespawnFailed("fork failed".to_string()));
             }
             std::thread::sleep(Duration::from_millis(20));
             self.respawns.fetch_add(1, Ordering::SeqCst);
@@ -1114,6 +1125,54 @@ mod tests {
         assert_eq!(
             ([first, second], host.respawns()),
             ([Ok(None), Ok(None)], 2)
+        );
+    }
+
+    #[rstest]
+    #[case::claude(claude_paused(), Some(NAME.to_string()))]
+    #[case::codex(codex_paused(), None)]
+    fn failed_respawn_is_retried_on_the_same_pane(
+        #[case] host: FakeHost,
+        #[case] woken: Option<String>,
+    ) {
+        let host = host.with_failing_respawn();
+
+        let first = wake_result(&host);
+        let marks_after_failure = host
+            .set_pane_option_calls
+            .lock()
+            .expect("calls lock")
+            .clone();
+        let second = wake_result(&host);
+        let marks = host
+            .set_pane_option_calls
+            .lock()
+            .expect("calls lock")
+            .clone();
+        let layout_opens = host.layout_opens.lock().expect("layout lock").clone();
+
+        assert_eq!(
+            (
+                first,
+                marks_after_failure,
+                second,
+                marks,
+                layout_opens,
+                host.respawns()
+            ),
+            (
+                Err("failed to resume the session's tmux pane".to_string()),
+                Vec::new(),
+                Ok(woken),
+                vec![(
+                    None,
+                    PANE_ID.to_string(),
+                    RESPAWNED_AT_OPTION.to_string(),
+                    "1000000".to_string()
+                )],
+                Vec::new(),
+                1
+            ),
         );
     }
 

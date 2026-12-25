@@ -325,7 +325,7 @@ mod tests {
     ) {
         let pane = PaneProcessInfo {
             pane_id: "%1".to_string(),
-            pane_pid: 100,
+            pane_pid: Some(100),
             session_id: pane_session_id.map(str::to_string),
         };
 
@@ -340,7 +340,7 @@ mod tests {
     fn rejects_pane_candidates_with_unknown_claude_identity() {
         let pane = PaneProcessInfo {
             pane_id: "%1".to_string(),
-            pane_pid: 100,
+            pane_pid: Some(100),
             session_id: Some("session-a".to_string()),
         };
 

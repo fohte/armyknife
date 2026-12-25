@@ -10,6 +10,8 @@ pub fn get_window_pane_pids(pane_id: &str) -> Result<Vec<u32>> {
 fn parse_pane_pids(output: &str) -> Result<Vec<u32>> {
     output
         .lines()
+        // A pane without a process has an empty PID.
+        .filter(|line| !line.is_empty())
         .map(|line| {
             line.parse().map_err(|_| {
                 TmuxError::Internal(format!("tmux returned an invalid process ID `{line}`"))
@@ -109,6 +111,14 @@ mod tests {
     #[case::every_pane(
         indoc! {"
             120
+            340
+        "},
+        Ok(vec![120, 340])
+    )]
+    #[case::pane_without_process_is_skipped(
+        indoc! {"
+            120
+
             340
         "},
         Ok(vec![120, 340])

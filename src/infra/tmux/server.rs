@@ -154,7 +154,8 @@ pub fn get_pane_pid_for_socket(socket_path: Option<&str>, pane_id: &str) -> Resu
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PaneProcessInfo {
     pub pane_id: String,
-    pub pane_pid: u32,
+    /// `None` while the pane exists but has no process in it.
+    pub pane_pid: Option<u32>,
     pub session_id: Option<String>,
 }
 
@@ -166,11 +167,28 @@ pub(crate) fn list_all_pane_process_info_for_socket(
 ) -> Result<Vec<PaneProcessInfo>> {
     let format = format!("#{{pane_id}}\t#{{pane_pid}}\t#{{{option}}}\t#{{{legacy_option}}}");
     let output = run_tmux_output_for_socket(socket_path, &["list-panes", "-a", "-F", &format])?;
+    parse_pane_process_info_output(&output, socket_path)
+}
+
+fn parse_pane_process_info_output(
+    output: &str,
+    socket_path: Option<&str>,
+) -> Result<Vec<PaneProcessInfo>> {
     output
         .lines()
-        .map(parse_pane_process_info_line)
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|error| TmuxError::Internal(error.to_string()))
+        .map(|line| {
+            let pane = parse_pane_process_info_line(line)
+                .map_err(|error| TmuxError::Internal(error.to_string()))?;
+            if pane.pane_pid.is_none() {
+                tracing::warn!(
+                    event = "tmux.pane_without_process",
+                    pane_id = %pane.pane_id,
+                    ?socket_path,
+                );
+            }
+            Ok(pane)
+        })
+        .collect()
 }
 
 fn is_stopped_server(error: &TmuxError) -> bool {
@@ -188,7 +206,6 @@ fn is_stopped_server(error: &TmuxError) -> bool {
 enum PaneProcessInfoParseError {
     MissingPaneId,
     InvalidPaneId,
-    MissingPid,
     InvalidPid,
 }
 
@@ -197,7 +214,6 @@ impl std::fmt::Display for PaneProcessInfoParseError {
         match self {
             Self::MissingPaneId => formatter.write_str("tmux returned a pane without an ID"),
             Self::InvalidPaneId => formatter.write_str("tmux returned an invalid pane ID"),
-            Self::MissingPid => formatter.write_str("tmux returned a pane without a process ID"),
             Self::InvalidPid => formatter.write_str("tmux returned an invalid process ID"),
         }
     }
@@ -214,11 +230,12 @@ fn parse_pane_process_info_line(
     if !pane_id.starts_with('%') {
         return Err(PaneProcessInfoParseError::InvalidPaneId);
     }
+    // The PID column itself is absent when output trimming ate the last line's tabs.
     let pane_pid = fields
         .next()
         .filter(|pid| !pid.is_empty())
-        .ok_or(PaneProcessInfoParseError::MissingPid)?
-        .parse()
+        .map(str::parse::<u32>)
+        .transpose()
         .map_err(|_| PaneProcessInfoParseError::InvalidPid)?;
     let current_session_id = fields.next().unwrap_or_default();
     let legacy_session_id = fields.next().unwrap_or_default();
@@ -500,9 +517,11 @@ mod tests {
 
     use indoc::indoc;
     use rstest::rstest;
+    use serde_json::json;
 
     use super::*;
     use crate::infra::tmux::CommandFailedError;
+    use crate::shared::testing::capture_json_events;
 
     #[rstest]
     #[case::stopped_server(
@@ -721,7 +740,7 @@ mod tests {
         "%47\t7101\tsession-cedar\t",
         Ok(PaneProcessInfo {
             pane_id: "%47".to_owned(),
-            pane_pid: 7101,
+            pane_pid: Some(7101),
             session_id: Some("session-cedar".to_owned()),
         }),
     )]
@@ -729,7 +748,7 @@ mod tests {
         "%47\t7101\t\tsession-cedar",
         Ok(PaneProcessInfo {
             pane_id: "%47".to_owned(),
-            pane_pid: 7101,
+            pane_pid: Some(7101),
             session_id: Some("session-cedar".to_owned()),
         }),
     )]
@@ -737,7 +756,7 @@ mod tests {
         "%47\t7101\tsession-cedar\tsession-maple",
         Ok(PaneProcessInfo {
             pane_id: "%47".to_owned(),
-            pane_pid: 7101,
+            pane_pid: Some(7101),
             session_id: Some("session-cedar".to_owned()),
         }),
     )]
@@ -745,7 +764,7 @@ mod tests {
         "%47\t7101\t\t",
         Ok(PaneProcessInfo {
             pane_id: "%47".to_owned(),
-            pane_pid: 7101,
+            pane_pid: Some(7101),
             session_id: None,
         }),
     )]
@@ -757,11 +776,97 @@ mod tests {
         "%47\tbad\tsession-cedar\t",
         Err(PaneProcessInfoParseError::InvalidPid)
     )]
-    #[case::missing_pid("%47\t", Err(PaneProcessInfoParseError::MissingPid))]
+    #[case::empty_pid(
+        "%47\t\tsession-cedar\t",
+        Ok(PaneProcessInfo {
+            pane_id: "%47".to_owned(),
+            pane_pid: None,
+            session_id: Some("session-cedar".to_owned()),
+        }),
+    )]
+    #[case::trimmed_pid_column(
+        "%47",
+        Ok(PaneProcessInfo {
+            pane_id: "%47".to_owned(),
+            pane_pid: None,
+            session_id: None,
+        }),
+    )]
     fn parses_pane_process_info(
         #[case] line: &str,
         #[case] expected: std::result::Result<PaneProcessInfo, PaneProcessInfoParseError>,
     ) {
         assert_eq!(parse_pane_process_info_line(line), expected);
+    }
+
+    #[rstest]
+    #[case::pane_without_process_stays_listed(
+        indoc! {"
+            %47\t\tsession-cedar\t
+            %48\t7102\tsession-maple\t
+            %49
+        "},
+        Ok(vec![
+            PaneProcessInfo {
+                pane_id: "%47".to_owned(),
+                pane_pid: None,
+                session_id: Some("session-cedar".to_owned()),
+            },
+            PaneProcessInfo {
+                pane_id: "%48".to_owned(),
+                pane_pid: Some(7102),
+                session_id: Some("session-maple".to_owned()),
+            },
+            PaneProcessInfo {
+                pane_id: "%49".to_owned(),
+                pane_pid: None,
+                session_id: None,
+            },
+        ]),
+    )]
+    #[case::invalid_line_fails_the_whole_list(
+        indoc! {"
+            %47\t7101\t\t
+            %48\tbad\t\t
+        "},
+        Err("tmux returned an invalid process ID".to_owned()),
+    )]
+    fn parses_pane_process_info_list(
+        #[case] output: &str,
+        #[case] expected: std::result::Result<Vec<PaneProcessInfo>, String>,
+    ) {
+        assert_eq!(
+            parse_pane_process_info_output(output, None).map_err(|error| error.to_string()),
+            expected,
+        );
+    }
+
+    #[test]
+    fn warns_about_each_pane_without_process() {
+        let output = indoc! {"
+            %47\t\t\t
+            %48\t7102\t\t
+            %49
+        "};
+
+        let (_, events) = capture_json_events(tracing::Level::WARN, || {
+            parse_pane_process_info_output(output, Some("/tmp/armyknife-test/private.sock"))
+        });
+
+        assert_eq!(
+            events,
+            vec![
+                json!({
+                    "event": "tmux.pane_without_process",
+                    "pane_id": "%47",
+                    "socket_path": "Some(\"/tmp/armyknife-test/private.sock\")",
+                }),
+                json!({
+                    "event": "tmux.pane_without_process",
+                    "pane_id": "%49",
+                    "socket_path": "Some(\"/tmp/armyknife-test/private.sock\")",
+                }),
+            ],
+        );
     }
 }
