@@ -113,7 +113,6 @@ function getConversationMessageIdentity(message: ChatItem): string {
         message.summary,
         message.operations ?? [],
         message.items ?? [],
-        ...(message.timestamp === undefined ? [] : [message.timestamp]),
       ])}`
     }
     case 'tool_in_progress':
@@ -145,8 +144,7 @@ function getConversationMessageIdentity(message: ChatItem): string {
     case 'subagent_report':
       return `${message.type}:${JSON.stringify([
         message.agent_id,
-        // Not the description, which can be filled in after the report arrives.
-        message.text,
+        message.description ?? '',
       ])}`
     case 'event':
       return message.timestamp === undefined
@@ -158,11 +156,6 @@ function getConversationMessageIdentity(message: ChatItem): string {
         : `${message.type}:${JSON.stringify([message.kind, message.timestamp])}`
     case 'assistant':
     case 'narration':
-      // Several rows can share a timestamp, so the text stays.
-      return `${message.type}:${JSON.stringify([
-        message.text,
-        ...(message.timestamp === undefined ? [] : [message.timestamp]),
-      ])}`
     case 'thinking':
       return `${message.type}:${JSON.stringify([message.text])}`
     case 'file_attachment':
