@@ -29,7 +29,7 @@ export function useOwnMessageKeyboardNavigation({
     if (isMobile || !isConversationTabActive || sessionId === undefined) return
 
     // Returns whether the key press is taken.
-    const move = (up: boolean) =>
+    const move = (up: boolean, repeat: boolean) =>
       moves.request(
         () => {
           const scrollContainer = scrollRef.current
@@ -46,6 +46,12 @@ export function useOwnMessageKeyboardNavigation({
         (target) => {
           moves.moveTo(target)
         },
+        up
+          ? () => {
+              // A held key must not start the dip over and over.
+              if (!repeat) moves.bounce()
+            }
+          : undefined,
       )
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -81,7 +87,7 @@ export function useOwnMessageKeyboardNavigation({
         event.preventDefault()
         return
       }
-      if (move(event.key === 'ArrowUp')) event.preventDefault()
+      if (move(event.key === 'ArrowUp', event.repeat)) event.preventDefault()
     }
 
     window.addEventListener('keydown', onKeyDown)

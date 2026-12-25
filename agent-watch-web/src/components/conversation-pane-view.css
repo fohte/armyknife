@@ -360,6 +360,13 @@
   text-align: center;
 }
 
+.conversation-session-start {
+  margin: 0;
+  color: var(--aw-text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
 .conversation-load-older {
   align-self: center;
   color: var(--aw-text-secondary);

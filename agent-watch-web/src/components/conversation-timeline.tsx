@@ -264,6 +264,9 @@ export function ConversationTimeline({
       {!loading && messageCount === 0 && !hasActiveTool ? (
         <p className="conversation-status">No messages yet.</p>
       ) : null}
+      {!loading && !hasOlderMessages && messageCount > 0 ? (
+        <p className="conversation-session-start">Start of session</p>
+      ) : null}
       <MarkdownCommandContextProvider
         sessionId={sessionId}
         sessionTitle={sessionTitle}

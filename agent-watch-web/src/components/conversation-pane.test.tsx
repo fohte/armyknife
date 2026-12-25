@@ -16684,7 +16684,7 @@ it('keeps the answered proposal in place as the conversation continues', () => {
   })
   expect(snapshot()).toEqual({
     scrollTop: 100,
-    proposalPosition: 2,
+    proposalPosition: 3,
     proposalPreserved: true,
   })
 })

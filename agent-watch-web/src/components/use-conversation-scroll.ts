@@ -131,6 +131,8 @@ export function useConversationScroll({
   useLayoutEffect(() => {
     const scrollContainer = scrollRef.current
     if (scrollContainer === null) return
+    // An animated dip would shift every position read below.
+    for (const animation of scrollContainer.getAnimations()) animation.cancel()
     const previousMessages = previousMessagesRef.current
     const previousChildLayout = previousChildLayoutRef.current
     if (userScrollInputRef.current) {

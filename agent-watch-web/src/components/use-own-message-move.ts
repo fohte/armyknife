@@ -68,6 +68,7 @@ export function useOwnMessageMove(
   // Whether a move waits for the list.
   const waitingRef = useRef(false)
   const listenersRef = useRef(new Set<() => void>())
+  const bounceRef = useRef<Animation | null>(null)
 
   const clearHighlight = useCallback(() => {
     const highlight = highlightRef.current
@@ -82,8 +83,35 @@ export function useOwnMessageMove(
     waitingRef.current = false
   }, [])
 
+  // Dips the conversation to show that no own message comes before it.
+  const bounce = useCallback(() => {
+    bounceRef.current?.cancel()
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    // The clip grows with the dip, so nothing shows below the conversation.
+    const rest = {
+      transform: 'translateY(0px)',
+      clipPath: 'inset(0px 0px 0px 0px)',
+    }
+    bounceRef.current =
+      scrollRef.current?.animate(
+        [
+          { ...rest, easing: 'ease-out' },
+          {
+            transform: 'translateY(28px)',
+            clipPath: 'inset(0px 0px 28px 0px)',
+            offset: 120 / 450,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          },
+          rest,
+        ],
+        450,
+      ) ?? null
+  }, [scrollRef])
+
   // Tells the listeners that the conversation has been moved.
   const announceMove = useCallback(() => {
+    // Scrolling to a place during the dip would miss it.
+    bounceRef.current?.cancel()
     for (const listener of listenersRef.current) listener()
   }, [])
 
@@ -145,15 +173,20 @@ export function useOwnMessageMove(
   )
 
   // Moves with `go` to what `find` picks, after loading the list when `find`
-  // cannot tell. Returns whether there is something to do.
+  // cannot tell, or calls `nowhere` when there is nothing to pick. Returns
+  // whether there is something to do.
   const request = useCallback(
     function request(
       find: () => OwnMessageEntry | null | undefined,
       go: (entry: OwnMessageEntry) => void,
+      nowhere?: () => void,
       mayLoad = true,
     ): boolean {
       const target = find()
-      if (target === null) return false
+      if (target === null) {
+        nowhere?.()
+        return nowhere !== undefined
+      }
       if (target !== undefined) {
         go(target)
         return true
@@ -174,7 +207,7 @@ export function useOwnMessageMove(
           return
         }
         // The screen may have moved while waiting, so it is read again.
-        if (error === null) request(find, go, false)
+        if (error === null) request(find, go, nowhere, false)
         else source.setError(error)
       })
       return true
@@ -212,6 +245,7 @@ export function useOwnMessageMove(
       isPending,
       isLastTarget,
       clearHighlight,
+      bounce,
       announceMove,
       subscribeMoves,
     }),
@@ -222,6 +256,7 @@ export function useOwnMessageMove(
       isPending,
       isLastTarget,
       clearHighlight,
+      bounce,
       announceMove,
       subscribeMoves,
     ],

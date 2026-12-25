@@ -265,6 +265,17 @@ export const IPhoneConversationShowsMergedResultsAtTheirStartPositions: Story =
     decorators: [iPhoneViewportDecorator],
   }
 
+export const DesktopConversationShowsTheStartOfTheSession: Story = {
+  name: 'The conversation loaded from its start says so above the first message',
+  args: { actions: [], messages: mergedMessages },
+}
+
+export const IPhoneConversationShowsTheStartOfTheSession: Story = {
+  name: 'The iPhone conversation says the session starts above the first message',
+  args: { actions: [], isMobile: true, messages: mergedMessages },
+  decorators: [iPhoneViewportDecorator],
+}
+
 export const DesktopConversationShowsMessagesNotLoadedInTheGap: Story = {
   name: 'The conversation marks messages that are missing from the gap',
   args: { gapCount: 34 },
