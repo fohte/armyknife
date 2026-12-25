@@ -42,7 +42,7 @@ pub fn run(args: &ParentNotificationArgs) -> Result<()> {
             event = "agent.parent_notification.delivery_failed",
             session = %args.session_id,
             recipient_session = %args.recipient_session_id,
-            error = %error,
+            error = %crate::infra::tmux::error_message(&error),
         );
     }
     Ok(())
