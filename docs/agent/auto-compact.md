@@ -20,7 +20,7 @@ agent:
 
 ## When compaction is skipped
 
-At wake-up, the session must still be `Stopped`, have no pending background task, and have enough recent context to benefit from compaction. Armyknife also skips if the user has changed the prompt composer while the timer was waiting or the branch has a merged pull request. A session that was resumed, paused, or ended during the wait is left alone.
+At wake-up, the session must still be `Stopped`, have no pending background task, and have enough recent context to benefit from compaction. Armyknife also skips if the user has changed the prompt composer while the timer was waiting or the branch has a merged pull request. A session that was resumed, paused, or ended during the wait is left alone, and so is one that started another turn during the wait, even if that turn was interrupted.
 
 The `idle_timeout` is measured from the Stop hook, not from general session-record updates. This matters because Claude Code can emit hook activity while the user remains idle. The timer's decision is logged; see the investigation steps below when a session does not compact.
 
@@ -51,6 +51,6 @@ jq -c 'select(.session == "sample-session")' "$LOG"
 - A `skipped` record with `reason=disabled` means auto-compact was disabled when the hook ran. `reason=bg_task_pending` is expected while a background task or subagent is still active; the next genuine Stop event gets another chance to schedule compaction.
 - If the worker was spawned but no schedule start appears, inspect the spawn failure record.
 - If `agent.auto_compact.schedule.armed` appears without `agent.auto_compact.schedule.decision`, check for `agent.auto_compact.schedule.exit` with `reason=preempted`; a newer Stop replaced that timer.
-- When the decision is not `Compact`, inspect it alongside the immediately preceding `agent.auto_compact.schedule.inputs` record. A non-`Stopped` status means the session resumed or otherwise left the stopped state; `BgTaskPending` means background work remains; `BranchMerged` means the branch is merged; `UserTyping` means the prompt input changed during the wait. `BelowThreshold` usually means `context_tokens` is below `min_context_tokens`; a missing `context_tokens` means the transcript or usage record could not be read.
+- When the decision is not `Compact`, inspect it alongside the immediately preceding `agent.auto_compact.schedule.inputs` record. A non-`Stopped` status means the session resumed or otherwise left the stopped state; `PromptChanged` means another turn started during the wait; `BgTaskPending` means background work remains; `BranchMerged` means the branch is merged; `UserTyping` means the prompt input changed during the wait. `BelowThreshold` usually means `context_tokens` is below `min_context_tokens`; a missing `context_tokens` means the transcript or usage record could not be read.
 
 Implementation: [auto-compact scheduler](../../src/commands/agent/auto_compact/schedule.rs), [compact hook trigger](../../src/commands/agent/compact_transcript_slim.rs), [decision rules](../../src/commands/agent/auto_compact/decision.rs), and [transcript worker](../../src/commands/agent/transcript/slim/worker.rs).

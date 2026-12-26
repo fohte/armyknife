@@ -123,13 +123,6 @@ pub(super) async fn session_tree<S: SessionSource>(
         .map(|session| session.session_id.as_str())
         .collect::<HashSet<_>>();
     let parent_ids = session_parent_ids(&tree_sessions, &tree_session_ids);
-    let sessions_to_check = tree_sessions
-        .iter()
-        .filter(|session| {
-            session.engine == Engine::Claude && session.status == SessionStatus::Running
-        })
-        .cloned()
-        .collect::<Vec<_>>();
     let sessions_to_resolve = tree_sessions
         .iter()
         .filter(|session| !snapshot.repo_by_id.contains_key(&session.session_id))
@@ -141,21 +134,18 @@ pub(super) async fn session_tree<S: SessionSource>(
         .collect::<HashSet<_>>();
     let all_sessions_for_repos = snapshot.all_sessions.clone();
     let session_metadata = tokio::task::spawn_blocking(move || {
-        (
-            interrupted_session_ids(sessions_to_check),
-            resolve_repos_for_sessions(
-                &sessions_to_resolve,
-                &all_sessions_for_repos,
-                repo_name_cache(),
-                resolve_repo,
-            ),
+        resolve_repos_for_sessions(
+            &sessions_to_resolve,
+            &all_sessions_for_repos,
+            repo_name_cache(),
+            resolve_repo,
         )
     });
     let task_metadata = source.fetch_task_metadata(&tree_sessions).await;
     let pull_requests = source
         .fetch_pull_requests(&tree_sessions, &task_metadata)
         .await;
-    let (interrupted_session_ids, missing_repo_by_id) = session_metadata
+    let missing_repo_by_id = session_metadata
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let mut repo_by_id = snapshot.repo_by_id.clone();
@@ -214,9 +204,7 @@ pub(super) async fn session_tree<S: SessionSource>(
             let has_folded_todo = snapshot
                 .folded_todo_summaries
                 .contains_key(&session.session_id);
-            let needs_action = interrupted_session_ids.contains(&session.session_id)
-                || has_unanswered_proposal
-                || todo_title.is_some();
+            let needs_action = has_unanswered_proposal || todo_title.is_some();
             let has_running_background_task = session.display_status() == DisplayStatus::Background;
             let agent_status_state = session
                 .agent_status

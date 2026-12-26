@@ -101,6 +101,7 @@ pub(super) fn make_session(session_id: &str, engine: Engine) -> Session {
         read_at: None,
         sweep_signaled: false,
         stop_blocked_by_armyknife: false,
+        prompt_id: None,
         agent_status: None,
         agent_status_clear_pending: false,
         engine,

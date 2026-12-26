@@ -625,6 +625,7 @@ mod tests {
             read_at: None,
             sweep_signaled: false,
             stop_blocked_by_armyknife: false,
+            prompt_id: None,
             engine,
             model: None,
             effort: None,

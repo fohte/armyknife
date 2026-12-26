@@ -251,6 +251,7 @@ pub(super) fn session(session_id: &str, pr_context: Option<SessionPrContext>) ->
         read_at: None,
         sweep_signaled: false,
         stop_blocked_by_armyknife: false,
+        prompt_id: None,
         engine: Engine::Claude,
         model: None,
         effort: None,

@@ -47,6 +47,7 @@ pub(in crate::commands::agent::tui) fn create_test_session(id: &str) -> Session 
         read_at: None,
         sweep_signaled: false,
         stop_blocked_by_armyknife: false,
+        prompt_id: None,
         agent_status: None,
         agent_status_clear_pending: false,
         engine: Engine::Claude,

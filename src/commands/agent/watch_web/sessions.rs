@@ -12,7 +12,6 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::interrupted::interrupted_session_ids;
 use super::session_enrichment::{
     SessionEnrichmentCache, SessionPullRequestInfo, SessionTaskMetadata,
     normalized_pull_request_key,
@@ -81,7 +80,7 @@ use self::agent_wait::AgentWaitView;
 mod todo_summary;
 use self::todo_summary::{FoldedTodoSummary, summarize as summarize_todos};
 mod views;
-use self::views::{SessionViewDetails, check_interrupts, session_views};
+use self::views::{SessionViewDetails, session_views};
 mod waiting_items;
 use self::waiting_items::{
     WaitingContext, WaitingItem, folded_todo_waiting_items, load_permission_requests,
@@ -717,7 +716,6 @@ async fn list_sessions<S: SessionSource>(
             .cloned(),
     );
     let until_done_state = until_done::load_state_or_default(&source, &response_sessions).await;
-    let interrupted_sessions = check_interrupts(&response_sessions);
     let (task_metadata, _fresh_blocker_task_ids) = source
         .fetch_task_metadata_with_fresh_blocker_ids(&response_sessions)
         .await;
@@ -727,9 +725,6 @@ async fn list_sessions<S: SessionSource>(
         source.question_previews(&response_sessions),
         source.permission_requests(&response_sessions),
     );
-    let interrupted_session_ids = interrupted_sessions
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let question_previews = question_previews.unwrap_or_else(|error| {
         tracing::warn!(%error, "failed to load session question previews");
         HashMap::new()
@@ -741,7 +736,6 @@ async fn list_sessions<S: SessionSource>(
         &snapshot.repo_by_id,
         SessionViewDetails {
             until_done_state,
-            interrupted_session_ids,
             task_metadata,
             pull_requests,
             question_previews,
@@ -1048,6 +1042,7 @@ mod tests {
             read_at: None,
             sweep_signaled: false,
             stop_blocked_by_armyknife: false,
+            prompt_id: None,
             engine: Engine::Claude,
             model: None,
             effort: None,
@@ -1799,6 +1794,16 @@ mod tests {
             .insert(MAIN_THREAD_AGENT_KEY.to_string());
     }
 
+    /// What `Interrupt` leaves behind while a subagent still waits for a permission.
+    fn subagent_permission_wait(source: &mut TestSessionSource) {
+        let session = &mut source.sessions[0];
+        session.status = SessionStatus::WaitingInput;
+        session.status_after_permission = Some(SessionStatus::Stopped);
+        session
+            .pending_permission_agent_ids
+            .insert("fixture-agent".to_string());
+    }
+
     fn crit_review(source: &mut TestSessionSource) {
         source.sessions[0].status = SessionStatus::WaitingInput;
         source.sessions[0].crit_urls = vec!["http://127.0.0.1:6000".to_string()];
@@ -1884,22 +1889,71 @@ mod tests {
         );
     }
 
+    /// The record an `Interrupt` hook leaves: a stopped turn with nothing new to read.
+    fn interrupted(source: &mut TestSessionSource) {
+        let session = &mut source.sessions[0];
+        session.status = SessionStatus::Stopped;
+        session.read_at = Some(session.updated_at);
+    }
+
     #[rstest]
-    #[case::without_activity(1_000, "later")]
-    #[case::with_activity(900, "needs_action")]
+    #[case::with_a_background_task(
+        |source: &mut TestSessionSource| {
+            source.sessions[0].pending_bg_task_ids.insert("fixture-bg".to_string());
+        },
+        "waiting"
+    )]
+    #[case::with_a_subagent(
+        |source: &mut TestSessionSource| {
+            source.sessions[0].pending_agent_task_ids.insert("fixture-agent".to_string());
+        },
+        "waiting"
+    )]
+    #[case::with_nothing_left(|_: &mut TestSessionSource| {}, "needs_action")]
+    #[case::with_a_proposal_and_a_subagent(
+        |source: &mut TestSessionSource| {
+            old_proposal(source);
+            source.sessions[0].pending_agent_task_ids.insert("fixture-agent".to_string());
+        },
+        "needs_action"
+    )]
+    #[case::with_a_todo_and_a_background_task(
+        |source: &mut TestSessionSource| {
+            old_todo(source);
+            source.sessions[0].pending_bg_task_ids.insert("fixture-bg".to_string());
+        },
+        "needs_action"
+    )]
     #[tokio::test]
-    async fn until_done_later_returns_for_an_interrupt_with_activity(
+    async fn interrupted_session_is_categorized_by_what_is_left(
         mut source: TestSessionSource,
-        #[case] activity_snapshot: i64,
+        #[case] left: fn(&mut TestSessionSource),
         #[case] expected: &str,
     ) {
-        until_done_later(&mut source, Some(1_050), activity_snapshot);
-        let (_dir, path) = write_transcript(&[serde_json::json!({
-            "type": "user",
-            "message": {"content": "[Request interrupted by user]"},
-        })]);
-        source.sessions[0].status = SessionStatus::Running;
-        source.sessions[0].transcript_path = Some(path);
+        source.web_states[0].later_until = None;
+        interrupted(&mut source);
+        left(&mut source);
+
+        assert_eq!(
+            session_categories(source).await,
+            serde_json::json!([expected, expected]),
+        );
+    }
+
+    #[rstest]
+    #[case::nothing_new(|_: &mut TestSessionSource| {}, "later")]
+    #[case::new_proposal(old_proposal, "needs_action")]
+    #[case::new_todo(old_todo, "needs_action")]
+    #[case::new_subagent_permission_request(subagent_permission_wait, "needs_action")]
+    #[tokio::test]
+    async fn interrupted_until_done_session_returns_to_later_unless_asked_since(
+        mut source: TestSessionSource,
+        #[case] ask: fn(&mut TestSessionSource),
+        #[case] expected: &str,
+    ) {
+        until_done_later(&mut source, Some(950), 900);
+        interrupted(&mut source);
+        ask(&mut source);
 
         assert_eq!(
             session_categories(source).await,
@@ -5000,113 +5054,6 @@ mod tests {
                 }),
             ),
         );
-    }
-
-    #[rstest]
-    #[case::interrupted(
-        SessionStatus::Running,
-        Engine::Claude,
-        indoc::indoc! {r#"
-            {"type":"user","message":{"content":"[Request interrupted by user]"}}
-            {"type":"custom-title","customTitle":"A title"}
-        "#},
-        "needs_action"
-    )]
-    #[case::assistant_activity_after_interrupt(
-        SessionStatus::Running,
-        Engine::Claude,
-        indoc::indoc! {r#"
-            {"type":"user","message":{"content":"[Request interrupted by user]"}}
-            {"type":"assistant","message":{"content":[{"type":"text","text":"Working again"}]}}
-        "#},
-        "in_progress"
-    )]
-    #[case::new_prompt_after_interrupt(
-        SessionStatus::Running,
-        Engine::Claude,
-        indoc::indoc! {r#"
-            {"type":"user","message":{"content":"[Request interrupted by user]"}}
-            {"type":"user","message":{"content":"Continue the task"}}
-        "#},
-        "in_progress"
-    )]
-    #[case::queued_command_after_interrupt(
-        SessionStatus::Running,
-        Engine::Claude,
-        indoc::indoc! {r#"
-            {"type":"user","message":{"content":"[Request interrupted by user]"}}
-            {"parentUuid":"fixture-turn-id","attachment":{"type":"queued_command","prompt":"Continue the task"}}
-        "#},
-        "in_progress"
-    )]
-    #[case::codex_remains_in_progress(
-        SessionStatus::Running,
-        Engine::Codex,
-        r#"{"type":"user","message":{"content":"[Request interrupted by user]"}}"#,
-        "in_progress"
-    )]
-    #[case::ended_claude_remains_done(
-        SessionStatus::Ended,
-        Engine::Claude,
-        r#"{"type":"user","message":{"content":"[Request interrupted by user]"}}"#,
-        "done"
-    )]
-    #[tokio::test]
-    async fn sessions_route_only_marks_running_claude_interrupts_as_needing_action(
-        mut source: TestSessionSource,
-        #[case] status: SessionStatus,
-        #[case] engine: Engine,
-        #[case] transcript: &str,
-        #[case] expected_category: &str,
-    ) {
-        let transcript_file = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(transcript_file.path(), transcript).unwrap();
-        source.sessions[0].status = status;
-        source.sessions[0].engine = engine;
-        source.sessions[0].transcript_path = Some(transcript_file.path().to_path_buf());
-        source.web_states[0].later_until = None;
-
-        let mut expected = expected_response(
-            expected_category,
-            None,
-            true,
-            ExpectedSessionDetails {
-                kind: None,
-                category_when_not_later: expected_category,
-                is_paused: false,
-                unread: false,
-                crit_url: None,
-            },
-            ExpectedSessionResponse {
-                engine: match engine {
-                    Engine::Claude => "claude",
-                    Engine::Codex => "codex",
-                },
-                work_type: None,
-                work_type_nav_labels: serde_json::json!({}),
-                updated_at: "1970-01-01T00:16:40Z",
-                elapsed_seconds: 100,
-                can_open_in_terminal: true,
-            },
-        );
-        expected["sessions"][0]["activityStatus"] =
-            serde_json::json!(if status == SessionStatus::Running {
-                "working"
-            } else {
-                "stopped"
-            });
-        if status == SessionStatus::Ended {
-            expected["sessions"][0]["isEnded"] = serde_json::json!(true);
-        }
-        // An interrupted turn stays `Running` in the store but is no longer running.
-        if expected_category == "in_progress" {
-            expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
-        }
-        if expected_category == "needs_action" {
-            expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Stopped");
-        }
-
-        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
 
     #[rstest]

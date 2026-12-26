@@ -286,6 +286,7 @@ mod tests {
             read_at,
             sweep_signaled: false,
             stop_blocked_by_armyknife: false,
+            prompt_id: None,
             engine: Engine::Claude,
             model: None,
             effort: None,

@@ -291,6 +291,7 @@ mod tests {
             read_at: None,
             sweep_signaled: false,
             stop_blocked_by_armyknife: false,
+            prompt_id: None,
             agent_status: Some(agent_status),
             agent_status_clear_pending: true,
             engine: Default::default(),

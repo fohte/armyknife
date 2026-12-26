@@ -31,7 +31,7 @@ pub(super) enum SessionKind {
 pub(super) fn category_for_with_later(
     session: &Session,
     turn: Option<UserTurnKind>,
-    interrupted: bool,
+    needs_action: bool,
     has_running_background_task: bool,
     agent_status_state: Option<AgentStatusState>,
     state: Option<&store::WatchWebSessionState>,
@@ -49,10 +49,10 @@ pub(super) fn category_for_with_later(
     if later_is_active {
         SessionCategory::Later
     } else {
-        category_for_with_interruption(
+        category_for_with_needs_action(
             session,
             turn,
-            interrupted,
+            needs_action,
             has_running_background_task,
             agent_status_state,
         )
@@ -132,7 +132,7 @@ pub(super) fn categories_for_with_todo_later(
     session: &Session,
     context: TodoLaterCategoryContext<'_>,
 ) -> (SessionCategory, SessionCategory) {
-    let category_when_not_later = category_for_with_interruption(
+    let category_when_not_later = category_for_with_needs_action(
         session,
         context.turn,
         context.needs_action,
@@ -173,14 +173,14 @@ fn without_default_stopped_needs_action(category: SessionCategory) -> SessionCat
     }
 }
 
-pub(super) fn category_for_with_interruption(
+pub(super) fn category_for_with_needs_action(
     session: &Session,
     turn: Option<UserTurnKind>,
-    interrupted: bool,
+    needs_action: bool,
     has_running_background_task: bool,
     agent_status_state: Option<AgentStatusState>,
 ) -> SessionCategory {
-    if interrupted {
+    if needs_action {
         SessionCategory::NeedsAction
     } else {
         category_for(
@@ -337,6 +337,7 @@ mod tests {
             read_at: None,
             sweep_signaled: false,
             stop_blocked_by_armyknife: false,
+            prompt_id: None,
             engine: Engine::Claude,
             model: None,
             effort: None,
@@ -869,7 +870,7 @@ mod tests {
         assert_eq!(
             categories_with_blockers(
                 category,
-                category_for_with_interruption(&session, None, needs_action, false, None,),
+                category_for_with_needs_action(&session, None, needs_action, false, None,),
                 &super::super::blocker_summary::SessionBlockerSummary {
                     blockers: Vec::new(),
                     waiting_count: Some(waiting_blocker_count),

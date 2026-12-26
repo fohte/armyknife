@@ -3,24 +3,11 @@ use super::*;
 /// What the views take from beyond the snapshot.
 pub(super) struct SessionViewDetails {
     pub(super) until_done_state: until_done::UntilDoneState,
-    pub(super) interrupted_session_ids: HashSet<String>,
     pub(super) task_metadata: SessionTaskMetadata,
     pub(super) pull_requests: HashMap<String, Vec<SessionPullRequestInfo>>,
     pub(super) question_previews: HashMap<String, String>,
     /// `None` leaves `waitingItems` and `readyToMergeSince` out of the views.
     pub(super) permission_requests: Option<HashMap<String, store::PermissionRequestData>>,
-}
-
-/// Starts looking for user interrupts in transcripts, so that callers can fetch meanwhile.
-pub(super) fn check_interrupts(sessions: &[Session]) -> tokio::task::JoinHandle<HashSet<String>> {
-    let sessions = sessions
-        .iter()
-        .filter(|session| {
-            session.engine == Engine::Claude && session.status == SessionStatus::Running
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    tokio::task::spawn_blocking(move || interrupted_session_ids(sessions))
 }
 
 /// Builds the list-shaped views of `response_sessions`.
@@ -33,7 +20,6 @@ pub(super) async fn session_views<S: SessionSource>(
 ) -> Result<Vec<SessionView>, StatusCode> {
     let SessionViewDetails {
         until_done_state,
-        interrupted_session_ids,
         task_metadata,
         pull_requests,
         question_previews,
@@ -149,7 +135,6 @@ pub(super) async fn session_views<S: SessionSource>(
 
             let turn = turn_kinds.get(session.session_id.as_str()).copied();
             let is_waiting_for_crit_review = turn == Some(UserTurnKind::Crit);
-            let interrupted = interrupted_session_ids.contains(&session.session_id);
             let display_status = session.display_status();
             let has_running_background_task = display_status == DisplayStatus::Background;
             let agent_status_state = session
@@ -161,10 +146,8 @@ pub(super) async fn session_views<S: SessionSource>(
             let proposal_title = unanswered_proposal_titles.get(&session.session_id);
             let todo_title = unanswered_todo_titles.get(&session.session_id);
             let folded_todo_summary = snapshot.folded_todo_summaries.get(&session.session_id);
-            let needs_action = interrupted
-                || proposal_title.is_some()
-                || todo_title.is_some()
-                || until_done_state.needs_action;
+            let needs_action =
+                proposal_title.is_some() || todo_title.is_some() || until_done_state.needs_action;
             let blocker_summary = summarize_task_blockers(
                 task.as_ref().map(|task| task.id.as_str()),
                 &task_metadata.blockers,
@@ -205,7 +188,6 @@ pub(super) async fn session_views<S: SessionSource>(
                     state,
                     session,
                     turn,
-                    interrupted,
                     agent_status_state,
                     stored_items
                         .iter()
@@ -332,7 +314,7 @@ pub(super) async fn session_views<S: SessionSource>(
                 is_archived: session.archived_at.is_some(),
                 is_closed: snapshot.closed_session_ids.contains(&session.session_id),
                 is_sweep_signaled: session.sweep_signaled,
-                is_turn_running: session.is_turn_running() && !interrupted,
+                is_turn_running: session.is_turn_running(),
                 // A registered wait outranks the background tasks it leaves running.
                 activity_status: if waiting {
                     SessionActivityStatus::Waiting
