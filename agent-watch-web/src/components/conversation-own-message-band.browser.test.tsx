@@ -1107,6 +1107,123 @@ it.each([
   },
 )
 
+async function cmdDown() {
+  const event = new KeyboardEvent('keydown', {
+    key: 'ArrowDown',
+    metaKey: true,
+    cancelable: true,
+  })
+  act(() => {
+    window.dispatchEvent(event)
+  })
+  await nextFrames()
+  return event.defaultPrevented
+}
+
+it.each([
+  { name: 'Alt-ArrowUp', start: () => altArrow('ArrowUp') },
+  { name: '↑ of the band', start: () => press(previousArrow) },
+  { name: 'a tick', start: () => press('.own-message-ticks') },
+])(
+  'gives up opening a message asked for with $name on Cmd+Down at the bottom',
+  async ({ start }) => {
+    const open = vi.fn()
+    const onBackToLatest = vi.fn()
+    const show = (opening: boolean) =>
+      render({
+        messages: replies,
+        ownMessageSource: listSource(replies, [older, earlier], {
+          open,
+          opening,
+        }),
+        onBackToLatest,
+      })
+    await show(false)
+    await start()
+    await show(true)
+    const prevented = await cmdDown()
+
+    const actual = () => ({
+      opens: open.mock.calls.length,
+      prevented,
+      fromBottom: fromBottom(),
+      latest: onBackToLatest.mock.calls.length,
+    })
+    expect(actual()).toEqual({
+      opens: 1,
+      prevented: true,
+      fromBottom: 0,
+      latest: 1,
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'gives up a move with Alt-ArrowUp waiting for the list on Cmd+Down',
+    start: () => altArrow('ArrowUp'),
+    linkOpening: false,
+    expected: { prevented: true, latest: 1 },
+  },
+  {
+    name: 'gives up a move with ↑ of the band waiting for the list on Cmd+Down',
+    start: () => press(previousArrow),
+    linkOpening: false,
+    expected: { prevented: true, latest: 1 },
+  },
+  {
+    name: 'leaves Cmd+Down to the browser while a link from outside is opening',
+    start: () => altArrow('ArrowUp'),
+    linkOpening: true,
+    expected: { prevented: false, latest: 0 },
+  },
+])('$name', async ({ start, linkOpening, expected }) => {
+  const shown = [ownMessage('second', 'Second request'), ...replies]
+  const complete = listSource(shown, [earlier])
+  const open = vi.fn()
+  const onBackToLatest = vi.fn()
+  let loaded = false
+  let finishLoad: (error: null) => void = () => undefined
+  const list = new Promise<null>((resolve) => {
+    finishLoad = resolve
+  })
+  const load = vi.fn(() => list)
+  await render({
+    messages: shown,
+    ownMessageSource: listSource(shown, [], {
+      complete: false,
+      read: () =>
+        loaded ? complete.read() : { entries: [], complete: false, gap: null },
+      load,
+      open,
+      linkOpening,
+    }),
+    onBackToLatest,
+  })
+  await start()
+  const prevented = await cmdDown()
+  await act(async () => {
+    loaded = true
+    finishLoad(null)
+    await list
+  })
+  await nextFrames()
+
+  const actual = () => ({
+    loads: load.mock.calls.length,
+    prevented,
+    opened: open.mock.calls,
+    fromBottom: fromBottom(),
+    latest: onBackToLatest.mock.calls.length,
+  })
+  expect(actual()).toEqual({
+    loads: 1,
+    opened: [],
+    fromBottom: 0,
+    ...expected,
+  })
+})
+
 it.each([
   {
     name: 'counts a press of the key after one of the band',

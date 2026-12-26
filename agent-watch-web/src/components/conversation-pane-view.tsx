@@ -219,6 +219,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     isMobile,
     linkedWindow,
     scrollRef: conversationScrollRef,
+    linkOpening: props.ownMessageSource?.linkOpening === true,
+    isMovePending: ownMessageMove.isPending,
     onBackToLatest: handleBackToLatest,
   })
   const sessionElapsedSecondsById = useSessionElapsedSecondsById(sessions)
