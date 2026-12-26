@@ -227,6 +227,53 @@ pub(crate) fn pending_session_ids(sessions_dir: &Path) -> Result<Vec<String>> {
         .map_err(Into::into)
 }
 
+/// A message handed to an agent that has been neither read nor settled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnreadPrompt {
+    pub(crate) session_id: String,
+    pub(crate) id: i64,
+    pub(crate) message_id: String,
+}
+
+/// The unread messages that the conversation shows as queued. Launch prompts are left out,
+/// because their agent may still be starting.
+pub(crate) fn unread(sessions_dir: &Path) -> Result<Vec<UnreadPrompt>> {
+    if !sessions_dir.exists() {
+        return Ok(Vec::new());
+    }
+    let connection = open_connection(sessions_dir)?;
+    let mut statement = connection.prepare(
+        "SELECT session_id, id, message_id FROM watch_web_queued_prompt
+         WHERE resolved = 0 AND hold_state IS NULL AND read_by_agent = 0
+             AND action_event_kind IS NULL AND message_id IS NOT NULL
+             AND message_id NOT LIKE 'watch-web-launch:%'
+         ORDER BY session_id, id",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(UnreadPrompt {
+            session_id: row.get(0)?,
+            id: row.get(1)?,
+            message_id: row.get(2)?,
+        })
+    })?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
+}
+
+/// Deletes the message that `message_id` was sending again, so that only one of the two is left.
+pub(crate) fn delete_resend_source(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+) -> Result<()> {
+    connection(sessions_dir, session_id)?.execute(
+        "DELETE FROM watch_web_queued_prompt
+         WHERE session_id = ?1 AND resend_message_id = ?2",
+        params![session_id, message_id],
+    )?;
+    Ok(())
+}
+
 /// Whether a delivered held message has not yet started a turn.
 pub(crate) fn awaiting_turn(sessions_dir: &Path, session_id: &str) -> Result<bool> {
     Ok(connection(sessions_dir, session_id)?.query_row(
