@@ -57,7 +57,11 @@ impl Session {
     /// Enters `WaitingInput`, to return to `status_after_permission` afterwards.
     pub(crate) fn wait_for_input(&mut self, status_after_permission: SessionStatus) {
         self.status = SessionStatus::WaitingInput;
-        self.status_after_permission = Some(status_after_permission);
+        self.status_after_permission = Some(match status_after_permission {
+            // A process that asks for permission is no longer paused.
+            SessionStatus::Paused => SessionStatus::Stopped,
+            status => status,
+        });
     }
 
     /// Records the main turn's status. A pending permission request keeps the
@@ -77,11 +81,7 @@ impl Session {
         if self.status != SessionStatus::WaitingInput || self.has_pending_permission_requests() {
             return;
         }
-        self.status = match self.status_behind_permission_wait() {
-            // A process that asked for permission is no longer paused.
-            SessionStatus::Paused => SessionStatus::Stopped,
-            status => status,
-        };
+        self.status = self.status_behind_permission_wait();
         self.status_after_permission = None;
         if self.status == SessionStatus::Stopped {
             self.read_at = None;

@@ -6093,6 +6093,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn stop_dropping_the_only_wait_of_a_paused_session_stops_it() {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let sessions_dir = temp_dir.path();
+        save_test_session(sessions_dir, "paused-perm-sess", |session| {
+            session.status = SessionStatus::Paused;
+            session.read_at = Some(Utc::now());
+        });
+
+        // The `Stop` reports no `background_tasks`, so it drops the subagent's wait.
+        for (event, agent_id) in [
+            (HookEvent::PermissionRequest, Some("agent-a")),
+            (HookEvent::Stop, None),
+        ] {
+            let input = serde_json::from_value(serde_json::json!({
+                "session_id": "paused-perm-sess",
+                "cwd": "/tmp/test",
+                "agent_id": agent_id,
+            }))
+            .expect("valid input");
+            process_hook_event_without_instruction(
+                event,
+                input,
+                sessions_dir,
+                &SideEffects::none(),
+            )
+            .expect("hook should succeed");
+        }
+
+        let session = store::load_session_from(sessions_dir, "paused-perm-sess")
+            .expect("load")
+            .expect("session exists");
+        assert_eq!(
+            (
+                session.status,
+                session.pending_permission_agent_ids,
+                session.read_at,
+            ),
+            (SessionStatus::Stopped, BTreeSet::new(), None),
+        );
+    }
+
     #[derive(Clone, Copy)]
     enum Step {
         Hook(HookEvent, Option<&'static str>),
