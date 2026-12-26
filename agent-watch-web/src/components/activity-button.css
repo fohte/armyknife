@@ -19,10 +19,12 @@
   border-color: var(--aw-text-muted);
 }
 .async-action-activity-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   margin-left: auto;
-  color: var(--aw-text-secondary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 .async-action-activity-state.is-running {
   color: var(--aw-color-working);

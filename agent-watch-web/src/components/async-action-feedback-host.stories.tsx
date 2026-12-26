@@ -4,6 +4,7 @@ import type { ComponentType } from 'react'
 import {
   type AsyncAction,
   isAsyncActionFailureStatus,
+  isAsyncActionRunningStatus,
 } from '#async-action-feedback'
 import { AgentWatchNav } from '#components/agent-watch-nav'
 import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
@@ -71,12 +72,8 @@ function withDesktopLayout(
   const failedCount = actions.filter((action) =>
     isAsyncActionFailureStatus(action.status),
   ).length
-  const runningCount = actions.filter(
-    (action) =>
-      action.status === 'merging' ||
-      action.status === 'closing' ||
-      action.status === 'rewinding' ||
-      action.status === 'launching',
+  const runningCount = actions.filter((action) =>
+    isAsyncActionRunningStatus(action.status),
   ).length
   const count = failed
     ? failedCount
@@ -117,6 +114,7 @@ function withDesktopLayout(
           onSelectSession={() => undefined}
           onOpenPalette={() => undefined}
           activityCount={count}
+          activityRunning={runningCount > 0}
           activityFailed={failed}
         />
       </div>

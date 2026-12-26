@@ -452,7 +452,7 @@ it('shows the failed Activity entry above quota in the mobile navigation', () =>
     activityEntryMargin: getComputedStyle(activityEntry).margin,
   })
   expect(snapshot()).toEqual({
-    activityLabel: 'Activity, failed actions',
+    activityLabel: 'Activity, 2 failed',
     searchIconVisible: false,
     navigationFooter: [
       'brand-row',
@@ -625,7 +625,7 @@ it('opens a failed action from the phone navigation as a sheet', async () => {
     '.async-action-activity-button',
   )
   expect(activityButton?.getAttribute('aria-label')).toEqual(
-    'Activity, failed actions',
+    'Activity, 1 failed',
   )
 
   if (activityButton === null) {
