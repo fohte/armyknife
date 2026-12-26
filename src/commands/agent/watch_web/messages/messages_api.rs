@@ -169,12 +169,12 @@ pub(super) async fn get_messages(
                 })
                 .collect();
         }
-        // Read on every request, as the cached conversation does not follow these.
-        let settled_permissions = (loaders.settled_permission_requests)(&session_id)?;
         let proposals = (loaders.proposals)(&session_id)?
             .iter()
             .map(proposal_chat_item)
             .collect::<Result<Vec<_>>>()?;
+        // Read on every request, as the cached conversation does not follow these.
+        let settled_permissions = (loaders.settled_permission_requests)(&session_id)?;
         Ok(Some((
             conversation,
             vibe_mode,
