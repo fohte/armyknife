@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1278](https://github.com/fohte/armyknife/compare/v0.1.1277...v0.1.1278) (2026-12-26)
+
+
+### Dependencies
+
+* update fontsource monorepo ([#3266](https://github.com/fohte/armyknife/issues/3266)) ([25a4d7f](https://github.com/fohte/armyknife/commit/25a4d7f7fa734cbaa303fde433d5d1037d772708))
+* update rust crate chrono to v0.4.46 ([#3267](https://github.com/fohte/armyknife/issues/3267)) ([4dc3dab](https://github.com/fohte/armyknife/commit/4dc3dabd9224ab31efa74462855340e20558d736))
+
 ## [0.1.1277](https://github.com/fohte/armyknife/compare/v0.1.1276...v0.1.1277) (2026-12-26)
 
 
