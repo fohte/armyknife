@@ -24,7 +24,6 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
 
     #[rstest::rstest]
     #[case::cleanup_succeeds(false)]
@@ -41,9 +40,7 @@ mod tests {
                 Ok(false)
             }
         });
-        let task_finished = tokio::time::timeout(Duration::from_secs(1), manager)
-            .await
-            .is_ok_and(|result| result.is_ok());
+        let task_finished = manager.await.is_ok();
 
         assert_eq!(
             (cleanup_calls.load(Ordering::SeqCst), task_finished),

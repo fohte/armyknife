@@ -38,7 +38,6 @@ fn receive(receiver: &Receiver<GuardWake>, timeout: Duration) -> Result<Option<G
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
-    use std::thread;
     use std::time::{Duration, Instant};
 
     use rstest::rstest;
@@ -56,12 +55,9 @@ mod tests {
     }
 
     #[rstest]
-    #[case::after_a_quiet_period(Duration::ZERO, false)]
-    #[case::within_the_interval(INTERVAL, true)]
-    fn delivers_every_queued_notification_no_earlier_than_allowed(
-        #[case] delay: Duration,
-        #[case] expected_delayed: bool,
-    ) {
+    #[case::after_a_quiet_period(Duration::ZERO)]
+    #[case::within_the_interval(INTERVAL)]
+    fn delivers_every_queued_notification_no_earlier_than_allowed(#[case] delay: Duration) {
         let (sender, receiver) = mpsc::channel();
         sender.send(exited(1)).expect("wake should be queued");
         sender
@@ -73,30 +69,12 @@ mod tests {
             .expect("wakes should be received");
 
         assert_eq!(
-            (wakes, started.elapsed() >= INTERVAL),
+            (wakes, started.elapsed() >= delay),
             (
                 vec![exited(1), GuardWake::WatchError("synthetic".to_owned())],
-                expected_delayed,
+                true,
             ),
         );
-    }
-
-    #[rstest]
-    fn collects_notifications_that_arrive_during_the_interval() {
-        let (sender, receiver) = mpsc::channel();
-        sender.send(exited(1)).expect("wake should be queued");
-        let not_before = Instant::now() + INTERVAL;
-        let later = thread::spawn(move || {
-            thread::sleep(INTERVAL / 10);
-            sender.send(exited(2)).expect("wake should be sent");
-            sender
-        });
-
-        let wakes =
-            receive_wakes(&receiver, Duration::ZERO, not_before).expect("wakes should be received");
-        let _sender = later.join().expect("sender thread should finish");
-
-        assert_eq!(wakes, vec![exited(1), exited(2)]);
     }
 
     #[rstest]

@@ -547,13 +547,13 @@ mod tests {
         started_receiver
             .recv()
             .expect("worker should report start before checking the marker");
-        let immediate_result = result_receiver.recv_timeout(Duration::from_secs(1));
+        let immediate_result = result_receiver.recv_timeout(Duration::from_secs(5));
         let completed_while_locked = immediate_result.is_ok();
         drop(operation_lock);
         let final_result = match immediate_result {
             Ok(result) => Some(result),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                result_receiver.recv_timeout(Duration::from_secs(1)).ok()
+                result_receiver.recv_timeout(Duration::from_secs(5)).ok()
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => None,
         }

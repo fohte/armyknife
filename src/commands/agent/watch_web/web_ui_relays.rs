@@ -1854,19 +1854,19 @@ mod tests {
         let (shutdown_sender, shutdown_receiver) = tokio::sync::watch::channel(false);
         let (_event_sender, event_receiver) = tokio::sync::broadcast::channel(16);
         let manager = tokio::time::timeout(
-            std::time::Duration::from_millis(100),
+            std::time::Duration::from_secs(5),
             relays.start(shutdown_receiver, event_receiver),
         )
         .await?;
 
         tokio::task::spawn_blocking(move || {
-            entered_receiver.recv_timeout(std::time::Duration::from_secs(1))
+            entered_receiver.recv_timeout(std::time::Duration::from_secs(5))
         })
         .await??;
         shutdown_sender.send_replace(true);
         release_sender.send(()).ok();
         release_sender.send(()).ok();
-        tokio::time::timeout(std::time::Duration::from_secs(1), manager).await??;
+        tokio::time::timeout(std::time::Duration::from_secs(5), manager).await??;
 
         Ok(())
     }

@@ -529,7 +529,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn wait_detects_devin_start_signal_that_appears_during_grace() {
         let client = MockDetectionClient::new()
             .with_commit_status("Devin Review", "PENDING", Utc::now())

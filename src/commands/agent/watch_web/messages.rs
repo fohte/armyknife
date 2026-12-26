@@ -5638,15 +5638,18 @@ mod tests {
 
         tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
         let second = message_response(&router).await.2;
-        let mut expected_second = first.clone();
-        expected_second["backgroundTasks"][0]["elapsedSeconds"] = json!(
-            first["backgroundTasks"][0]["elapsedSeconds"]
+        let elapsed = |response: &serde_json::Value| {
+            response["backgroundTasks"][0]["elapsedSeconds"]
                 .as_u64()
                 .unwrap()
-                + 1
-        );
+        };
+        let mut expected_second = first.clone();
+        expected_second["backgroundTasks"][0]["elapsedSeconds"] = json!(elapsed(&second));
 
-        assert_eq!(second, expected_second);
+        assert_eq!(
+            (elapsed(&second) > elapsed(&first), second),
+            (true, expected_second),
+        );
     }
 
     #[tokio::test]

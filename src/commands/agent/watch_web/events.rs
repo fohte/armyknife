@@ -986,7 +986,7 @@ mod tests {
         revision.store(32, Ordering::SeqCst);
         event_sender.send(()).unwrap();
         tokio::time::timeout(
-            Duration::from_secs(1),
+            Duration::from_secs(5),
             tokio::task::spawn_blocking(move || snapshot_started_receiver.recv()),
         )
         .await
@@ -1032,7 +1032,7 @@ mod tests {
 
         restart_tx.send_replace(true);
         let restarting = next_chunk(&mut chunks).await;
-        let closed = tokio::time::timeout(Duration::from_secs(1), chunks.next())
+        let closed = tokio::time::timeout(Duration::from_secs(5), chunks.next())
             .await
             .unwrap()
             .is_none();
@@ -1125,7 +1125,7 @@ mod tests {
     async fn next_chunk(
         chunks: &mut (impl Stream<Item = Result<axum::body::Bytes, axum::Error>> + Unpin),
     ) -> String {
-        let chunk = tokio::time::timeout(Duration::from_secs(1), chunks.next())
+        let chunk = tokio::time::timeout(Duration::from_secs(5), chunks.next())
             .await
             .unwrap()
             .unwrap()

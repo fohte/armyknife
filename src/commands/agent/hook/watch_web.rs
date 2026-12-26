@@ -545,6 +545,22 @@ mod tests {
                     batch.submit_prompt(ANSWER_WAITING_MESSAGES, prompt_id, delivers);
                 }
             }
+            // Not after a cancelled prompt: recording a pass also drops its refusal.
+            if !matches!(prompt, Submitted::Cancelled(_)) {
+                keep_passed_prompt_recent(batch);
+            }
+        }
+    }
+
+    /// Moves a recorded pass into the future, so that a slow test cannot leave `PASSED_WINDOW`.
+    fn keep_passed_prompt_recent(batch: &Batch) {
+        let dir = batch.sessions_dir.path();
+        if held_prompts::last_passed_prompt_at(dir, "test-123")
+            .expect("passed prompt should load")
+            .is_some()
+        {
+            held_prompts::record_passed_prompt(dir, "test-123", Utc::now() + TimeDelta::hours(1))
+                .expect("passed prompt should be recorded");
         }
     }
 

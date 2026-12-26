@@ -85,6 +85,7 @@ fn signal_or_session_closed(file: &mut File) -> Result<u8> {
 mod tests {
     use std::cell::Cell;
     use std::fs::OpenOptions;
+    use std::io::{self, Read};
     use std::path::PathBuf;
     use std::thread;
 
@@ -252,34 +253,31 @@ mod tests {
     }
 
     #[rstest]
-    fn keeps_waiting_after_an_empty_writer_closes(fifo_reader: FifoReader) {
+    fn keeps_waiting_after_an_empty_writer_closes(mut fifo_reader: FifoReader) {
+        let empty_writer = OpenOptions::new()
+            .write(true)
+            .open(&fifo_reader.path)
+            .expect("empty FIFO writer should open");
+        drop(empty_writer);
+        // At end of file, the polling fallback would sleep a whole interval on the hangup.
+        let read_after_close = fifo_reader
+            .reader
+            .read(&mut [0])
+            .map_err(|error| error.kind());
         let checks = Cell::new(0);
         let path = fifo_reader.path.clone();
-        let writer = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(20));
-            let empty_writer = OpenOptions::new()
-                .write(true)
-                .open(&path)
-                .expect("empty FIFO writer should open");
-            drop(empty_writer);
-            thread::sleep(Duration::from_millis(50));
-            signal_fifo(&path);
-        });
-        let started = Instant::now();
 
         let result =
             wait_for_fifo_signal_or_process_exit(fifo_reader.reader, &fifo_reader.path, || {
                 checks.set(checks.get() + 1);
+                signal_fifo(&path);
                 Ok(None)
             })
             .map_err(|error| error.to_string());
-        // At end of file, the polling fallback would sleep a whole interval on the hangup.
-        let signal_arrived_promptly = started.elapsed() < Duration::from_millis(450);
-        writer.join().expect("writer should finish");
 
         assert_eq!(
-            (result, checks.get(), signal_arrived_promptly),
-            (Ok(b'0'), 1, true),
+            (read_after_close, result, checks.get()),
+            (Err(io::ErrorKind::WouldBlock), Ok(b'0'), 1),
         );
     }
 }

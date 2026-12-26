@@ -8647,7 +8647,7 @@ mod tests {
             });
 
             capture_started_rx
-                .recv_timeout(std::time::Duration::from_secs(1))
+                .recv()
                 .expect("first hook should reach context capture after releasing its lock");
 
             let mut competing_input =
