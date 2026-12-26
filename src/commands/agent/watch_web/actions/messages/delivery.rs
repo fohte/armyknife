@@ -145,15 +145,17 @@ where
                     sent_at,
                 )
             }
-            _ => store::insert_watch_web_queued_prompt_from(
-                &sessions_dir,
-                &session_id,
-                &message_id,
-                &queued_content,
-                &queued_attachments,
-                action_event_kind,
-                sent_at,
-            ),
+            (None, _) | (Some(store::WatchWebPromptEventData::Todo(_)), None) => {
+                store::insert_watch_web_queued_prompt_from(
+                    &sessions_dir,
+                    &session_id,
+                    &message_id,
+                    &queued_content,
+                    &queued_attachments,
+                    action_event_kind,
+                    sent_at,
+                )
+            }
         }
     })
     .await;
