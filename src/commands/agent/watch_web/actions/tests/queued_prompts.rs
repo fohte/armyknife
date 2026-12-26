@@ -564,7 +564,7 @@ async fn resend_later_until_done_sends_the_stop_message_and_preserves_the_divide
                 message_id: Some("<replacement-message>".to_owned()),
                 content: "Later until Fixture task".to_owned(),
                 action_event_kind: Some(store::WatchWebActionEventKind::LaterUntilDone),
-                action_event_data: Some(event_data),
+                action_event_data: Some(store::WatchWebPromptEventData::LaterUntilDone(event_data)),
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: Some(4242),
