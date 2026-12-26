@@ -6354,6 +6354,16 @@ mod tests {
                 .expect("session exists")
         };
 
+        let agent_key = asker.unwrap_or(MAIN_THREAD_AGENT_KEY);
+        let pending_request_id = || {
+            load()
+                .pending_permission_request_ids
+                .get(agent_key)
+                .cloned()
+        };
+        // Loading a paused or ended session forgets its requests.
+        let mut request_id_before_write = None;
+
         for step in steps {
             match *step {
                 Step::Hook(event, agent_id) => run(event, agent_id, serde_json::json!({})),
@@ -6375,6 +6385,7 @@ mod tests {
                     ] }),
                 ),
                 Step::Write(status) => {
+                    request_id_before_write = pending_request_id();
                     store::update_session_in(sessions_dir, session_id, |session| {
                         session.status = status;
                         true
@@ -6398,12 +6409,9 @@ mod tests {
             }
         }
 
-        let agent_key = asker.unwrap_or(MAIN_THREAD_AGENT_KEY);
-        let request_id = load()
-            .pending_permission_request_ids
-            .get(agent_key)
-            .expect("request should be pending")
-            .clone();
+        let request_id = request_id_before_write
+            .or_else(pending_request_id)
+            .expect("request should be pending");
         let mut waiter = store::PermissionRequestWaiter::open(sessions_dir).expect("waiter");
         match answer {
             PermissionAnswer::WatchWeb => {
