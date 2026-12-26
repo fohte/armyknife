@@ -70,6 +70,8 @@ export type ConversationMessageRowProps = {
   sessionEngine: Session['engine']
   sessionId?: string
   now?: Date
+  // Passed to tool summaries, which may hold a rest that is still going on.
+  isTurnRunning?: boolean
   questionKeyboardActive?: boolean
   messageActionsOpen?: boolean
   messageActionsIndex?: number
@@ -116,6 +118,7 @@ function renderMessageContent({
   sessionEngine,
   sessionId,
   now,
+  isTurnRunning = false,
   questionKeyboardActive = true,
   messageActionsOpen = false,
   messageActionsIndex,
@@ -225,6 +228,7 @@ function renderMessageContent({
         summary={message.summary}
         operations={message.operations ?? []}
         {...(message.items === undefined ? {} : { items: message.items })}
+        isTurnRunning={isTurnRunning}
       />
     )
   }

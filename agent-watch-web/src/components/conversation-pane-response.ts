@@ -86,8 +86,22 @@ function isUserContentPart(value: unknown): boolean {
   )
 }
 
+function isRestPeriod(value: Record<string, unknown>): boolean {
+  if (typeof value['since'] !== 'string') return false
+  switch (value['state']) {
+    case 'resting':
+      return typeof value['until'] === 'string'
+    case 'completed':
+    case 'interrupted':
+      return typeof value['endedAt'] === 'string'
+    default:
+      return value['state'] === 'cut_off'
+  }
+}
+
 function isToolGroupItem(value: unknown): value is ToolGroupItem {
   if (!isRecord(value) || typeof value['type'] !== 'string') return false
+  if (value['type'] === 'rest') return isRestPeriod(value)
   if (value['type'] === 'thinking') {
     return (
       typeof value['text'] === 'string' &&

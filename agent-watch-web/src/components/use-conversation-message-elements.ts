@@ -29,6 +29,7 @@ export type UseConversationMessageElementsOptions = {
   start: number
   questionKeyboardActive?: boolean
   sessionCategory: Session['category']
+  isTurnRunning?: boolean
   sessionId?: string
   isCompacting: boolean
   sessionEngine: Session['engine']
@@ -184,6 +185,7 @@ export function useConversationMessageElements({
   start,
   questionKeyboardActive = true,
   sessionCategory,
+  isTurnRunning = false,
   sessionId,
   isCompacting,
   sessionEngine,
@@ -314,6 +316,7 @@ export function useConversationMessageElements({
                 ...(message.type === 'question'
                   ? { questionKeyboardActive }
                   : {}),
+                ...(message.type === 'tool_summary' ? { isTurnRunning } : {}),
                 message,
                 ...(supportsMessageActions && isMobile
                   ? {
@@ -389,6 +392,7 @@ export function useConversationMessageElements({
     pendingActions,
     questionKeyboardActive,
     sessionCategory,
+    isTurnRunning,
     sessionEngine,
     sessionId,
     hiddenPendingCardKeys,

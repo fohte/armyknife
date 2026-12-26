@@ -50,8 +50,8 @@ pub(super) use self::file_events::{sse_response, stop_on_shutdown};
 use self::items::FileAttachmentOrigin;
 pub(super) use self::items::{BackgroundTask, BackgroundTaskKind, SkillSuggestion};
 use self::items::{
-    ChatItem, ConversationResponse, EventKind, ParentSession, PeerDirection, Rest, ToolFailure,
-    ToolGroupItem, ToolOperation, UserContentPart,
+    ChatItem, ConversationResponse, EventKind, ParentSession, PeerDirection, Rest, RestPeriod,
+    ToolFailure, ToolGroupItem, ToolOperation, UserContentPart,
 };
 #[cfg(test)]
 #[cfg(test)]

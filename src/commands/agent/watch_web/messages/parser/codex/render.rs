@@ -2,7 +2,7 @@ use std::io;
 
 use super::super::super::ChatItem;
 use super::super::super::EventKind;
-use super::super::super::{ParentSession, SkillSuggestion};
+use super::super::super::{ParentSession, RestPeriod, SkillSuggestion};
 use super::super::cards::{CardKind, CardTimeline};
 use super::super::classifier;
 use super::super::{ToolSummary, append_user_text_with_rewind_id, operation_target};
@@ -83,12 +83,26 @@ impl CodexParserState {
                     CodexEffect::ToolAction(action) => {
                         tools.record_codex_action(action.clone(), event.timestamp);
                     }
+                    CodexEffect::Rest { period, since } => {
+                        tools.record_rest(period.clone(), *since);
+                    }
+                    CodexEffect::FlushTools => tools.flush_into(&mut items),
                     CodexEffect::EditedFiles(paths) => {
                         tools.record_codex_edited_files(paths.clone());
                     }
                 }
             }
         }
+        // A call an earlier turn left without an output must not hide the rest,
+        // though it can still be reported as in progress.
+        let mut running = self
+            .pending_tool_calls
+            .iter()
+            .filter(|call| call.turn_id == self.current_turn_id);
+        let resting = match (running.next(), running.next()) {
+            (Some(only), None) => only.rest.clone().map(|rest| (rest, only.started_at)),
+            _ => None,
+        };
         let pending_tool_call = pending_permission.and_then(|permission| {
             permission.tool_name.as_deref().and_then(|name| {
                 self.pending_tool_calls.iter().rev().find(|pending| {
@@ -129,23 +143,20 @@ impl CodexParserState {
                 self.pending_tool_calls.last().map(|pending| {
                     let tool = pending.name.clone();
                     let target = operation_target(&pending.name, pending.input.as_ref());
-                    // A call an earlier turn left without an output must not hide the rest,
-                    // though it can still be reported as in progress.
-                    let mut running = self
-                        .pending_tool_calls
-                        .iter()
-                        .filter(|call| call.turn_id == self.current_turn_id);
-                    let rest = match (running.next(), running.next()) {
-                        (Some(only), None) => only.rest.clone(),
-                        _ => None,
-                    };
-                    let item = match rest {
-                        Some(rest) => ChatItem::ToolInProgressResting { tool, target, rest },
+                    let item = match resting.clone() {
+                        Some((rest, _)) => ChatItem::ToolInProgressResting { tool, target, rest },
                         None => ChatItem::ToolInProgress { tool, target },
                     };
                     (item, pending.started_at)
                 })
             });
+        if let Some((rest, since)) = resting {
+            let period = RestPeriod::Resting {
+                since: rest.since,
+                until: rest.until,
+            };
+            tools.record_rest(period, since);
+        }
         tools.flush_into(&mut items);
         if let Some((item, timestamp)) = active_tool {
             if matches!(item, ChatItem::Permission { .. }) {

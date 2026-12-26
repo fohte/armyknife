@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::super::ChatItem;
 use super::super::ParentSession;
 use super::super::Rest;
+use super::super::RestPeriod;
 use super::super::SkillSuggestion;
 use super::super::parser::cards::TimedCard;
 #[cfg(test)]
@@ -21,9 +22,11 @@ use crate::commands::agent::store::{AgentTodo, WatchWebPeerOutMessage};
 
 mod message_ids;
 mod render;
+mod rest;
 mod tool_failure;
 
 use self::message_ids::CodexMessageIds;
+use self::rest::{ended_rest, sleep_rest, unanswered_rest};
 use self::tool_failure::codex_tool_failure;
 use super::tool_summary::failed_tool_result;
 
@@ -77,6 +80,12 @@ enum CodexEffect {
         timestamp: Option<DateTime<Utc>>,
     },
     ToolAction(CodexToolSummaryRecord),
+    Rest {
+        period: RestPeriod,
+        since: Option<DateTime<Utc>>,
+    },
+    /// Ends the group of tool calls, so that the next turn's calls start a new one.
+    FlushTools,
     EditedFiles(Vec<String>),
 }
 
@@ -236,6 +245,9 @@ impl CodexParserState {
                 .or_else(|| record.get("turn_id"))
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            if self.cut_off_earlier_rests() {
+                effects.push(CodexEffect::FlushTools);
+            }
         }
         let payload = match record_type {
             Some("response_item") | Some("event_msg") => record.get("payload"),
@@ -285,6 +297,7 @@ impl CodexParserState {
                                 name: name.to_owned(),
                                 input,
                                 started_at: timestamp,
+                                event_index: self.events.len(),
                             });
                         } else {
                             effects.push(CodexEffect::ToolAction(codex_tool_summary_record(
@@ -302,14 +315,24 @@ impl CodexParserState {
                                 .position(|pending| pending.call_id == call_id)
                         {
                             let completed = self.pending_tool_calls.remove(index);
-                            effects.push(CodexEffect::ToolAction(
-                                codex_tool_summary_record(
-                                    &completed.name,
-                                    completed.input.as_ref(),
-                                    codex_tool_failure(payload),
-                                )
-                                .with_started_at(completed.started_at),
-                            ));
+                            let rest = completed
+                                .rest
+                                .as_ref()
+                                .and_then(|rest| ended_rest(rest, payload, timestamp));
+                            effects.push(match rest {
+                                Some(period) => CodexEffect::Rest {
+                                    period,
+                                    since: completed.started_at,
+                                },
+                                None => CodexEffect::ToolAction(
+                                    codex_tool_summary_record(
+                                        &completed.name,
+                                        completed.input.as_ref(),
+                                        codex_tool_failure(payload),
+                                    )
+                                    .with_started_at(completed.started_at),
+                                ),
+                            });
                         }
                     }
                     Some("fileChange") => {
@@ -353,9 +376,15 @@ impl CodexParserState {
                     (false, None)
                 };
                 // Missing tool outputs must not suppress actions from the next turn.
-                let failed = payload.get("type").and_then(Value::as_str) == Some("turn_aborted")
-                    || failed_task_complete;
+                let failed = !is_task_complete || failed_task_complete;
                 for pending in self.pending_tool_calls.drain(..) {
+                    if let Some(rest) = &pending.rest {
+                        effects.push(CodexEffect::Rest {
+                            period: unanswered_rest(rest, timestamp.filter(|_| !is_task_complete)),
+                            since: pending.started_at,
+                        });
+                        continue;
+                    }
                     effects.push(CodexEffect::ToolAction(
                         codex_tool_summary_record(
                             &pending.name,
@@ -430,16 +459,8 @@ struct PendingTool {
     turn_id: Option<String>,
     /// Set for a `clock.sleep` call whose period can be read.
     rest: Option<Rest>,
-}
-
-fn sleep_rest(started_at: Option<DateTime<Utc>>, input: Option<&Value>) -> Option<Rest> {
-    let since = started_at?;
-    let duration_ms = input?.get("duration_ms")?.as_i64()?;
-    let until = since.checked_add_signed(TimeDelta::try_milliseconds(duration_ms)?)?;
-    Some(Rest {
-        since: since.to_rfc3339(),
-        until: until.to_rfc3339(),
-    })
+    /// Index in `events` of the record that made the call.
+    event_index: usize,
 }
 
 fn reasoning_summary_text(item: &Value) -> Option<String> {
@@ -2062,7 +2083,7 @@ mod tests {
     #[case::only_a_sleep(&[TURN_ONE, SLEEP], Some(resting()))]
     #[case::beside_a_call_left_by_an_earlier_turn(&[TURN_ONE, EXEC, TURN_TWO, SLEEP], Some(resting()))]
     #[case::another_tool_still_running(&[TURN_ONE, EXEC, SLEEP], Some(sleeping()))]
-    #[case::left_by_an_earlier_turn(&[TURN_ONE, SLEEP, TURN_TWO], Some(sleeping()))]
+    #[case::left_by_an_earlier_turn(&[TURN_ONE, SLEEP, TURN_TWO], None)]
     #[case::left_beside_a_new_call(&[TURN_ONE, SLEEP, TURN_TWO, EXEC], Some(in_progress("exec", "printf sample")))]
     #[case::no_start_time(&[TURN_ONE, UNTIMED_SLEEP], Some(sleeping()))]
     #[case::no_duration(&[TURN_ONE, UNSIZED_SLEEP], Some(ChatItem::ToolInProgress {

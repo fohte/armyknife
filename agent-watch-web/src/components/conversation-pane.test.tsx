@@ -24160,3 +24160,46 @@ it('does not ask again for the list of own messages on a refresh after it failed
     '/api/sessions/sample-session/own-messages?before=200',
   ])
 })
+
+it.each([
+  {
+    name: 'resting while the turn runs',
+    category: 'in_progress' as const,
+    activityStatus: 'working' as const,
+    rows: ['Resting until 14:32'],
+  },
+  {
+    name: 'cut off once the turn has stopped',
+    category: 'needs_action' as const,
+    activityStatus: 'stopped' as const,
+    rows: ['Rest cut off'],
+  },
+])('shows one row for a rest: $name', ({ category, activityStatus, rows }) => {
+  const today = (minutes: number) => {
+    const date = new Date()
+    date.setHours(14, minutes, 0, 0)
+    return date.toISOString()
+  }
+  const rest = { since: today(2), until: today(32) }
+
+  renderView(
+    vi.fn().mockResolvedValue(true),
+    { ...session, category, activityStatus },
+    undefined,
+    [
+      {
+        type: 'tool_summary',
+        summary: '',
+        items: [{ type: 'rest', state: 'resting', ...rest }],
+      },
+      { type: 'tool_in_progress', tool: 'sleep', rest },
+    ],
+  )
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.chat-tool-summary > summary'),
+      (summary) => summary.textContent,
+    ),
+  ).toEqual(rows)
+})

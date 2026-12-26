@@ -281,6 +281,31 @@ pub(super) enum ToolGroupItem {
         #[serde(skip_serializing_if = "Option::is_none")]
         failure: Option<ToolFailure>,
     },
+    Rest(RestPeriod),
+}
+
+/// A rest as one entry of the conversation's tool calls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub(super) enum RestPeriod {
+    /// No end is recorded, which also covers a session that died while resting.
+    Resting {
+        since: String,
+        until: String,
+    },
+    Completed {
+        since: String,
+        #[serde(rename = "endedAt")]
+        ended_at: String,
+    },
+    Interrupted {
+        since: String,
+        #[serde(rename = "endedAt")]
+        ended_at: String,
+    },
+    CutOff {
+        since: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

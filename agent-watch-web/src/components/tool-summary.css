@@ -331,6 +331,14 @@
   color: var(--aw-text-secondary);
 }
 
+.chat-tool-rest-period {
+  font-family: inherit;
+}
+
+.chat-tool-rest-glass {
+  align-self: center;
+}
+
 .chat-tool-operations li[data-failed='true'] .chat-tool-operation-status {
   color: var(--aw-color-error);
 }
