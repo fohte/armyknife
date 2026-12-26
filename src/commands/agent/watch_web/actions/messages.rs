@@ -244,6 +244,20 @@ pub(super) async fn send_queued_prompt(delivery: QueuedPromptDelivery) -> Result
     send_queued_prompt_with_before_delivery(delivery, || {}, || false).await
 }
 
+/// Like [`send_queued_prompt`], but succeeds despite a delivery error when the transcript shows
+/// that the agent received the message.
+pub(super) async fn send_resent_prompt(delivery: QueuedPromptDelivery) -> Result<String, ApiError> {
+    send_queued_prompt_with_policy_and_before_delivery(
+        delivery,
+        QueueStoreFailurePolicy::RejectDelivery,
+        || {},
+        || false,
+        true,
+    )
+    .await?
+    .ok_or_else(|| ApiError::internal("queued prompt ID is missing after delivery"))
+}
+
 async fn send_queued_prompt_with_before_delivery<F>(
     delivery: QueuedPromptDelivery,
     before_delivery: F,
@@ -257,6 +271,7 @@ where
         QueueStoreFailurePolicy::RejectDelivery,
         before_delivery,
         requester_gone,
+        false,
     )
     .await?
     .ok_or_else(|| ApiError::internal("queued prompt ID is missing after delivery"))
@@ -270,6 +285,7 @@ pub(super) async fn send_queued_prompt_best_effort(
         QueueStoreFailurePolicy::DeliverWithoutQueue,
         || {},
         || false,
+        false,
     )
     .await
 }
@@ -279,6 +295,7 @@ async fn send_queued_prompt_with_policy_and_before_delivery<F>(
     queue_store_failure_policy: QueueStoreFailurePolicy,
     before_delivery: F,
     requester_gone: impl FnOnce() -> bool,
+    keep_if_received: bool,
 ) -> Result<Option<String>, ApiError>
 where
     F: FnOnce(),
@@ -365,7 +382,7 @@ where
     let content = super::super::messages::queued_prompt::add_id_marker(&content, &message_id);
     let send_session = session.clone();
     let sent_message_id = message_id.clone();
-    let receiver_pid = match run_blocking(move || {
+    let sent = run_blocking(move || {
         codex_rush::send_message(
             runtime.as_ref(),
             &send_session,
@@ -373,8 +390,22 @@ where
             &content,
         )
     })
-    .await
-    {
+    .await;
+    let sent = match sent {
+        Err(error)
+            if keep_if_received
+                && super::held_prompts::received(session.clone(), message_id.clone()).await =>
+        {
+            tracing::warn!(
+                session_id = %session.session_id,
+                error = %error.message,
+                "kept a watch-web message that the agent received despite a delivery error"
+            );
+            Ok(None)
+        }
+        sent => sent,
+    };
+    let receiver_pid = match sent {
         Ok(receiver_pid) => receiver_pid,
         Err(error) => {
             if requester_gone() {

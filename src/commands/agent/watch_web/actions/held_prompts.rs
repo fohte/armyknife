@@ -240,6 +240,12 @@ pub(super) async fn keep_abandoned(
     Ok(())
 }
 
+pub(super) async fn received(session: Session, message_id: String) -> bool {
+    run_blocking(move || Ok(transcript_shows(&session, &message_id)))
+        .await
+        .unwrap_or(false)
+}
+
 fn transcript_shows(session: &Session, message_id: &str) -> bool {
     queued_prompt_delivery::transcript_has_id_marker(session, message_id).unwrap_or_else(|error| {
         tracing::warn!(

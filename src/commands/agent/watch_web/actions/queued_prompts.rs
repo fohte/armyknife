@@ -50,9 +50,20 @@ pub(super) async fn discard(
     Ok(Json(Success::new()))
 }
 
+/// Resends on its own task, so that a dropped request cannot abandon the delivery halfway.
 pub(super) async fn resend(
     State(state): State<ActionState>,
     RoutePath((id, message_id)): RoutePath<(String, String)>,
+) -> Result<Json<ResendSuccess>, ApiError> {
+    tokio::spawn(resend_prompt(state, id, message_id))
+        .await
+        .map_err(ApiError::internal)?
+}
+
+async fn resend_prompt(
+    state: ActionState,
+    id: String,
+    message_id: String,
 ) -> Result<Json<ResendSuccess>, ApiError> {
     let _guard = lock_session_action(&state.session_action_locks, &id).await;
     let session = load_session(state.clone(), id).await?;
@@ -134,7 +145,7 @@ pub(super) async fn resend(
         message_content,
         &attachment_paths,
     );
-    let new_message_id = messages::send_queued_prompt(QueuedPromptDelivery {
+    let new_message_id = messages::send_resent_prompt(QueuedPromptDelivery {
         runtime: state.runtime,
         sessions_dir: sessions_dir.clone(),
         session: session.clone(),
