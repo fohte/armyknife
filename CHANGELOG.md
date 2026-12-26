@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1286](https://github.com/fohte/armyknife/compare/v0.1.1285...v0.1.1286) (2026-12-26)
+
+
+### Bug Fixes
+
+* **agent:** keep task records accurate after failed turns ([#3319](https://github.com/fohte/armyknife/issues/3319)) ([456cbaa](https://github.com/fohte/armyknife/commit/456cbaafe70817cf40ba5895f2892a0db7925184))
+
 ## [0.1.1285](https://github.com/fohte/armyknife/compare/v0.1.1284...v0.1.1285) (2026-12-26)
 
 
