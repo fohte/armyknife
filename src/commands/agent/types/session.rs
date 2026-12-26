@@ -200,7 +200,7 @@ pub struct Session {
     pub pending_permission_request_ids: BTreeMap<String, String>,
     /// When the user last read this session; `None` means unread. Reset to
     /// `None` when a main turn completes, or the session is resumed or
-    /// rewound. An interrupted turn leaves it set. Only meaningful while
+    /// rewound. An interrupted turn sets it if unset. Only meaningful while
     /// `status == Stopped`; other statuses ignore it.
     #[serde(default)]
     pub read_at: Option<DateTime<Utc>>,
