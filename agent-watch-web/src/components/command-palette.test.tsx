@@ -1,7 +1,7 @@
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
 
 import {
   getCommandPaletteModifierLabel,
@@ -1652,4 +1652,23 @@ it('keeps the row of the actions menu selected when the list changes', async () 
     value: '#notification',
     inputFocused: false,
   })
+})
+
+it('scrolls the scope tabs through to the last one on a narrow phone', async () => {
+  const { innerWidth, innerHeight } = window
+  onTestFinished(() => page.viewport(innerWidth, innerHeight))
+  await page.viewport(320, 640)
+  renderPalette({ mobile: true })
+  const scopes = container.querySelector<HTMLElement>('.command-palette-scopes')
+  if (scopes === null) throw new Error('Scope tabs were not rendered')
+
+  scopes.scrollLeft = scopes.scrollWidth
+
+  const snapshot = () => ({
+    overflowX: getComputedStyle(scopes).overflowX,
+    lastTabReached:
+      (scopes.lastElementChild?.getBoundingClientRect().right ?? Infinity) <=
+      scopes.getBoundingClientRect().right,
+  })
+  expect(snapshot()).toEqual({ overflowX: 'auto', lastTabReached: true })
 })

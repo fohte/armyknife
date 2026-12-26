@@ -130,9 +130,13 @@ const sessions: Session[] = [
   },
 ]
 
+// The scope tabs scroll sideways on a narrow phone.
+const scrollingScopes = '.command-palette-scopes'
+
 const meta = {
   component: CommandPalette,
   parameters: {
+    overflowCheck: { ignoreSelectors: [scrollingScopes] },
     msw: {
       handlers: [
         http.get('/api/sessions/:sessionId/actions', () =>
@@ -190,7 +194,9 @@ export const PickedTaskOnAPhone: Story = {
   parameters: {
     viewport: { defaultViewport: 'mobile1' },
     // The 44px hit area of the chip's × reaches past the chip on purpose.
-    overflowCheck: { ignoreSelectors: ['.command-palette-chip'] },
+    overflowCheck: {
+      ignoreSelectors: [scrollingScopes, '.command-palette-chip'],
+    },
   },
 }
 
