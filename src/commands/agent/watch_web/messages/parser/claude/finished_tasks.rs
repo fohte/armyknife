@@ -4,7 +4,6 @@ use std::io;
 use std::path::Path;
 
 use chrono::DateTime;
-
 use memchr::memmem;
 use serde_json::Value;
 
