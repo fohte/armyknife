@@ -1,3 +1,13 @@
+export function hasValidOptionalFileNames(
+  value: Record<string, unknown>,
+): boolean {
+  const files = value['files']
+  return (
+    files === undefined ||
+    (Array.isArray(files) && files.every((name) => typeof name === 'string'))
+  )
+}
+
 export function hasValidOptionalTodoResolution(
   value: Record<string, unknown>,
 ): boolean {

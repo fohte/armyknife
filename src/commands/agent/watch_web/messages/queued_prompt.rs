@@ -124,6 +124,14 @@ fn action_event_item(prompt: &WatchWebQueuedPrompt, timestamp: Option<String>) -
             failed: false,
             timestamp,
             todo: todo.clone(),
+            files: prompt
+                .attachments
+                .iter()
+                .filter_map(|attachment| match attachment {
+                    WatchWebQueuedAttachment::File { name, .. } => Some(name.clone()),
+                    WatchWebQueuedAttachment::Image { .. } => None,
+                })
+                .collect(),
         },
         None => ChatItem::Event {
             kind: EventKind::Armyknife,
@@ -457,8 +465,29 @@ mod tests {
         );
     }
 
-    #[test]
-    fn resolved_todo_event_keeps_its_todo_while_queued_and_after_delivery() {
+    #[rstest]
+    #[case::without_attachments(Vec::new(), &[])]
+    #[case::with_files_and_an_image(
+        vec![
+            WatchWebQueuedAttachment::File {
+                name: "sample.csv".to_owned(),
+                path: Some("/fixture/sample.csv".to_owned()),
+            },
+            WatchWebQueuedAttachment::Image {
+                source: "/fixture/image.png".to_owned(),
+                path: None,
+            },
+            WatchWebQueuedAttachment::File {
+                name: "notes.txt".to_owned(),
+                path: None,
+            },
+        ],
+        &["sample.csv", "notes.txt"],
+    )]
+    fn resolved_todo_event_keeps_its_todo_while_queued_and_after_delivery(
+        #[case] attachments: Vec<WatchWebQueuedAttachment>,
+        #[case] expected_files: &[&str],
+    ) {
         let sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
         let message_id = "armyknife-action:fixture-message-teal";
         let prompt = WatchWebQueuedPrompt {
@@ -474,7 +503,7 @@ mod tests {
                 resolution: TodoResolution::Rejected,
                 comment: Some("No longer\nneeded.".to_owned()),
             })),
-            attachments: Vec::new(),
+            attachments,
             resolved: false,
             receiver_pid: None,
             sent_at,
@@ -487,7 +516,7 @@ mod tests {
             timestamp: Some(sent_at.to_rfc3339()),
         }];
         let resolved = resolve_transcript_messages(&mut delivered, std::slice::from_ref(&prompt));
-        let expected = serde_json::json!({
+        let mut expected = serde_json::json!({
             "type": "event",
             "kind": "armyknife",
             "text": "The user rejected the to-do: Check the page。 Then the footer. No longer needed.",
@@ -500,6 +529,9 @@ mod tests {
                 "comment": "No longer\nneeded.",
             },
         });
+        if !expected_files.is_empty() {
+            expected["files"] = serde_json::json!(expected_files);
+        }
 
         assert_eq!(
             (

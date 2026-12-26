@@ -127,6 +127,55 @@ export const ImagesAlone: Story = {
   args: { todo: { ...todo, comment: `${image}\n${image}` } },
 }
 
+export const WithFile: Story = {
+  name: 'A comment with a file shows its name below the text',
+  args: {
+    todo: { ...todo, resolution: 'completed', comment: 'From yesterday.' },
+    files: ['sample.csv'],
+  },
+}
+
+export const ImageAndFile: Story = {
+  name: 'The name of a file follows the image',
+  args: {
+    todo: { ...todo, comment: `It came out in this order.\n\n${image}` },
+    files: ['sample.csv'],
+  },
+}
+
+export const LongCommentWithFile: Story = {
+  name: 'The name of a file has space above it under the fold button',
+  args: {
+    todo: { ...todo, seq: 6, comment: longComment },
+    files: ['sample.csv'],
+  },
+}
+
+export const FileAlone: Story = {
+  name: 'A file without a comment shows its name right below the strip',
+  args: { todo: { ...todo, comment: null }, files: ['sample.csv'] },
+}
+
+export const TwoFiles: Story = {
+  name: 'Two files take a row each and a long name wraps',
+  args: {
+    todo: { ...todo, comment: null },
+    files: [
+      'sample.csv',
+      'a-fictional-report-with-a-very-long-name-that-does-not-fit-on-a-single-row-of-the-record-on-any-screen.txt',
+    ],
+  },
+}
+
+export const PhoneWithFile: Story = {
+  name: 'A file on a phone is listed in the larger text of the record',
+  args: {
+    isMobile: true,
+    todo: { ...todo, comment: 'From yesterday.' },
+    files: ['sample.csv'],
+  },
+}
+
 export const Phone: Story = {
   name: 'A record on a phone is wider with larger text and a taller button',
   args: {

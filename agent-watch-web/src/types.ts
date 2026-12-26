@@ -260,6 +260,8 @@ export type ChatItem =
       targets?: UntilDoneTarget[]
       setAt?: string
       todo?: TodoResolutionRecord
+      // Names of the attachments of a to-do answer that are not images.
+      files?: string[]
     }
   | {
       type: 'file_attachment'

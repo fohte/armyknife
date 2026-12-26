@@ -1082,6 +1082,7 @@ mod tests {
                     resolution: TodoResolution::Rejected,
                     comment: Some(comment),
                 },
+                files: Vec::new(),
             }],
             ..ConversationResponse::default()
         };

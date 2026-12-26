@@ -1013,3 +1013,22 @@ it.each([
     ),
   ).toEqual(expected)
 })
+
+it.each([
+  { name: 'names', files: ['sample.csv'], expected: true },
+  { name: 'a number', files: [1], expected: false },
+  { name: 'a single name', files: 'sample.csv', expected: false },
+])('validates the files of an event item: $name', ({ files, expected }) => {
+  expect(
+    isConversationResponse(
+      response({
+        type: 'event',
+        kind: 'armyknife',
+        text: 'The user rejected the to-do: Check the page.',
+        failed: false,
+        todo: todoResolution,
+        files,
+      }),
+    ),
+  ).toEqual(expected)
+})
