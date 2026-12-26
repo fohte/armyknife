@@ -114,7 +114,7 @@
 
 .pending-cards-group-heading {
   position: sticky;
-  z-index: 1;
+  z-index: var(--layer-raised);
   top: 0;
   display: flex;
   min-height: 28px;
@@ -236,7 +236,7 @@ a.pending-cards-group-heading {
 /* The title stays while the card scrolls. */
 .pending-card-item-top {
   position: sticky;
-  z-index: 1;
+  z-index: var(--layer-raised);
   top: 0;
   display: flex;
   flex-direction: column;
