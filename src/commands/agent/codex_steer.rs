@@ -1068,7 +1068,7 @@ mod tests {
     #[test]
     fn start_turn_uses_a_fresh_response_timeout() -> anyhow::Result<()> {
         let (mut client, mut server_socket) = connected_client_and_server()?;
-        // Sent before the client waits, so the short timeout does not cover the thread startup.
+        // Sent before spawning the server, so its scheduling delay does not count against the wait.
         server_socket.send(thread_started_message())?;
         let server = std::thread::spawn(move || -> anyhow::Result<(Value, Value, Value, Value)> {
             let mut socket = server_socket;
