@@ -606,21 +606,14 @@ mod tests {
     #[case::codex_id_without_saved_engine(
         "00000000-0000-7000-8000-000000000001",
         None,
-        Some(Engine::Codex),
-        None
+        Some(Engine::Codex)
     )]
     #[case::codex_id_over_saved_engine(
         "00000000-0000-7000-8000-000000000001",
         Some(Engine::Claude),
-        Some(Engine::Codex),
-        None
+        Some(Engine::Codex)
     )]
-    #[case::unknown_engine(
-        "fixture-session",
-        None,
-        None,
-        Some("cannot tell which engine the session belongs to")
-    )]
+    #[case::unknown_engine("fixture-session", None, None)]
     fn recreates_a_missing_record_only_with_a_known_engine(
         sessions_dir: TempDir,
         restored_pane_session: RestoredPaneSession,
@@ -629,7 +622,6 @@ mod tests {
         #[case] session_id: &str,
         #[case] saved_engine: Option<Engine>,
         #[case] expected_engine: Option<Engine>,
-        #[case] expected_warning: Option<&str>,
     ) {
         let pane_session = RestoredPaneSession {
             session_id: session_id.to_string(),
@@ -648,16 +640,19 @@ mod tests {
             .expect("session should load")
             .map(|session| session.engine);
 
+        let expected_warnings = match expected_engine {
+            Some(_) => Vec::new(),
+            None => vec![RestoreWarning::SessionRecordRestoreFailed(
+                "cannot tell which engine the session belongs to".to_string(),
+            )],
+        };
         assert_eq!(
             (plan, engine),
             (
                 PaneRestorePlan {
                     commands: restore_pane_commands("%9", session_id),
                     pause_candidate: None,
-                    warnings: expected_warning
-                        .map(|error| RestoreWarning::SessionRecordRestoreFailed(error.to_string()))
-                        .into_iter()
-                        .collect(),
+                    warnings: expected_warnings,
                 },
                 expected_engine,
             ),

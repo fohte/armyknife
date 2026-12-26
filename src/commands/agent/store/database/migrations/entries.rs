@@ -592,7 +592,12 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 61] = [
     // Codex thread IDs are UUIDv7 and Claude session IDs are UUIDv4.
     MigrationEntry::new(
         "fix_engine_of_codex_sessions",
-        "UPDATE session_store_meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'revision';
+        "UPDATE session_store_meta SET value = CAST(value AS INTEGER) + 1
+            WHERE key = 'revision' AND EXISTS (
+                SELECT 1 FROM sessions
+                WHERE session_id LIKE '________-____-7___-____-____________'
+                    AND CASE WHEN json_valid(data)
+                        THEN json_extract(data, '$.engine') IS NOT 'codex' END);
         UPDATE sessions SET
             data = json_set(data, '$.engine', 'codex'),
             rev = (SELECT CAST(value AS INTEGER) FROM session_store_meta WHERE key = 'revision')
