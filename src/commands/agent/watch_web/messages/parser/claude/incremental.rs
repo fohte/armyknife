@@ -19,6 +19,8 @@ mod render;
 mod tail_window;
 mod window;
 
+pub(in crate::commands::agent::watch_web::messages::parser::claude) use tail_window::visit_prefix_lines_reverse;
+
 use self::continuation::{AppendHistory, classify_append};
 use self::ingest::{RecordOrigin, ingest_record};
 use self::render::ActiveRecordCache;

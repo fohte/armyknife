@@ -78,6 +78,8 @@ mod tagged_message;
 mod transcript_events;
 use self::transcript_path::archived_codex_transcript_path;
 
+pub(in crate::commands::agent) use parser::claude::finished_task_ids;
+
 pub(super) fn registered_background_tasks(session_id: &str) -> Result<Vec<BackgroundTask>> {
     background_tasks::registered_background_tasks(session_id)
 }
