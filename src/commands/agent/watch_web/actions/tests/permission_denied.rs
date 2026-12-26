@@ -246,11 +246,15 @@ async fn concurrent_retries_send_the_operation_only_once(action_context: ActionC
             .await
             .unwrap()
     });
-    // Without the lock the second request finishes, which ends the wait too.
-    while std::sync::Arc::strong_count(&retry_lock) < 3 && !second.is_finished() {
-        tokio::task::yield_now().await;
-    }
-    let second_waited_for_first = !second.is_finished();
+    // Bounded, because without the lock the second request can block elsewhere and never finish.
+    let second_settled = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while std::sync::Arc::strong_count(&retry_lock) < 3 && !second.is_finished() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .is_ok();
+    let second_waited_for_first = second_settled && !second.is_finished();
     let sent_before_first_completed = action_context.runtime.calls.lock().unwrap().len();
     let _ = release_message.send(());
 
