@@ -445,54 +445,63 @@ it('shows an em dash when a task has no priority', () => {
   ).toBe('P— · 1 session')
 })
 
-it('shows the five designed commands without subtitles', () => {
-  renderPalette()
+it.each([
+  ['before anything is typed', undefined],
+  ['in a search', 's'],
+  ['in the Commands scope', '>'],
+])(
+  'shows the five designed commands with their descriptions %s',
+  (_label, initialQuery) => {
+    renderPalette({ initialQuery })
 
-  const getActual = () => ({
-    commands: Array.from(
-      container.querySelectorAll('.command-palette-item[data-tone="command"]'),
-    ).map((item) => ({
-      icon: item.querySelector('.command-palette-status')?.textContent,
-      title: item.querySelector('.command-palette-item-heading strong')
-        ?.textContent,
-      subtitle: item.querySelector('.command-palette-item-subtitle')
-        ?.textContent,
-    })),
-    scopes: Array.from(container.querySelectorAll('[role="tab"]')).map(
-      (tab) => tab.textContent,
-    ),
-  })
-  expect(getActual()).toEqual({
-    commands: [
-      {
-        icon: '+',
-        title: 'New session',
-        subtitle: undefined,
-      },
-      {
-        icon: '›',
-        title: 'Close all done',
-        subtitle: undefined,
-      },
-      {
-        icon: '›',
-        title: 'Restart all sessions now',
-        subtitle: undefined,
-      },
-      {
-        icon: '›',
-        title: 'Restart all sessions when idle',
-        subtitle: undefined,
-      },
-      {
-        icon: '›',
-        title: 'Cancel all scheduled restarts',
-        subtitle: undefined,
-      },
-    ],
-    scopes: ['All', 'Sessions', 'tq tasks #', 'Projects @', 'Commands >'],
-  })
-})
+    const getActual = () => ({
+      commands: Array.from(
+        container.querySelectorAll(
+          '.command-palette-item[data-tone="command"]',
+        ),
+      ).map((item) => ({
+        icon: item.querySelector('.command-palette-status')?.textContent,
+        title: item.querySelector('.command-palette-item-heading strong')
+          ?.textContent,
+        subtitle: item.querySelector('.command-palette-item-subtitle')
+          ?.textContent,
+      })),
+      scopes: Array.from(container.querySelectorAll('[role="tab"]')).map(
+        (tab) => tab.textContent,
+      ),
+    })
+    expect(getActual()).toEqual({
+      commands: [
+        {
+          icon: '+',
+          title: 'New session',
+          subtitle: 'Start Claude Code or Codex in a directory',
+        },
+        {
+          icon: '›',
+          title: 'Close all done',
+          subtitle: 'Close every done session',
+        },
+        {
+          icon: '›',
+          title: 'Restart all sessions now',
+          subtitle: 'Restart every live session immediately',
+        },
+        {
+          icon: '›',
+          title: 'Restart all sessions when idle',
+          subtitle: 'Restart every live session after it becomes idle',
+        },
+        {
+          icon: '›',
+          title: 'Cancel all scheduled restarts',
+          subtitle: 'Cancel every restart scheduled for when idle',
+        },
+      ],
+      scopes: ['All', 'Sessions', 'tq tasks #', 'Projects @', 'Commands >'],
+    })
+  },
+)
 
 it('switches the scope with Tab and shows each scope prefix on its tab', async () => {
   renderPalette()
@@ -798,7 +807,7 @@ it.each([
       ),
     ).toEqual([
       { title: 'Close this session', subtitle },
-      { title: 'Close all done', subtitle: null },
+      { title: 'Close all done', subtitle: 'Close every done session' },
     ])
   },
 )

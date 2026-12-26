@@ -100,7 +100,7 @@ export const SessionResult: Story = {
 }
 
 export const Command: Story = {
-  name: 'A command row shows only its label',
+  name: 'A command row shows its description under its label',
   args: {
     groups: [
       {
