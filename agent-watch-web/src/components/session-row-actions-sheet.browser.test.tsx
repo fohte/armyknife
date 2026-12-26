@@ -106,7 +106,7 @@ it.each<{
     change: { category: 'later', kind: null },
     state: 'Later',
     color: 'rgb(161, 161, 170)',
-    radius: square,
+    radius: '50%',
     close: 'Close session…',
   },
   {

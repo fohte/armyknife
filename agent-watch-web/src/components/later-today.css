@@ -197,12 +197,19 @@
   font-size: 15px;
 }
 
-.later-menu-mobile-session-title {
-  overflow: hidden;
-  margin: 4px 0 10px;
-  padding: 0 16px;
-  color: var(--aw-text-secondary);
+.later-menu-mobile-session {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 16px 10px;
   font-size: 13px;
+}
+
+.later-menu-mobile-session-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--aw-text-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

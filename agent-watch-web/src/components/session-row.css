@@ -66,7 +66,9 @@
   background: currentColor;
 }
 
-.session-row-status.category-in_progress .session-row-status-mark {
+.session-row-status.category-in_progress .session-row-status-mark,
+.session-row-status--confirmation:is(.category-waiting, .category-later)
+  .session-row-status-mark {
   border-radius: 50%;
 }
 
