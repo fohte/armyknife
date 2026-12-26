@@ -16,9 +16,9 @@ use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCach
 mod blockers;
 pub(super) use blockers::is_canonical_github_blocker_url;
 mod until_done;
-#[cfg(test)]
-use self::blockers::{LinkedTqTask, TqOperation};
-use self::blockers::{LiveTqBlockerOperations, TqBlockerOperations};
+pub(super) use self::blockers::{
+    LinkedTqTask, LiveTqBlockerOperations, TqBlockerOperations, TqOperation, saved_primary_task_id,
+};
 
 #[derive(Clone)]
 struct SessionStateStore {

@@ -18,10 +18,12 @@ use crate::infra::process;
 
 mod blockers;
 mod checklist;
+mod session_task;
 mod task_query;
 
 pub use blockers::{TqGithubBlocker, TqGithubBlockerRef, TqTaskBlocker};
 pub use checklist::{TqChecklist, TqChecklistItem, TqGithubLink, TqTaskState};
+pub use session_task::TqCreatedTask;
 
 const PROJECT_LIST_ARGS: &[&str] = &["project", "list", "--context", "all", "--status", "all"];
 const SESSION_ARCHIVE_ARGS: &[&str] = &["session", "archive"];
@@ -365,7 +367,13 @@ fn build_alert_task_args(title: &str, description: &str) -> Vec<String> {
 fn run_tq_command(args: &[String]) -> Result<std::process::Output> {
     let mut command = ExternalTool::Tq.command();
     command.args(args);
+    run_prepared_tq_command(command, args)
+}
 
+fn run_prepared_tq_command(
+    command: std::process::Command,
+    args: &[String],
+) -> Result<std::process::Output> {
     let output = process::run_with_timeout(command, TQ_COMMAND_TIMEOUT)
         .map_err(|error| TqError::command_failed(args, error.to_string(), None))?;
 

@@ -53,6 +53,7 @@ pub(super) mod resume;
 pub(super) mod rewind;
 mod runtime;
 mod session_controls;
+mod session_task;
 mod shell_commands;
 mod support;
 mod title;
@@ -112,6 +113,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
         interrupt_locks: InterruptLocks::default(),
         resume_locks: KeyedMutexRegistry::default(),
         session_action_locks,
+        session_tasks: session_task::SessionTaskState::default(),
         resume_pending,
         restart_retries,
         restart_shutdown,
@@ -252,6 +254,7 @@ fn router_with_state(state: ActionState) -> Router {
             "/sessions/{id}/primary-task",
             post(session_controls::set_primary_task),
         )
+        .route("/sessions/{id}/task", post(session_task::set_session_task))
         .route("/sessions/{id}/close", post(close::close))
         .route(
             "/sessions/{id}/pull-requests/{number}/merge",
@@ -278,6 +281,7 @@ struct ActionState {
     interrupt_locks: InterruptLocks,
     resume_locks: KeyedMutexRegistry<String>,
     session_action_locks: SessionActionLocks,
+    session_tasks: session_task::SessionTaskState,
     resume_pending: resume::PendingSessionResumes,
     restart_retries: RestartWhenIdleRetryScheduler,
     restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
@@ -431,6 +435,9 @@ mod tests {
 
     #[path = "interrupt.rs"]
     mod interrupt;
+
+    #[path = "session_task.rs"]
+    mod session_task;
 
     #[derive(Clone)]
     enum FakeCloseFailure {
@@ -977,6 +984,8 @@ mod tests {
         process_is_alive: Arc<Mutex<bool>>,
         current_peer_pid: Arc<Mutex<Option<u32>>>,
         pub(super) session_action_locks: SessionActionLocks,
+        pub(super) session_tasks: super::session_task::SessionTaskState,
+        pub(super) repo_identity: Option<(String, String)>,
         pub(super) command_runs: CommandRuns,
         pub(super) restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
         pub(super) restart_all_liveness_values:
@@ -1040,6 +1049,7 @@ mod tests {
                 interrupt_locks: InterruptLocks::default(),
                 resume_locks: KeyedMutexRegistry::default(),
                 session_action_locks: self.session_action_locks.clone(),
+                session_tasks: self.session_tasks.clone(),
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
@@ -1072,6 +1082,7 @@ mod tests {
                 interrupt_locks: InterruptLocks::default(),
                 resume_locks: KeyedMutexRegistry::default(),
                 session_action_locks: self.session_action_locks.clone(),
+                session_tasks: self.session_tasks.clone(),
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
@@ -1104,6 +1115,7 @@ mod tests {
             pull_request_cache: SessionEnrichmentCache,
         ) -> (Router, ProposalAnswerLocks) {
             let proposal_answer_locks = ProposalAnswerLocks::default();
+            let repo_identity = self.repo_identity.clone();
             let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
@@ -1112,13 +1124,14 @@ mod tests {
                 pull_request_cache,
                 close_checks_inspector: test_close_checks_inspector(),
                 vibe_config: Arc::new(Config::default),
-                repo_identity: Arc::new(|_| None),
+                repo_identity: Arc::new(move |_| repo_identity.clone()),
                 proposal_answer_locks: proposal_answer_locks.clone(),
                 permission_denied_locks: PermissionDeniedLocks::default(),
                 command_runs: self.command_runs.clone(),
                 interrupt_locks: InterruptLocks::default(),
                 resume_locks: KeyedMutexRegistry::default(),
                 session_action_locks: self.session_action_locks.clone(),
+                session_tasks: self.session_tasks.clone(),
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
@@ -1294,6 +1307,8 @@ mod tests {
             process_is_alive: Arc::new(Mutex::new(false)),
             current_peer_pid: Arc::new(Mutex::new(None)),
             session_action_locks: SessionActionLocks::default(),
+            session_tasks: Default::default(),
+            repo_identity: None,
             command_runs: CommandRuns::default(),
             restart_shutdown: None,
             restart_all_liveness_values: Arc::new(Mutex::new(std::collections::HashMap::new())),

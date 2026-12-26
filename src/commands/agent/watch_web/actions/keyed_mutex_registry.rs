@@ -5,22 +5,23 @@ use std::sync::{Arc, Weak};
 use tokio::sync::Mutex;
 
 #[derive(Clone, Default)]
-pub(in crate::commands::agent::watch_web) struct KeyedMutexRegistry<K> {
-    locks: Arc<Mutex<HashMap<K, Weak<Mutex<()>>>>>,
+pub(in crate::commands::agent::watch_web) struct KeyedMutexRegistry<K, V = ()> {
+    // A value lives only while some caller holds its lock.
+    locks: Arc<Mutex<HashMap<K, Weak<Mutex<V>>>>>,
 }
 
-impl<K: Eq + Hash> KeyedMutexRegistry<K> {
+impl<K: Eq + Hash, V: Default> KeyedMutexRegistry<K, V> {
     pub(in crate::commands::agent::watch_web) async fn get_or_create(
         &self,
         key: K,
-    ) -> Arc<Mutex<()>> {
+    ) -> Arc<Mutex<V>> {
         let mut locks = self.locks.lock().await;
         locks.retain(|_, lock| lock.strong_count() > 0);
         if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
             return lock;
         }
 
-        let lock = Arc::new(Mutex::new(()));
+        let lock = Arc::new(Mutex::new(V::default()));
         locks.insert(key, Arc::downgrade(&lock));
         lock
     }

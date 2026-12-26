@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 
 use crate::commands::agent::store;
@@ -10,9 +11,12 @@ use crate::commands::agent::tq_session_tasks::{
 use crate::infra::tq::TqClient;
 use crate::infra::tq::{TqTaskDetails, TqTaskStatus};
 
-pub(super) type TqOperation<T> = Pin<Box<dyn Future<Output = anyhow::Result<T>> + Send + 'static>>;
+pub(in crate::commands::agent::watch_web) type TqOperation<T> =
+    Pin<Box<dyn Future<Output = anyhow::Result<T>> + Send + 'static>>;
 
-pub(super) trait TqBlockerOperations: Send + Sync {
+pub(in crate::commands::agent::watch_web) trait TqBlockerOperations:
+    Send + Sync
+{
     fn find_task_for_session(
         &self,
         session_id: String,
@@ -27,19 +31,19 @@ pub(super) trait TqBlockerOperations: Send + Sync {
     fn remove_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()>;
 }
 
-pub(super) struct BlockerAddition {
+pub(in crate::commands::agent::watch_web) struct BlockerAddition {
     pub(super) targets: Vec<String>,
     pub(super) newly_added_targets: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct LinkedTqTask {
-    pub(super) id: String,
-    pub(super) number: u32,
+pub(in crate::commands::agent::watch_web) struct LinkedTqTask {
+    pub(in crate::commands::agent::watch_web) id: String,
+    pub(in crate::commands::agent::watch_web) number: u32,
 }
 
 #[derive(Clone)]
-pub(super) struct LiveTqBlockerOperations;
+pub(in crate::commands::agent::watch_web) struct LiveTqBlockerOperations;
 
 impl TqBlockerOperations for LiveTqBlockerOperations {
     fn find_task_for_session(
@@ -441,17 +445,20 @@ pub(super) fn load_primary_task_id(
             axum::http::StatusCode::INTERNAL_SERVER_ERROR
         })?,
     };
-    store::watch_web_session_states_from(&sessions_dir)
-        .map_err(|error| {
-            tracing::error!(%error, session_id = %id, "failed to read session task state");
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR
-        })
-        .map(|states| {
-            states
-                .into_iter()
-                .find(|session_state| session_state.session_id == id)
-                .and_then(|session_state| session_state.primary_task_id)
-        })
+    saved_primary_task_id(&sessions_dir, id).map_err(|error| {
+        tracing::error!(%error, session_id = %id, "failed to read session task state");
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+    })
+}
+
+pub(in crate::commands::agent::watch_web) fn saved_primary_task_id(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> anyhow::Result<Option<String>> {
+    Ok(store::watch_web_session_states_from(sessions_dir)?
+        .into_iter()
+        .find(|session_state| session_state.session_id == session_id)
+        .and_then(|session_state| session_state.primary_task_id))
 }
 
 #[cfg(test)]
