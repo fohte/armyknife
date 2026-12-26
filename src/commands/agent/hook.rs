@@ -1444,8 +1444,8 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     // Code has no built-in idle auto-compact, and the resume command it
     // spawns (`claude -r -p "/compact"`) is Claude-CLI-specific.
     //
-    // Skip while any background task launched in this session has not
-    // reported completion: the user is still mid-task even if Claude's
+    // Skip while any background task or subagent launched in this session has
+    // not reported completion: the user is still mid-task even if Claude's
     // main loop went idle (the post-launch Stop is synthetic). Claude Code
     // task IDs are refreshed from `background_tasks`; armyknife's task marker
     // is read from its separate registry for this Stop event.
@@ -1456,12 +1456,13 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
                 session = %session.session_id,
                 reason = "unsupported_engine",
             );
-        } else if !session.pending_bg_task_ids.is_empty() {
+        } else if session.has_pending_bg_tasks() {
             tracing::info!(
                 event = "agent.auto_compact.skipped",
                 session = %session.session_id,
                 reason = "bg_task_pending",
-                pending = session.pending_bg_task_ids.len(),
+                pending_bg_tasks = session.pending_bg_task_ids.len(),
+                pending_agent_tasks = session.pending_agent_task_ids.len(),
             );
         } else {
             let config = cached_hook_config(&config_cache);
@@ -5430,6 +5431,43 @@ mod tests {
 
     fn set_of(ids: &[&str]) -> BTreeSet<String> {
         ids.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[rstest]
+    #[case::nothing_pending("[]", &["task-sess"])]
+    #[case::shell_task(r#"[{"id":"shell-1","type":"shell","status":"running"}]"#, &[])]
+    #[case::subagent_only(r#"[{"id":"task-1","type":"subagent","status":"running"}]"#, &[])]
+    fn stop_schedules_auto_compact_only_without_pending_work(
+        #[case] background_tasks: &str,
+        #[case] expected: &[&str],
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let side_effects = SideEffects {
+            auto_compact: true,
+            auto_compact_calls: Some(calls.clone()),
+            ..SideEffects::none()
+        };
+        let payload = format!(
+            r#"{{"session_id":"task-sess","cwd":"/tmp/test","background_tasks":{background_tasks}}}"#
+        );
+        let input: HookInput = serde_json::from_str(&payload).expect("valid JSON");
+
+        temp_env::with_vars(
+            [("ARMYKNIFE_AGENT__AUTO_COMPACT__ENABLED", Some("true"))],
+            || {
+                process_hook_event_impl_with_instruction(
+                    HookEvent::Stop,
+                    input,
+                    temp_dir.path(),
+                    &side_effects,
+                    None,
+                )
+            },
+        )
+        .expect("hook should succeed");
+
+        assert_eq!(*calls.lock().expect("lock"), expected);
     }
 
     #[rstest]

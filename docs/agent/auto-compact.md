@@ -48,7 +48,7 @@ jq -c 'select(.session == "sample-session")' "$LOG"
 ```
 
 - If no `agent.auto_compact.spawn` record appears after a Stop, verify the Stop hook registration in [session tracking setup](session-tracking.md#setup) and check that `ARMYKNIFE_SKIP_HOOKS` is not suppressing it.
-- A `skipped` record with `reason=disabled` means auto-compact was disabled when the hook ran. `reason=bg_task_pending` is expected while a background task is still active; the next genuine Stop event gets another chance to schedule compaction.
+- A `skipped` record with `reason=disabled` means auto-compact was disabled when the hook ran. `reason=bg_task_pending` is expected while a background task or subagent is still active; the next genuine Stop event gets another chance to schedule compaction.
 - If the worker was spawned but no schedule start appears, inspect the spawn failure record.
 - If `agent.auto_compact.schedule.armed` appears without `agent.auto_compact.schedule.decision`, check for `agent.auto_compact.schedule.exit` with `reason=preempted`; a newer Stop replaced that timer.
 - When the decision is not `Compact`, inspect it alongside the immediately preceding `agent.auto_compact.schedule.inputs` record. A non-`Stopped` status means the session resumed or otherwise left the stopped state; `BgTaskPending` means background work remains; `BranchMerged` means the branch is merged; `UserTyping` means the prompt input changed during the wait. `BelowThreshold` usually means `context_tokens` is below `min_context_tokens`; a missing `context_tokens` means the transcript or usage record could not be read.
