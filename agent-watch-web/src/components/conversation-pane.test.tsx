@@ -14863,6 +14863,7 @@ it('opens the draft session tab from the review band in one click', async () => 
       <ConversationPane
         session={{
           ...session,
+          kind: 'Review',
           reviewDocumentIds: ['fixture-review-document'],
           webUis: [],
         }}
