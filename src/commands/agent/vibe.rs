@@ -47,7 +47,12 @@ pub(crate) fn state_for_with_ancestor_loader(
     let ancestor = inherited_vibe_ancestor_from(session, load_ancestor);
     if session.vibe_enabled {
         // The session's own setting decides the mode, so an unreadable ancestor must not fail it.
-        let parent_title = ancestor.ok().flatten().as_ref().map(ancestor_title);
+        let parent_title = ancestor
+            .inspect_err(|error| tracing::warn!(%error, "failed to load a vibe ancestor"))
+            .ok()
+            .flatten()
+            .as_ref()
+            .map(ancestor_title);
         return Ok(VibeState::Enabled { parent_title });
     }
     Ok(match ancestor? {
@@ -451,6 +456,33 @@ mod tests {
             .unwrap(),
             expected,
         );
+    }
+
+    #[rstest]
+    #[case::own_setting_decides(true, Some(VibeState::Enabled { parent_title: None }))]
+    #[case::inheritance_unknown(false, None)]
+    fn state_for_with_an_unreadable_ancestor(
+        #[case] explicit: bool,
+        #[case] expected: Option<VibeState>,
+    ) {
+        let config: Config = serde_yaml::from_str(indoc! {"
+            orgs:
+              example-org:
+                vibe: true
+        "})
+        .unwrap();
+        let mut current_session = session("fixture-session", &["fixture-parent"], explicit);
+        current_session.launched_with_vibe = true;
+
+        let state = state_for_with_ancestor_loader(
+            &current_session,
+            Some(("example-org", "example-repo")),
+            &config,
+            |_| Err(anyhow::anyhow!("unreadable")),
+            |ancestor| ancestor.session_id.clone(),
+        );
+
+        assert_eq!(state.ok(), expected);
     }
 
     #[rstest]

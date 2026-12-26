@@ -47,7 +47,7 @@ export function vibeModeIsOn(mode: VibeMode) {
   return mode.mode === 'enabled' || mode.mode === 'inherited'
 }
 
-// The bolt beside a session's title, where no text says which parent is involved.
+// For the conversation header's bolt: no visible text there names the parent.
 export function vibeModeTitleMarkLabel(mode: VibeMode) {
   if (mode.mode === 'inherited') {
     return `${vibeModeLabel(mode)}, from ${mode.parentTitle}`
