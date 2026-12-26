@@ -214,6 +214,11 @@
   margin-left: 0;
 }
 
+/* `display: none` would stop the live region from announcing the next status. */
+.session-review-panel[data-size='phone'] .review-document-status:empty {
+  position: absolute;
+}
+
 .session-review-panel[data-size='phone'] .review-document-editor-unsaved {
   font-size: 12.5px;
 }

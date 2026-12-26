@@ -701,6 +701,40 @@ it.each([
   },
 )
 
+it('aligns Finish with its explanation on a phone without a status', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <div
+        className="session-review-panel"
+        data-size="phone"
+        style={{ width: '390px', height: '844px', display: 'flex' }}
+      >
+        <ReviewDocumentPanel
+          summary={plainDraft}
+          frontmatter={{}}
+          body="Example draft body"
+          isMobile
+        />
+      </div>,
+    ),
+  )
+
+  const offsets = () => {
+    const finish = container
+      .querySelector('.review-document-finish')
+      ?.getBoundingClientRect()
+    const help = container
+      .querySelector('.review-document-direct-help')
+      ?.getBoundingClientRect()
+    return finish === undefined || help === undefined
+      ? null
+      : { left: finish.left - help.left, right: finish.right - help.right }
+  }
+
+  expect(offsets()).toEqual({ left: 0, right: 0 })
+})
+
 it('shows a save conflict error in the desktop direct action footer', () => {
   root = createRoot(container)
   act(() =>
