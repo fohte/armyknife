@@ -36,7 +36,7 @@ export function useSessionReplyComposer({
     externalSending,
     onAction,
   })
-  const isTurnRunning = session.isTurnRunning === true
+  const isTurnRunning = session.activityStatus === 'working'
   const input = useConversationPaneInput({
     isMobile,
     canInterrupt: actions?.interrupt === true,

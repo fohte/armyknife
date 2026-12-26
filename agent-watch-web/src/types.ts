@@ -112,8 +112,7 @@ export type Session = {
   isSweepSignaled?: boolean
   isPaused: boolean
   restartWhenIdle?: boolean
-  // The main turn is running. Background tasks alone leave it absent.
-  isTurnRunning?: boolean
+  // 'working' means the main turn is running. Background tasks alone leave it 'stopped'.
   activityStatus?: 'working' | 'waiting' | 'stopped'
   waitingReason?: string | null
   waitingForBackgroundTasks?: boolean

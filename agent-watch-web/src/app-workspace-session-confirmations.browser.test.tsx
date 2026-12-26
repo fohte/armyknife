@@ -32,7 +32,7 @@ const stoppedSession: Session = {
   ...session,
   category: 'waiting',
   kind: null,
-  activityStatus: 'working',
+  activityStatus: 'stopped',
   waitingForBackgroundTasks: true,
 }
 
@@ -48,6 +48,10 @@ const questionBody =
 const shortcuts = '↵ Close session · Esc Cancel'
 const oneMore = 'This is still running too. Closing also stops it.'
 const severalMore = 'These are still running too. Closing also stops them.'
+const stillWorking =
+  'It is still working too. Closing also stops the work in progress.'
+const laterBody =
+  'You set it aside for later. Closing ends the session, and it leaves Later.'
 const oneListed = ['Background tasks (1)', 'Run the sample benchmark4m 10s']
 const counted = ['Background tasks (1)', '', 'Subagents (1)', '']
 
@@ -167,9 +171,12 @@ it('reads a working session that reports no counts', async () => {
 
   const snapshot = () => ({ loading, loaded: dialog(), urls: requestedUrls() })
   expect(snapshot()).toEqual({
-    loading: { paragraphs: [questionBody, shortcuts], running: [] },
+    loading: {
+      paragraphs: [questionBody, stillWorking, shortcuts],
+      running: [],
+    },
     loaded: {
-      paragraphs: [questionBody, oneMore, shortcuts],
+      paragraphs: [questionBody, stillWorking, oneMore, shortcuts],
       running: oneListed,
     },
     urls: ['/api/sessions/sample-session/messages?limit=100'],
@@ -290,3 +297,59 @@ it.each([
 
   expect(dialog()).toEqual(expected)
 })
+
+it.each([
+  {
+    name: 'a session that needs action while working',
+    closing: { ...idleSession, activityStatus: 'working' as const },
+    paragraphs: [questionBody, stillWorking, shortcuts],
+  },
+  {
+    name: 'a Later session while working',
+    closing: {
+      ...idleSession,
+      category: 'later' as const,
+      activityStatus: 'working' as const,
+    },
+    paragraphs: [laterBody, stillWorking, shortcuts],
+  },
+  {
+    name: 'a working session with tasks left',
+    closing: { ...session, activityStatus: 'working' as const },
+    paragraphs: [questionBody, stillWorking, severalMore, shortcuts],
+  },
+  {
+    name: 'a session in progress',
+    closing: {
+      ...idleSession,
+      category: 'in_progress' as const,
+      kind: null,
+      activityStatus: 'working' as const,
+    },
+    paragraphs: [
+      'It is working now. Closing stops the work in progress and ends the session.',
+      '↵ Stop and close · Esc Cancel',
+    ],
+  },
+  {
+    name: 'a stopped session',
+    closing: { ...idleSession, activityStatus: 'stopped' as const },
+    paragraphs: [questionBody, shortcuts],
+  },
+  {
+    name: 'a working session without a terminal pane',
+    closing: {
+      ...idleSession,
+      activityStatus: 'working' as const,
+      canOpenInTerminal: false,
+    },
+    paragraphs: [questionBody, shortcuts],
+  },
+])(
+  'says that closing also stops a running turn for $name',
+  ({ closing, paragraphs }) => {
+    open(closing)
+
+    expect(dialog().paragraphs).toEqual(paragraphs)
+  },
+)

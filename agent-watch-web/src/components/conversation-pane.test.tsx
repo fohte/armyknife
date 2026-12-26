@@ -13258,7 +13258,7 @@ it('shows elapsed time for a waiting background task', () => {
     {
       ...session,
       category: 'waiting',
-      activityStatus: 'working',
+      activityStatus: 'stopped',
       waitingForBackgroundTasks: true,
     },
     undefined,
@@ -13299,7 +13299,7 @@ it('shows background task descriptions and elapsed times on mobile', () => {
     {
       ...session,
       category: 'waiting',
-      activityStatus: 'working',
+      activityStatus: 'stopped',
       waitingForBackgroundTasks: true,
       elapsedSeconds: 92,
     },

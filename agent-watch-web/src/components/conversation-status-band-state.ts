@@ -142,9 +142,7 @@ export function getConversationStatusBandState({
   const isWaitingForUser = session.category === 'needs_action'
   const isWaitingForExternalWork =
     session.category === 'waiting' && session.activityStatus === 'waiting'
-  const isWorking =
-    session.category === 'in_progress' &&
-    (session.activityStatus === 'working' || session.activityStatus == null)
+  const isWorking = session.category === 'in_progress'
 
   if (isCompacting && !(isWorking && activeTool !== undefined)) {
     const mark = compactingMark(session)

@@ -178,6 +178,12 @@ export function SessionCloseConfirmation({
         <span>{copy.state}</span>
         <strong title={session.title}>{session.title}</strong>
       </div>
+      {/* The copy of the other states does not say that closing stops a running turn. */}
+      {session.category !== 'in_progress' &&
+      session.activityStatus === 'working' &&
+      session.canOpenInTerminal !== false ? (
+        <p>It is still working too. Closing also stops the work in progress.</p>
+      ) : null}
       {runningWork === undefined ? null : (
         <>
           {isStopped || runningCount === 0 ? null : (

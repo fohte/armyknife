@@ -162,7 +162,7 @@ const statusCases: StatusCase[] = [
       session: {
         ...session,
         category: 'waiting' as const,
-        activityStatus: 'working' as const,
+        activityStatus: 'stopped' as const,
         waitingForBackgroundTasks: true,
       },
       backgroundTasks,
@@ -512,13 +512,6 @@ const statusCases: StatusCase[] = [
     },
     expected: { kind: 'waiting', detail: 'Waiting for a sample check' },
   },
-  {
-    name: 'stopped',
-    input: {
-      session: { ...session, activityStatus: 'stopped' as const },
-    },
-    expected: null,
-  },
 ]
 
 it.each(statusCases)(
@@ -792,7 +785,7 @@ it.each([
   {
     name: 'no registered wait',
     category: 'waiting' as const,
-    activityStatus: 'working' as const,
+    activityStatus: 'stopped' as const,
     targets: [],
     waitingReason: null,
     expected: { kind: 'background-tasks', detail: 'Check the sample build' },

@@ -38,10 +38,7 @@ export function getSessionCloseCopy(
     }
   }
 
-  if (
-    isWaitingWithBackgroundTasks ||
-    (session.category === 'in_progress' && session.activityStatus === 'working')
-  ) {
+  if (isWaitingWithBackgroundTasks || session.category === 'in_progress') {
     const hasNoTerminalPane = session.canOpenInTerminal === false
 
     return {
