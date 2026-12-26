@@ -149,21 +149,17 @@ pub(crate) fn cancel_handed_over(sessions_dir: &Path, session_id: &str, id: i64)
 /// revision alone.
 fn apply_cancel(sessions_dir: &Path, session_id: &str, id: i64, update: &str) -> Result<bool> {
     let mut connection = connection(sessions_dir, session_id)?;
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let updated = transaction.execute(update, params![session_id, id])? == 1;
-    if updated {
-        // Makes other screens refetch the conversation.
-        super::bump_session_revision_if_present(&transaction, session_id)?;
-    }
-    let cancelled = updated
-        || transaction.query_row(
+    let updated = write_shown(&mut connection, session_id, |connection| {
+        connection.execute(update, params![session_id, id])
+    })?;
+    // A cancelled message never leaves that state, so this check cannot race another write.
+    Ok(updated == 1
+        || connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM watch_web_queued_prompt
              WHERE session_id = ?1 AND id = ?2 AND hold_state = 'cancelled')",
             params![session_id, id],
             |row| row.get(0),
-        )?;
-    transaction.commit()?;
-    Ok(cancelled)
+        )?)
 }
 
 /// Records that the agent is reading a message. `false` when it was cancelled first.
