@@ -192,6 +192,67 @@ pub(crate) fn take_resend_request(
     Ok(request)
 }
 
+/// Records on a cancelled message that the hook refused it.
+pub(crate) fn record_refusal(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+    prompt_id: &str,
+    refused_at: DateTime<Utc>,
+) -> Result<()> {
+    connection(sessions_dir, session_id)?.execute(
+        "UPDATE watch_web_queued_prompt SET refused_at = ?3, refused_prompt_id = ?4
+         WHERE session_id = ?1 AND message_id = ?2",
+        params![session_id, message_id, refused_at.to_rfc3339(), prompt_id],
+    )?;
+    Ok(())
+}
+
+/// Takes every recorded refusal of the session: when, and under which `prompt_id`.
+pub(crate) fn take_refusals(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<Vec<(DateTime<Utc>, String)>> {
+    let connection = connection(sessions_dir, session_id)?;
+    let refusals = connection
+        .prepare(
+            "SELECT refused_at, refused_prompt_id FROM watch_web_queued_prompt
+             WHERE session_id = ?1 AND refused_at IS NOT NULL",
+        )?
+        .query_map([session_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !refusals.is_empty() {
+        connection.execute(
+            "UPDATE watch_web_queued_prompt SET refused_at = NULL, refused_prompt_id = NULL
+             WHERE session_id = ?1",
+            [session_id],
+        )?;
+    }
+    refusals
+        .into_iter()
+        .map(|(at, prompt_id)| {
+            let at = DateTime::parse_from_rfc3339(&at)?.with_timezone(&Utc);
+            Ok((at, prompt_id))
+        })
+        .collect()
+}
+
+/// Whether any message of the session, cancelled or not, was sent at exactly `at`.
+pub(crate) fn any_sent_at(
+    sessions_dir: &Path,
+    session_id: &str,
+    at: DateTime<Utc>,
+) -> Result<bool> {
+    Ok(connection(sessions_dir, session_id)?.query_row(
+        "SELECT EXISTS (SELECT 1 FROM watch_web_queued_prompt
+         WHERE session_id = ?1 AND sent_at = ?2)",
+        params![session_id, at.to_rfc3339()],
+        |row| row.get(0),
+    )?)
+}
+
 /// Marks every held message undelivered, for a session that will not become idle again.
 pub(crate) fn give_up(sessions_dir: &Path, session_id: &str) -> Result<()> {
     connection(sessions_dir, session_id)?.execute(

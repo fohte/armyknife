@@ -1,7 +1,9 @@
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 
-use crate::commands::agent::peer_message::task_notification_envelope;
+use crate::commands::agent::peer_message::{
+    is_answer_waiting_messages, task_notification_envelope,
+};
 
 use super::super::super::super::ToolFailure;
 use super::super::super::{
@@ -40,7 +42,10 @@ impl ClaudeParserState {
                     .and_then(|attachment| attachment.get("prompt"))
                 {
                     let (text, images) = user_content(Some(prompt));
-                    if !text.is_empty() || !images.is_empty() {
+                    // A hidden prompt must not split the tool group it arrives in.
+                    if (!text.is_empty() || !images.is_empty())
+                        && !is_answer_waiting_messages(&text)
+                    {
                         effects.push(ClaudeEffect::FlushTools);
                         effects.push(ClaudeEffect::Inbound {
                             record: classifier_record(record),
@@ -110,7 +115,9 @@ impl ClaudeParserState {
                         }
                     }
                     let (text, images) = user_content(message.get("content"));
-                    if !text.is_empty() || !images.is_empty() {
+                    if (!text.is_empty() || !images.is_empty())
+                        && !is_answer_waiting_messages(&text)
+                    {
                         effects.push(ClaudeEffect::FlushTools);
                         effects.push(ClaudeEffect::Inbound {
                             record: classifier_record(record),

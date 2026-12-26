@@ -448,8 +448,10 @@ mod tests {
     use chrono::{DateTime, Utc};
     use indoc::{formatdoc, indoc};
     use rstest::rstest;
+    use serde_json::json;
 
     use super::super::claude::ParserAdditions;
+    use crate::commands::agent::peer_message::ANSWER_WAITING_MESSAGES;
     use crate::commands::agent::store::{
         WatchWebPromptHold, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
     };
@@ -534,6 +536,59 @@ mod tests {
         let (messages, _, resolved_ids) = parse_with_saved_prompts(transcript, &prompts, None);
 
         assert_eq!((messages, resolved_ids), (expected, Vec::new()));
+    }
+
+    #[rstest]
+    #[case::waiting_in_the_queue(json!({
+        "type": "queue-operation",
+        "operation": "enqueue",
+        "content": ANSWER_WAITING_MESSAGES,
+    }))]
+    #[case::starting_a_turn(json!({
+        "type": "user",
+        "isMeta": true,
+        "origin": {"kind": "peer", "from": "unknown"},
+        "message": {"content": formatdoc! {"
+            Another Claude session sent a message:
+            {ANSWER_WAITING_MESSAGES}
+
+            This came from another Claude session, a fictional notice."
+        }},
+    }))]
+    #[case::read_inside_a_turn(json!({
+        "attachment": {
+            "type": "queued_command",
+            "origin": {"kind": "peer", "from": "unknown"},
+            "prompt": ANSWER_WAITING_MESSAGES,
+        },
+    }))]
+    fn the_request_for_replies_never_shows(#[case] request: serde_json::Value) {
+        // Two tool calls that show as one group unless something comes between them.
+        let tool_use = |id: &str| {
+            json!({
+                "type": "assistant",
+                "message": {"content": [{
+                    "type": "tool_use",
+                    "id": id,
+                    "name": "Read",
+                    "input": {"file_path": "fixture/source.rs"},
+                }]},
+            })
+        };
+        let (first, second) = (tool_use("fixture-tool-1"), tool_use("fixture-tool-2"));
+
+        let with_request = formatdoc! {"
+            {first}
+            {request}
+            {second}"};
+        let without_request = formatdoc! {"
+            {first}
+            {second}"};
+
+        assert_eq!(
+            parse_with_saved_prompts(&with_request, &[], None),
+            parse_with_saved_prompts(&without_request, &[], None),
+        );
     }
 
     #[rstest]

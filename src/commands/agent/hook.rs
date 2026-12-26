@@ -1257,6 +1257,14 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     remember_persistent_skill_session(&config_cache, &session);
     drop(session_lock);
 
+    if event == HookEvent::UserPromptSubmit && input.agent_id.is_none() {
+        watch_web::answer_waiting_messages(
+            sessions_dir,
+            &input,
+            side_effects.prompt_resender.as_deref(),
+        );
+    }
+
     if event == HookEvent::SessionStart && input.source.as_deref() == Some("resume") {
         store::clear_session_closed_from(sessions_dir, &session.session_id)?;
     }
