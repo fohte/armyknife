@@ -16,21 +16,20 @@ import { PendingTitle, PendingTitleScope } from '#components/pending-card-title'
 import {
   isLater,
   kindOf,
-  listedCards,
   pendingGroups,
   pendingItems,
-  pendingReviews,
   senderOf,
 } from '#components/pending-cards-model'
 import type { PermissionRequestIdentity } from '#components/permission-card'
 import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
-import { useSessionElapsedStore } from '#components/session-elapsed-context'
+import { useListedPendingItems } from '#components/use-listed-pending-items'
 import { usePendingCardSelection } from '#components/use-pending-card-selection'
 import {
   keepFieldFocused,
   useKeptFocus,
   useRevealedField,
 } from '#components/use-pending-cards-layout'
+import { WorkingElapsedTime } from '#components/working-elapsed-time'
 import { useFocusedTextFieldWithin } from '#mobile-layout'
 import type { PendingCard, Session, SessionActions } from '#types'
 
@@ -43,6 +42,8 @@ type PendingCardsProps = {
   pendingCardOperationKeys?: readonly string[]
   isMobile: boolean
   hiddenReviews?: boolean
+  // Says that a turn runs and for how long, in place of the Working band.
+  showsWorking?: boolean
   // Starts with the titles shown, or the only item.
   defaultOpen?: boolean
   // Starts with this item shown.
@@ -76,9 +77,10 @@ export function PendingCards({
   session,
   sessions,
   cards,
-  pendingCardOperationKeys = [],
+  pendingCardOperationKeys,
   isMobile,
-  hiddenReviews = false,
+  hiddenReviews,
+  showsWorking = false,
   defaultOpen = false,
   defaultItemKey,
   defaultTypingIn,
@@ -96,16 +98,15 @@ export function PendingCards({
 }: PendingCardsProps) {
   const sessionConversationKeyboardActive =
     useSessionConversationKeyboardActive()
-  const elapsedStore = useSessionElapsedStore()
-  const reviews = hiddenReviews
-    ? []
-    : pendingReviews(sessions, session.id, elapsedStore)
+  const { reviews, listed: oldestFirst } = useListedPendingItems({
+    session,
+    sessions,
+    cards,
+    pendingCardOperationKeys,
+    hiddenReviews,
+  })
   const rootRef = useRef<HTMLDivElement>(null)
   const allItems = pendingItems(cards, reviews)
-  const oldestFirst = pendingItems(
-    listedCards(cards, pendingCardOperationKeys),
-    reviews,
-  )
   const groups = pendingGroups(oldestFirst)
   // In the order of the list, which answering follows.
   const items = groups.flatMap((group) => group.items)
@@ -275,8 +276,19 @@ export function PendingCards({
             · {String(later.length)} later
           </span>
         ) : null}
+        {showsWorking ? (
+          <span className="pending-cards-working">
+            <span className="pending-cards-working-dot" aria-hidden="true" />
+            <span className="sr-only">Working</span>
+            <WorkingElapsedTime
+              elapsedSeconds={session.elapsedSeconds}
+              sessionId={session.id}
+            />
+          </span>
+        ) : null}
         <span className="pending-cards-toggle">
-          {shown ? 'Hide' : 'Show'}{' '}
+          {/* The phone says it with the mark and `aria-expanded`. */}
+          {isMobile ? null : shown ? 'Hide ' : 'Show '}
           <span aria-hidden="true">{shown ? '▾' : '▴'}</span>
         </span>
       </Button>

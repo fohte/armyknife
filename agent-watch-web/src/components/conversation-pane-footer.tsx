@@ -6,6 +6,7 @@ import { ConversationStatusBand } from '#components/conversation-status-band'
 import { MessageComposer } from '#components/message-composer'
 import { PendingCards } from '#components/pending-cards'
 import { SessionUsageRow } from '#components/session-usage-row'
+import { useListedPendingItems } from '#components/use-listed-pending-items'
 import type { useSessionReplyComposer } from '#components/use-session-reply-composer'
 
 type StatusBandProps = ComponentProps<typeof ConversationStatusBand>
@@ -69,6 +70,30 @@ export function ConversationPaneFooter({
   const { usage } = useAgentUsageContext()
   const sessionUsage =
     usage?.sessions.find((entry) => entry.sessionId === session.id) ?? null
+  const pendingSource = {
+    session,
+    sessions,
+    cards: viewProps.pendingDescendantCards ?? [],
+    ...(viewProps.pendingCardOperationKeys === undefined
+      ? {}
+      : { pendingCardOperationKeys: viewProps.pendingCardOperationKeys }),
+    hiddenReviews: isEnded || actions?.startup === 'stuck',
+  }
+  const hasPendingLine = useListedPendingItems(pendingSource).listed.length > 0
+  // A pending restart shows a band too, but its session still runs.
+  const showsBand = !isEnded && actions?.startup === undefined
+  // On the phone, the waiting line stands in for a band that would add only that
+  // the session stopped for its items, or how long the turn has run.
+  const lineCanReplaceBand = isMobile && showsBand && hasPendingLine
+  const lineShowsWorking =
+    lineCanReplaceBand &&
+    statusBandState?.kind === 'working' &&
+    backgroundTasks.length === 0
+  const lineReplacesBand =
+    lineShowsWorking ||
+    (lineCanReplaceBand &&
+      (statusBandState?.kind === 'proposal' ||
+        statusBandState?.kind === 'todo'))
 
   return (
     <>
@@ -77,18 +102,13 @@ export function ConversationPaneFooter({
       <PendingCards
         // Each conversation opens with the line closed.
         key={session.id}
-        session={session}
-        sessions={sessions}
-        cards={viewProps.pendingDescendantCards ?? []}
-        {...(viewProps.pendingCardOperationKeys === undefined
-          ? {}
-          : { pendingCardOperationKeys: viewProps.pendingCardOperationKeys })}
+        {...pendingSource}
+        showsWorking={lineShowsWorking}
         requestedKey={viewProps.requestedCardKey ?? null}
         {...(viewProps.onRequestedCardKeyHandled === undefined
           ? {}
           : { onRequestedKeyHandled: viewProps.onRequestedCardKeyHandled })}
         isMobile={isMobile}
-        hiddenReviews={isEnded || actions?.startup === 'stuck'}
         subscribeHide={subscribeHide}
         onOpenChange={onPendingCardsOpenChange}
         actions={actions}
@@ -100,21 +120,22 @@ export function ConversationPaneFooter({
         {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
         {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
       />
-      {/* A pending restart shows a band too, but its session still runs. */}
-      {!isEnded && actions?.startup === undefined ? (
+      {showsBand ? (
         <>
-          <ConversationStatusBand
-            state={statusBandState}
-            elapsedSeconds={session.elapsedSeconds}
-            sessionId={session.id}
-            activeTool={activeTool}
-            backgroundTasks={backgroundTasks}
-            restartPending={session.restartWhenIdle === true}
-            isMobile={isMobile}
-            {...(onReviewInCrit === undefined ? {} : { onReviewInCrit })}
-            {...(onOpenDrafts === undefined ? {} : { onOpenDrafts })}
-            onReturnToCard={onReturnToCard}
-          />
+          {lineReplacesBand ? null : (
+            <ConversationStatusBand
+              state={statusBandState}
+              elapsedSeconds={session.elapsedSeconds}
+              sessionId={session.id}
+              activeTool={activeTool}
+              backgroundTasks={backgroundTasks}
+              restartPending={session.restartWhenIdle === true}
+              isMobile={isMobile}
+              {...(onReviewInCrit === undefined ? {} : { onReviewInCrit })}
+              {...(onOpenDrafts === undefined ? {} : { onOpenDrafts })}
+              onReturnToCard={onReturnToCard}
+            />
+          )}
 
           {!storageAvailable ? (
             <p className="conversation-error" role="status">

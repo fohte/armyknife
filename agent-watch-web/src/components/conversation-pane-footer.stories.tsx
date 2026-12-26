@@ -4,6 +4,7 @@ import '#components/conversation-pane-view.css'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { ConversationPaneFooter } from '#components/conversation-pane-footer'
+import { sampleTodo } from '#components/pending-cards-fixtures.test'
 import type { Session, SessionActions } from '#types'
 
 const session: Session = {
@@ -80,8 +81,16 @@ const meta = {
     displayedError: null,
   },
   decorators: [
-    (Story) => (
-      <section className="conversation-pane">
+    (Story, { args }) => (
+      <section
+        className={
+          args.viewProps.isMobile === true
+            ? 'conversation-pane story-mobile-layout'
+            : 'conversation-pane'
+        }
+        data-layout={args.viewProps.isMobile === true ? 'mobile' : 'desktop'}
+        style={args.viewProps.isMobile === true ? { width: 390 } : undefined}
+      >
         <div className="conversation-pane-body">
           <Story />
         </div>
@@ -105,4 +114,37 @@ export const StorageUnavailable: Story = {
 export const Failed: Story = {
   name: 'An error shows below the reply box',
   args: { displayedError: 'Could not send the message.' },
+}
+
+const phoneRunningArgs = {
+  viewProps: {
+    ...meta.args.viewProps,
+    isMobile: true,
+    pendingDescendantCards: [sampleTodo(session, 1)],
+  },
+  statusBandState: { kind: 'working' as const, detail: null },
+  composerProps: { ...meta.args.composerProps, isMobile: true },
+}
+
+export const PhoneWaitingWhileRunning: Story = {
+  name: 'The phone says on the waiting line how long the turn has run',
+  args: phoneRunningArgs,
+}
+
+export const PhoneWaitingWithBackgroundTask: Story = {
+  name: 'The phone keeps the Working band while a background task runs',
+  args: {
+    ...phoneRunningArgs,
+    viewProps: {
+      ...phoneRunningArgs.viewProps,
+      backgroundTasks: [
+        {
+          id: 'sample-task',
+          kind: 'background_task',
+          description: 'Watch the sample build',
+          elapsedSeconds: 5,
+        },
+      ],
+    },
+  },
 }
