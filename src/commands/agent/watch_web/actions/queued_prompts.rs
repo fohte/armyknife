@@ -159,7 +159,15 @@ async fn resend_prompt(
         attachment_paths,
         cleanup_attachments_on_failure: false,
     })
-    .await?;
+    .await
+    // The requester may be gone, so the returned error reaches nobody.
+    .inspect_err(|error| {
+        tracing::warn!(
+            session_id,
+            error = %error.message,
+            "failed to resend a watch-web message"
+        );
+    })?;
     delete_source_prompt(&sessions_dir, &session_id, prompt_id).await?;
     Ok(Json(ResendSuccess {
         ok: true,
