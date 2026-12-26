@@ -313,6 +313,25 @@ pub(super) fn append_paths_to_message(content: String, attachment_paths: &[PathB
     }
 }
 
+/// The names of the non-image files in the list that [`append_paths_to_message`] ends a message
+/// with. `comment` is the saved one, which holds no path of a saved attachment.
+pub(super) fn attached_file_names(message: &str, comment: Option<&str>) -> Vec<String> {
+    let Some((_, list)) = message.rsplit_once(ATTACHMENT_PATHS_HEADING) else {
+        return Vec::new();
+    };
+    // A list that the comment also has was written by the user.
+    if comment.is_some_and(|comment| comment.contains(list)) {
+        return Vec::new();
+    }
+    list.lines()
+        .filter_map(|line| {
+            let file_name = Path::new(line.strip_prefix("- ")?).file_name()?.to_str()?;
+            let (_, name) = file_name.split_once("~file~")?;
+            Some(name.to_owned())
+        })
+        .collect()
+}
+
 pub(super) fn append_image_previews_to_comment(
     comment: Option<String>,
     attachments: &[SavedAttachment],

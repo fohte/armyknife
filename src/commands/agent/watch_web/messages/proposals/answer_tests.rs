@@ -275,16 +275,123 @@ async fn gives_the_images_of_an_answer_comment_to_its_message() {
     assert_eq!(actual, (StatusCode::OK, expected));
 }
 
+const CSV: &str = "- /fixture/00000000-0000-4000-8000-000000000001~file~sample.csv";
+const LOG: &str = "- /fixture/00000000-0000-4000-8000-000000000002~file~sample.log";
+const PNG: &str = "- /fixture/00000000-0000-4000-8000-000000000003~image~shot.png";
+const PREVIEW: &str =
+    "![shot.png](/api/images/00000000-0000-4000-8000-000000000003~image~shot.png)";
+
+#[rstest]
+#[case::files_alone(
+    None,
+    formatdoc! {"
+        Attached file(s):
+        {CSV}
+        {LOG}"},
+    json!(["sample.csv", "sample.log"]),
+)]
+#[case::image_and_file(
+    Some(PREVIEW.to_owned()),
+    formatdoc! {"
+        Attached file(s):
+        {PNG}
+        {CSV}"},
+    json!(["sample.csv"]),
+)]
+#[case::image_alone(
+    Some(PREVIEW.to_owned()),
+    formatdoc! {"
+        Attached file(s):
+        {PNG}"},
+    Value::Null,
+)]
+#[case::comment_and_file(
+    Some("Keep it simple.".to_owned()),
+    formatdoc! {"
+        Keep it simple.
+
+        Attached file(s):
+        {CSV}"},
+    json!(["sample.csv"]),
+)]
+#[case::list_written_in_the_comment(
+    Some(formatdoc! {"
+        See this.
+
+        Attached file(s):
+        {CSV}"}),
+    formatdoc! {"
+        See this.
+
+        Attached file(s):
+        {CSV}"},
+    Value::Null,
+)]
+#[case::list_in_the_comment_before_the_attached_one(
+    Some(formatdoc! {"
+        See this.
+
+        Attached file(s):
+        {LOG}"}),
+    formatdoc! {"
+        See this.
+
+        Attached file(s):
+        {LOG}
+
+        Attached file(s):
+        {CSV}"},
+    json!(["sample.csv"]),
+)]
+#[tokio::test]
+async fn names_the_files_attached_to_an_answer(
+    #[case] comment: Option<String>,
+    #[case] sent_after_heading: String,
+    #[case] files: Value,
+) {
+    let answer = json!({"choice": 0, "comment": comment});
+    let text = formatdoc! {"
+        proposal-4 Pick a format chose Format A
+
+        {sent_after_heading}"};
+
+    let actual = response(
+        "Pick a format",
+        &answer,
+        &[user_record("fixture-message", &text)],
+    )
+    .await;
+
+    let mut message = user_message("fixture-message", &text);
+    message["proposalAnswer"] =
+        json!({"seq": 4, "title": "Pick a format", "choice": "Format A", "comment": comment});
+    if !files.is_null() {
+        message["proposalAnswer"]["files"] = files;
+    }
+    assert_eq!(
+        actual,
+        (
+            StatusCode::OK,
+            conversation(vec![card("Pick a format", &answer), message]),
+        ),
+    );
+}
+
 #[tokio::test]
 async fn adds_the_parts_of_an_answer_that_is_not_read_yet() {
     let answer = json!({"choice": 0, "comment": "Keep it simple."});
+    let text = formatdoc! {"
+        {CHOSEN}
+
+        Attached file(s):
+        {CSV}"};
     let records = [
         user_record("fixture-request", "Suggest a format."),
         json!({
             "type": "queue-operation",
             "operation": "enqueue",
             "timestamp": TIMESTAMP,
-            "content": CHOSEN
+            "content": text
         }),
     ];
 
@@ -299,13 +406,14 @@ async fn adds_the_parts_of_an_answer_that_is_not_read_yet() {
                 user_message("fixture-request", "Suggest a format."),
                 json!({
                     "type": "queued_user",
-                    "content": [{"type": "text", "text": CHOSEN}],
+                    "content": [{"type": "text", "text": text}],
                     "timestamp": TIMESTAMP,
                     "proposalAnswer": {
                         "seq": 4,
                         "title": "Pick a format",
                         "choice": "Format A",
-                        "comment": "Keep it simple."
+                        "comment": "Keep it simple.",
+                        "files": ["sample.csv"]
                     }
                 }),
             ]),
