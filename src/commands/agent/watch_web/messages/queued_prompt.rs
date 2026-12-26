@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 
 use super::{ChatItem, EventKind, UserContentPart};
 use crate::commands::agent::store::{
-    WatchWebPromptHold, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
+    WatchWebPromptEventData, WatchWebPromptHold, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
 };
 
 const ID_MARKER_PREFIX: &str = "<!-- armyknife-queued-prompt-id:";
@@ -106,25 +106,30 @@ pub(super) fn chat_item(prompt: &WatchWebQueuedPrompt) -> ChatItem {
 }
 
 fn action_event_item(prompt: &WatchWebQueuedPrompt, timestamp: Option<String>) -> ChatItem {
-    if prompt.action_event_kind
-        == Some(crate::commands::agent::store::WatchWebActionEventKind::LaterUntilDone)
-        && let Some(event_data) = &prompt.action_event_data
-    {
-        return ChatItem::LaterUntilDoneEvent {
+    match &prompt.action_event_data {
+        Some(WatchWebPromptEventData::LaterUntilDone(event_data)) => {
+            ChatItem::LaterUntilDoneEvent {
+                kind: EventKind::Armyknife,
+                text: super::action_event::later_until_done_event_text(event_data),
+                failed: false,
+                timestamp,
+                targets: event_data.targets.clone(),
+                set_at: event_data.set_at.to_rfc3339(),
+            }
+        }
+        Some(WatchWebPromptEventData::Todo(todo)) => ChatItem::TodoResolutionEvent {
             kind: EventKind::Armyknife,
-            text: super::action_event::later_until_done_event_text(event_data),
+            text: prompt.content.clone(),
             failed: false,
             timestamp,
-            targets: event_data.targets.clone(),
-            set_at: event_data.set_at.to_rfc3339(),
-        };
-    }
-
-    ChatItem::Event {
-        kind: EventKind::Armyknife,
-        text: prompt.content.clone(),
-        failed: false,
-        timestamp,
+            todo: todo.clone(),
+        },
+        None => ChatItem::Event {
+            kind: EventKind::Armyknife,
+            text: prompt.content.clone(),
+            failed: false,
+            timestamp,
+        },
     }
 }
 
@@ -266,20 +271,16 @@ pub(super) fn append_recorded_later_events(
     let resolved_prompt_ids = resolved_prompt_ids.iter().copied().collect::<HashSet<_>>();
     let mut events = Vec::new();
     for prompt in queued_prompts {
-        if !prompt.resolved
-            || resolved_prompt_ids.contains(&prompt.id)
-            || prompt.action_event_kind
-                != Some(crate::commands::agent::store::WatchWebActionEventKind::LaterUntilDone)
-            || !prompt
-                .action_event_data
-                .as_ref()
-                .is_some_and(|event_data| event_data.recorded_without_delivery)
-        {
+        if !prompt.resolved || resolved_prompt_ids.contains(&prompt.id) {
             continue;
         }
-        let Some(event_data) = &prompt.action_event_data else {
+        let Some(WatchWebPromptEventData::LaterUntilDone(event_data)) = &prompt.action_event_data
+        else {
             continue;
         };
+        if !event_data.recorded_without_delivery {
+            continue;
+        }
         events.push((event_data.set_at, chat_item(prompt)));
     }
     if events.is_empty() {
@@ -344,6 +345,7 @@ fn message_timestamp(message: &ChatItem) -> Option<&str> {
         | ChatItem::Peer { timestamp, .. }
         | ChatItem::Event { timestamp, .. }
         | ChatItem::LaterUntilDoneEvent { timestamp, .. }
+        | ChatItem::TodoResolutionEvent { timestamp, .. }
         | ChatItem::FileAttachment { timestamp, .. } => timestamp.as_deref(),
         _ => None,
     }
@@ -361,8 +363,9 @@ mod tests {
         resolve_transcript_messages, strip_id_marker,
     };
     use crate::commands::agent::store::{
-        WatchWebActionEventData, WatchWebActionEventKind, WatchWebQueuedAttachment,
-        WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
+        TodoResolution, WatchWebActionEventData, WatchWebActionEventKind, WatchWebPromptEventData,
+        WatchWebQueuedAttachment, WatchWebQueuedPrompt, WatchWebTodoEventData, WatchWebWaitTarget,
+        WatchWebWaitTargetKind,
     };
     use crate::commands::agent::watch_web::messages::{ChatItem, EventKind, UserContentPart};
 
@@ -453,6 +456,60 @@ mod tests {
     }
 
     #[test]
+    fn resolved_todo_event_keeps_its_todo_while_queued_and_after_delivery() {
+        let sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        let message_id = "armyknife-action:fixture-message-teal";
+        let prompt = WatchWebQueuedPrompt {
+            id: 9,
+            message_id: Some(message_id.to_owned()),
+            content:
+                "The user rejected the to-do: Check the page。 Then the footer. No longer needed."
+                    .to_owned(),
+            action_event_kind: Some(WatchWebActionEventKind::TodoRejected),
+            action_event_data: Some(WatchWebPromptEventData::Todo(WatchWebTodoEventData {
+                seq: 2,
+                title: "Check the page。\nThen the footer".to_owned(),
+                resolution: TodoResolution::Rejected,
+                comment: Some("No longer\nneeded.".to_owned()),
+            })),
+            attachments: Vec::new(),
+            resolved: false,
+            receiver_pid: None,
+            sent_at,
+            hold: None,
+        };
+        let mut delivered = [ChatItem::Event {
+            kind: EventKind::Armyknife,
+            text: add_id_marker("Delivered text", message_id),
+            failed: false,
+            timestamp: Some(sent_at.to_rfc3339()),
+        }];
+        let resolved = resolve_transcript_messages(&mut delivered, std::slice::from_ref(&prompt));
+        let expected = serde_json::json!({
+            "type": "event",
+            "kind": "armyknife",
+            "text": "The user rejected the to-do: Check the page。 Then the footer. No longer needed.",
+            "failed": false,
+            "timestamp": sent_at.to_rfc3339(),
+            "todo": {
+                "seq": 2,
+                "title": "Check the page。\nThen the footer",
+                "resolution": "rejected",
+                "comment": "No longer\nneeded.",
+            },
+        });
+
+        assert_eq!(
+            (
+                serde_json::to_value(chat_item(&prompt)).unwrap(),
+                serde_json::to_value(&delivered).unwrap(),
+                resolved,
+            ),
+            (expected.clone(), serde_json::json!([expected]), vec![9]),
+        );
+    }
+
+    #[test]
     fn later_until_done_event_exposes_target_metadata_and_uses_titles_for_display() {
         let set_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
         let event_data = WatchWebActionEventData {
@@ -486,7 +543,7 @@ mod tests {
             message_id: Some("armyknife-action:fixture-message-amber".to_owned()),
             content: "Later until Fixture pull request, fixture-task-id".to_owned(),
             action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
-            action_event_data: Some(event_data),
+            action_event_data: Some(WatchWebPromptEventData::LaterUntilDone(event_data)),
             attachments: Vec::new(),
             resolved: false,
             receiver_pid: None,
@@ -550,7 +607,7 @@ mod tests {
             message_id: Some("armyknife-action:fixture-message-olive".to_owned()),
             content: "Later until Fixture task".to_owned(),
             action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
-            action_event_data: Some(event_data),
+            action_event_data: Some(WatchWebPromptEventData::LaterUntilDone(event_data)),
             attachments: Vec::new(),
             resolved: true,
             receiver_pid: None,

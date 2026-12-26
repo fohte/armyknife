@@ -123,6 +123,12 @@ pub(super) async fn resolve_todo(
         let event_text =
             super::super::messages::action_event::event_text_for_kind(action_event_kind, &body);
         let queued_attachments = attachments::queued_attachments(&saved_attachments);
+        let todo_event = store::WatchWebTodoEventData {
+            seq,
+            title: todo.title.clone(),
+            resolution,
+            comment: stored_comment.clone(),
+        };
         let runtime = state.runtime;
         let send_session = session.clone();
         let send_sessions_dir = sessions_dir.clone();
@@ -136,6 +142,7 @@ pub(super) async fn resolve_todo(
                     event_text: &event_text,
                     attachments: &queued_attachments,
                     action_event_kind,
+                    todo: Some(&todo_event),
                 },
                 |session, content| {
                     codex_rush::send_message(runtime.as_ref(), session, None, content)

@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-use super::{WatchWebPromptHold, open_connection};
+use super::{TodoResolution, WatchWebPromptHold, open_connection};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WatchWebQueuedPrompt {
@@ -13,7 +13,7 @@ pub(crate) struct WatchWebQueuedPrompt {
     pub(crate) message_id: Option<String>,
     pub(crate) content: String,
     pub(crate) action_event_kind: Option<WatchWebActionEventKind>,
-    pub(crate) action_event_data: Option<WatchWebActionEventData>,
+    pub(crate) action_event_data: Option<WatchWebPromptEventData>,
     pub(crate) attachments: Vec<WatchWebQueuedAttachment>,
     pub(crate) resolved: bool,
     pub(crate) receiver_pid: Option<u32>,
@@ -34,6 +34,23 @@ impl WatchWebQueuedPrompt {
             )
         )
     }
+}
+
+/// The `action_event_data` column; which shape it has follows the event kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum WatchWebPromptEventData {
+    LaterUntilDone(WatchWebActionEventData),
+    Todo(WatchWebTodoEventData),
+}
+
+/// The to-do a user resolved, also returned as is in the conversation API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct WatchWebTodoEventData {
+    pub(crate) seq: i64,
+    pub(crate) title: String,
+    pub(crate) resolution: TodoResolution,
+    pub(crate) comment: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,7 +154,7 @@ impl WatchWebActionEventKind {
 #[derive(Clone, Copy)]
 struct QueuedPromptActionEvent<'a> {
     kind: WatchWebActionEventKind,
-    data: Option<&'a WatchWebActionEventData>,
+    data: Option<&'a WatchWebPromptEventData>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +199,7 @@ pub(crate) fn insert_watch_web_later_until_done_event(
     content: &str,
     event_data: &WatchWebActionEventData,
 ) -> Result<i64> {
+    let data = WatchWebPromptEventData::LaterUntilDone(event_data.clone());
     insert_watch_web_queued_prompt_record(
         sessions_dir,
         session_id,
@@ -190,9 +208,33 @@ pub(crate) fn insert_watch_web_later_until_done_event(
         &[],
         Some(QueuedPromptActionEvent {
             kind: WatchWebActionEventKind::LaterUntilDone,
-            data: Some(event_data),
+            data: Some(&data),
         }),
         event_data.set_at,
+    )
+}
+
+pub(crate) fn insert_watch_web_todo_event(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+    content: &str,
+    attachments: &[WatchWebQueuedAttachment],
+    (kind, todo): (WatchWebActionEventKind, &WatchWebTodoEventData),
+    sent_at: DateTime<Utc>,
+) -> Result<i64> {
+    let data = WatchWebPromptEventData::Todo(todo.clone());
+    insert_watch_web_queued_prompt_record(
+        sessions_dir,
+        session_id,
+        message_id,
+        content,
+        attachments,
+        Some(QueuedPromptActionEvent {
+            kind,
+            data: Some(&data),
+        }),
+        sent_at,
     )
 }
 
@@ -250,9 +292,10 @@ fn insert_watch_web_queued_prompt_record(
     let connection = open_connection(sessions_dir)?;
     let attachments = serde_json::to_string(attachments)?;
     let resolved = action_event.is_some_and(|event| {
-        event
-            .data
-            .is_some_and(|data| data.recorded_without_delivery)
+        matches!(
+            event.data,
+            Some(WatchWebPromptEventData::LaterUntilDone(data)) if data.recorded_without_delivery
+        )
     });
     let action_event_data = action_event
         .and_then(|event| event.data)
@@ -502,8 +545,8 @@ mod tests {
 
     use super::super::peer_out_messages::insert_watch_web_peer_out_message;
     use super::{
-        WatchWebActionEventData, WatchWebActionEventKind, WatchWebQueuedAttachment,
-        WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
+        WatchWebActionEventData, WatchWebActionEventKind, WatchWebPromptEventData,
+        WatchWebQueuedAttachment, WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
         delete_watch_web_queued_prompts, insert_watch_web_later_until_done_event,
         insert_watch_web_queued_prompt, mark_watch_web_queued_prompts_resolved,
         watch_web_queued_prompt_message_id_exists, watch_web_queued_prompts,
@@ -740,7 +783,7 @@ mod tests {
                 message_id: Some("fixture-later-message".to_owned()),
                 content: "Later until Fixture task".to_owned(),
                 action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
-                action_event_data: Some(action_event_data),
+                action_event_data: Some(WatchWebPromptEventData::LaterUntilDone(action_event_data)),
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: None,

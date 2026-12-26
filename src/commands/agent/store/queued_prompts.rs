@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 
 use super::database::{
     self, WatchWebActionEventData, WatchWebActionEventKind, WatchWebQueuedAttachment,
-    WatchWebQueuedPrompt,
+    WatchWebQueuedPrompt, WatchWebTodoEventData,
 };
 
 pub(crate) fn ensure_watch_web_user_marker_from(
@@ -51,6 +51,26 @@ pub(crate) fn insert_watch_web_later_until_done_event_from(
         message_id,
         content,
         action_event_data,
+    )
+}
+
+pub(crate) fn insert_watch_web_todo_event_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+    content: &str,
+    attachments: &[WatchWebQueuedAttachment],
+    event: (WatchWebActionEventKind, &WatchWebTodoEventData),
+    sent_at: DateTime<Utc>,
+) -> Result<i64> {
+    database::insert_watch_web_todo_event(
+        sessions_dir,
+        session_id,
+        message_id,
+        content,
+        attachments,
+        event,
+        sent_at,
     )
 }
 

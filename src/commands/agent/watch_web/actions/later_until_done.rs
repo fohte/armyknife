@@ -115,7 +115,9 @@ async fn send_stop_message_with_runtime(
             marker,
             message_id: Some(message_id),
             action_event_kind: Some(store::WatchWebActionEventKind::LaterUntilDone),
-            action_event_data: Some(event_data.clone()),
+            action_event_data: Some(store::WatchWebPromptEventData::LaterUntilDone(
+                event_data.clone(),
+            )),
             queued_content: event_text,
             message_content: action_event::LATER_UNTIL_DONE_STOP_MESSAGE.to_owned(),
             queued_attachments: Vec::new(),

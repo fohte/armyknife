@@ -45,6 +45,7 @@ fn message_contains_markdown_source(message: &ChatItem, expected: &str) -> bool 
         ChatItem::Event { .. }
         | ChatItem::UntilDoneResultEvent { .. }
         | ChatItem::LaterUntilDoneEvent { .. }
+        | ChatItem::TodoResolutionEvent { .. }
         | ChatItem::FileAttachment { .. }
         | ChatItem::Thinking { .. }
         | ChatItem::ToolSummary { .. }

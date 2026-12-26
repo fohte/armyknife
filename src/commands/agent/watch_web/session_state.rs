@@ -2199,13 +2199,17 @@ mod tests {
                     message_id: Some("<message-id>".to_owned()),
                     content: "Later until Fixture task".to_owned(),
                     action_event_kind: Some(store::WatchWebActionEventKind::LaterUntilDone),
-                    action_event_data: Some(store::WatchWebActionEventData {
-                        targets: vec![test_wait_target(FIXTURE_TASK_42_ID)],
-                        set_at: configured_at,
-                        attempted_question_request_ids: vec!["question-request-first".to_owned()],
-                        sent_question_request_ids: vec!["question-request-first".to_owned()],
-                        recorded_without_delivery: false,
-                    }),
+                    action_event_data: Some(store::WatchWebPromptEventData::LaterUntilDone(
+                        store::WatchWebActionEventData {
+                            targets: vec![test_wait_target(FIXTURE_TASK_42_ID)],
+                            set_at: configured_at,
+                            attempted_question_request_ids: vec![
+                                "question-request-first".to_owned()
+                            ],
+                            sent_question_request_ids: vec!["question-request-first".to_owned()],
+                            recorded_without_delivery: false,
+                        }
+                    )),
                     attachments: Vec::new(),
                     resolved: false,
                     receiver_pid: None,
