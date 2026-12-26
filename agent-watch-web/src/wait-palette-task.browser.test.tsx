@@ -37,7 +37,18 @@ const session: Session = {
   ancestorSessionIds: [],
   pullRequest: null,
 }
-const sessions = [session]
+const otherSession: Session = {
+  ...session,
+  id: 'session-imaginary-other',
+  title: 'Review an imagined setup',
+  task: {
+    id: 'task-imaginary-launch',
+    number: 52,
+    title: 'Prepare a fictional launch',
+    priority: null,
+  },
+}
+const sessions = [session, otherSession]
 const recentSessionIds: string[] = []
 
 const plantTask = {
@@ -74,22 +85,33 @@ function Harness({ isMobile }: { isMobile: boolean }) {
   const laterSubmissionInFlight = useRef(false)
   if (openSessionId === null) {
     return (
-      <button
-        className="reopen"
-        type="button"
-        onClick={() => {
-          setOpenSessionId(session.id)
-        }}
-      >
-        Reopen
-      </button>
+      <>
+        <button
+          className="reopen"
+          type="button"
+          onClick={() => {
+            setOpenSessionId(session.id)
+          }}
+        >
+          Reopen
+        </button>
+        <button
+          className="open-other"
+          type="button"
+          onClick={() => {
+            setOpenSessionId(otherSession.id)
+          }}
+        >
+          Open the other session
+        </button>
+      </>
     )
   }
   return (
     <AppWorkspaceLaterOverlays
       isMobile={isMobile}
       laterMutationPending={false}
-      laterSession={session}
+      laterSession={sessions.find(({ id }) => id === openSessionId)}
       laterSubmissionInFlight={laterSubmissionInFlight}
       laterTimes={null}
       laterTimesError={false}
@@ -114,6 +136,7 @@ let root: Root
 let posted: unknown[]
 let answers: ((status: number, body: object) => void)[]
 let listTasks: (url: string) => Promise<Response>
+let related: object[]
 
 const json = (body: object, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -242,6 +265,15 @@ beforeEach(() => {
   posted = []
   answers = []
   listTasks = () => Promise.resolve(json({ tasks: [plantTask, kiteTask] }))
+  related = [
+    {
+      kind: 'pull_request',
+      reference: pullRequestUrl,
+      title: 'Publish an imaginary update',
+      state: 'open',
+      isResolved: false,
+    },
+  ]
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     if (url.endsWith('/task')) {
       const body = init?.body
@@ -253,20 +285,7 @@ beforeEach(() => {
       })
     }
     if (url.startsWith('/api/tq-tasks')) return listTasks(url)
-    return Promise.resolve(
-      json({
-        related: [
-          {
-            kind: 'pull_request',
-            reference: pullRequestUrl,
-            title: 'Publish an imaginary update',
-            state: 'open',
-            isResolved: false,
-          },
-        ],
-        search: [],
-      }),
-    )
+    return Promise.resolve(json({ related, search: [] }))
   })
   container = document.createElement('div')
   document.body.append(container)
@@ -633,5 +652,73 @@ it('does not press a button with the Enter still held from the menu', async () =
   expect(snapshot()).toEqual({
     prevented: true,
     posted: [],
+  })
+})
+
+it('drops the linked task from what can be waited for', async () => {
+  related.push(
+    ...[plantTask, kiteTask].map(({ id, number, title }) => ({
+      kind: 'task',
+      reference: id,
+      number,
+      title,
+      state: 'open',
+      isResolved: false,
+    })),
+  )
+  const candidates = () =>
+    Array.from(document.querySelectorAll('[data-candidate-id]'), (element) =>
+      element.getAttribute('data-candidate-id'),
+    )
+  await render()
+  await openList()
+  await waitForText('.wait-palette-row-detail', 'tq task')
+  await userEvent.keyboard('{Enter}')
+  await vi.waitFor(() => {
+    find(row())
+  })
+  const pending = candidates()
+  await answer(200, { ok: true })
+  await vi.waitFor(() => {
+    if (texts('.wait-palette-pending').length > 0) {
+      throw new Error('The task is still being linked')
+    }
+  })
+  await vi.waitFor(() => {
+    find(row())
+  })
+
+  const rest = [
+    `pull_request:${pullRequestUrl}`,
+    'task:task-imaginary-kite',
+  ].sort()
+  const snapshot = () => ({
+    pending: pending.sort(),
+    linked: candidates().sort(),
+  })
+  expect(snapshot()).toEqual({ pending: rest, linked: rest })
+})
+
+it('does not carry picks over when a toast switches to another session', async () => {
+  await render()
+  await userEvent.click(button('Create a tq task for it'))
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(find('.open-other'))
+  await pickPullRequest()
+  const other = chooseScreen().wait
+  await answer(200, created)
+  await waitForText('.async-action-item strong', 'Created tq-73')
+  // The toast may lie under the overlay, where a pointer cannot reach it.
+  button('Choose what to wait for').click()
+  await waitForText('.wait-palette-session-chip', session.title)
+
+  const snapshot = () => ({ other, switched: chooseScreen() })
+  expect(snapshot()).toEqual({
+    other: { label: 'Wait for 1⌘↵', disabled: false },
+    switched: {
+      pending: [],
+      saved: [],
+      wait: { label: 'Wait⌘↵', disabled: true },
+    },
   })
 })
