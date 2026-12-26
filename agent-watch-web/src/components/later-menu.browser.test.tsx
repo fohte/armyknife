@@ -142,6 +142,23 @@ it.each<{
   },
 )
 
+it('spaces and colors the line as designed', () => {
+  render(session)
+
+  const line = () => ({
+    padding: style('.later-menu-mobile-session').padding,
+    gap: style('.later-menu-mobile-session').gap,
+    fontSize: style('.later-menu-mobile-session').fontSize,
+    titleColor: style('.later-menu-mobile-session-title').color,
+  })
+  expect(line()).toEqual({
+    padding: '4px 16px 10px',
+    gap: '8px',
+    fontSize: '13px',
+    titleColor: 'rgb(212, 212, 216)',
+  })
+})
+
 it('keeps one line and cuts off only a long title', () => {
   render({ ...session, title: 'A very long imaginary title '.repeat(8) })
 
@@ -154,10 +171,6 @@ it('keeps one line and cuts off only a long title', () => {
       return top + height / 2
     }
     return {
-      padding: style('.later-menu-mobile-session').padding,
-      gap: style('.later-menu-mobile-session').gap,
-      fontSize: style('.later-menu-mobile-session').fontSize,
-      titleColor: style('.later-menu-mobile-session-title').color,
       titleOverflow: style('.later-menu-mobile-session-title').textOverflow,
       titleCut: title.scrollWidth > title.clientWidth,
       stateCut: status.scrollWidth > status.clientWidth,
@@ -166,10 +179,6 @@ it('keeps one line and cuts off only a long title', () => {
     }
   }
   expect(line()).toEqual({
-    padding: '4px 16px 10px',
-    gap: '8px',
-    fontSize: '13px',
-    titleColor: 'rgb(212, 212, 216)',
     titleOverflow: 'ellipsis',
     titleCut: true,
     stateCut: false,
