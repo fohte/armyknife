@@ -16,12 +16,27 @@ pub(super) fn resolve_launch_options(
         return Ok(resolve_profile_type_launch_options(common, &resolved)?.into());
     }
 
-    Ok(config.agent.resolve_launch_options(
+    let options = config.agent.resolve_launch_options(
         common.kind.as_deref(),
         common.engine,
         common.model.as_deref(),
         common.reasoning_effort,
-    ))
+    );
+    if let Some(effort) = options.reasoning_effort {
+        ensure_effort_supported(options.engine, effort)?;
+    }
+    Ok(options)
+}
+
+fn ensure_effort_supported(engine: Engine, effort: ReasoningEffort) -> Result<()> {
+    if !effort.is_supported_by(engine) {
+        bail!(
+            "reasoning effort `{}` is not supported by engine `{}`",
+            effort.as_str(),
+            engine.process_name(),
+        );
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq)]
@@ -75,7 +90,7 @@ pub(super) fn resolve_profile_type_launch_options(
         );
     }
 
-    Ok(ResolvedProfileTypeLaunchOptions {
+    let options = ResolvedProfileTypeLaunchOptions {
         engine: common.engine.unwrap_or(profile_engine),
         model: common
             .model
@@ -96,14 +111,9 @@ pub(super) fn resolve_profile_type_launch_options(
                     resolved.type_name, resolved.profile_name
                 )
             })?,
-    })
-}
-
-pub(super) fn validate_type_selection(common: &CommonNewArgs, config: &Config) -> Result<()> {
-    if common.type_name.is_some() {
-        resolve_launch_options(common, config)?;
-    }
-    Ok(())
+    };
+    ensure_effort_supported(options.engine, options.reasoning_effort)?;
+    Ok(options)
 }
 
 #[cfg(test)]
@@ -164,6 +174,7 @@ mod tests {
     #[case::reasoning_effort_override(&["a", "--type", "review", "--reasoning-effort", "low"], Engine::Codex, "model-ember", ReasoningEffort::Low)]
     #[case::engine_and_model_override(&["a", "--type", "review", "--engine", "claude", "--model", "model-raven"], Engine::Claude, "model-raven", ReasoningEffort::High)]
     #[case::matching_engine_override(&["a", "--type", "review", "--engine", "codex"], Engine::Codex, "model-ember", ReasoningEffort::High)]
+    #[case::codex_persistent_effort(&["a", "--type", "review", "--reasoning-effort", "persistent"], Engine::Codex, "model-ember", ReasoningEffort::Persistent)]
     fn resolves_type_flags_and_profile_fallbacks(
         #[case] argv: &[&str],
         #[case] expected_engine: Engine,
@@ -180,6 +191,30 @@ mod tests {
                 model: Some(expected_model.to_string()),
                 reasoning_effort: Some(expected_reasoning_effort),
             },
+        );
+    }
+
+    #[rstest]
+    #[case::cli_on_default_engine(&["a", "--reasoning-effort", "persistent"], AgentProfileTypeEngine::Codex, ReasoningEffort::High)]
+    #[case::cli_over_type_with_engine_override(&["a", "--type", "review", "--engine", "claude", "--model", "model-raven", "--reasoning-effort", "persistent"], AgentProfileTypeEngine::Codex, ReasoningEffort::High)]
+    #[case::config_type(&["a", "--type", "review"], AgentProfileTypeEngine::Claude, ReasoningEffort::Persistent)]
+    fn rejects_persistent_effort_for_claude(
+        #[case] argv: &[&str],
+        #[case] type_engine: AgentProfileTypeEngine,
+        #[case] type_effort: ReasoningEffort,
+        mut config: Config,
+    ) {
+        let settings = review_type_settings_mut(&mut config);
+        settings.engine = type_engine;
+        settings.reasoning_effort = Some(type_effort);
+        let cli = TestCli::try_parse_from(argv).unwrap();
+
+        let result =
+            resolve_launch_options(&cli.common, &config).map_err(|error| error.to_string());
+
+        assert_eq!(
+            result,
+            Err("reasoning effort `persistent` is not supported by engine `claude`".to_string()),
         );
     }
 

@@ -25,7 +25,7 @@ mod worktree_reuse_guard;
 
 use child_launch_guard::ensure_caller_may_launch_children;
 use launch_inputs::build_env_vars;
-use launch_options::{resolve_launch_options, validate_type_selection};
+use launch_options::resolve_launch_options;
 use prompt::{ResolvedArgs, delete_prompt_cache, resolve_args, save_prompt_cache};
 use session_context::resolve_prompt;
 use session_mode::{caller_repo_root, should_open_window};
@@ -103,7 +103,7 @@ pub struct CommonNewArgs {
     /// `-c model_reasoning_effort=...` otherwise. With `--type`, defaults to
     /// its reasoning effort; otherwise falls back to the selected engine's kind
     /// profile, then Codex's global `agent.codex.reasoning_effort` when the
-    /// selected engine is Codex.
+    /// selected engine is Codex. `persistent` is Codex-only.
     #[arg(long, value_enum)]
     pub reasoning_effort: Option<ReasoningEffort>,
 }
@@ -210,7 +210,8 @@ fn ensure_vibe_access(vibe_enabled: bool) -> Result<()> {
 fn run_inner(args: &NewArgs) -> Result<()> {
     let config = load_config()?;
 
-    validate_type_selection(&args.common, &config)?;
+    // Fail on invalid launch settings before a worktree or branch is created.
+    resolve_launch_options(&args.common, &config)?;
 
     let repo = match &args.common.repo {
         Some(path) => Some(open_repo_at(path)?),

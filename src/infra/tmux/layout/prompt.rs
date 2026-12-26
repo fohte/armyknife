@@ -510,6 +510,14 @@ mod tests {
         None,
         "codex -c model_reasoning_effort=max"
     )]
+    #[case::codex_persistent_effort(
+        Engine::Codex,
+        "codex",
+        None,
+        Some(ReasoningEffort::Persistent),
+        None,
+        "codex -c model_reasoning_effort=persistent"
+    )]
     #[case::codex_effort_keeps_extra_args(
         Engine::Codex,
         "codex --search",

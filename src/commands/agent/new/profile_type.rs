@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 
-use crate::shared::config::{ResolvedAgentProfileType, load_config};
+use crate::shared::config::{Config, ResolvedAgentProfileType, load_config};
 
 use super::{CommonNewArgs, NewArgs};
 
@@ -17,16 +17,19 @@ pub(super) fn dispatch(
 }
 
 pub(super) fn run_dry_run(common: &CommonNewArgs) -> Result<()> {
+    print!("{}", dry_run_output(common, &load_config()?)?);
+    Ok(())
+}
+
+fn dry_run_output(common: &CommonNewArgs, config: &Config) -> Result<String> {
     let type_name = common
         .type_name
         .as_deref()
         .context("--dry-run requires --type")?;
-    let config = load_config()?;
     let resolved = config.agent.resolve_profile_type(type_name)?;
     let launch_options =
         super::launch_options::resolve_profile_type_launch_options(common, &resolved)?;
-    print!("{}", format_dry_run(common, &resolved, &launch_options));
-    Ok(())
+    Ok(format_dry_run(common, &resolved, &launch_options))
 }
 
 pub(super) fn format_dry_run(
@@ -78,6 +81,29 @@ mod tests {
     struct TestCli {
         #[command(flatten)]
         common: CommonNewArgs,
+    }
+
+    #[rstest]
+    fn dry_run_rejects_persistent_effort_for_claude() {
+        let config: Config = serde_yaml::from_str(indoc! {"
+            agent:
+              active_profile: sample-profile
+              profiles:
+                sample-profile:
+                  review-type:
+                    engine: claude
+                    model: model-slate
+                    reasoning_effort: persistent
+        "})
+        .expect("test config should parse");
+        let common = TestCli::try_parse_from(["a", "--type", "review-type"])
+            .expect("common args should parse")
+            .common;
+
+        assert_eq!(
+            dry_run_output(&common, &config).map_err(|error| error.to_string()),
+            Err("reasoning effort `persistent` is not supported by engine `claude`".to_string()),
+        );
     }
 
     #[rstest]

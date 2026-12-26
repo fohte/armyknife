@@ -283,7 +283,9 @@ fn parse_reasoning_effort(value: &str) -> Result<ReasoningEffort, String> {
         .iter()
         .copied()
         .find(|effort| effort.as_str() == value)
-        .ok_or_else(|| "reasoningEffort must be low, medium, high, xhigh, or max".to_string())
+        .ok_or_else(|| {
+            "reasoningEffort must be low, medium, high, xhigh, max, or persistent".to_string()
+        })
 }
 
 fn branch_name_for_time(now: chrono::DateTime<Utc>, launch_id: &str) -> String {
@@ -630,8 +632,14 @@ mod tests {
         );
     }
 
+    #[rstest::rstest]
+    #[case::xhigh("xhigh", ReasoningEffort::XHigh)]
+    #[case::persistent("persistent", ReasoningEffort::Persistent)]
     #[tokio::test]
-    async fn forwards_selected_model_and_reasoning_effort_to_launch() {
+    async fn forwards_selected_model_and_reasoning_effort_to_launch(
+        #[case] effort: &str,
+        #[case] expected: ReasoningEffort,
+    ) {
         let directory = tempfile::tempdir().unwrap();
         let host = Arc::new(FakeLaunchHost::default());
         let router = router_with_host(host.clone());
@@ -642,7 +650,7 @@ mod tests {
                 "engine": "codex",
                 "worktree": false,
                 "model": "fixture-model",
-                "reasoningEffort": "xhigh",
+                "reasoningEffort": effort,
             }),
         )
         .await;
@@ -653,7 +661,7 @@ mod tests {
             (
                 StatusCode::OK,
                 Some("fixture-model".to_string()),
-                Some(ReasoningEffort::XHigh),
+                Some(expected),
             ),
         );
     }

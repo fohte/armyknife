@@ -169,6 +169,7 @@ fn claude_options(defaults: ClaudeDefaults) -> ModelOptionsResponse {
                 .and_then(|applied| effort(&applied.effort)),
             efforts: ReasoningEffort::value_variants()
                 .iter()
+                .filter(|effort| effort.is_supported_by(Engine::Claude))
                 .map(|effort| effort.as_str().to_string())
                 .collect(),
         })
@@ -324,7 +325,18 @@ mod tests {
                     "supportedReasoningEfforts": [
                         { "reasoningEffort": "low", "description": "Low" },
                         { "reasoningEffort": "high", "description": "High" },
+                        { "reasoningEffort": "persistent", "description": "Persistent" },
                         { "reasoningEffort": "focused", "description": "Provider specific" }
+                    ]
+                },
+                {
+                    "model": "fixture-model-two",
+                    "displayName": "Fixture Two",
+                    "hidden": false,
+                    "isDefault": false,
+                    "defaultReasoningEffort": "low",
+                    "supportedReasoningEfforts": [
+                        { "reasoningEffort": "low", "description": "Low" }
                     ]
                 },
                 {
@@ -353,12 +365,20 @@ mod tests {
             ModelOptionsResponse {
                 default_model: Some("fixture-model-one".to_string()),
                 default_effort: Some("high".to_string()),
-                models: vec![ModelOption {
-                    id: "fixture-model-one".to_string(),
-                    label: "Fixture One".to_string(),
-                    default_effort: Some("high".to_string()),
-                    efforts: vec!["low".to_string(), "high".to_string()],
-                }],
+                models: vec![
+                    ModelOption {
+                        id: "fixture-model-one".to_string(),
+                        label: "Fixture One".to_string(),
+                        default_effort: Some("high".to_string()),
+                        efforts: ["low", "high", "persistent"].map(str::to_string).to_vec(),
+                    },
+                    ModelOption {
+                        id: "fixture-model-two".to_string(),
+                        label: "Fixture Two".to_string(),
+                        default_effort: Some("low".to_string()),
+                        efforts: vec!["low".to_string()],
+                    },
+                ],
             },
         );
     }
