@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.1.1282](https://github.com/fohte/armyknife/compare/v0.1.1281...v0.1.1282) (2026-12-26)
+
+
+### Features
+
+* **watch-web:** add an API for session tasks ([#3300](https://github.com/fohte/armyknife/issues/3300)) ([bb87fef](https://github.com/fohte/armyknife/commit/bb87feffc66c566b7cadd4fa6de99c451c2da063))
+* **watch-web:** allow closing the shown conversation from ⌘K ([#3305](https://github.com/fohte/armyknife/issues/3305)) ([d2fa881](https://github.com/fohte/armyknife/commit/d2fa881f1c466e150448e52372608d19f51b911a))
+* **watch-web:** explain what Finish does on a draft ([#3297](https://github.com/fohte/armyknife/issues/3297)) ([6c9cc5f](https://github.com/fohte/armyknife/commit/6c9cc5f2ca6236b6eab0092cebde497817a6076c))
+* **watch-web:** merge phone pending line and band ([#3292](https://github.com/fohte/armyknife/issues/3292)) ([a2b74f6](https://github.com/fohte/armyknife/commit/a2b74f6a79e7d3b96527dba2053205c725b2e663))
+* **watch-web:** show state in iPhone Later sheet ([#3301](https://github.com/fohte/armyknife/issues/3301)) ([6e8c367](https://github.com/fohte/armyknife/commit/6e8c367877fdc1e901160522784fc8651305f2fa))
+* **watch-web:** show the tmux location in the pane header ([#3303](https://github.com/fohte/armyknife/issues/3303)) ([6f8e56a](https://github.com/fohte/armyknife/commit/6f8e56a1543a85805da3c673c3ed1412d3cb57e7))
+* **watch-web:** show when a resting Codex resumes ([#3295](https://github.com/fohte/armyknife/issues/3295)) ([180b0c6](https://github.com/fohte/armyknife/commit/180b0c6273118344022c57169f44b1af1316d72a))
+* **watch-web:** split out resolved to-do details ([#3289](https://github.com/fohte/armyknife/issues/3289)) ([71d3030](https://github.com/fohte/armyknife/commit/71d30304fc2e17c514603a966ad97af04f09bbc7))
+
+
+### Bug Fixes
+
+* **agent:** hold unreported-stop reports for waiting or busy delegates ([#3299](https://github.com/fohte/armyknife/issues/3299)) ([deae710](https://github.com/fohte/armyknife/commit/deae7100db9360488a46d90c63f2b92898a9d69f))
+* **agent:** restore Codex sessions with a lost record as Codex ([#3302](https://github.com/fohte/armyknife/issues/3302)) ([d615f20](https://github.com/fohte/armyknife/commit/d615f20195a191b7613a3b033cc612d4243babec))
+* **agent:** retry saved notifications right away ([#3306](https://github.com/fohte/armyknife/issues/3306)) ([48db6e7](https://github.com/fohte/armyknife/commit/48db6e7fc6450b0f2c80aada513a7bdf8f5b1f10))
+* **agent:** unarchive Codex threads to resume them ([#3291](https://github.com/fohte/armyknife/issues/3291)) ([4a13b7c](https://github.com/fohte/armyknife/commit/4a13b7cac63b7f3393b5f48aa33c11f77e98ccf7))
+* **watch-web:** only call a running turn working ([#3293](https://github.com/fohte/armyknife/issues/3293)) ([12c36d5](https://github.com/fohte/armyknife/commit/12c36d5da852b188c3a2adcc0e2b5390f96102bf))
+* **watch-web:** show the skill list in front of the pending line ([#3290](https://github.com/fohte/armyknife/issues/3290)) ([51edb62](https://github.com/fohte/armyknife/commit/51edb624033f170f886ff444b5d34a6887e05f08))
+
 ## [0.1.1281](https://github.com/fohte/armyknife/compare/v0.1.1280...v0.1.1281) (2026-12-26)
 
 
