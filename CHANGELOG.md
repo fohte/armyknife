@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1293](https://github.com/fohte/armyknife/compare/v0.1.1292...v0.1.1293) (2026-12-26)
+
+
+### Features
+
+* **watch-web:** show proposal answers as records ([#3339](https://github.com/fohte/armyknife/issues/3339)) ([ea96d5b](https://github.com/fohte/armyknife/commit/ea96d5b4dfc50b5722d502e331bd3432a4cbd017))
+
 ## [0.1.1292](https://github.com/fohte/armyknife/compare/v0.1.1291...v0.1.1292) (2026-12-26)
 
 
