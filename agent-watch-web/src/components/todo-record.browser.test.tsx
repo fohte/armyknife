@@ -178,7 +178,6 @@ it('shows trailing images below the text and keeps others in it', () => {
   })
 })
 
-// The names with their places: what precedes the list and the space around each.
 function fileRows() {
   return Array.from(
     container.querySelectorAll('.chat-todo-record-files li'),
@@ -187,7 +186,7 @@ function fileRows() {
       const style = getComputedStyle(row)
       return {
         name: row.textContent,
-        after: list.previousElementSibling?.className ?? null,
+        previousSiblingClass: list.previousElementSibling?.className ?? null,
         spaceAbove:
           row === list.firstElementChild
             ? getComputedStyle(list).paddingTop
@@ -198,9 +197,13 @@ function fileRows() {
   )
 }
 
-const fileRow = (name: string, after: string | null, spaceAbove: string) => ({
+const fileRow = (
+  name: string,
+  previousSiblingClass: string | null,
+  spaceAbove: string,
+) => ({
   name,
-  after,
+  previousSiblingClass,
   spaceAbove,
   padding: '14px 10px 14px',
 })
