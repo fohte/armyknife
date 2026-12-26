@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.1283](https://github.com/fohte/armyknife/compare/v0.1.1282...v0.1.1283) (2026-12-26)
+
+
+### Bug Fixes
+
+* **watch-web:** keep menus and popovers on top ([#3311](https://github.com/fohte/armyknife/issues/3311)) ([4295d4f](https://github.com/fohte/armyknife/commit/4295d4f144f991f198d2324ae49312d2acf5410a))
+* **watch-web:** reflect queued message changes on other screens ([#3298](https://github.com/fohte/armyknife/issues/3298)) ([376164e](https://github.com/fohte/armyknife/commit/376164ea9051ad31c41be868369ca8eeed84d483))
+* **watch-web:** show Save at the left edge of every draft review ([#3309](https://github.com/fohte/armyknife/issues/3309)) ([174cbfc](https://github.com/fohte/armyknife/commit/174cbfc22235d00de97ec641ae558aae30365eb6))
+* **watch-web:** show the rewind menu above back-to-latest ([#3308](https://github.com/fohte/armyknife/issues/3308)) ([34b1cc7](https://github.com/fohte/armyknife/commit/34b1cc7241ae90b1f7005108004eebbbebe29b8b))
+
+
+### Dependencies
+
+* update rust crate serde_json to v1.0.157 ([#3288](https://github.com/fohte/armyknife/issues/3288)) ([2d35b4e](https://github.com/fohte/armyknife/commit/2d35b4ec43da8926b6f251f189bcd588d7df9024))
+
 ## [0.1.1282](https://github.com/fohte/armyknife/compare/v0.1.1281...v0.1.1282) (2026-12-26)
 
 
