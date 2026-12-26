@@ -1534,3 +1534,29 @@ export const PeerMessagesInARowOnIPhone: Story = {
   },
   decorators: [iPhoneViewportDecorator],
 }
+
+export const BarsHiddenWhileReadingOnPhone: Story = {
+  name: 'The iPhone gives the whole screen to a conversation scrolled down',
+  args: {
+    isMobile: true,
+    messages: [
+      {
+        type: 'user',
+        id: 'sample-reading-request',
+        text: 'Add retry handling to the request.',
+      },
+      ...Array.from({ length: 30 }, (_, index): ChatItem => ({
+        type: 'assistant',
+        id: `sample-reading-step-${String(index + 1)}`,
+        text: `Step ${String(index + 1)}: checked how the request is retried.`,
+      })),
+    ],
+    // Opens in the middle, below your message and above the latest.
+    linkedMessage: {
+      id: 'sample-reading-step-15',
+      onConsumed: () => undefined,
+    },
+    defaultReading: true,
+  },
+  decorators: [iPhoneViewportDecorator],
+}

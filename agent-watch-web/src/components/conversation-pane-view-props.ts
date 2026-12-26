@@ -37,6 +37,8 @@ export type ConversationPaneViewProps = {
   requestedCardKey?: string | null
   // Stands for the focused phone field, for states that need the keyboard up.
   defaultTypingIn?: ConversationKeyboard
+  // Stands for a phone conversation scrolled down, which hides the bars.
+  defaultReading?: boolean
   onRequestedCardKeyHandled?: () => void
   newerMessages?: readonly ChatItem[]
   newerMessageImageSources?:

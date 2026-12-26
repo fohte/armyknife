@@ -1,0 +1,53 @@
+/* The phone pushes the header and everything below the conversation out of the
+   screen while `data-reading` is "true". "false" is shown again, with the
+   transition kept. */
+.conversation-pane[data-mobile][data-reading] {
+  /* `hidden` would let a focus scroll the pane. */
+  overflow: clip;
+}
+
+/* Covers the header on its way out of the top safe area. */
+.conversation-pane[data-mobile][data-reading]::before {
+  position: absolute;
+  z-index: 1;
+  height: env(safe-area-inset-top);
+  background: var(--aw-bg-app);
+  content: '';
+  inset: 0 0 auto;
+}
+
+.conversation-pane[data-mobile][data-reading] > .conversation-header {
+  transition: margin-top 0.22s ease-out;
+}
+
+.conversation-pane[data-mobile][data-reading] .conversation-pane-body {
+  transition: margin-bottom 0.22s ease-out;
+}
+
+.conversation-pane[data-mobile][data-reading]
+  [data-slot='button'].conversation-back-to-latest {
+  transition: bottom 0.22s ease-out;
+}
+
+/* The height of the header below the safe area. */
+.conversation-pane[data-mobile][data-reading='true'] > .conversation-header {
+  margin-top: -48px;
+}
+
+.conversation-pane[data-mobile][data-reading='true'] .conversation-pane-body {
+  margin-bottom: calc(-1 * var(--conversation-reading-below, 0px));
+}
+
+.conversation-pane[data-mobile][data-reading='true']
+  [data-slot='button'].conversation-back-to-latest {
+  bottom: max(12px, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-pane[data-mobile][data-reading] > .conversation-header,
+  .conversation-pane[data-mobile][data-reading] .conversation-pane-body,
+  .conversation-pane[data-mobile][data-reading]
+    [data-slot='button'].conversation-back-to-latest {
+    transition: none;
+  }
+}
