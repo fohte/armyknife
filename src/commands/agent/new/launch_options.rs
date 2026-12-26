@@ -11,30 +11,32 @@ pub(super) fn resolve_launch_options(
     common: &CommonNewArgs,
     config: &Config,
 ) -> Result<ResolvedLaunchOptions> {
-    let options: ResolvedLaunchOptions = match common.type_name.as_deref() {
-        Some(type_name) => {
-            let resolved = config.agent.resolve_profile_type(type_name)?;
-            resolve_profile_type_launch_options(common, &resolved)?.into()
-        }
-        None => config.agent.resolve_launch_options(
-            common.kind.as_deref(),
-            common.engine,
-            common.model.as_deref(),
-            common.reasoning_effort,
-        ),
-    };
+    if let Some(type_name) = common.type_name.as_deref() {
+        let resolved = config.agent.resolve_profile_type(type_name)?;
+        return Ok(resolve_profile_type_launch_options(common, &resolved)?.into());
+    }
 
-    if let Some(effort) = options.reasoning_effort
-        && !effort.is_supported_by(options.engine)
-    {
+    let options = config.agent.resolve_launch_options(
+        common.kind.as_deref(),
+        common.engine,
+        common.model.as_deref(),
+        common.reasoning_effort,
+    );
+    if let Some(effort) = options.reasoning_effort {
+        ensure_effort_supported(options.engine, effort)?;
+    }
+    Ok(options)
+}
+
+fn ensure_effort_supported(engine: Engine, effort: ReasoningEffort) -> Result<()> {
+    if !effort.is_supported_by(engine) {
         bail!(
             "reasoning effort `{}` is not supported by engine `{}`",
             effort.as_str(),
-            options.engine.process_name(),
+            engine.process_name(),
         );
     }
-
-    Ok(options)
+    Ok(())
 }
 
 #[derive(Debug, PartialEq)]
@@ -88,7 +90,7 @@ pub(super) fn resolve_profile_type_launch_options(
         );
     }
 
-    Ok(ResolvedProfileTypeLaunchOptions {
+    let options = ResolvedProfileTypeLaunchOptions {
         engine: common.engine.unwrap_or(profile_engine),
         model: common
             .model
@@ -109,7 +111,9 @@ pub(super) fn resolve_profile_type_launch_options(
                     resolved.type_name, resolved.profile_name
                 )
             })?,
-    })
+    };
+    ensure_effort_supported(options.engine, options.reasoning_effort)?;
+    Ok(options)
 }
 
 #[cfg(test)]
