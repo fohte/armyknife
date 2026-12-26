@@ -19,8 +19,7 @@ pub(in crate::commands::agent) fn finished_task_ids(
 ) -> io::Result<BTreeSet<String>> {
     let mut file = File::open(transcript_path)?;
     let length = file.metadata()?.len();
-    // The newest timestamp among each ID's finished notifications.
-    let mut finished = BTreeMap::new();
+    let mut newest_finished_at = BTreeMap::new();
     visit_prefix_lines_reverse(&mut file, length, |line| {
         let has_notification = memmem::find(line, b"<task-notification>").is_some();
         let has_resume = memmem::find(line, b"resumedAgentId").is_some();
@@ -45,7 +44,7 @@ pub(in crate::commands::agent) fn finished_task_ids(
             && let Some(id) = finished_task_notification_id(&text)
             && ids.contains(id)
         {
-            let newest = finished.entry(id.to_owned()).or_insert(timestamp);
+            let newest = newest_finished_at.entry(id.to_owned()).or_insert(timestamp);
             *newest = (*newest).max(timestamp);
         }
         if has_resume {
@@ -53,16 +52,16 @@ pub(in crate::commands::agent) fn finished_task_ids(
                 // The first resume from the end settles the ID. Without both
                 // timestamps, the file order decides.
                 if ids.remove(&id)
-                    && let Some(Some(notified)) = finished.get(&id)
+                    && let Some(Some(notified)) = newest_finished_at.get(&id)
                     && timestamp.is_some_and(|resumed| resumed >= *notified)
                 {
-                    finished.remove(&id);
+                    newest_finished_at.remove(&id);
                 }
             }
         }
         !ids.is_empty()
     })?;
-    Ok(finished.into_keys().collect())
+    Ok(newest_finished_at.into_keys().collect())
 }
 
 // Read from the result body: transcript slimming drops `toolUseResult.resumedAgentId`.

@@ -75,7 +75,7 @@ pub(super) fn drop_finished_tasks(session: &mut Session, input: &HookInput) {
 mod tests {
     use std::collections::BTreeSet;
 
-    use indoc::formatdoc;
+    use indoc::{formatdoc, indoc};
     use rstest::rstest;
     use serde_json::{Value, json};
 
@@ -218,8 +218,9 @@ mod tests {
         record
     }
 
-    const RESUMING_NOTE: &str =
-        "<note>The agent is being resumed with them and will notify again.</note>\n";
+    const RESUMING_NOTE: &str = indoc! {"
+        <note>The agent is being resumed with them and will notify again.</note>
+    "};
 
     fn resumed(agent_id: &str) -> Value {
         let body = json!({"success": true, "resumedAgentId": agent_id}).to_string();
