@@ -49,8 +49,9 @@ export function ReferenceTitle({
     githubReferences: new Set(
       findGithubReferences(children).map((text) => text.toLowerCase()),
     ),
-    // Keeps the session ID of `<session-id>/proposal-4` in full.
-    cardKeys: new Set(findCardKeys(children, null)),
+    // Takes a card reference out of inline code, and keeps the session ID of
+    // `<session-id>/proposal-4` in full.
+    cardKeys: new Set(findCardKeys(children, writerId ?? null)),
   }
   return (
     <span className="markdown-message markdown-title">
