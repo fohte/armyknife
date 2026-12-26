@@ -1168,7 +1168,7 @@ it('opens the inherited vibe sheet from the first mobile menu item', async () =>
     preview: document.body.querySelector('.vibe-panel-message'),
   })
   expect(snapshot()).toEqual({
-    firstItem: 'Vibe modeOn · inherited',
+    firstItem: 'Vibe modeOn · inherited›',
     menuClosed: true,
     sheetTitle: 'Vibe mode is on · inherited',
     preview: null,
