@@ -93,6 +93,38 @@ export const WithoutDate: Story = {
   },
 }
 
+// The ticks and the tooltip are placed against the timeline area, so the width of
+// a phone is given to one.
+const phone: NonNullable<Story['decorators']> = (Story) => (
+  <div className="conversation-timeline-area" style={{ width: '390px' }}>
+    <Story />
+  </div>
+)
+
+export const PhoneResting: Story = {
+  name: 'On a phone, the ticks and the part on the screen show at the right edge',
+  args: { isMobile: true, shown: true },
+  decorators: phone,
+}
+
+export const PhoneDraggedInTheMiddle: Story = {
+  name: 'On a phone, a finger at the middle lists the messages beside the ticks',
+  args: { isMobile: true, shown: true, pointed: 0.48 },
+  decorators: phone,
+}
+
+export const PhoneDraggedAtTheTop: Story = {
+  name: 'On a phone, a finger at the top lists fewer rows',
+  args: { isMobile: true, shown: true, pointed: 0 },
+  decorators: phone,
+}
+
+export const PhoneDraggedAtTheBottom: Story = {
+  name: 'On a phone, a finger at the bottom lists fewer rows and stops at the edge',
+  args: { ...PointedAtTheBottom.args, isMobile: true, shown: true },
+  decorators: phone,
+}
+
 export const NoOwnMessages: Story = {
   name: 'Without a message of yours, only the part on the screen shows',
   args: { prefix: [], latest: [] },

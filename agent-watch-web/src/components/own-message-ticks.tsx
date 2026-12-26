@@ -1,6 +1,13 @@
 import '#components/own-message-ticks.css'
 
-import { type MouseEvent, useLayoutEffect, useMemo, useRef } from 'react'
+import {
+  type MouseEvent,
+  type PointerEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react'
 
 import type { OwnMessageEntry } from '#components/own-message-list'
 import { partitionPoint } from '#components/partition-point'
@@ -21,6 +28,12 @@ type OwnMessageTicksProps = {
   onPoint: (pointed: number | null) => void
   onSelect: (entry: OwnMessageEntry) => void
   onWheel: (event: WheelEvent) => void
+  // The ticks of the phone, which a finger is dragged along.
+  isMobile?: boolean
+  // Whether the ticks of the phone show.
+  shown?: boolean
+  // A finger came down on the ticks of the phone, or left them.
+  onHold?: (held: boolean) => void
 }
 
 function tickPath(entries: readonly OwnMessageEntry[]) {
@@ -53,7 +66,7 @@ function formatDate(timestamp: string | undefined) {
 }
 
 // Where your messages are in the whole conversation. For the pointer only:
-// ⌥↑ and ⌥↓ make the same moves from the keyboard.
+// ⌥↑ and ⌥↓, or the band on a phone, make the same moves without it.
 export function OwnMessageTicks({
   count,
   prefix,
@@ -63,11 +76,27 @@ export function OwnMessageTicks({
   onPoint,
   onSelect,
   onWheel,
+  isMobile = false,
+  shown = false,
+  onHold,
 }: OwnMessageTicksProps) {
   const railRef = useRef<HTMLDivElement>(null)
   const tooltipRef = useRef<HTMLDivElement>(null)
+  // The finger being dragged along the ticks of the phone.
+  const fingerRef = useRef<number | null>(null)
   const prefixPath = useMemo(() => tickPath(prefix), [prefix])
   const latestPath = useMemo(() => tickPath(latest), [latest])
+
+  // A finger is never heard to lift from ticks that go away, or that change to
+  // those of the other layout.
+  useEffect(
+    () => () => {
+      fingerRef.current = null
+      onHold?.(false)
+      onPoint(null)
+    },
+    [isMobile, onHold, onPoint],
+  )
 
   const length = prefix.length + latest.length
   const at = (i: number) =>
@@ -105,27 +134,60 @@ export function OwnMessageTicks({
     const box = event.currentTarget.getBoundingClientRect()
     return (event.clientY - box.top) / box.height
   }
+  const lift = (event: PointerEvent, select: boolean) => {
+    if (fingerRef.current !== event.pointerId) return
+    fingerRef.current = null
+    // The conversation has to scroll again before it is moved.
+    onHold?.(false)
+    if (select && bright !== undefined) onSelect(bright)
+    onPoint(null)
+  }
+  // A phone picks by the finger lifting, so the click that follows does nothing.
+  const pointerHandlers = isMobile
+    ? {
+        onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+          if (fingerRef.current !== null) return
+          fingerRef.current = event.pointerId
+          event.currentTarget.setPointerCapture(event.pointerId)
+          onHold?.(true)
+          onPoint(fractionAt(event))
+        },
+        onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+          if (fingerRef.current === event.pointerId) onPoint(fractionAt(event))
+        },
+        onPointerUp: (event: PointerEvent) => {
+          lift(event, true)
+        },
+        onPointerCancel: (event: PointerEvent) => {
+          lift(event, false)
+        },
+      }
+    : {
+        onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+          onPoint(fractionAt(event))
+        },
+        onPointerLeave: () => {
+          onPoint(null)
+        },
+        onClick: (event: MouseEvent<HTMLDivElement>) => {
+          // A tap leaves nothing pointed, so it picks from where it landed.
+          const entry =
+            bright ?? at(nearest(length, at, fractionAt(event) * count))
+          if (entry !== undefined) onSelect(entry)
+        },
+      }
   return (
     <>
       <div
         ref={railRef}
         className="own-message-ticks"
+        data-mobile={isMobile ? 'true' : undefined}
+        data-shown={isMobile && shown ? 'true' : undefined}
         aria-hidden="true"
-        onPointerMove={(event) => {
-          onPoint(fractionAt(event))
-        }}
-        onPointerLeave={() => {
-          onPoint(null)
-        }}
+        {...pointerHandlers}
         // Keeps the focus and the selection where they are.
         onMouseDown={(event) => {
           event.preventDefault()
-        }}
-        onClick={(event) => {
-          // A tap leaves nothing pointed, so it picks from where it landed.
-          const entry =
-            bright ?? at(nearest(length, at, fractionAt(event) * count))
-          if (entry !== undefined) onSelect(entry)
         }}
         onWheel={(event) => {
           onWheel(event.nativeEvent)
@@ -153,6 +215,7 @@ export function OwnMessageTicks({
         <div
           ref={tooltipRef}
           className="own-message-ticks-tooltip"
+          data-mobile={isMobile ? 'true' : undefined}
           role="tooltip"
           aria-hidden="true"
         >

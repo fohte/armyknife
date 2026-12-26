@@ -11,6 +11,7 @@ import type {
   OwnMessageSource,
   useOwnMessageMove,
 } from '#components/use-own-message-move'
+import { useTicksShownWhileScrolling } from '#components/use-ticks-shown-while-scrolling'
 
 // Holds the state of the ticks so that scrolling and pointing render nothing
 // else.
@@ -19,7 +20,9 @@ export function ConversationOwnMessageTicks({
   source,
   count,
   move,
+  isMobile,
 }: {
+  isMobile: boolean
   scrollRef: { current: HTMLDivElement | null }
   source: OwnMessageSource
   count: number
@@ -30,6 +33,7 @@ export function ConversationOwnMessageTicks({
   const latestRef = useRef({ source, count })
   latestRef.current = { source, count }
   const scheduleRef = useRef<() => void>(() => undefined)
+  const { shown, hold } = useTicksShownWhileScrolling(scrollRef, isMobile)
 
   useEffect(() => {
     const scroll = scrollRef.current
@@ -93,6 +97,9 @@ export function ConversationOwnMessageTicks({
       onWheel={(event) => {
         forwardWheel(scrollRef.current, event)
       }}
+      isMobile={isMobile}
+      shown={shown}
+      onHold={hold}
     />
   )
 }

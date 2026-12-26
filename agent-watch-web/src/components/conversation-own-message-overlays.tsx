@@ -26,13 +26,14 @@ export function ConversationOwnMessageOverlays({
         move={move}
         moveDownToLatest={moveDownToLatest}
       />
-      {isMobile || source === undefined ? null : (
+      {source === undefined ? null : (
         <ConversationOwnMessageTicks
           key={source.sessionId}
           scrollRef={scrollRef}
           source={source}
           count={source.head + messages.length}
           move={move}
+          isMobile={isMobile}
         />
       )}
     </>

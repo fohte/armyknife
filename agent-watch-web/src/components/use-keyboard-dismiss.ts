@@ -19,6 +19,8 @@ const LONG_PRESS_MS = 400
 // A finger that is being held still moves this much.
 const TOUCH_SLOP_PX = 4
 const FIELD_SWIPE_PX = 10
+// What is dragged or tapped without closing the keyboard.
+const KEPT_OPEN = '.composer-skill-suggestions, .own-message-ticks'
 
 const dismissTaps = new WeakSet<Event>()
 
@@ -102,6 +104,7 @@ export function useKeyboardDismiss(isMobile: boolean) {
     return field !== null &&
       target instanceof Element &&
       target.closest(CONVERSATION) !== null &&
+      target.closest(KEPT_OPEN) === null &&
       (field.closest('.pending-card-item') ?? cardBodyOf(field))?.contains(
         target,
       ) !== true
@@ -120,7 +123,7 @@ export function useKeyboardDismiss(isMobile: boolean) {
         touch === undefined ||
         field === null ||
         !(target instanceof Element) ||
-        target.closest('.composer-skill-suggestions') !== null
+        target.closest(KEPT_OPEN) !== null
       ) {
         return
       }
