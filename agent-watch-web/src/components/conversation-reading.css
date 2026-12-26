@@ -9,7 +9,7 @@
 /* Covers the header on its way out of the top safe area. */
 .conversation-pane[data-mobile][data-reading]::before {
   position: absolute;
-  z-index: 1;
+  z-index: var(--layer-raised);
   height: env(safe-area-inset-top);
   background: var(--aw-bg-app);
   content: '';

@@ -62,7 +62,7 @@
 /* [role] outranks the panel's own list rules. */
 .directory-field .directory-search .session-directory-results[role='listbox'] {
   position: absolute;
-  z-index: 3;
+  z-index: var(--layer-dropdown);
   top: calc(100% + 6px);
   right: 0;
   left: 0;

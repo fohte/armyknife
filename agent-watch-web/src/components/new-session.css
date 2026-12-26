@@ -14,7 +14,7 @@
 
 .new-session-header {
   position: relative;
-  z-index: 2;
+  z-index: var(--layer-raised);
   display: flex;
   min-height: 52px;
   flex: 0 0 auto;

@@ -1,7 +1,7 @@
 .own-message-ticks {
   position: absolute;
   /* In front of the loading placeholder, which comes before it on the page. */
-  z-index: 5;
+  z-index: var(--layer-own-message);
   /* Below the band, whether or not it is shown. */
   top: 48px;
   bottom: 12px;
@@ -81,13 +81,13 @@
 /* The button to the latest stays pressable where the ticks lie over it. */
 .conversation-timeline-area:has(> .own-message-ticks[data-shown='true'])
   > [data-slot='button'].conversation-back-to-latest {
-  z-index: 5;
+  z-index: var(--layer-own-message);
 }
 
 .own-message-ticks-tooltip {
   position: absolute;
   /* Above the band and the hover menu of a message. */
-  z-index: 6;
+  z-index: var(--layer-own-message-tooltip);
   left: 34px;
   width: min(400px, calc(100% - 34px));
   box-sizing: border-box;

@@ -121,7 +121,7 @@
 
 .chat-rewind-menu-options {
   position: absolute;
-  z-index: 2;
+  z-index: var(--layer-message-menu);
   top: calc(100% + 4px);
   right: 0;
   display: grid;

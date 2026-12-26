@@ -19,7 +19,7 @@
 
 .conversation-terminal-action-status {
   position: absolute;
-  z-index: 20;
+  z-index: var(--layer-dropdown);
   top: calc(100% + 4px);
   right: 0;
   box-sizing: border-box;
