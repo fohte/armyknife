@@ -1,0 +1,30 @@
+/* Stacking layers. A larger value is in front. */
+:root {
+  /* Within a component. */
+  --layer-base: 0;
+  --layer-raised: 1;
+
+  /* Within the conversation: compared only inside `.conversation-timeline-area`,
+     which isolates its stacking. */
+  --layer-message-control: 2;
+  --layer-message-menu: 3;
+  --layer-own-message: 4;
+  --layer-own-message-tooltip: 5;
+
+  /* Parts of the screen, and what opens in place from them. */
+  --layer-band: 10;
+  --layer-side-panel: 11;
+  --layer-dropdown: 20;
+  --layer-drop-target: 30;
+
+  /* Over the whole screen. */
+  /* Must equal the Tailwind `z-50` of the `@fohte/ui` popover. */
+  --layer-popover: 50;
+  --layer-full-screen: 90;
+  --layer-palette: 100;
+  --layer-palette-dialog: 110;
+  --layer-palette-popover: 120;
+  --layer-dialog: 1000;
+  --layer-dialog-popover: 1010;
+  --layer-activity: 1100;
+}
