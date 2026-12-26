@@ -17,7 +17,6 @@ import {
   preserveConversationChildren,
   preserveConversationScrollPosition,
   readConversationChildLayout,
-  traceScroll,
 } from '#components/conversation-scroll-anchor'
 import { useConversationScrollObservers } from '#components/use-conversation-scroll-observers'
 import type { ChatItem } from '#types'
@@ -171,16 +170,6 @@ export function useConversationScroll({
       for (const dip of dips) dip.cancel()
     }
     const previousChildLayout = previousChildLayoutRef.current
-    traceScroll(
-      scrollContainer,
-      'effect',
-      'follow',
-      followLatestRef.current,
-      'input',
-      userScrollInputRef.current,
-      'top',
-      scrollContainer.scrollTop,
-    )
     if (userScrollInputRef.current) {
       const userScrolledUp =
         scrollContainer.scrollTop < previousScrollTopRef.current - 0.5
@@ -443,19 +432,6 @@ export function useConversationScroll({
     if (scrollContainer === null) return
     // A dip would shift the positions recorded here.
     for (const dip of scrollContainer.getAnimations()) dip.cancel()
-    traceScroll(
-      scrollContainer,
-      'scroll',
-      scrollContainer.scrollTop,
-      'previous',
-      previousScrollTopRef.current,
-      'programmatic',
-      programmaticScrollTopRef.current,
-      'input',
-      userScrollInputRef.current,
-      'follow',
-      followLatestRef.current,
-    )
     if (
       programmaticScrollTopRef.current === scrollContainer.scrollTop &&
       !userScrollInputRef.current
