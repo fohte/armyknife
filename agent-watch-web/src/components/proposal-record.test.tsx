@@ -129,8 +129,10 @@ function find(selector: string): HTMLElement {
   return element
 }
 
-// Renders the conversation the server responds with.
-async function renderPane(messages: ChatItem[]) {
+async function renderPane(
+  messages: ChatItem[],
+  messageImageSources: Record<string, Record<string, string>> = {},
+) {
   vi.stubGlobal(
     'fetch',
     vi.fn<typeof fetch>((input) => {
@@ -143,6 +145,7 @@ async function renderPane(messages: ChatItem[]) {
             total: messages.length,
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
+            messageImageSources,
           }
         : url.endsWith('/actions')
           ? actions
@@ -182,7 +185,6 @@ const texts = (element: Element, selector: string) =>
 const text = (element: Element, selector: string) =>
   element.querySelector(selector)?.textContent ?? null
 
-// The messages of the conversation in order.
 function timeline() {
   return Array.from(
     container.querySelectorAll(
@@ -231,6 +233,21 @@ it('shows a read answer as a record where it was given', async () => {
     },
     after,
   ])
+})
+
+it('shows the images of a comment from the sources the server gives', async () => {
+  const comment = '![shot.png](/fixture/shot.png)'
+
+  await renderPane(
+    around({ ...answered, proposalAnswer: { ...proposalAnswer, comment } }),
+    { '2': { '/fixture/shot.png': '/api/images/fixture-shot.png' } },
+  )
+
+  expect(
+    Array.from(container.querySelectorAll('.chat-todo-record img'), (image) =>
+      image.getAttribute('src'),
+    ),
+  ).toEqual(['/api/images/fixture-shot.png'])
 })
 
 it('keeps the bubble of an answer that is not read yet', async () => {

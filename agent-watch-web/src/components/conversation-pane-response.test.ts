@@ -1032,3 +1032,49 @@ it.each([
     ),
   ).toEqual(expected)
 })
+
+const proposalAnswer = {
+  seq: 4,
+  title: 'Pick a format',
+  choice: 'Format A',
+  comment: 'Keep it simple.',
+}
+
+it.each([
+  { name: 'a choice and a comment', answer: proposalAnswer, expected: true },
+  {
+    name: 'neither a choice nor a comment',
+    answer: { ...proposalAnswer, choice: null, comment: null },
+    expected: true,
+  },
+  {
+    name: 'file names',
+    answer: { ...proposalAnswer, files: ['sample.csv'] },
+    expected: true,
+  },
+  {
+    name: 'no title',
+    answer: { ...proposalAnswer, title: undefined },
+    expected: false,
+  },
+  {
+    name: 'a numeric choice',
+    answer: { ...proposalAnswer, choice: 1 },
+    expected: false,
+  },
+  {
+    name: 'a single file name',
+    answer: { ...proposalAnswer, files: 'sample.csv' },
+    expected: false,
+  },
+])('validates the answer of a user item: $name', ({ answer, expected }) => {
+  expect(
+    isConversationResponse(
+      response({
+        type: 'user',
+        text: 'proposal-4 Pick a format chose Format A',
+        proposalAnswer: answer,
+      }),
+    ),
+  ).toEqual(expected)
+})
