@@ -21,7 +21,7 @@ pub(super) fn should_restart_when_idle_except_codex(session: &Session) -> bool {
 /// Whether the app server says the thread is not running. `None` for a status that does not tell.
 pub(super) fn codex_thread_status_is_idle(status: Option<&str>) -> Option<bool> {
     match status {
-        // Codex reports `systemError` only for a thread with no turn or request left.
+        // The app server stops tracking the turn and its requests once it reports `systemError`.
         Some("idle" | "systemError") => Some(true),
         Some("active") => Some(false),
         _ => None,
