@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1276](https://github.com/fohte/armyknife/compare/v0.1.1275...v0.1.1276) (2026-12-26)
+
+
+### Dependencies
+
+* update dependency @codemirror/view to v6.44.3 ([#3257](https://github.com/fohte/armyknife/issues/3257)) ([ddcb2b2](https://github.com/fohte/armyknife/commit/ddcb2b2ba4c750a2756771e77e292a3a8b08300b))
+* update dependency shiki to v4.6.1 ([#3262](https://github.com/fohte/armyknife/issues/3262)) ([ba7a06d](https://github.com/fohte/armyknife/commit/ba7a06d1497a17823bd4ff0bd0cae571a0e454eb))
+
 ## [0.1.1275](https://github.com/fohte/armyknife/compare/v0.1.1274...v0.1.1275) (2026-12-26)
 
 
