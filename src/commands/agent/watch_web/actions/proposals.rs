@@ -10,6 +10,7 @@ use super::super::super::{
     types::{Engine, SessionStatus},
 };
 use super::super::attachments;
+use super::super::messages::proposal_answer_heading;
 use super::request_fields::deserialize_present;
 use super::{
     ActionState, ApiError, Success, codex_rush, load_session,
@@ -173,10 +174,7 @@ fn proposal_answer_message(
     choice_label: Option<&str>,
     comment: Option<&str>,
 ) -> String {
-    let mut content = match choice_label {
-        Some(label) => format!("proposal-{seq} {title} chose {label}"),
-        None => format!("proposal-{seq} {title}: none of the options fit. Propose another option."),
-    };
+    let mut content = proposal_answer_heading(seq, title, choice_label);
     if let Some(comment) = comment {
         content.push('\n');
         content.push('\n');

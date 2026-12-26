@@ -15,6 +15,7 @@ use super::conversation::{
     load_conversation_with_queued_prompts_for_range,
 };
 use super::pending_cards::{PendingCard, descendant_pending_cards};
+use super::proposals::{ProposalItem, proposal_chat_item, sent_proposal_answer};
 use super::range::MessageRange;
 use super::routes::{MessagesRouteState, RouteLoaders};
 use crate::commands::agent::store::{SettledPermissionRequest, WatchWebTargetCondition};
@@ -24,6 +25,7 @@ type LoadedConversationData = (
     Option<crate::commands::agent::vibe::VibeState>,
     Vec<PendingCard>,
     Vec<SettledPermissionRequest>,
+    Vec<ProposalItem>,
 );
 
 #[derive(Deserialize)]
@@ -169,16 +171,27 @@ pub(super) async fn get_messages(
         }
         // Read on every request, as the cached conversation does not follow these.
         let settled_permissions = (loaders.settled_permission_requests)(&session_id)?;
+        let proposals = (loaders.proposals)(&session_id)?
+            .iter()
+            .map(proposal_chat_item)
+            .collect::<Result<Vec<_>>>()?;
         Ok(Some((
             conversation,
             vibe_mode,
             pending_cards,
             settled_permissions,
+            proposals,
         )))
     })
     .await
     {
-        Ok(Ok(Some((mut conversation, vibe_mode, pending_cards, settled_permissions)))) => {
+        Ok(Ok(Some((
+            mut conversation,
+            vibe_mode,
+            pending_cards,
+            settled_permissions,
+            proposals,
+        )))) => {
             if let Some(message_id) = around.as_deref() {
                 if !super::around::apply(&mut conversation, message_id) {
                     return super::around::not_found_response();
@@ -186,12 +199,13 @@ pub(super) async fn get_messages(
             } else {
                 conversation.apply_range(range);
             }
-            match serde_json::to_vec(&ConversationApiResponse {
+            let response = ConversationApiResponse {
                 conversation: &conversation,
                 vibe_mode,
                 pending_descendant_cards: pending_cards,
                 settled_permissions,
-            }) {
+            };
+            match response_body(&response, &proposals) {
                 Ok(body) => (
                     StatusCode::OK,
                     [(CONTENT_TYPE, "application/json")],
@@ -214,6 +228,29 @@ pub(super) async fn get_messages(
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
+}
+
+/// `proposalAnswer` is added only here, so that cursors and digests computed from the messages
+/// do not depend on it.
+fn response_body(
+    response: &ConversationApiResponse<'_>,
+    proposals: &[ProposalItem],
+) -> serde_json::Result<Vec<u8>> {
+    let answers = response
+        .conversation
+        .messages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, message)| Some((index, sent_proposal_answer(message, proposals)?)))
+        .collect::<Vec<_>>();
+    if answers.is_empty() {
+        return serde_json::to_vec(response);
+    }
+    let mut body = serde_json::to_value(response)?;
+    for (index, answer) in answers {
+        body["messages"][index]["proposalAnswer"] = serde_json::to_value(answer)?;
+    }
+    serde_json::to_vec(&body)
 }
 
 pub(super) fn insert_until_done_result_events(
