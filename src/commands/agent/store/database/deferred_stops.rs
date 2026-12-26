@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -68,19 +67,35 @@ pub(crate) fn clear_deferred_stop(sessions_dir: &Path, session_id: &str) -> Resu
     Ok(())
 }
 
-struct PendingRecord {
-    session_id: String,
+/// A record as the sweep judges it.
+pub(crate) struct PendingDeferredStop {
+    pub(crate) session_id: String,
     parent_session_id: String,
     stopped_at: DateTime<Utc>,
     /// Start of the quiet period: the Stop, or a later message to the parent.
-    last_activity: DateTime<Utc>,
-    session_data: Option<String>,
+    pub(crate) last_activity: DateTime<Utc>,
+    /// The child, while it is still a stopped delegate of that parent.
+    pub(crate) delegate: Option<Session>,
     /// `peer notify` refuses a signaled parent, so such a record cannot be
     /// taken yet.
     parent_is_being_signaled: bool,
 }
 
-fn read_pending_records(connection: &Connection) -> Result<Vec<PendingRecord>> {
+/// When a record is due, and what happens to it then.
+pub(crate) struct DeferredStopVerdict {
+    pub(crate) due: DateTime<Utc>,
+    pub(crate) outcome: DeferredStopOutcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeferredStopOutcome {
+    Notify,
+    Discard,
+    /// Stays for a later look.
+    Keep,
+}
+
+fn read_pending_records(connection: &Connection) -> Result<Vec<PendingDeferredStop>> {
     let mut statement = connection.prepare(
         "SELECT deferred.session_id, deferred.parent_session_id, deferred.stopped_at,
                 sessions.data, parent_sessions.data,
@@ -120,76 +135,71 @@ fn read_pending_records(connection: &Connection) -> Result<Vec<PendingRecord>> {
             .as_deref()
             .and_then(|data| super::decode_session(&parent_session_id, data))
             .is_some_and(|parent| parent.sweep_signaled);
-        records.push(PendingRecord {
+        let delegate = session_data
+            .as_deref()
+            .and_then(|data| super::decode_session(&session_id, data))
+            .filter(|session| {
+                session.has_turn_ended()
+                    && session.child_launch
+                        == crate::commands::agent::types::ChildLaunchPermission::Deny
+                    && session.ancestor_session_ids.last() == Some(&parent_session_id)
+            });
+        records.push(PendingDeferredStop {
             session_id,
             parent_session_id,
             stopped_at,
             last_activity: last_message_at.map_or(stopped_at, |time| time.max(stopped_at)),
-            session_data,
+            delegate,
             parent_is_being_signaled,
         });
     }
     Ok(records)
 }
 
-/// Returns when the earliest record matures. A record whose parent is being
+/// Returns when the earliest record is due. A record whose parent is being
 /// shut down is left out: the parent's next change makes it eligible.
 pub(crate) fn next_deferred_stop_due(
     sessions_dir: &Path,
-    quiet_for: Duration,
+    mut judge: impl FnMut(&PendingDeferredStop) -> DeferredStopVerdict,
 ) -> Result<Option<DateTime<Utc>>> {
     let connection = open_connection(sessions_dir)?;
-    let quiet_for = chrono::Duration::from_std(quiet_for)?;
     Ok(read_pending_records(&connection)?
-        .into_iter()
+        .iter()
         .filter(|record| !record.parent_is_being_signaled)
-        .filter_map(|record| record.last_activity.checked_add_signed(quiet_for))
+        .map(|record| judge(record).due)
         .min())
 }
 
-/// Consumes mature records in one write transaction so overlapping sweeps
-/// cannot send the same notification twice.
+/// Consumes due records in one write transaction so overlapping sweeps cannot
+/// send the same notification twice.
 pub(crate) fn take_mature_deferred_stops(
     sessions_dir: &Path,
     now: DateTime<Utc>,
-    quiet_for: Duration,
+    mut judge: impl FnMut(&PendingDeferredStop) -> DeferredStopVerdict,
 ) -> Result<Vec<DeferredStop>> {
     let mut connection = open_connection(sessions_dir)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut matured = Vec::new();
     for record in read_pending_records(&transaction)? {
-        if now.signed_duration_since(record.last_activity) < chrono::Duration::from_std(quiet_for)?
-            || record.parent_is_being_signaled
-        {
+        if record.parent_is_being_signaled {
             continue;
         }
-        let PendingRecord {
-            session_id,
-            parent_session_id,
-            stopped_at,
-            session_data,
-            ..
-        } = record;
-
-        let session = session_data
-            .as_deref()
-            .and_then(|data| super::decode_session(&session_id, data));
-        let still_stopped_delegate = session.as_ref().is_some_and(|session| {
-            session.has_turn_ended()
-                && session.child_launch
-                    == crate::commands::agent::types::ChildLaunchPermission::Deny
-                && session.ancestor_session_ids.last() == Some(&parent_session_id)
-        });
+        let verdict = judge(&record);
+        if verdict.due > now || verdict.outcome == DeferredStopOutcome::Keep {
+            continue;
+        }
         transaction.execute(
             "DELETE FROM agent_deferred_unreported_stop WHERE session_id = ?1",
-            [&session_id],
+            [&record.session_id],
         )?;
-        if still_stopped_delegate {
+        if verdict.outcome == DeferredStopOutcome::Notify
+            && let Some(session) = record.delegate
+        {
             matured.push(DeferredStop {
-                session_id,
-                parent_session_id,
-                stopped_at,
-                last_message: session.and_then(|session| session.last_message),
+                session_id: record.session_id,
+                parent_session_id: record.parent_session_id,
+                stopped_at: record.stopped_at,
+                last_message: session.last_message,
             });
         }
     }
@@ -207,7 +217,7 @@ mod tests {
     use crate::commands::agent::store::{
         check_unreported_stop, insert_watch_web_peer_out_message_from, save_session_to,
     };
-    use crate::commands::agent::test_support::deferred_stop_delegate;
+    use crate::commands::agent::test_support::{deferred_stop_delegate, notify_after};
     use crate::commands::agent::types::SessionStatus;
 
     #[fixture]
@@ -268,7 +278,7 @@ mod tests {
         let mature = take_mature_deferred_stops(
             sessions_dir.path(),
             stopped_at + chrono::Duration::hours(1),
-            Duration::from_secs(30 * 60),
+            notify_after(30),
         )
         .unwrap();
 
@@ -302,7 +312,7 @@ mod tests {
         let matured = take_mature_deferred_stops(
             sessions_dir.path(),
             stopped_at + chrono::Duration::hours(1),
-            Duration::from_secs(60),
+            notify_after(1),
         )
         .unwrap();
 
@@ -321,13 +331,13 @@ mod tests {
         let before_quiet_period = take_mature_deferred_stops(
             sessions_dir.path(),
             first_stop + chrono::Duration::minutes(39),
-            Duration::from_secs(30 * 60),
+            notify_after(30),
         )
         .unwrap();
         let after_quiet_period = take_mature_deferred_stops(
             sessions_dir.path(),
             first_stop + chrono::Duration::minutes(40),
-            Duration::from_secs(30 * 60),
+            notify_after(30),
         )
         .unwrap();
 
@@ -360,7 +370,7 @@ mod tests {
         let during_parent_shutdown = take_mature_deferred_stops(
             sessions_dir.path(),
             stopped_at + chrono::Duration::minutes(31),
-            Duration::from_secs(30 * 60),
+            notify_after(30),
         )
         .unwrap();
         parent.status = SessionStatus::Paused;
@@ -369,7 +379,7 @@ mod tests {
         let after_parent_shutdown = take_mature_deferred_stops(
             sessions_dir.path(),
             stopped_at + chrono::Duration::minutes(31),
-            Duration::from_secs(30 * 60),
+            notify_after(30),
         )
         .unwrap();
 
@@ -405,8 +415,7 @@ mod tests {
         save_session_to(sessions_dir.path(), &parent).unwrap();
         record_deferred_stop(sessions_dir.path(), &child, &parent.session_id, stopped_at).unwrap();
 
-        let due =
-            next_deferred_stop_due(sessions_dir.path(), Duration::from_secs(30 * 60)).unwrap();
+        let due = next_deferred_stop_due(sessions_dir.path(), notify_after(30)).unwrap();
 
         assert_eq!(
             due,
@@ -442,13 +451,13 @@ mod tests {
         let before_quiet_period = take_mature_deferred_stops(
             sessions_dir.path(),
             stopped_at + chrono::Duration::minutes(54),
-            Duration::from_secs(30 * 60),
+            notify_after(30),
         )
         .unwrap();
         let after_quiet_period = take_mature_deferred_stops(
             sessions_dir.path(),
             stopped_at + chrono::Duration::minutes(55),
-            Duration::from_secs(30 * 60),
+            notify_after(30),
         )
         .unwrap();
         assert_eq!(

@@ -41,6 +41,7 @@ pub(super) fn daemon(sessions_dir: &Path) -> (Daemon, mpsc::UnboundedReceiver<Ev
         events,
         // A due check would list the panes of the real tmux server.
         next_pane_check: Utc::now() + unused_panes::CHECK_INTERVAL,
+        deferred_rechecks: Default::default(),
     };
     (daemon, received)
 }

@@ -5591,7 +5591,7 @@ mod tests {
         let mature = store::take_mature_deferred_stops(
             sessions_dir,
             reloaded.updated_at + chrono::Duration::minutes(30),
-            std::time::Duration::from_secs(30 * 60),
+            crate::commands::agent::test_support::notify_after(30),
         )
         .expect("deferred stop should be available to sweep");
 
@@ -5649,7 +5649,7 @@ mod tests {
         let mature = store::take_mature_deferred_stops(
             sessions_dir,
             reloaded.updated_at + chrono::Duration::minutes(30),
-            std::time::Duration::from_secs(30 * 60),
+            crate::commands::agent::test_support::notify_after(30),
         )
         .expect("deferred stop should be consumed without notifying");
 

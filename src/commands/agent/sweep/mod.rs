@@ -296,7 +296,8 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
     let deferred_stop_notifications = recover_sweep_pass(
         deferred_stop::notify_ready(
             &sessions_dir,
-            config.agent.unreported_stop_notification.as_deref(),
+            &config.agent,
+            &mut Default::default(),
             args.dry_run,
         ),
         "agent.sweep.deferred_unreported_stop_failed",

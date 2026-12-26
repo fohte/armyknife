@@ -70,6 +70,7 @@ struct Daemon {
     watched: HashSet<u32>,
     events: mpsc::UnboundedSender<Event>,
     next_pane_check: DateTime<Utc>,
+    deferred_rechecks: deferred_stop::Rechecks,
 }
 
 pub(super) async fn run(args: &SweepArgs) -> Result<()> {
@@ -137,6 +138,7 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         events,
         // The startup pass just did one.
         next_pane_check: Utc::now() + unused_panes::CHECK_INTERVAL,
+        deferred_rechecks: Default::default(),
     };
     for session in records {
         let listed = listed_ids.contains(&session.session_id);
@@ -423,17 +425,19 @@ impl Daemon {
 
     /// Sends the deferred-stop notifications that matured, and returns when the
     /// next one does.
-    fn notify_deferred_stops(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        let template = self.config.agent.unreported_stop_notification.as_deref()?;
+    fn notify_deferred_stops(&mut self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.config.agent.unreported_stop_notification.as_ref()?;
         if self.dry_run {
             return None;
         }
-        let next_due = deferred_stop::next_due(&self.sessions_dir).and_then(|due| {
+        let (dir, agent) = (&self.sessions_dir, &self.config.agent);
+        let rechecks = &mut self.deferred_rechecks;
+        let next_due = deferred_stop::next_due(dir, agent, rechecks).and_then(|due| {
             if due.is_none_or(|due| due > now) {
                 return Ok(due);
             }
-            deferred_stop::notify_ready(&self.sessions_dir, Some(template), false)?;
-            deferred_stop::next_due(&self.sessions_dir)
+            deferred_stop::notify_ready(dir, agent, rechecks, false)?;
+            deferred_stop::next_due(dir, agent, rechecks)
         });
         match next_due {
             // One that is still due could not be taken; do not spin on it.

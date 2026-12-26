@@ -34,7 +34,7 @@ pub(super) fn notify_if_unreported(
         return Ok(());
     }
 
-    if has_pending_work(session, input) {
+    if has_pending_work(session, input) || session.is_waiting_on_others() {
         let has_reported = store::record_deferred_stop(
             sessions_dir,
             session,
@@ -101,7 +101,6 @@ fn has_pending_work(session: &Session, input: &HookInput) -> bool {
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
 
     use chrono::{DateTime, TimeZone, Utc};
     use indoc::indoc;
@@ -115,6 +114,7 @@ mod tests {
         mark_watch_web_peer_out_message_delivered_from, record_deferred_stop,
         take_mature_deferred_stops,
     };
+    use crate::commands::agent::test_support::{notify_after, wait_status};
     use crate::commands::agent::types::{
         AgentStatus, ChildLaunchPermission, Engine, SessionStatus,
     };
@@ -185,6 +185,46 @@ mod tests {
     }
 
     #[rstest]
+    #[case::crit_review(Some("http://localhost:1234"), None, None, (0, 1))]
+    #[case::draft_review(None, Some("fixture-review"), None, (0, 1))]
+    #[case::unsettled_wait(None, None, Some(Some(false)), (0, 1))]
+    #[case::settled_wait(None, None, Some(Some(true)), (1, 0))]
+    #[case::unregistered_wait(None, None, Some(None), (1, 0))]
+    fn holds_the_notification_while_the_delegate_waits_on_others(
+        #[case] crit_url: Option<&str>,
+        #[case] review_id: Option<&str>,
+        #[case] wait_notified: Option<Option<bool>>,
+        #[case] expected_sent_and_recorded: (usize, usize),
+        #[values(Engine::Claude, Engine::Codex)] engine: Engine,
+        sessions_dir: TempDir,
+    ) {
+        let mut session = delegate_session(engine, "fixture-delegate", "fixture-parent");
+        session.crit_urls = crit_url.map(str::to_string).into_iter().collect();
+        session.pending_human_review_ids = review_id.map(str::to_string).into_iter().collect();
+        session.agent_status = wait_notified.map(|notified| wait_status("wait", notified));
+        store::save_session_to(sessions_dir.path(), &session).unwrap();
+
+        let mut sent = 0;
+        notify_if_unreported(
+            &session,
+            &stop_input(engine),
+            sessions_dir.path(),
+            &config(Some(TEMPLATE)),
+            |_, _| sent += 1,
+        )
+        .unwrap();
+        let recorded = take_mature_deferred_stops(
+            sessions_dir.path(),
+            session.updated_at + chrono::Duration::minutes(30),
+            notify_after(30),
+        )
+        .unwrap()
+        .len();
+
+        assert_eq!((sent, recorded), expected_sent_and_recorded);
+    }
+
+    #[rstest]
     #[case::done_without_pending_work(false, false)]
     #[case::done_with_pending_work_and_existing_deferred_stop(true, true)]
     fn does_not_notify_or_keep_a_deferred_stop_for_done_status(
@@ -225,12 +265,8 @@ mod tests {
             |recipient, message| notifications.push((recipient.to_string(), message.to_string())),
         )
         .unwrap();
-        let deferred = take_mature_deferred_stops(
-            sessions_dir.path(),
-            at(10, 0),
-            Duration::from_secs(30 * 60),
-        )
-        .unwrap();
+        let deferred =
+            take_mature_deferred_stops(sessions_dir.path(), at(10, 0), notify_after(30)).unwrap();
 
         assert_eq!(
             (notifications, deferred),
@@ -379,12 +415,8 @@ mod tests {
             &failed_config(Some(FAILED_TEMPLATE)),
             |recipient, message| calls.push((recipient.to_string(), message.to_string())),
         );
-        let deferred = take_mature_deferred_stops(
-            sessions_dir.path(),
-            at(9, 31),
-            Duration::from_secs(30 * 60),
-        )
-        .unwrap();
+        let deferred =
+            take_mature_deferred_stops(sessions_dir.path(), at(9, 31), notify_after(30)).unwrap();
 
         assert_eq!(
             (notified, calls, deferred),
@@ -863,7 +895,7 @@ mod tests {
         let matured = store::take_mature_deferred_stops(
             sessions_dir.path(),
             session.updated_at + chrono::Duration::minutes(30),
-            Duration::from_secs(30 * 60),
+            notify_after(30),
         )
         .unwrap();
 
@@ -915,12 +947,9 @@ mod tests {
             |_, _| panic!("a pending background task must not notify immediately"),
         )
         .unwrap();
-        let mature = store::take_mature_deferred_stops(
-            sessions_dir.path(),
-            at(12, 40),
-            Duration::from_secs(30 * 60),
-        )
-        .unwrap();
+        let mature =
+            store::take_mature_deferred_stops(sessions_dir.path(), at(12, 40), notify_after(30))
+                .unwrap();
 
         assert_eq!(mature, Vec::new());
     }
@@ -943,7 +972,7 @@ mod tests {
         let sweep_notifications = store::take_mature_deferred_stops(
             sessions_dir.path(),
             session.updated_at + chrono::Duration::minutes(31),
-            Duration::from_secs(30 * 60),
+            notify_after(30),
         )
         .unwrap();
 
