@@ -187,6 +187,16 @@ pub struct TqProjectSummary {
 
 pub struct TqClient;
 
+/// Which open tasks [`TqClient::list_open_tasks`] asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TqOpenTasks {
+    All,
+    /// Passed to `tq task list --q`, which also interprets search syntax; an
+    /// `is:completed` term overrides the open-only filter.
+    Matching(String),
+    Numbered(u32),
+}
+
 impl TqClient {
     /// Returns `None` when the `tq` binary isn't on `PATH` -- the tq
     /// integration is then simply skipped, not treated as an error.
@@ -240,6 +250,23 @@ impl TqClient {
             Err(e) => Err(TqError::command_failed(
                 &args,
                 format!("task panicked: {e}"),
+                None,
+            )),
+        }
+    }
+
+    /// Lists up to 50 open tasks across contexts, most recently updated first.
+    pub async fn list_open_tasks(&self, filter: &TqOpenTasks) -> Result<Vec<TqTaskSummary>> {
+        let args = task_query::build_open_task_list_args(filter);
+        let command_args = args.clone();
+        let join_result =
+            tokio::task::spawn_blocking(move || task_query::run_open_task_list(&command_args))
+                .await;
+        match join_result {
+            Ok(result) => result,
+            Err(error) => Err(TqError::command_failed(
+                &args,
+                format!("task panicked: {error}"),
                 None,
             )),
         }
