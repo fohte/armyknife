@@ -7,6 +7,9 @@ type UseBackToLatestKeyboardOptions = {
   isMobile: boolean
   linkedWindow: boolean
   scrollRef: { current: HTMLDivElement | null }
+  linkOpening: boolean
+  // Whether a move to an own message has not arrived yet.
+  isMovePending: () => boolean
   onBackToLatest: () => void
 }
 
@@ -15,6 +18,8 @@ export function useBackToLatestKeyboard({
   isMobile,
   linkedWindow,
   scrollRef,
+  linkOpening,
+  isMovePending,
   onBackToLatest,
 }: UseBackToLatestKeyboardOptions) {
   useEffect(() => {
@@ -57,7 +62,10 @@ export function useBackToLatestKeyboard({
       if (
         scrollContainer === null ||
         // The bottom of an older range is not the latest.
-        (!linkedWindow && isConversationAtBottom(scrollContainer))
+        (!linkedWindow &&
+          isConversationAtBottom(scrollContainer) &&
+          // Going to the latest would drop a link that is opening.
+          (linkOpening || !isMovePending()))
       ) {
         return
       }
@@ -72,6 +80,8 @@ export function useBackToLatestKeyboard({
   }, [
     isConversationTabActive,
     isMobile,
+    isMovePending,
+    linkOpening,
     linkedWindow,
     onBackToLatest,
     scrollRef,
