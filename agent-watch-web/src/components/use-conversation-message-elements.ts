@@ -329,7 +329,8 @@ export function useConversationMessageElements({
                 ...(held === undefined ? {} : { held }),
                 ...((message.type === 'assistant' ||
                   message.type === 'todo' ||
-                  message.type === 'proposal') &&
+                  message.type === 'proposal' ||
+                  (message.type === 'event' && message.todo !== undefined)) &&
                 messageImageSources?.[String(start + index)] !== undefined
                   ? {
                       imageSources: messageImageSources[String(start + index)],

@@ -938,3 +938,42 @@ it.each([
 ])('rejects a file attachment with $name', ({ message }) => {
   expect(isConversationResponse(response(message))).toBe(false)
 })
+
+const todoResolution = {
+  seq: 2,
+  title: 'Check the page',
+  resolution: 'rejected',
+  comment: 'No longer needed.',
+}
+
+it.each([
+  { name: 'a rejection', todo: todoResolution, expected: true },
+  {
+    name: 'a completion without a comment',
+    todo: { ...todoResolution, resolution: 'completed', comment: null },
+    expected: true,
+  },
+  {
+    name: 'a withdrawal',
+    todo: { ...todoResolution, resolution: 'withdrawn' },
+    expected: false,
+  },
+  {
+    name: 'a record without a title',
+    todo: { ...todoResolution, title: undefined },
+    expected: false,
+  },
+  { name: 'null', todo: null, expected: false },
+])('validates the to-do of an event item: $name', ({ todo, expected }) => {
+  expect(
+    isConversationResponse(
+      response({
+        type: 'event',
+        kind: 'armyknife',
+        text: 'The user rejected the to-do: Check the page.',
+        failed: false,
+        todo,
+      }),
+    ),
+  ).toEqual(expected)
+})

@@ -23,6 +23,7 @@ import { ProposalCard } from '#components/proposal-card'
 import { QuestionCard } from '#components/question-card'
 import { SubagentReport } from '#components/subagent-report'
 import { TodoCard } from '#components/todo-card'
+import { TodoRecord } from '#components/todo-record'
 import { summarizeToolGroupItems, ToolSummary } from '#components/tool-summary'
 import type { HeldPromptProps } from '#components/use-held-prompt-actions'
 import {
@@ -163,6 +164,18 @@ function renderMessageContent({
     return <SubagentReport message={message} />
   }
   if (message.type === 'event') {
+    if (message.todo !== undefined) {
+      return (
+        <TodoRecord
+          todo={message.todo}
+          timestamp={message.timestamp}
+          sessionId={sessionId}
+          imageSources={imageSources}
+          isMobile={isMobile}
+          now={now}
+        />
+      )
+    }
     return (
       <ConversationEvent
         message={message}

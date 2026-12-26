@@ -115,6 +115,7 @@ const appTestFiles = [
   'src/components/ended-question-card.test.tsx',
   'src/components/proposal-card.test.tsx',
   'src/components/todo-card.test.tsx',
+  'src/components/todo-record.browser.test.tsx',
   'src/components/file-attachment-card.test.tsx',
   'src/components/permission-denied-card.test.tsx',
   'src/components/permission-card.test.tsx',

@@ -1,4 +1,5 @@
 import { hasValidOptionalSettledPermissions } from '#components/conversation-pane-response/settled-permissions'
+import { hasValidOptionalTodoResolution } from '#components/conversation-pane-response/todo-resolution'
 import {
   hasValidOptionalUntilDoneTargets,
   isUntilDoneTarget,
@@ -233,7 +234,8 @@ function isChatItem(value: unknown): value is ChatItem {
         hasValidOptionalTimestamp(value) &&
         (value['untilDoneResult'] === undefined ||
           isUntilDoneResult(value['untilDoneResult'])) &&
-        hasValidOptionalUntilDoneTargets(value)
+        hasValidOptionalUntilDoneTargets(value) &&
+        hasValidOptionalTodoResolution(value)
       )
     case 'file_attachment':
       return (

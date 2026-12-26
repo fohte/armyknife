@@ -158,7 +158,9 @@ export function FoldedUserText({
 
   const fold = () => {
     changeOpen(false)
-    const message = buttonRef.current?.closest('.chat-user-group')
+    const message = buttonRef.current?.closest(
+      '.chat-user-group, .chat-todo-record',
+    )
     const scroller = scrollerOfMessage()
     if (!message || !scroller) return
     const hidden =
