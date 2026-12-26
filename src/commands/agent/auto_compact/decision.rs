@@ -27,6 +27,9 @@ pub enum CompactDecision {
     /// paused it, or it ended). Cancelling silently is the right move because
     /// either the user resumed work or another worker handled the session.
     NotStopped,
+    /// Another turn started while the timer was waiting. An interrupted turn
+    /// ends in Stopped without a new Stop hook, so its worker was not replaced.
+    PromptChanged,
     /// Session is Stopped but has at least one background task in flight --
     /// either a background Bash command or a Task-tool subagent launched
     /// in the background. Compacting would SIGTERM the live
@@ -76,6 +79,8 @@ pub struct CompactInputs<'a> {
     /// Code itself when the user idles) bump `updated_at` forward during the
     /// sleep and would otherwise reset the timer indefinitely.
     pub armed_at: DateTime<Utc>,
+    /// `Session::prompt_id` at arm time.
+    pub armed_prompt_id: Option<String>,
     pub idle_timeout: Duration,
     /// Text inside the Claude Code TUI input box, captured at arm time
     /// (Stop hook fired) and again at wake time (idle_timeout elapsed).
@@ -104,6 +109,10 @@ pub struct CompactInputs<'a> {
 pub fn decide_compact(inputs: CompactInputs<'_>) -> CompactDecision {
     if inputs.session.status != SessionStatus::Stopped {
         return CompactDecision::NotStopped;
+    }
+
+    if inputs.session.prompt_id != inputs.armed_prompt_id {
+        return CompactDecision::PromptChanged;
     }
 
     if inputs.session.has_pending_bg_tasks() {
@@ -213,6 +222,7 @@ mod tests {
             // updated_at) keeps working unchanged. The dedicated armed_at
             // tests override this field directly.
             armed_at: session.updated_at,
+            armed_prompt_id: None,
             idle_timeout,
             arm_input: None,
             wake_input: None,
@@ -304,6 +314,27 @@ mod tests {
             ..inputs(&session, now, Duration::from_secs(60))
         });
         assert_eq!(decision, CompactDecision::Compact);
+    }
+
+    #[rstest]
+    #[case::same(Some("prompt-1"), Some("prompt-1"), CompactDecision::Compact)]
+    #[case::different(Some("prompt-1"), Some("prompt-2"), CompactDecision::PromptChanged)]
+    #[case::armed_missing(None, Some("prompt-1"), CompactDecision::PromptChanged)]
+    #[case::wake_missing(Some("prompt-1"), None, CompactDecision::PromptChanged)]
+    #[case::both_missing(None, None, CompactDecision::Compact)]
+    fn another_turn_aborts(
+        #[case] armed: Option<&str>,
+        #[case] wake: Option<&str>,
+        #[case] expected: CompactDecision,
+    ) {
+        let now = Utc::now();
+        let mut session = stopped_session(now - TimeDelta::hours(1));
+        session.prompt_id = wake.map(str::to_string);
+        let decision = decide_compact(CompactInputs {
+            armed_prompt_id: armed.map(str::to_string),
+            ..inputs(&session, now, Duration::from_secs(60))
+        });
+        assert_eq!(decision, expected);
     }
 
     #[rstest]

@@ -152,6 +152,7 @@ async fn run_inner(args: &ScheduleArgs) -> Result<()> {
     // user idles) bump updated_at during the sleep, and using that as the
     // basis would prevent the timer from ever firing on idle sessions.
     let armed_at = Utc::now();
+    let armed_prompt_id = session.prompt_id.clone();
 
     tracing::info!(
         event = "agent.auto_compact.schedule.armed",
@@ -213,6 +214,7 @@ async fn run_inner(args: &ScheduleArgs) -> Result<()> {
         session: &session,
         now: Utc::now(),
         armed_at,
+        armed_prompt_id,
         idle_timeout,
         arm_input,
         wake_input,
