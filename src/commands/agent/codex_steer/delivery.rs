@@ -666,6 +666,67 @@ mod tests {
         }
     }
 
+    #[rstest]
+    fn confirms_delivery_to_a_turn_resting_in_a_sleep(
+        connected_sockets: anyhow::Result<(WebSocket<UnixStream>, WebSocket<UnixStream>)>,
+    ) -> anyhow::Result<()> {
+        let (mut client_socket, server_socket) = connected_sockets?;
+        let resting_turn = |user_message: Option<Value>| {
+            let mut items = vec![json!({
+                "type": "sleep",
+                "id": "item-sleep",
+                "durationMs": 1_800_000,
+            })];
+            items.extend(user_message);
+            json!({"data": [{"id": TURN_ID, "status": "inProgress", "items": items}]})
+        };
+        let snapshot = resting_turn(None);
+        let history = resting_turn(Some(json!({
+            "type": "userMessage",
+            "id": "item-a",
+            "clientId": CLIENT_USER_MESSAGE_ID,
+            "content": [{"type": "text", "text": "hello there"}],
+        })));
+        let server = std::thread::spawn(move || -> anyhow::Result<Vec<Value>> {
+            let mut socket = server_socket;
+            let snapshot_request = read_snapshot(&mut socket, snapshot)?;
+            let turn_request = read_request(&mut socket)?;
+            send_response(
+                &mut socket,
+                TURN_START_REQUEST_ID,
+                json!({"turn": {"id": TURN_ID, "status": "inProgress"}}),
+            )?;
+            let resume_request = read_request(&mut socket)?;
+            send_response(&mut socket, THREAD_RESUME_REQUEST_ID, resume_response())?;
+            let history_request = read_request(&mut socket)?;
+            send_response(&mut socket, THREAD_TURNS_LIST_REQUEST_ID, history)?;
+            Ok(vec![
+                snapshot_request,
+                turn_request,
+                resume_request,
+                history_request,
+            ])
+        });
+
+        let result = result_text(send_and_confirm(
+            &mut client_socket,
+            THREAD_ID,
+            "hello there",
+            None,
+            CLIENT_USER_MESSAGE_ID,
+        ));
+        let requests = join_server(&client_socket, &result, server)?;
+        let expected_requests = start_and_subscribe_requests()
+            .into_iter()
+            .chain(std::iter::once(thread_turns_list_request_payload(
+                THREAD_TURNS_LIST_REQUEST_ID,
+            )))
+            .collect::<Vec<_>>();
+
+        assert_eq!((result, requests), (Ok(()), expected_requests));
+        Ok(())
+    }
+
     #[test]
     fn confirms_delivery_when_matching_user_message_starts() -> anyhow::Result<()> {
         let (mut client_socket, server_socket) = connected_sockets()?;

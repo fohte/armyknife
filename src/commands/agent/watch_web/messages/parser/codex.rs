@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::Value;
 
 use super::super::ChatItem;
 use super::super::ParentSession;
+use super::super::Rest;
 use super::super::SkillSuggestion;
 use super::super::parser::cards::TimedCard;
 #[cfg(test)]
@@ -273,7 +274,13 @@ impl CodexParserState {
                             payload.get("input").or_else(|| payload.get("arguments")),
                         );
                         if let Some(call_id) = payload.get("call_id").and_then(Value::as_str) {
+                            let namespace = payload.get("namespace").and_then(Value::as_str);
+                            let rest = (namespace == Some("clock") && name == "sleep")
+                                .then(|| sleep_rest(timestamp, input.as_ref()))
+                                .flatten();
                             self.pending_tool_calls.push(PendingTool {
+                                turn_id: self.current_turn_id.clone(),
+                                rest,
                                 call_id: call_id.to_owned(),
                                 name: name.to_owned(),
                                 input,
@@ -420,6 +427,19 @@ struct PendingTool {
     name: String,
     input: Option<Value>,
     started_at: Option<DateTime<Utc>>,
+    turn_id: Option<String>,
+    /// Set for a `clock.sleep` call whose period can be read.
+    rest: Option<Rest>,
+}
+
+fn sleep_rest(started_at: Option<DateTime<Utc>>, input: Option<&Value>) -> Option<Rest> {
+    let since = started_at?;
+    let duration_ms = input?.get("duration_ms")?.as_i64()?;
+    let until = since.checked_add_signed(TimeDelta::try_milliseconds(duration_ms)?)?;
+    Some(Rest {
+        since: since.to_rfc3339(),
+        until: until.to_rfc3339(),
+    })
 }
 
 fn reasoning_summary_text(item: &Value) -> Option<String> {
@@ -493,7 +513,7 @@ mod tests {
         WatchWebQueuedAttachment, WatchWebQueuedPrompt,
     };
     use crate::commands::agent::watch_web::messages::{
-        ChatItem, EventKind, ParentSession, PeerDirection, SkillSuggestion, ToolFailure,
+        ChatItem, EventKind, ParentSession, PeerDirection, Rest, SkillSuggestion, ToolFailure,
         ToolGroupItem, ToolOperation, UserContentPart, queued_prompt,
     };
 
@@ -2004,6 +2024,69 @@ mod tests {
                 },
             ]
         );
+    }
+
+    const TURN_ONE: &str = r#"{"type":"turn_context","payload":{"turn_id":"fixture-turn-one"}}"#;
+    const TURN_TWO: &str = r#"{"type":"turn_context","payload":{"turn_id":"fixture-turn-two"}}"#;
+    const SLEEP: &str = r#"{"timestamp":"2026-01-02T03:00:00Z","type":"response_item","payload":{"type":"function_call","call_id":"fixture-sleep","namespace":"clock","name":"sleep","arguments":"{\"duration_ms\":1800000}"}}"#;
+    const SLEEP_DONE: &str = r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"fixture-sleep","output":"fixture result"}}"#;
+    const EXEC: &str = r#"{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-exec","name":"exec","input":"printf sample"}}"#;
+    const ABORTED: &str = r#"{"type":"event_msg","payload":{"type":"turn_aborted"}}"#;
+    const UNTIMED_SLEEP: &str = r#"{"type":"response_item","payload":{"type":"function_call","call_id":"fixture-sleep","namespace":"clock","name":"sleep","arguments":"{\"duration_ms\":1800000}"}}"#;
+    const UNSIZED_SLEEP: &str = r#"{"timestamp":"2026-01-02T03:00:00Z","type":"response_item","payload":{"type":"function_call","call_id":"fixture-sleep","namespace":"clock","name":"sleep","arguments":"{}"}}"#;
+    const OTHER_SLEEP: &str = r#"{"timestamp":"2026-01-02T03:00:00Z","type":"response_item","payload":{"type":"function_call","call_id":"fixture-sleep","namespace":"sample","name":"sleep","arguments":"{\"duration_ms\":1800000}"}}"#;
+
+    fn in_progress(tool: &str, target: &str) -> ChatItem {
+        ChatItem::ToolInProgress {
+            tool: tool.to_string(),
+            target: Some(target.to_string()),
+        }
+    }
+
+    fn sleeping() -> ChatItem {
+        in_progress("sleep", r#"{"duration_ms":1800000}"#)
+    }
+
+    fn resting() -> ChatItem {
+        ChatItem::ToolInProgressResting {
+            tool: "sleep".to_string(),
+            target: Some(r#"{"duration_ms":1800000}"#.to_string()),
+            rest: Rest {
+                since: "2026-01-02T03:00:00+00:00".to_string(),
+                until: "2026-01-02T03:30:00+00:00".to_string(),
+            },
+        }
+    }
+
+    #[rstest]
+    #[case::only_a_sleep(&[TURN_ONE, SLEEP], Some(resting()))]
+    #[case::beside_a_call_left_by_an_earlier_turn(&[TURN_ONE, EXEC, TURN_TWO, SLEEP], Some(resting()))]
+    #[case::another_tool_still_running(&[TURN_ONE, EXEC, SLEEP], Some(sleeping()))]
+    #[case::left_by_an_earlier_turn(&[TURN_ONE, SLEEP, TURN_TWO], Some(sleeping()))]
+    #[case::left_beside_a_new_call(&[TURN_ONE, SLEEP, TURN_TWO, EXEC], Some(in_progress("exec", "printf sample")))]
+    #[case::no_start_time(&[TURN_ONE, UNTIMED_SLEEP], Some(sleeping()))]
+    #[case::no_duration(&[TURN_ONE, UNSIZED_SLEEP], Some(ChatItem::ToolInProgress {
+        tool: "sleep".to_string(),
+        target: None,
+    }))]
+    #[case::another_namespace(&[TURN_ONE, OTHER_SLEEP], Some(sleeping()))]
+    #[case::finished(&[TURN_ONE, SLEEP, SLEEP_DONE], None)]
+    #[case::interrupted(&[TURN_ONE, SLEEP, ABORTED], None)]
+    fn reports_a_rest_only_while_a_sleep_is_the_only_running_call(
+        #[case] records: &[&str],
+        #[case] expected: Option<ChatItem>,
+    ) {
+        let running = parse(Cursor::new(records.join("\n")), None)
+            .unwrap()
+            .into_iter()
+            .find(|item| {
+                matches!(
+                    item,
+                    ChatItem::ToolInProgress { .. } | ChatItem::ToolInProgressResting { .. }
+                )
+            });
+
+        assert_eq!(running, expected);
     }
 
     #[test]

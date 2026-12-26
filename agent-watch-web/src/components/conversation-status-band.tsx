@@ -5,6 +5,10 @@ import { Check, Hourglass } from 'lucide-react'
 import { type ReactNode, useId, useState } from 'react'
 
 import {
+  RestingDescription,
+  RestingSummary,
+} from '#components/conversation-status-band-resting'
+import {
   BackgroundTaskElapsedTime,
   RunningWorkCounts,
   RunningWorkDetails,
@@ -40,6 +44,7 @@ type ConversationStatusBandProps = {
 
 const statusLabels: Record<ConversationStatusBandState['kind'], string> = {
   working: 'Working',
+  resting: 'Resting',
   compacting: 'Compacting…',
   'background-tasks': 'Background tasks',
   'crit-review': 'Waiting for your review',
@@ -61,6 +66,7 @@ const statusLabels: Record<ConversationStatusBandState['kind'], string> = {
 const statusMarks: Partial<
   Record<ConversationStatusBandState['kind'], ConversationStatusBandMark>
 > = {
+  resting: 'waiting',
   'background-tasks': 'waiting',
   waiting: 'waiting',
   proposal: 'needs-action',
@@ -155,7 +161,7 @@ export function ConversationStatusBand({
   const runningWork =
     showsReason ||
     state.kind === 'background-tasks' ||
-    (state.kind === 'working' && restartPending)
+    ((state.kind === 'working' || state.kind === 'resting') && restartPending)
       ? workByKind
       : []
   const hasReason = showsReason && state.detail !== null && state.detail !== ''
@@ -211,16 +217,22 @@ export function ConversationStatusBand({
         ? toolName(activeTool.tool)
         : `${toolName(activeTool.tool)}  ${activeTool.target}`
   const detail =
-    state.kind === 'working' && activeToolDetail !== null
-      ? activeToolDetail
-      : state.kind === 'compacting'
-        ? '古い会話を要約しています'
-        : state.kind === 'background-tasks' && backgroundTask !== undefined
-          ? backgroundTaskDetail(backgroundTask)
-          : state.detail === null || state.detail === ''
-            ? state.detail
-            : linkReferences(state.detail)
+    state.rest !== undefined ? (
+      <RestingSummary rest={state.rest} />
+    ) : state.kind === 'working' && activeToolDetail !== null ? (
+      activeToolDetail
+    ) : state.kind === 'compacting' ? (
+      '古い会話を要約しています'
+    ) : state.kind === 'background-tasks' && backgroundTask !== undefined ? (
+      backgroundTaskDetail(backgroundTask)
+    ) : state.detail === null || state.detail === '' ? (
+      state.detail
+    ) : (
+      linkReferences(state.detail)
+    )
   const hasInlineDetail = detail != null && detail !== ''
+  const fullDetail =
+    state.rest === undefined ? detail : <RestingDescription rest={state.rest} />
 
   if (isReview) {
     return (
@@ -266,9 +278,9 @@ export function ConversationStatusBand({
     state.kind === 'background-tasks' && backgroundTaskDetails.length > 0
       ? backgroundTaskDetails
       : [
-          ...(detail == null || detail === ''
+          ...(fullDetail == null || fullDetail === ''
             ? []
-            : [{ key: 'state-detail', content: detail }]),
+            : [{ key: 'state-detail', content: fullDetail }]),
           ...backgroundTaskDetails,
         ]
   // The button holds no content, so that the links in the text are not inside it.
@@ -359,7 +371,7 @@ export function ConversationStatusBand({
         {isExpanded && opensRunningWork ? (
           <RunningWorkDetails
             id={detailsId}
-            lead={state.kind === 'background-tasks' ? null : detail}
+            lead={state.kind === 'background-tasks' ? null : fullDetail}
             groups={runningWork}
             describe={linkReferences}
           />

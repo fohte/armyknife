@@ -292,6 +292,7 @@ export type ChatItem =
       tool: string
       target?: string
       items?: ToolGroupItem[]
+      rest?: Rest
     }
   | {
       type: 'question'
@@ -379,6 +380,13 @@ export type UserContentPart =
   | { type: 'text'; text: string }
   | { type: 'image'; source: string; available: boolean }
   | { type: 'file'; name: string }
+
+// A timed wait the agent put itself into. `until` is only the planned end: a
+// user message ends it earlier, and it can still be reported after that time.
+export type Rest = {
+  since: string
+  until: string
+}
 
 export type ToolOperation = {
   tool: string

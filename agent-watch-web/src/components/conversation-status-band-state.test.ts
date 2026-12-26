@@ -619,6 +619,65 @@ it('shows an active tool while the session is working and marked as compacting',
   ).toEqual({ kind: 'working', detail: null })
 })
 
+const rest = {
+  since: '2030-05-02T14:02:00.000Z',
+  until: '2030-05-02T14:32:00.000Z',
+}
+const restingTool = { tool: 'sleep', rest }
+const restingState: ConversationStatusBandState = {
+  kind: 'resting',
+  detail: null,
+  rest,
+}
+
+it.each([
+  {
+    name: 'a running turn that rests',
+    overrides: {},
+    activeTool: restingTool,
+    expected: restingState,
+  },
+  {
+    name: 'a resting turn marked as compacting',
+    overrides: { isCompacting: true },
+    activeTool: restingTool,
+    expected: restingState,
+  },
+  {
+    name: 'a resting turn with a draft to review',
+    overrides: { reviewDocumentIds: [issueComment.id] },
+    activeTool: restingTool,
+    expected: { kind: 'draft-review', detail: '1 draft' },
+  },
+  {
+    name: 'a turn that runs a tool after its rest',
+    overrides: {},
+    activeTool: { tool: 'exec' },
+    expected: { kind: 'working', detail: null },
+  },
+  {
+    name: 'a stopped session with a rest left behind',
+    overrides: { category: 'needs_action' as const },
+    activeTool: restingTool,
+    expected: { kind: 'stopped', detail: null },
+  },
+  {
+    name: 'a done session with a rest left behind',
+    overrides: { category: 'done' as const },
+    activeTool: restingTool,
+    expected: null,
+  },
+])('selects the band of $name', ({ overrides, activeTool, expected }) => {
+  expect(
+    getConversationStatusBandState({
+      session: { ...session, ...overrides },
+      messages: [],
+      backgroundTasks: [],
+      activeTool,
+    }),
+  ).toEqual(expected)
+})
+
 it('keeps draft review primary while an active tool is marked as compacting', () => {
   expect(
     getConversationStatusBandState({

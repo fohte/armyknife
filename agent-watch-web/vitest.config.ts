@@ -182,6 +182,7 @@ const unitTestExcludedFiles = [
   'src/components/use-session-work-type-fixtures.test.ts',
   'src/components/session-view-tab-fixtures.test.tsx',
   'src/components/nav-folds-fixtures.test.ts',
+  'src/components/resting-clock-fixtures.test.ts',
   'src/components/task-sessions-fixtures.test.ts',
   'src/components/title-reference-fixtures.test.tsx',
   'src/components/async-action-result-fixtures.test.tsx',

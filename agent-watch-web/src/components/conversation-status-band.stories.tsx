@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { ConversationStatusBand } from '#components/conversation-status-band'
 import type { ConversationStatusBandState } from '#components/conversation-status-band-state'
+import { clockAt } from '#components/resting-clock-fixtures.test'
 
 const meta = {
   component: ConversationStatusBand,
@@ -77,6 +78,32 @@ export const TheActiveToolDetailsAreExpanded: Story = {
     activeTool: { tool: 'exec', target: 'cargo test --package fictional' },
     defaultExpanded: true,
   },
+}
+
+// Local times and a fixed clock, so that screenshots show the same labels.
+const resting = {
+  args: {
+    state: {
+      kind: 'resting' as const,
+      detail: null,
+      rest: {
+        since: new Date(2030, 4, 2, 14, 2).toISOString(),
+        until: new Date(2030, 4, 2, 14, 32).toISOString(),
+      },
+    },
+  },
+  beforeEach: clockAt(14, 14),
+}
+
+export const TheSessionIsResting: Story = {
+  ...resting,
+  name: 'A resting session says when it resumes and how long is left',
+}
+
+export const TheRestingDetailsAreExpanded: Story = {
+  name: 'The expanded rest says when it began and that a message ends it',
+  ...resting,
+  args: { ...resting.args, defaultExpanded: true },
 }
 
 export const TheConversationIsBeingSummarized: Story = {

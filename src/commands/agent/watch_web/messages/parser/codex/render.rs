@@ -127,13 +127,23 @@ impl CodexParserState {
             })
             .or_else(|| {
                 self.pending_tool_calls.last().map(|pending| {
-                    (
-                        ChatItem::ToolInProgress {
-                            tool: pending.name.clone(),
-                            target: operation_target(&pending.name, pending.input.as_ref()),
-                        },
-                        pending.started_at,
-                    )
+                    let tool = pending.name.clone();
+                    let target = operation_target(&pending.name, pending.input.as_ref());
+                    // A call an earlier turn left without an output must not hide the rest,
+                    // though it can still be reported as in progress.
+                    let mut running = self
+                        .pending_tool_calls
+                        .iter()
+                        .filter(|call| call.turn_id == self.current_turn_id);
+                    let rest = match (running.next(), running.next()) {
+                        (Some(only), None) => only.rest.clone(),
+                        _ => None,
+                    };
+                    let item = match rest {
+                        Some(rest) => ChatItem::ToolInProgressResting { tool, target, rest },
+                        None => ChatItem::ToolInProgress { tool, target },
+                    };
+                    (item, pending.started_at)
                 })
             });
         tools.flush_into(&mut items);

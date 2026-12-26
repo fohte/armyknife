@@ -1284,6 +1284,109 @@ const runningWork = [
 const subagentOnly = runningWork.slice(2)
 const command = 'Bash  cargo test'
 
+// Local times, so that the band shows the same clock in any time zone.
+function renderResting(
+  props: Pick<
+    Parameters<typeof ConversationStatusBand>[0],
+    'backgroundTasks' | 'restartPending' | 'isMobile'
+  >,
+) {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  vi.setSystemTime(new Date(2030, 4, 2, 14, 14))
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{
+          kind: 'resting',
+          detail: null,
+          rest: {
+            since: new Date(2030, 4, 2, 14, 2).toISOString(),
+            until: new Date(2030, 4, 2, 14, 32).toISOString(),
+          },
+        }}
+        elapsedSeconds={92}
+        activeTool={{ tool: 'sleep', target: '{"duration_ms":1800000}' }}
+        {...props}
+      />,
+    )
+  })
+}
+
+const pressStatusRow = () => {
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.conversation-status-band-toggle')
+      ?.click()
+  })
+}
+
+it.each([
+  { device: 'a desktop', isMobile: false },
+  { device: 'a phone', isMobile: true },
+])(
+  'counts down a rest on $device and stops at zero past its end',
+  ({ isMobile }) => {
+    renderResting({ backgroundTasks: [], isMobile })
+    const snapshot = () => ({
+      line: firstLine(),
+      hourglass:
+        container.querySelector('.conversation-status-band-hourglass') !== null,
+      monospace: container.querySelector('.is-monospace') !== null,
+    })
+    const band = (detail: string) => ({
+      line: ['', 'Resting', '·', detail, '▸'],
+      hourglass: true,
+      monospace: false,
+    })
+
+    // At the start, half a minute before the end, and a minute after it.
+    const snapshots = () =>
+      [0, 17 * 60_000 + 30_000, 90_000].map((milliseconds) => {
+        act(() => {
+          vi.advanceTimersByTime(milliseconds)
+        })
+        return snapshot()
+      })
+
+    expect(snapshots()).toEqual(
+      ['18m', '30s', '0s'].map((left) => band(`Resumes at 14:32 · in ${left}`)),
+    )
+  },
+)
+
+it('says when the rest began and that a message ends it once pressed', () => {
+  renderResting({ backgroundTasks: [] })
+
+  pressStatusRow()
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.conversation-status-band-expanded p'),
+      (element) => element.textContent,
+    ),
+  ).toEqual([
+    'Resting since 14:02. Resumes at 14:32, or as soon as you send a message.',
+  ])
+})
+
+it('counts the running work of a rest while a restart is pending', () => {
+  renderResting({ backgroundTasks: subagentOnly, restartPending: true })
+  const line = firstLine()
+
+  pressStatusRow()
+
+  const snapshot = () => ({
+    line,
+    lead: container.querySelector('.conversation-status-band-running-lead')
+      ?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    line: ['', 'Resting', '·', 'Subagents (1)', '▸'],
+    lead: 'Resting since 14:02. Resumes at 14:32, or as soon as you send a message.',
+  })
+})
+
 function renderRunningWork({
   kind,
   ...props

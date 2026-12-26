@@ -52,6 +52,7 @@ fn message_contains_markdown_source(message: &ChatItem, expected: &str) -> bool 
         | ChatItem::ToolSummaryWithThinking { .. }
         | ChatItem::ToolInProgress { .. }
         | ChatItem::ToolInProgressWithThinking { .. }
+        | ChatItem::ToolInProgressResting { .. }
         | ChatItem::Permission { .. }
         | ChatItem::PermissionWithThinking { .. }
         | ChatItem::PermissionDenied { .. } => false,

@@ -298,7 +298,11 @@ function isChatItem(value: unknown): value is ChatItem {
         typeof value['tool'] === 'string' &&
         (value['target'] === undefined ||
           typeof value['target'] === 'string') &&
-        hasValidOptionalToolGroupItems(value)
+        hasValidOptionalToolGroupItems(value) &&
+        (value['rest'] === undefined ||
+          (isRecord(value['rest']) &&
+            typeof value['rest']['since'] === 'string' &&
+            typeof value['rest']['until'] === 'string'))
       )
     case 'question':
       return (
