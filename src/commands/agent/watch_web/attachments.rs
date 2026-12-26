@@ -7,11 +7,13 @@ use std::time::{Duration, SystemTime};
 use anyhow::Context;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use percent_encoding::utf8_percent_encode;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::super::file_attachment_support::{image_format_from_bytes, sanitize_filename};
+use super::super::file_attachment_support::{
+    FILE_NAME_ENCODED, image_format_from_bytes, sanitize_filename,
+};
 use super::super::store::WatchWebQueuedAttachment;
 pub(super) use super::limits::MAX_REQUEST_BODY_BYTES as MAX_ATTACHMENT_BYTES;
 pub(super) const MAX_ATTACHMENTS_PER_MESSAGE: usize = 16;
@@ -20,12 +22,6 @@ const STORAGE_FILE_OVERHEAD_BYTES: u64 = 64 * 1024;
 const ATTACHMENT_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const ATTACHMENT_PATHS_HEADING: &str = "Attached file(s):";
 static STORAGE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-// Saved names keep characters that would break a URL or a Markdown link.
-const IMAGE_URL_ENCODED: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'.')
-    .remove(b'_')
-    .remove(b'~');
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -449,7 +445,7 @@ fn save_one(directory: &Path, attachment: Attachment) -> anyhow::Result<SavedAtt
             .unwrap_or_default();
         format!(
             "/api/images/{}",
-            utf8_percent_encode(file_name, IMAGE_URL_ENCODED)
+            utf8_percent_encode(file_name, FILE_NAME_ENCODED)
         )
     });
     Ok(SavedAttachment {
