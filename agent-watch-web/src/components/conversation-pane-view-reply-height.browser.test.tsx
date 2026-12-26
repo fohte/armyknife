@@ -461,6 +461,9 @@ it('keeps following after a wheel that moves nothing and a taller reply', async 
     resolution: null,
     comment: null,
   }
+  // Tall enough to show a message above the card, which holds its place as the
+  // card shrinks.
+  container.style.height = '800px'
   const show = await render('Sample reply', {
     images: 0,
     error: null,
