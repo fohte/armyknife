@@ -17,12 +17,15 @@ const MAX_MESSAGE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// nothing would ever retry its saved messages.
 pub(super) fn spawn_recent(sessions_dir: &Path, dry_run: bool) -> Result<usize> {
     let sessions = store::list_all_sessions_from(sessions_dir)?;
-    Ok(spawn_recent_among(sessions, dry_run).len())
+    Ok(spawn_recent_among(sessions, dry_run).0.len())
 }
 
 /// `spawn_recent` for the given sessions only. Returns the IDs of those it
-/// started one for.
-pub(super) fn spawn_recent_among(sessions: Vec<Session>, dry_run: bool) -> Vec<String> {
+/// started one for, and of those whose messages it could not look for.
+pub(super) fn spawn_recent_among(
+    sessions: Vec<Session>,
+    dry_run: bool,
+) -> (Vec<String>, Vec<String>) {
     let since = recent_message_cutoff();
     spawn_recent_with(
         sessions,
@@ -40,8 +43,9 @@ fn spawn_recent_with(
     dry_run: bool,
     mut has_recent: impl FnMut(&str) -> Result<bool>,
     mut spawn: impl FnMut(&str),
-) -> Vec<String> {
+) -> (Vec<String>, Vec<String>) {
     let mut started = Vec::new();
+    let mut unscanned = Vec::new();
     for session in sessions {
         if !can_receive_redelivery(&session) {
             continue;
@@ -59,14 +63,17 @@ fn spawn_recent_with(
                 started.push(session.session_id);
             }
             Ok(false) => {}
-            Err(error) => tracing::warn!(
-                event = "agent.sweep.redelivery_scan_failed",
-                session = %session.session_id,
-                error = %format!("{error:#}"),
-            ),
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.sweep.redelivery_scan_failed",
+                    session = %session.session_id,
+                    error = %format!("{error:#}"),
+                );
+                unscanned.push(session.session_id);
+            }
         }
     }
-    started
+    (started, unscanned)
 }
 
 pub(super) fn has_recent_message(session_id: &str) -> Result<bool> {
@@ -152,18 +159,33 @@ mod tests {
         dir
     }
 
+    #[derive(Debug, PartialEq)]
+    struct Run {
+        started: Vec<String>,
+        unscanned: Vec<String>,
+        spawned: Vec<String>,
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(ToString::to_string).collect()
+    }
+
     fn run(
         sessions: &[Session],
         dry_run: bool,
         has_recent: impl FnMut(&str) -> Result<bool>,
-    ) -> (Vec<String>, Vec<String>) {
+    ) -> Run {
         let dir = sessions_dir(sessions);
         let listed = store::list_all_sessions_from(dir.path()).expect("sessions should be listed");
         let mut spawned = Vec::new();
-        let started = spawn_recent_with(listed, dry_run, has_recent, |session_id| {
+        let (started, unscanned) = spawn_recent_with(listed, dry_run, has_recent, |session_id| {
             spawned.push(session_id.to_string())
         });
-        (started, spawned)
+        Run {
+            started,
+            unscanned,
+            spawned,
+        }
     }
 
     #[rstest]
@@ -185,12 +207,15 @@ mod tests {
     ) {
         let actual = run(&[session], false, |_| Ok(true));
 
-        let expected = if expected {
-            (vec!["fixture".to_string()], vec!["fixture".to_string()])
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        assert_eq!(actual, expected);
+        let expected: &[&str] = if expected { &["fixture"] } else { &[] };
+        assert_eq!(
+            actual,
+            Run {
+                started: ids(expected),
+                unscanned: ids(&[]),
+                spawned: ids(expected),
+            }
+        );
     }
 
     #[test]
@@ -201,7 +226,14 @@ mod tests {
             |_| Ok(false),
         );
 
-        assert_eq!(actual, (Vec::new(), Vec::new()));
+        assert_eq!(
+            actual,
+            Run {
+                started: ids(&[]),
+                unscanned: ids(&[]),
+                spawned: ids(&[]),
+            }
+        );
     }
 
     #[test]
@@ -212,7 +244,14 @@ mod tests {
             |_| Ok(true),
         );
 
-        assert_eq!(actual, (vec!["fixture".to_string()], Vec::new()));
+        assert_eq!(
+            actual,
+            Run {
+                started: ids(&["fixture"]),
+                unscanned: ids(&[]),
+                spawned: ids(&[]),
+            }
+        );
     }
 
     #[test]
@@ -233,10 +272,11 @@ mod tests {
 
         assert_eq!(
             actual,
-            (
-                vec!["fixture-readable".to_string()],
-                vec!["fixture-readable".to_string()]
-            )
+            Run {
+                started: ids(&["fixture-readable"]),
+                unscanned: ids(&["fixture-unreadable"]),
+                spawned: ids(&["fixture-readable"]),
+            }
         );
     }
 }

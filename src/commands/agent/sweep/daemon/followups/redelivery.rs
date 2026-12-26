@@ -23,10 +23,11 @@ impl Followups {
             // worker's without changing the record.
             self.watch_task_processes(&session.session_id);
         }
-        let started = undelivered_redelivery::spawn_recent_among(sessions, self.dry_run);
+        let (started, unscanned) =
+            undelivered_redelivery::spawn_recent_among(sessions, self.dry_run);
         // A redelivery can fail with no event to follow. The look that finds no
         // recent message left starts nothing, which ends the retries.
-        for id in &started {
+        for id in started.iter().chain(&unscanned) {
             self.jobs
                 .run_at(Pass::Redelivery, id, after(now, RETRY_AFTER));
         }
