@@ -796,6 +796,35 @@ async fn cancelled_failed_turn_message_does_not_hold_back_later_ones(
 }
 
 #[rstest]
+#[case::ended(true)]
+#[case::archived(false)]
+#[tokio::test]
+async fn failed_turn_of_a_session_that_is_over_does_not_hold_back_later_messages(
+    #[case] ended: bool,
+    action_context: ActionContext,
+) {
+    save_running(&action_context);
+    insert_held(&action_context, 1, "first");
+    save_failed(&action_context);
+    let mut session = idle_session(Engine::Claude);
+    if ended {
+        session.status = SessionStatus::Ended;
+    } else {
+        session.archived_at = Some(Utc::now());
+    }
+    action_context.save_session(&session);
+    save_idle(&action_context, Engine::Claude);
+    insert_held(&action_context, 2, "second");
+
+    process(&action_context).await;
+
+    assert_eq!(
+        calls(&action_context),
+        vec![delivery_text(Engine::Claude, 2, "second")]
+    );
+}
+
+#[rstest]
 #[tokio::test]
 async fn conversation_marks_a_message_of_a_failed_turn(action_context: ActionContext) {
     let mut failed = idle_session(Engine::Claude);
