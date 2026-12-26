@@ -102,22 +102,22 @@ export const PhoneDrawerShowsActivityBeforeAnyAction: Story = {
   decorators: [withFullHeightPhoneDrawer],
 }
 
-export const PhoneDrawerShowsRecentActivity: Story = {
-  name: 'The phone drawer shows the count of recent results.',
+export const PhoneDrawerShowsFinishedActivity: Story = {
+  name: 'The phone drawer shows no count when only finished actions remain.',
   args: { isMobile: true, activityCount: 3 },
   parameters: { layout: 'fullscreen' },
   decorators: [withFullHeightPhoneDrawer],
 }
 
 export const PhoneDrawerShowsRunningActivity: Story = {
-  name: 'The phone drawer marks Activity while an action is running.',
+  name: 'The phone drawer shows one running action on Activity.',
   args: { isMobile: true, activityCount: 1, activityRunning: true },
   parameters: { layout: 'fullscreen' },
   decorators: [withFullHeightPhoneDrawer],
 }
 
 export const PhoneDrawerShowsFailedActivity: Story = {
-  name: 'The phone drawer marks only Activity after a failure.',
+  name: 'The phone drawer shows two failed actions on Activity.',
   args: {
     isMobile: true,
     activityCount: 2,

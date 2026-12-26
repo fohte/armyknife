@@ -1,6 +1,7 @@
 import '#components/activity-button.css'
+import '#components/async-action-item.css'
 
-import { Activity } from 'lucide-react'
+import { Activity, LoaderCircle } from 'lucide-react'
 
 import {
   isAsyncActionFailureStatus,
@@ -34,25 +35,27 @@ export function ActivityButton({
   const runningCount = actions.filter((action) =>
     isAsyncActionRunningStatus(action.status),
   ).length
-  const running =
-    runningOverride === undefined ? runningCount : runningOverride ? 1 : 0
+  const failed = failedOverride ?? failedCount > 0
+  const running = !failed && (runningOverride ?? runningCount > 0)
+  const empty = (activityCount ?? actions.length) === 0
+  // Finished actions need no attention, so only failed and running ones count.
   const count =
-    activityCount ??
-    (failedCount > 0 ? failedCount : running > 0 ? running : actions.length)
-  const failed =
-    failedOverride ??
-    actions.some((action) => isAsyncActionFailureStatus(action.status))
-  const label = failed
-    ? 'failed actions'
-    : running > 0
-      ? `${String(running)} running`
-      : 'results available'
+    failed || running
+      ? (activityCount ?? (failed ? failedCount : runningCount))
+      : 0
+  const label = empty
+    ? 'no actions yet'
+    : failed
+      ? `${String(count)} failed`
+      : running
+        ? `${String(count)} running`
+        : 'no new results'
   return (
     <button
       aria-expanded={activityOpen}
       aria-haspopup="dialog"
-      aria-label={`Activity, ${count === 0 ? 'no actions yet' : label}`}
-      className={`async-action-activity-button${drawer ? ' is-drawer' : ''}${count === 0 ? ' is-empty' : ''}${activityOpen ? ' is-open' : ''}`}
+      aria-label={`Activity, ${label}`}
+      className={`async-action-activity-button${drawer ? ' is-drawer' : ''}${empty ? ' is-empty' : ''}${activityOpen ? ' is-open' : ''}`}
       type="button"
       onClick={(event) => {
         if (onOpenActivity !== undefined) {
@@ -66,8 +69,16 @@ export function ActivityButton({
       <span>Activity</span>
       {count > 0 ? (
         <span
-          className={`async-action-activity-state${failed ? ' is-error' : running > 0 ? ' is-running' : ''}`}
+          className={`async-action-activity-state ${failed ? 'is-error' : 'is-running'}`}
         >
+          {running ? (
+            <LoaderCircle
+              aria-hidden="true"
+              className="async-action-spinner"
+              size={11}
+              strokeWidth={2.5}
+            />
+          ) : null}
           {String(count)}
         </span>
       ) : null}

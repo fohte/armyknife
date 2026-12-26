@@ -78,6 +78,28 @@ function StartRunningActionWithRecentResults() {
   return null
 }
 
+function StartFinishedActions() {
+  const start = useAsyncActionStarter(() => undefined)
+
+  useEffect(() => {
+    start({
+      kind: 'close',
+      sessionId: 'example-closed-session',
+      sessionTitle: 'Review the retry limit',
+      run: () => Promise.resolve({ status: 'closed' }),
+    })
+    start({
+      kind: 'merge',
+      sessionId: 'example-merged-session',
+      sessionTitle: 'Review the retry policy',
+      pullRequestNumber: 48,
+      run: () => Promise.resolve({ status: 'merged' }),
+    })
+  }, [start])
+
+  return null
+}
+
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div')
@@ -113,7 +135,7 @@ it.each([
     expected: {
       ariaExpanded: 'false',
       ariaHasPopup: 'dialog',
-      ariaLabel: 'Activity, 1 running',
+      ariaLabel: 'Activity, 2 running',
       count: '2',
       className: 'async-action-activity-button is-drawer',
       iconSize: '16',
@@ -127,7 +149,7 @@ it.each([
     expected: {
       ariaExpanded: 'false',
       ariaHasPopup: 'dialog',
-      ariaLabel: 'Activity, failed actions',
+      ariaLabel: 'Activity, 2 failed',
       count: '2',
       className: 'async-action-activity-button is-drawer',
       iconSize: '16',
@@ -163,12 +185,57 @@ it.each([
   expect(snapshot()).toEqual(expected)
 })
 
-it('counts failed actions instead of all recent results', async () => {
+it.each([
+  {
+    label: 'failed and running actions',
+    Start: StartFailedActionWithRecentResults,
+    expected: {
+      ariaLabel: 'Activity, 1 failed',
+      className: 'async-action-activity-button',
+      badge: '1',
+      badgeClass: 'async-action-activity-state is-error',
+      spinner: false,
+    },
+  },
+  {
+    label: 'a running action',
+    Start: StartRunningActionWithRecentResults,
+    expected: {
+      ariaLabel: 'Activity, 1 running',
+      className: 'async-action-activity-button',
+      badge: '1',
+      badgeClass: 'async-action-activity-state is-running',
+      spinner: true,
+    },
+  },
+  {
+    label: 'only finished actions',
+    Start: StartFinishedActions,
+    expected: {
+      ariaLabel: 'Activity, no new results',
+      className: 'async-action-activity-button',
+      badge: null,
+      badgeClass: null,
+      spinner: false,
+    },
+  },
+  {
+    label: 'no actions',
+    Start: () => null,
+    expected: {
+      ariaLabel: 'Activity, no actions yet',
+      className: 'async-action-activity-button is-empty',
+      badge: null,
+      badgeClass: null,
+      spinner: false,
+    },
+  },
+])('shows the Activity state for $label', async ({ Start, expected }) => {
   root = createRoot(container)
   await act(async () => {
     root?.render(
       <AsyncActionFeedbackProvider>
-        <StartFailedActionWithRecentResults />
+        <Start />
         <ActivityButton />
       </AsyncActionFeedbackProvider>,
     )
@@ -178,43 +245,17 @@ it('counts failed actions instead of all recent results', async () => {
   const button = container.querySelector<HTMLButtonElement>(
     '.async-action-activity-button',
   )
-  const snapshot = () => ({
-    ariaLabel: button?.getAttribute('aria-label'),
-    badge: button?.querySelector('.async-action-activity-state')?.textContent,
-    badgeClass: button?.querySelector('.async-action-activity-state')
-      ?.className,
-  })
-  expect(snapshot()).toEqual({
-    ariaLabel: 'Activity, failed actions',
-    badge: '1',
-    badgeClass: 'async-action-activity-state is-error',
-  })
-})
-
-it('counts running actions instead of all recent results', async () => {
-  root = createRoot(container)
-  await act(async () => {
-    root?.render(
-      <AsyncActionFeedbackProvider>
-        <StartRunningActionWithRecentResults />
-        <ActivityButton />
-      </AsyncActionFeedbackProvider>,
-    )
-    await Promise.resolve()
-  })
-
-  const button = container.querySelector<HTMLButtonElement>(
-    '.async-action-activity-button',
-  )
-  const snapshot = () => ({
-    badge: button?.querySelector('.async-action-activity-state')?.textContent,
-    badgeClass: button?.querySelector('.async-action-activity-state')
-      ?.className,
-  })
-  expect(snapshot()).toEqual({
-    badge: '1',
-    badgeClass: 'async-action-activity-state is-running',
-  })
+  const snapshot = () => {
+    const badge = button?.querySelector('.async-action-activity-state')
+    return {
+      ariaLabel: button?.getAttribute('aria-label'),
+      className: button?.className,
+      badge: badge?.textContent ?? null,
+      badgeClass: badge?.className ?? null,
+      spinner: Boolean(button?.querySelector('.async-action-spinner')),
+    }
+  }
+  expect(snapshot()).toEqual(expected)
 })
 
 it('closes empty Activity with Escape on desktop', async () => {
