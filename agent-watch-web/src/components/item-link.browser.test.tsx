@@ -166,7 +166,7 @@ function firstLink() {
   return link
 }
 
-it('gives the first mention in a message its title and keeps code as written', async () => {
+it('gives only the first mention in a message its title', async () => {
   stubReferences({
     tasks: [answer({ tasks: { found: [task], failed: [] } })],
     github: [answer({ github: { found: [pullRequest], failed: [] } })],
@@ -190,7 +190,7 @@ it('gives the first mention in a message its title and keeps code as written', a
       'Open',
     ),
     link(taskUrl, 'TQ-2048', 'To do'),
-    link(taskUrl, 'tq-2048', null),
+    link(taskUrl, 'tq-2048', 'To do'),
   ])
 })
 
@@ -323,13 +323,16 @@ it.each([
 })
 
 it('leaves links and inline code to what does not exist as written', async () => {
-  stubPullRequest()
+  stubReferences({
+    tasks: [answer({ tasks: { found: [], failed: [] } })],
+    github: [answer({ github: { found: [pullRequest], failed: [] } })],
+  })
   const missingUrl = 'https://github.com/sample-org/example-service/pull/9999'
   const missing = 'sample-org/example-service#9999'
   const commentUrl = `${writtenPullUrl}#issuecomment-1`
 
   await renderMessage(
-    `[#9999](${missingUrl}) \`${missing}\` [#2061](${commentUrl})`,
+    `[#9999](${missingUrl}) \`${missing}\` \`tq-9999\` [#2061](${commentUrl})`,
   )
 
   const link = (href: string, text: string) => ({
@@ -341,7 +344,7 @@ it('leaves links and inline code to what does not exist as written', async () =>
   const getActual = () => ({ links: links(), code: codeTexts() })
   expect(getActual()).toEqual({
     links: [link(missingUrl, '#9999'), link(commentUrl, '#2061')],
-    code: [missing],
+    code: [missing, 'tq-9999'],
   })
 })
 
