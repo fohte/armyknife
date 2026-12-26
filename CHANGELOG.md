@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1294](https://github.com/fohte/armyknife/compare/v0.1.1293...v0.1.1294) (2026-12-26)
+
+
+### Bug Fixes
+
+* **watch-web:** keep non-ASCII characters in attachment names ([#3341](https://github.com/fohte/armyknife/issues/3341)) ([d341785](https://github.com/fohte/armyknife/commit/d3417851b2521eb98430b5b3f22bd42c7c0fd549))
+
 ## [0.1.1293](https://github.com/fohte/armyknife/compare/v0.1.1292...v0.1.1293) (2026-12-26)
 
 
