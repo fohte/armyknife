@@ -82,12 +82,12 @@ export function vibeModeReason(mode: VibeMode, repo: string) {
   switch (mode.mode) {
     case 'enabled':
       return mode.parentTitle === undefined
-        ? `This session may merge PRs and submit without human review in ${repoName}. Its child sessions launched with --vibe inherit it.`
+        ? `This session may merge PRs and submit without human review in ${repoName}. Child sessions it launches while vibe mode is on inherit it.`
         : `Set on this session. ${mode.parentTitle} also has it on, so after you turn it off here it stays on (inherited).`
     case 'inherited':
       return `Inherited from the parent session ${mode.parentTitle}. Turn it on here too to keep it on after that session turns it off.`
     case 'disabled':
-      return `Turn it on to let this session merge PRs and submit without human review in ${repoName}. Its child sessions launched with --vibe inherit it.`
+      return `Turn it on to let this session merge PRs and submit without human review in ${repoName}. Child sessions it launches while vibe mode is on inherit it.`
     case 'repo_disabled':
       return `${repo === '' ? 'This repository' : repo} does not allow vibe mode, so it cannot be turned on here. Change the repository setting to allow it.`
   }

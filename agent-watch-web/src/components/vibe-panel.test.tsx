@@ -45,7 +45,7 @@ const cases: {
     mode: { mode: 'enabled' },
     repo: 'example/service',
     heading: 'Vibe mode is on',
-    body: 'This session may merge PRs and submit without human review in example/service. Its child sessions launched with --vibe inherit it.',
+    body: 'This session may merge PRs and submit without human review in example/service. Child sessions it launches while vibe mode is on inherit it.',
     buttons: ['Cancel', 'Turn off'],
   },
   {
@@ -69,7 +69,7 @@ const cases: {
     mode: { mode: 'disabled' },
     repo: 'example/service',
     heading: 'Vibe mode is off',
-    body: 'Turn it on to let this session merge PRs and submit without human review in example/service. Its child sessions launched with --vibe inherit it.',
+    body: 'Turn it on to let this session merge PRs and submit without human review in example/service. Child sessions it launches while vibe mode is on inherit it.',
     buttons: ['Cancel', 'Turn on'],
   },
   {
@@ -77,7 +77,7 @@ const cases: {
     mode: { mode: 'disabled' },
     repo: '',
     heading: 'Vibe mode is off',
-    body: 'Turn it on to let this session merge PRs and submit without human review in this repository. Its child sessions launched with --vibe inherit it.',
+    body: 'Turn it on to let this session merge PRs and submit without human review in this repository. Child sessions it launches while vibe mode is on inherit it.',
     buttons: ['Cancel', 'Turn on'],
   },
   {
