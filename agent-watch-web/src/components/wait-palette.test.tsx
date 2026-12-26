@@ -830,20 +830,40 @@ it('ignores navigation and selection keys while an IME composition is active', (
   })
 })
 
-it('scrolls the active candidate row into view', () => {
+it('scrolls the active candidate row into view only when it changes', () => {
   previousScrollIntoView = Object.getOwnPropertyDescriptor(
     HTMLElement.prototype,
     'scrollIntoView',
   )
   scrollMethodStubbed = true
-  const scrollIntoView = vi.fn()
+  const scrolled: (string | null)[] = []
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
     configurable: true,
-    value: scrollIntoView,
+    value(this: HTMLElement) {
+      scrolled.push(this.getAttribute('aria-label'))
+    },
   })
-  renderPalette({ activeCandidateId: task.id })
+  root = createRoot(container)
+  act(() => {
+    root?.render(<InteractivePalette onToggleCandidate={() => {}} />)
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
 
-  expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }]])
+  act(() => {
+    pressKey(input, 'ArrowDown')
+  })
+  // Renders again with new candidate arrays, as a session update does.
+  act(() => {
+    root?.render(<InteractivePalette onToggleCandidate={() => {}} />)
+  })
+
+  expect(scrolled).toEqual([
+    'tq-713 Outline a fictional feature',
+    'Review an imaginary plan',
+  ])
 })
 
 it('keeps load and submission errors with the same copy distinct', () => {
@@ -1125,14 +1145,18 @@ it('selects with the arrows and Space in a narrow window', () => {
   ).toEqual([task.id])
 })
 
-it.each(['', 'imaginary'])(
-  'shows no active row after tapping a row twice on iPhone with the search "%s"',
-  (query) => {
+it.each([
+  { isMobile: true, query: '' },
+  { isMobile: true, query: 'imaginary' },
+  { isMobile: false, query: 'imaginary' },
+])(
+  'shows no active row after clicking a row twice (mobile=$isMobile, search "$query")',
+  ({ isMobile, query }) => {
     root = createRoot(container)
     act(() => {
       root?.render(
         <InteractivePalette
-          isMobile
+          isMobile={isMobile}
           query={query}
           onToggleCandidate={() => {}}
         />,

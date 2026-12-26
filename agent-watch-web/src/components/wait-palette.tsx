@@ -167,30 +167,26 @@ export function WaitPalette({
   const keyboardCandidates = visibleGroups
     .flatMap(({ candidates: groupCandidates }) => groupCandidates)
     .filter((candidate) => candidate.disabled !== true)
-  // With an empty search, Space has to work before any arrow key is pressed.
-  // The mobile layout also covers narrow desktop windows, so a row moved with
-  // the arrows still shows there, while a tapped one does not.
-  const shownActiveCandidateId =
-    activeCandidateWasNavigated || (searching && !isMobile)
-      ? (keyboardCandidates.find(({ id }) => id === activeCandidateId)?.id ??
+  // With an empty search, Space has to work before any arrow key is pressed. A
+  // click alone makes no row active, or Space would be taken from the search.
+  // The mobile layout, which also covers narrow desktop windows, has a row only
+  // once the arrows are used.
+  const shownActiveCandidateId = activeCandidateWasNavigated
+    ? (keyboardCandidates.find(({ id }) => id === activeCandidateId)?.id ??
+      null)
+    : searching || isMobile
+      ? null
+      : (keyboardCandidates.find(({ id }) => !selectedIds.includes(id))?.id ??
         null)
-      : isMobile
-        ? null
-        : (keyboardCandidates.find(({ id }) => !selectedIds.includes(id))?.id ??
-          null)
+  // Candidate lists are rebuilt on every session update, so depending on them
+  // would pull a scrolled list back to the active row.
   useEffect(() => {
     if (shownActiveCandidateId === null) return
     const activeRow = dialogRef.current?.querySelector<HTMLElement>(
       '.wait-palette-row[data-active="true"]',
     )
     activeRow?.scrollIntoView({ block: 'nearest' })
-  }, [
-    shownActiveCandidateId,
-    candidates,
-    query,
-    recentCandidates,
-    relatedCandidates,
-  ])
+  }, [shownActiveCandidateId])
   const controlledListIds = visibleGroups
     .map(({ title }) => waitCandidateGroupDomId(title))
     .join(' ')
@@ -232,7 +228,6 @@ export function WaitPalette({
             query,
             activeScope,
             activeCandidateId: shownActiveCandidateId,
-            activeCandidateWasNavigated,
             keyboardCandidates,
             selectedCandidates,
             onCancel,

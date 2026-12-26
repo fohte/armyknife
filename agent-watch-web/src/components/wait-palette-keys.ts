@@ -18,7 +18,6 @@ export function handleWaitPaletteKeyDown(
     query,
     activeScope,
     activeCandidateId,
-    activeCandidateWasNavigated,
     keyboardCandidates,
     selectedCandidates,
     onCancel,
@@ -36,7 +35,6 @@ export function handleWaitPaletteKeyDown(
     query: string
     activeScope: WaitPaletteScope
     activeCandidateId: string | null
-    activeCandidateWasNavigated: boolean
     keyboardCandidates: readonly WaitCandidate[]
     selectedCandidates: readonly WaitCandidate[]
     onCancel: (() => void) | undefined
@@ -117,8 +115,7 @@ export function handleWaitPaletteKeyDown(
     inSearch &&
     !noTask &&
     !isSubmitting &&
-    activeCandidateId !== null &&
-    (query.trim().length === 0 || activeCandidateWasNavigated)
+    activeCandidateId !== null
   ) {
     const activeCandidate = keyboardCandidates.find(
       (candidate) => candidate.id === activeCandidateId,
