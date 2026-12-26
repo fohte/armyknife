@@ -27,6 +27,7 @@ use crate::shared::config::Config;
 use crate::shared::human_in_the_loop::review_marker_holders;
 
 mod pull_requests;
+mod redelivery;
 mod wait_checks;
 
 /// Whatever ran a process can record how it ended only after it is gone.
@@ -37,6 +38,7 @@ pub(super) struct Dirs {
     pub sessions: PathBuf,
     pub bg_tasks: PathBuf,
     pub crit_sessions: PathBuf,
+    pub undelivered: PathBuf,
     pub tmp: PathBuf,
 }
 
@@ -49,6 +51,8 @@ struct Seen {
     /// Stopped or paused with no background task left.
     idle: bool,
     redeliverable: bool,
+    /// The recently saved messages not yet delivered to it.
+    undelivered: BTreeSet<String>,
     link_ports: HashSet<u16>,
     unheld_reviews: BTreeSet<String>,
     /// Background tasks are recorded, but none has a process.
@@ -157,7 +161,13 @@ impl Followups {
         let can_now_receive = seen.redeliverable
             && !before.is_some_and(|before| before.redeliverable && before.status == seen.status);
         let lost_tasks = seen.orphaned_tasks && !before.is_some_and(|before| before.orphaned_tasks);
-        if can_now_receive || lost_tasks {
+        // Only a message not seen before: the record also changes while one is
+        // being redelivered.
+        let new_message = seen
+            .undelivered
+            .iter()
+            .any(|message| !before.is_some_and(|before| before.undelivered.contains(message)));
+        if can_now_receive || lost_tasks || new_message {
             self.jobs.run_at(Pass::Redelivery, id, Some(now));
         }
         if seen.pane.is_none() {
@@ -355,21 +365,6 @@ impl Followups {
         self.jobs.run_at(Pass::LeftoverProcesses, session_id, at);
     }
 
-    fn redeliver(&mut self, now: DateTime<Utc>) {
-        let due = self.jobs.take_due(Pass::Redelivery, now);
-        if due.is_empty() {
-            return;
-        }
-        // Read now, as the passes above can have changed the records.
-        let sessions = self.load(Pass::Redelivery, &due, now);
-        for session in &sessions {
-            // `a agent bg run` replaces its own pid in the marker with the
-            // worker's without changing the record.
-            self.watch_task_processes(&session.session_id);
-        }
-        undelivered_redelivery::spawn_recent_among(sessions, self.dry_run);
-    }
-
     /// The records of `ids`. Those that cannot be read stay due on `pass`.
     fn load(&mut self, pass: Pass, ids: &[String], now: DateTime<Utc>) -> Vec<Session> {
         let mut sessions = Vec::new();
@@ -393,6 +388,12 @@ impl Followups {
         } else {
             (HashSet::new(), None)
         };
+        let redeliverable = listed && undelivered_redelivery::can_receive_redelivery(session);
+        let undelivered = if redeliverable {
+            self.recent_messages(&session.session_id)
+        } else {
+            BTreeSet::new()
+        };
         let pane = session
             .tmux_info
             .as_ref()
@@ -402,7 +403,8 @@ impl Followups {
             status: session.status,
             pane,
             idle: listed && session.is_idle() && tasks.is_none(),
-            redeliverable: listed && undelivered_redelivery::can_receive_redelivery(session),
+            redeliverable,
+            undelivered,
             link_ports,
             unheld_reviews,
             orphaned_tasks: tasks == Some(false),
@@ -536,6 +538,7 @@ mod tests {
                 sessions: root.join("sessions"),
                 bg_tasks: root.join("bg-tasks"),
                 crit_sessions: root.join("crit-sessions"),
+                undelivered: root.join("undelivered"),
                 tmp: root.join("tmp"),
             },
             dry_run,
@@ -599,7 +602,7 @@ mod tests {
     }
 
     /// Takes the passes that are scheduled for any time.
-    fn scheduled(followups: &mut Followups) -> Vec<Pass> {
+    pub(super) fn scheduled(followups: &mut Followups) -> Vec<Pass> {
         let far_future = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
         [
             Pass::DeadSession,

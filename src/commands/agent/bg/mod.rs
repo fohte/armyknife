@@ -12,6 +12,8 @@ mod undelivered;
 mod worker;
 mod worker_record;
 
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::Result;
@@ -88,7 +90,19 @@ pub(super) fn spawn_redelivery(session_id: &str) {
 }
 
 pub(super) fn has_undelivered_since(session_id: &str, since: SystemTime) -> Result<bool> {
-    undelivered::has_pending_since(session_id, since)
+    Ok(!undelivered_ids_since(&undelivered_dir()?, session_id, since)?.is_empty())
+}
+
+pub(super) fn undelivered_dir() -> Result<PathBuf> {
+    undelivered::root_dir()
+}
+
+pub(super) fn undelivered_ids_since(
+    root: &Path,
+    session_id: &str,
+    since: SystemTime,
+) -> Result<BTreeSet<String>> {
+    undelivered::pending_ids_since_in(root, session_id, since)
 }
 
 pub(crate) fn recover_orphaned_workers(
@@ -162,17 +176,78 @@ pub(super) fn save_undelivered(
     message: &str,
     peer_out_message_id: Option<i64>,
 ) -> Result<()> {
-    let task_id = Uuid::new_v4().to_string();
+    save_undelivered_in(
+        &super::store::sessions_dir()?,
+        &undelivered_dir()?,
+        session_id,
+        &Uuid::new_v4().to_string(),
+        message,
+        peer_out_message_id,
+    )
+}
+
+fn save_completion(session_id: &str, task_id: &str, message: &str) -> Result<()> {
+    save_undelivered_in(
+        &super::store::sessions_dir()?,
+        &undelivered_dir()?,
+        session_id,
+        task_id,
+        message,
+        None,
+    )
+}
+
+/// Hands the messages saved for a session over to the one a rewind replaced it with.
+pub(super) fn move_undelivered(sessions_dir: &Path, from: &str, to: &str) -> Result<()> {
+    move_undelivered_in(sessions_dir, &undelivered_dir()?, from, to)
+}
+
+fn move_undelivered_in(sessions_dir: &Path, root: &Path, from: &str, to: &str) -> Result<()> {
+    if undelivered::move_all_in(root, from, to)? {
+        // The resident sweep may have read the rewind's record changes before the move.
+        super::store::touch_session_in(sessions_dir, to)?;
+    }
+    Ok(())
+}
+
+fn save_undelivered_in(
+    sessions_dir: &Path,
+    root: &Path,
+    session_id: &str,
+    task_id: &str,
+    message: &str,
+    peer_out_message_id: Option<i64>,
+) -> Result<()> {
+    // Neither sweep nor `SessionStart` looks under an ID that a rewind replaced.
+    let session_id = super::store::resolve_current_session_id_from(sessions_dir, session_id)
+        .unwrap_or_else(|error| {
+            tracing::warn!(
+                event = "agent.bg_run.undelivered_resolve_failed",
+                session = %session_id,
+                error = %format!("{error:#}"),
+            );
+            session_id.to_string()
+        });
     if let Some(peer_out_message_id) = peer_out_message_id {
-        undelivered::save_with_peer_out_message_id(
-            session_id,
-            &task_id,
+        undelivered::save_with_peer_out_message_id_in(
+            root,
+            &session_id,
+            task_id,
             message,
             peer_out_message_id,
-        )
+        )?;
     } else {
-        undelivered::save(session_id, &task_id, message)
+        undelivered::save_in(root, &session_id, task_id, message)?;
     }
+    // The resident sweep learns of the message from this record change.
+    if let Err(error) = super::store::touch_session_in(sessions_dir, &session_id) {
+        tracing::warn!(
+            event = "agent.bg_run.undelivered_touch_failed",
+            session = %session_id,
+            error = %format!("{error:#}"),
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -185,6 +260,78 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[rstest]
+    #[case::saved_after_the_rewind(false)]
+    #[case::saved_before_the_rewind(true)]
+    fn message_for_a_replaced_session_reaches_its_replacement(#[case] saved_before: bool) {
+        use crate::commands::agent::store;
+        use crate::commands::agent::test_support::deferred_stop_delegate;
+        use crate::commands::agent::types::{Session, SessionStatus};
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let sessions = dir.path().join("sessions");
+        let root = dir.path().join("undelivered");
+        let replacement = Session {
+            session_id: "fixture-replacement".to_string(),
+            ..deferred_stop_delegate()
+        };
+        let previous = Session {
+            status: SessionStatus::Ended,
+            ..deferred_stop_delegate()
+        };
+        let task_id = Uuid::new_v4().to_string();
+        let save = || {
+            save_undelivered_in(
+                &sessions,
+                &root,
+                &previous.session_id,
+                &task_id,
+                "fixture message",
+                None,
+            )
+            .expect("save message");
+        };
+        if saved_before {
+            save();
+        }
+        store::save_rewind_sessions(&sessions, &previous, &replacement).expect("save rewind");
+        let revision = store::session_store_revision_from(&sessions).expect("revision");
+
+        if saved_before {
+            move_undelivered_in(
+                &sessions,
+                &root,
+                &previous.session_id,
+                "fixture-replacement",
+            )
+            .expect("move messages");
+        } else {
+            save();
+        }
+
+        let saved = |session_id: &str| {
+            undelivered_ids_since(&root, session_id, SystemTime::UNIX_EPOCH).expect("scan")
+        };
+        let changed = store::session_changes_since(&sessions, revision)
+            .expect("changes")
+            .changed_sessions
+            .into_iter()
+            .map(|session| session.session_id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            (
+                saved(&previous.session_id),
+                saved("fixture-replacement"),
+                changed
+            ),
+            (
+                BTreeSet::new(),
+                BTreeSet::from([task_id.clone()]),
+                vec!["fixture-replacement".to_string()]
+            ),
+        );
+    }
 
     #[test]
     fn preserves_a_saved_completion_while_clearing_a_dead_command_marker() {

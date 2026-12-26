@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -18,7 +19,7 @@ pub(super) struct UndeliveredNotification {
     pub peer_out_message_id: Option<i64>,
 }
 
-fn root_dir() -> Result<PathBuf> {
+pub(super) fn root_dir() -> Result<PathBuf> {
     let base_dir = cache::base_dir().context("Unable to determine cache directory")?;
     Ok(base_dir.join("agent-bg").join("undelivered"))
 }
@@ -40,22 +41,7 @@ pub(super) fn save(session_id: &str, task_id: &str, message: &str) -> Result<()>
     save_in(&root_dir()?, session_id, task_id, message)
 }
 
-pub(super) fn save_with_peer_out_message_id(
-    session_id: &str,
-    task_id: &str,
-    message: &str,
-    peer_out_message_id: i64,
-) -> Result<()> {
-    save_with_peer_out_message_id_in(
-        &root_dir()?,
-        session_id,
-        task_id,
-        message,
-        peer_out_message_id,
-    )
-}
-
-fn save_with_peer_out_message_id_in(
+pub(super) fn save_with_peer_out_message_id_in(
     root: &Path,
     session_id: &str,
     task_id: &str,
@@ -70,7 +56,7 @@ fn save_with_peer_out_message_id_in(
     })
 }
 
-fn save_in(root: &Path, session_id: &str, task_id: &str, message: &str) -> Result<()> {
+pub(super) fn save_in(root: &Path, session_id: &str, task_id: &str, message: &str) -> Result<()> {
     let path = message_path(root, session_id, task_id)?;
     let dir = path
         .parent()
@@ -87,6 +73,40 @@ fn save_in(root: &Path, session_id: &str, task_id: &str, message: &str) -> Resul
         file.write_all(message.as_bytes())?;
         Ok(())
     })
+}
+
+/// Hands the messages saved for `from` over to `to`, keeping their save times.
+/// Returns whether there were any.
+///
+/// Does not wait for the redelivery lock: its holder can be waiting for the wake
+/// lock that a rewind holds while calling this.
+pub(super) fn move_all_in(root: &Path, from: &str, to: &str) -> Result<bool> {
+    let task_ids = pending_ids_since_in(root, from, SystemTime::UNIX_EPOCH)?;
+    if task_ids.is_empty() {
+        return Ok(false);
+    }
+    bg_storage::create_dir_secure(&session_dir(root, to))?;
+    for task_id in &task_ids {
+        // The metadata goes first, so that no redelivery loads the message without it.
+        rename_if_exists(
+            &peer_out_message_id_path(root, from, task_id)?,
+            &peer_out_message_id_path(root, to, task_id)?,
+        )?;
+        rename_if_exists(
+            &message_path(root, from, task_id)?,
+            &message_path(root, to, task_id)?,
+        )?;
+    }
+    Ok(true)
+}
+
+fn rename_if_exists(from: &Path, to: &Path) -> Result<()> {
+    match fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error)
+            .with_context(|| format!("failed to move {} to {}", from.display(), to.display())),
+    }
 }
 
 pub(super) fn try_lock_session(session_id: &str) -> Result<Option<LockedFile>> {
@@ -137,42 +157,49 @@ fn has_task_in(root: &Path, session_id: &str, task_id: &str) -> Result<bool> {
     }
 }
 
-pub(super) fn has_pending_since(session_id: &str, since: SystemTime) -> Result<bool> {
-    has_pending_since_in(&root_dir()?, session_id, since)
-}
-
 fn has_pending_in(root: &Path, session_id: &str) -> Result<bool> {
-    has_pending_since_in(root, session_id, SystemTime::UNIX_EPOCH)
+    Ok(!pending_ids_since_in(root, session_id, SystemTime::UNIX_EPOCH)?.is_empty())
 }
 
-fn has_pending_since_in(root: &Path, session_id: &str, since: SystemTime) -> Result<bool> {
+/// The task IDs of the messages saved at or after `since`.
+pub(super) fn pending_ids_since_in(
+    root: &Path,
+    session_id: &str,
+    since: SystemTime,
+) -> Result<BTreeSet<String>> {
     let dir = session_dir(root, session_id);
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
         Err(error) => {
             return Err(error).with_context(|| format!("failed to read {}", dir.display()));
         }
     };
 
+    let mut ids = BTreeSet::new();
     for entry in entries {
         let entry =
             entry.with_context(|| format!("failed to read an entry in {}", dir.display()))?;
-        if entry.file_type()?.is_file()
-            && entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| Uuid::parse_str(name).is_ok())
-            && entry
-                .metadata()?
-                .modified()
-                .unwrap_or(SystemTime::UNIX_EPOCH)
-                >= since
-        {
-            return Ok(true);
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if Uuid::parse_str(&name).is_err() {
+            continue;
+        }
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            // A redelivery can remove a message during the scan.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("failed to stat {}", entry.path().display()));
+            }
+        };
+        if metadata.is_file() && metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) >= since {
+            ids.insert(name);
         }
     }
-    Ok(false)
+    Ok(ids)
 }
 
 pub(super) fn load_all(session_id: &str) -> Result<Vec<UndeliveredNotification>> {
@@ -318,8 +345,13 @@ mod tests {
             )
             .expect("timestamp should be set");
 
+        let expected = if expected {
+            BTreeSet::from([TASK_ID.to_string()])
+        } else {
+            BTreeSet::new()
+        };
         assert_eq!(
-            has_pending_since_in(
+            pending_ids_since_in(
                 &root,
                 SESSION_ID,
                 SystemTime::UNIX_EPOCH + Duration::from_secs(100),
@@ -384,6 +416,47 @@ mod tests {
                     .exists(),
             ),
             (Vec::new(), false),
+        );
+    }
+
+    #[test]
+    fn moved_notifications_keep_their_save_time_and_metadata() {
+        let (_temp_dir, root) = root();
+        save_with_peer_out_message_id_in(&root, SESSION_ID, TASK_ID, "fixture peer message", 42)
+            .expect("notification should be saved");
+        let saved_at = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        File::options()
+            .write(true)
+            .open(message_path(&root, SESSION_ID, TASK_ID).expect("path should be valid"))
+            .expect("notification should open")
+            .set_times(std::fs::FileTimes::new().set_modified(saved_at))
+            .expect("timestamp should be set");
+
+        let moved = move_all_in(&root, SESSION_ID, "fixture-replacement")
+            .expect("notification should move");
+
+        assert_eq!(
+            (
+                moved,
+                load_all_in(&root, SESSION_ID).expect("notifications should load"),
+                load_all_in(&root, "fixture-replacement").expect("notifications should load"),
+                fs::metadata(
+                    message_path(&root, "fixture-replacement", TASK_ID)
+                        .expect("path should be valid")
+                )
+                .and_then(|metadata| metadata.modified())
+                .expect("moved notification should have a save time"),
+            ),
+            (
+                true,
+                Vec::new(),
+                vec![UndeliveredNotification {
+                    task_id: TASK_ID.to_string(),
+                    message: "fixture peer message".to_string(),
+                    peer_out_message_id: Some(42),
+                }],
+                saved_at,
+            ),
         );
     }
 
