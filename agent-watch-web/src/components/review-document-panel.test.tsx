@@ -782,6 +782,47 @@ it.each([
   },
 )
 
+it('keeps Finish at the right edge when an error wraps the row on a PC', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <div
+        className="session-review-panel"
+        data-size="desktop"
+        style={{ width: '640px', height: '900px', display: 'flex' }}
+      >
+        <ReviewDocumentPanel
+          summary={plainDraft}
+          frontmatter={{}}
+          body="Example draft body"
+          status="error"
+          error="This draft changed since you opened it. Your edits are still here; copy them before reloading to see the latest version."
+        />
+      </div>,
+    ),
+  )
+
+  const layout = () => {
+    const help = container
+      .querySelector('.review-document-direct-help')
+      ?.getBoundingClientRect()
+    const save = container
+      .querySelector('.review-document-save')
+      ?.getBoundingClientRect()
+    const finish = container
+      .querySelector('.review-document-finish')
+      ?.getBoundingClientRect()
+    return help === undefined || save === undefined || finish === undefined
+      ? null
+      : {
+          wrapped: finish.top >= save.bottom,
+          finishRight: Math.round(help.right - finish.right),
+        }
+  }
+
+  expect(layout()).toEqual({ wrapped: true, finishRight: 0 })
+})
+
 it('shows a save conflict error in the desktop direct action footer', () => {
   root = createRoot(container)
   act(() =>
