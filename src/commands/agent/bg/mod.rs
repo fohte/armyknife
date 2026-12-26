@@ -180,15 +180,41 @@ pub(super) fn save_undelivered(
         &super::store::sessions_dir()?,
         &undelivered_dir()?,
         session_id,
+        &Uuid::new_v4().to_string(),
         message,
         peer_out_message_id,
     )
+}
+
+fn save_completion(session_id: &str, task_id: &str, message: &str) -> Result<()> {
+    save_undelivered_in(
+        &super::store::sessions_dir()?,
+        &undelivered_dir()?,
+        session_id,
+        task_id,
+        message,
+        None,
+    )
+}
+
+/// Hands the messages saved for a session over to the one a rewind replaced it with.
+pub(super) fn move_undelivered(sessions_dir: &Path, from: &str, to: &str) -> Result<()> {
+    move_undelivered_in(sessions_dir, &undelivered_dir()?, from, to)
+}
+
+fn move_undelivered_in(sessions_dir: &Path, root: &Path, from: &str, to: &str) -> Result<()> {
+    if undelivered::move_all_in(root, from, to)? {
+        // The resident sweep may have read the rewind's record changes before the move.
+        super::store::touch_session_in(sessions_dir, to)?;
+    }
+    Ok(())
 }
 
 fn save_undelivered_in(
     sessions_dir: &Path,
     root: &Path,
     session_id: &str,
+    task_id: &str,
     message: &str,
     peer_out_message_id: Option<i64>,
 ) -> Result<()> {
@@ -202,17 +228,16 @@ fn save_undelivered_in(
             );
             session_id.to_string()
         });
-    let task_id = Uuid::new_v4().to_string();
     if let Some(peer_out_message_id) = peer_out_message_id {
         undelivered::save_with_peer_out_message_id_in(
             root,
             &session_id,
-            &task_id,
+            task_id,
             message,
             peer_out_message_id,
         )?;
     } else {
-        undelivered::save_in(root, &session_id, &task_id, message)?;
+        undelivered::save_in(root, &session_id, task_id, message)?;
     }
     // The resident sweep learns of the message from this record change.
     if let Err(error) = super::store::touch_session_in(sessions_dir, &session_id) {
@@ -236,36 +261,57 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn saving_a_message_for_a_replaced_session_reports_a_change_to_its_replacement() {
+    #[rstest]
+    #[case::saved_after_the_rewind(false)]
+    #[case::saved_before_the_rewind(true)]
+    fn message_for_a_replaced_session_reaches_its_replacement(#[case] saved_before: bool) {
         use crate::commands::agent::store;
         use crate::commands::agent::test_support::deferred_stop_delegate;
-        use crate::commands::agent::types::Session;
+        use crate::commands::agent::types::{Session, SessionStatus};
 
         let dir = tempfile::tempdir().expect("temp dir");
         let sessions = dir.path().join("sessions");
         let root = dir.path().join("undelivered");
-        let previous = deferred_stop_delegate();
         let replacement = Session {
             session_id: "fixture-replacement".to_string(),
-            ..previous.clone()
+            ..deferred_stop_delegate()
         };
+        let previous = Session {
+            status: SessionStatus::Ended,
+            ..deferred_stop_delegate()
+        };
+        let task_id = Uuid::new_v4().to_string();
+        let save = || {
+            save_undelivered_in(
+                &sessions,
+                &root,
+                &previous.session_id,
+                &task_id,
+                "fixture message",
+                None,
+            )
+            .expect("save message");
+        };
+        if saved_before {
+            save();
+        }
         store::save_rewind_sessions(&sessions, &previous, &replacement).expect("save rewind");
         let revision = store::session_store_revision_from(&sessions).expect("revision");
 
-        save_undelivered_in(
-            &sessions,
-            &root,
-            &previous.session_id,
-            "fixture message",
-            None,
-        )
-        .expect("save message");
+        if saved_before {
+            move_undelivered_in(
+                &sessions,
+                &root,
+                &previous.session_id,
+                "fixture-replacement",
+            )
+            .expect("move messages");
+        } else {
+            save();
+        }
 
         let saved = |session_id: &str| {
-            undelivered_ids_since(&root, session_id, SystemTime::UNIX_EPOCH)
-                .expect("scan")
-                .len()
+            undelivered_ids_since(&root, session_id, SystemTime::UNIX_EPOCH).expect("scan")
         };
         let changed = store::session_changes_since(&sessions, revision)
             .expect("changes")
@@ -279,7 +325,11 @@ mod tests {
                 saved("fixture-replacement"),
                 changed
             ),
-            (0, 1, vec!["fixture-replacement".to_string()]),
+            (
+                BTreeSet::new(),
+                BTreeSet::from([task_id.clone()]),
+                vec!["fixture-replacement".to_string()]
+            ),
         );
     }
 

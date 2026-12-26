@@ -12,7 +12,6 @@ use indoc::formatdoc;
 use super::super::{bg_tasks, peer::notify, window_status};
 use super::output;
 use super::reminder::{self, ReminderSettings};
-use super::undelivered;
 use super::worker_record::{WorkerRecord, WorkerRecordData};
 use crate::shared::command;
 use crate::shared::log::short_run_id;
@@ -97,7 +96,7 @@ impl RunRuntime for ProductionRuntime {
             message,
             || notify::notify(session_id, message, None, None),
             |session, task_id, message| {
-                let result = undelivered::save(session, task_id, message);
+                let result = super::save_completion(session, task_id, message);
                 notification_saved = result.is_ok();
                 result
             },

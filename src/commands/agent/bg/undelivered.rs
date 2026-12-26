@@ -75,6 +75,40 @@ pub(super) fn save_in(root: &Path, session_id: &str, task_id: &str, message: &st
     })
 }
 
+/// Hands the messages saved for `from` over to `to`, keeping their save times.
+/// Returns whether there were any.
+///
+/// Does not wait for the redelivery lock: its holder can be waiting for the wake
+/// lock that a rewind holds while calling this.
+pub(super) fn move_all_in(root: &Path, from: &str, to: &str) -> Result<bool> {
+    let task_ids = pending_ids_since_in(root, from, SystemTime::UNIX_EPOCH)?;
+    if task_ids.is_empty() {
+        return Ok(false);
+    }
+    bg_storage::create_dir_secure(&session_dir(root, to))?;
+    for task_id in &task_ids {
+        // The metadata goes first, so that no redelivery loads the message without it.
+        rename_if_exists(
+            &peer_out_message_id_path(root, from, task_id)?,
+            &peer_out_message_id_path(root, to, task_id)?,
+        )?;
+        rename_if_exists(
+            &message_path(root, from, task_id)?,
+            &message_path(root, to, task_id)?,
+        )?;
+    }
+    Ok(true)
+}
+
+fn rename_if_exists(from: &Path, to: &Path) -> Result<()> {
+    match fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error)
+            .with_context(|| format!("failed to move {} to {}", from.display(), to.display())),
+    }
+}
+
 pub(super) fn try_lock_session(session_id: &str) -> Result<Option<LockedFile>> {
     try_lock_session_in(&root_dir()?, session_id)
 }
@@ -375,6 +409,47 @@ mod tests {
                     .exists(),
             ),
             (Vec::new(), false),
+        );
+    }
+
+    #[test]
+    fn moved_notifications_keep_their_save_time_and_metadata() {
+        let (_temp_dir, root) = root();
+        save_with_peer_out_message_id_in(&root, SESSION_ID, TASK_ID, "fixture peer message", 42)
+            .expect("notification should be saved");
+        let saved_at = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        File::options()
+            .write(true)
+            .open(message_path(&root, SESSION_ID, TASK_ID).expect("path should be valid"))
+            .expect("notification should open")
+            .set_times(std::fs::FileTimes::new().set_modified(saved_at))
+            .expect("timestamp should be set");
+
+        let moved = move_all_in(&root, SESSION_ID, "fixture-replacement")
+            .expect("notification should move");
+
+        assert_eq!(
+            (
+                moved,
+                load_all_in(&root, SESSION_ID).expect("notifications should load"),
+                load_all_in(&root, "fixture-replacement").expect("notifications should load"),
+                fs::metadata(
+                    message_path(&root, "fixture-replacement", TASK_ID)
+                        .expect("path should be valid")
+                )
+                .and_then(|metadata| metadata.modified())
+                .expect("moved notification should have a save time"),
+            ),
+            (
+                true,
+                Vec::new(),
+                vec![UndeliveredNotification {
+                    task_id: TASK_ID.to_string(),
+                    message: "fixture peer message".to_string(),
+                    peer_out_message_id: Some(42),
+                }],
+                saved_at,
+            ),
         );
     }
 

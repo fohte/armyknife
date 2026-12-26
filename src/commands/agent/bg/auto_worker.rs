@@ -14,7 +14,6 @@ use super::auto::{
     AutoWorkerArgs, POST_EXIT_OUTPUT_GRACE, Stream, WorkerMessage, write_worker_message,
 };
 use super::{auto, output, worker};
-use crate::commands::agent::bg::undelivered;
 use crate::commands::agent::bg::worker_record::{WorkerRecord, WorkerRecordData};
 use crate::commands::agent::peer::notify;
 use crate::shared::{command, redaction};
@@ -377,7 +376,7 @@ fn notify_and_save_completion(args: &AutoWorkerArgs, code: i32, log_incomplete: 
         &message,
         || notify::notify(&args.session, &message, None, None),
         |session, task_id, message| {
-            let result = undelivered::save(session, task_id, message);
+            let result = super::save_completion(session, task_id, message);
             saved = result.is_ok();
             result
         },

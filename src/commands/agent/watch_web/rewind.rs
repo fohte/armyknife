@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::Utc;
 use serde_json::Value;
 
+use super::super::bg;
 use super::super::resurrect::{PaneResumeSession, resume_command_for};
 use super::super::store;
 use super::super::types::{Engine, Session, SessionStatus};
@@ -34,6 +35,7 @@ pub(super) trait Host: Send + Sync {
         session: &Session,
         before_turn_id: &str,
     ) -> Result<ForkedCodexThread>;
+    fn move_undelivered(&self, sessions_dir: &Path, from: &str, to: &str) -> Result<()>;
     fn respawn_pane(&self, session: &Session, new_session: &Session) -> Result<()>;
 }
 
@@ -68,6 +70,10 @@ impl Host for LiveHost {
             thread_id,
             transcript_path,
         })
+    }
+
+    fn move_undelivered(&self, sessions_dir: &Path, from: &str, to: &str) -> Result<()> {
+        bg::move_undelivered(sessions_dir, from, to)
     }
 
     fn respawn_pane(&self, session: &Session, new_session: &Session) -> Result<()> {
@@ -223,6 +229,19 @@ pub(super) fn rewind_session(
         }
         pause_session_after_rewind_failure(sessions_dir, &session.session_id, &error)?;
         return Err(error);
+    }
+    // Before the respawn, so that the fork's session start finds the messages.
+    if let Err(error) = host.move_undelivered(
+        sessions_dir,
+        &session.session_id,
+        &forked_session.session_id,
+    ) {
+        tracing::warn!(
+            event = "agent.watch_web.rewind.undelivered_move_failed",
+            original_session_id = %session.session_id,
+            forked_session_id = %forked_session.session_id,
+            error = %format!("{error:#}"),
+        );
     }
     if let Err(error) = host.respawn_pane(&session, &forked_session) {
         tracing::error!(
@@ -503,6 +522,14 @@ mod tests {
                 .context("unexpected Codex fork")
         }
 
+        fn move_undelivered(&self, _sessions_dir: &Path, from: &str, to: &str) -> Result<()> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(serde_json::json!({"moveUndelivered": [from, to]}));
+            Ok(())
+        }
+
         fn respawn_pane(&self, session: &Session, new_session: &Session) -> Result<()> {
             self.calls
                 .lock()
@@ -771,6 +798,7 @@ mod tests {
         }
         expected_calls.extend([
             serde_json::json!({"forkCodex": ["fixture-session", "fixture-turn"]}),
+            serde_json::json!({"moveUndelivered": ["fixture-session", "fixture-fork"]}),
             serde_json::json!({"respawn": ["fixture-session", "fixture-fork"]}),
         ]);
 
@@ -877,6 +905,7 @@ mod tests {
                 "calls": [
                     serde_json::json!({"stop": "fixture-session"}),
                     serde_json::json!({"rewindFiles": ["fixture-session", "fixture-selected"]}),
+                    serde_json::json!({"moveUndelivered": ["fixture-session", "<fork-session>"]}),
                     serde_json::json!({"respawn": ["fixture-session", "<fork-session>"]}),
                 ],
             }),
@@ -919,7 +948,10 @@ mod tests {
             expected_calls
                 .push(serde_json::json!({"rewindFiles": ["fixture-session", "fixture-selected"]}));
         }
-        expected_calls.push(serde_json::json!({"respawn": ["fixture-session", "<fork-session>"]}));
+        expected_calls.extend([
+            serde_json::json!({"moveUndelivered": ["fixture-session", "<fork-session>"]}),
+            serde_json::json!({"respawn": ["fixture-session", "<fork-session>"]}),
+        ]);
         let previous = store::load_session_from(directory.path(), &session.session_id)
             .unwrap()
             .unwrap();
