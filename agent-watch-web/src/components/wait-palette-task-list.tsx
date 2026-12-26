@@ -14,7 +14,7 @@ export function waitPaletteTaskDomId(taskId: string) {
 type WaitPaletteTaskListProps = {
   list: TaskList
   now: Date
-  // Rows have no keyboard focus on a phone.
+  // Null on a phone, where no row is highlighted for Enter.
   activeTaskId: string | null
   isMobile: boolean
   onLink: (task: OpenTqTask) => void
