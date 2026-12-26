@@ -417,6 +417,17 @@ it.each([
   expect(bars()).toBe(expected)
 })
 
+it.each([
+  ['an error', { error: 'Sample error' }],
+  ['a waiting item asked for', { requestedCardKey: 'sample' }],
+])('keeps the bars while scrolling down with %s', async (_, overrides) => {
+  await render(overrides)
+  await jumpTo(500)
+  await userScroll(40)
+
+  expect(bars()).toBe('shown')
+})
+
 it('keeps the bars on a wide screen', async () => {
   await render({ isMobile: false })
   await jumpTo(500)
