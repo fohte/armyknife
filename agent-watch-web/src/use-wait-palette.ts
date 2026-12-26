@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { WaitCandidate } from '#components/wait-palette-types'
+import type {
+  WaitCandidate,
+  WaitPaletteTaskSetup,
+} from '#components/wait-palette-types'
 import { searchableTaskNumber } from '#task-reference'
 import type { PullRequestCondition, Session } from '#types'
+import type { SessionTaskSetups } from '#use-session-task-setup'
+import { useWaitPaletteTask } from '#use-wait-palette-task'
 import {
   getWaitCandidates,
   type WaitCandidateRecord,
@@ -12,9 +17,11 @@ type UseWaitPaletteOptions = {
   sessionId: string | null
   sessions: readonly Session[]
   recentSessionIds: readonly string[]
+  taskSetups?: SessionTaskSetups
 }
 
 export type WaitPaletteState = {
+  taskSetup: WaitPaletteTaskSetup
   sessionTitle: string
   sessionCategory: string
   sessionTask: WaitCandidate | null
@@ -147,6 +154,7 @@ export function useWaitPalette({
   sessionId,
   sessions,
   recentSessionIds,
+  taskSetups,
 }: UseWaitPaletteOptions): WaitPaletteState {
   const [query, setQuery] = useState('')
   const [selectedCandidates, setSelectedCandidates] = useState<WaitCandidate[]>(
@@ -163,16 +171,29 @@ export function useWaitPalette({
   const requestId = useRef(0)
 
   const session = sessions.find(({ id }) => id === sessionId)
-  const currentTask = session?.task ?? null
+  const setup =
+    sessionId === null ? undefined : taskSetups?.setups.get(sessionId)
+  // A task linked here can be saved on before the session list has it.
+  const currentTask = session?.task ?? setup?.linked ?? null
   const currentTaskId = currentTask?.id ?? null
+  // The session's own task, which it cannot wait for.
+  const ownTaskId =
+    currentTaskId ??
+    (setup?.pending?.type === 'link' ? setup.pending.task.id : null)
+  const taskSetup = useWaitPaletteTask({
+    sessionId,
+    sessionTitle: session?.title ?? '',
+    repo: session?.repo ?? '',
+    taskSetups,
+  })
   const linkedSessionCount = useMemo(() => {
     if (currentTaskId === null) return 0
     return sessions.filter(
       (candidate) =>
         isLaterEligibleSession(candidate) &&
-        candidate.task?.id === currentTaskId,
+        (candidate.id === sessionId || candidate.task?.id === currentTaskId),
     ).length
-  }, [currentTaskId, sessions])
+  }, [currentTaskId, sessionId, sessions])
   const relatedCandidates = useMemo(() => {
     const relatedTaskReferences = new Set(
       relatedRecords
@@ -190,10 +211,7 @@ export function useWaitPalette({
               relatedTaskReferences.has(candidate.task.id))),
       )
       .map(sessionWaitCandidate)
-      .filter(
-        (candidate) =>
-          currentTask === null || candidate.reference !== currentTask.id,
-      )
+      .filter((candidate) => candidate.reference !== ownTaskId)
     const relatedSessionTaskReferences = new Set(
       relatedSessions.flatMap((candidate) =>
         candidate.reference === undefined ? [] : [candidate.reference],
@@ -201,12 +219,12 @@ export function useWaitPalette({
     )
     const relatedTasks = relatedRecords.filter(
       (candidate) =>
-        (currentTask === null || candidate.reference !== currentTask.id) &&
+        candidate.reference !== ownTaskId &&
         (candidate.kind !== 'task' ||
           !relatedSessionTaskReferences.has(candidate.reference)),
     )
     return [...relatedTasks, ...relatedSessions]
-  }, [currentTask, relatedRecords, sessionId, sessions])
+  }, [ownTaskId, relatedRecords, sessionId, sessions])
 
   const matchingCandidates = useMemo(() => {
     const { taskOnly, text } = normalizedQuery(query)
@@ -229,8 +247,7 @@ export function useWaitPalette({
           .filter(
             (candidate) =>
               !relatedIds.has(candidate.id) &&
-              (currentTask === null ||
-                candidate.reference !== currentTask.id) &&
+              candidate.reference !== ownTaskId &&
               matchesQuery(candidate, text),
           )
     const matchingSessionTaskReferences = new Set(
@@ -251,12 +268,12 @@ export function useWaitPalette({
           (candidate) =>
             candidate.kind === 'task' &&
             matchesQuery(candidate, text) &&
-            (currentTask === null || candidate.reference !== currentTask.id),
+            candidate.reference !== ownTaskId,
         )
       : searchRecords.filter(
           (candidate) =>
             matchesQuery(candidate, text) &&
-            (currentTask === null || candidate.reference !== currentTask.id) &&
+            candidate.reference !== ownTaskId &&
             !relatedTaskReferences.has(candidate.reference) &&
             !matchingSessionTaskReferences.has(candidate.reference),
         )
@@ -265,14 +282,7 @@ export function useWaitPalette({
       ...matchingTasks,
       ...matchingSessions,
     ])
-  }, [
-    currentTask,
-    query,
-    relatedCandidates,
-    searchRecords,
-    sessionId,
-    sessions,
-  ])
+  }, [ownTaskId, query, relatedCandidates, searchRecords, sessionId, sessions])
 
   const recentCandidates = useMemo(() => {
     const relatedIds = new Set(relatedCandidates.map(({ id }) => id))
@@ -287,10 +297,23 @@ export function useWaitPalette({
       .map(sessionWaitCandidate)
       .filter(
         (candidate) =>
-          !relatedIds.has(candidate.id) &&
-          (currentTask === null || candidate.reference !== currentTask.id),
+          !relatedIds.has(candidate.id) && candidate.reference !== ownTaskId,
       )
-  }, [currentTask, recentSessionIds, relatedCandidates, sessionId, sessions])
+  }, [ownTaskId, recentSessionIds, relatedCandidates, sessionId, sessions])
+
+  const reset = useCallback(() => {
+    requestId.current += 1
+    setQuery('')
+    setSelectedCandidates([])
+    setRelatedRecords([])
+    setSearchRecords([])
+    setIsLoading(false)
+    setError(null)
+  }, [])
+
+  // Declared before the fetch effect, which must take its request id after this.
+  // `sessionId` is a dependency so that nothing carries over between sessions.
+  useEffect(reset, [reset, sessionId])
 
   useEffect(() => {
     if (sessionId === null) return
@@ -336,7 +359,8 @@ export function useWaitPalette({
       window.clearTimeout(timeout)
       requestId.current += 1
     }
-  }, [query, sessionId])
+    // The related candidates depend on the task of the session.
+  }, [currentTaskId, query, sessionId])
 
   const toggleCandidate = useCallback((candidate: WaitCandidate) => {
     if (candidate.disabled === true || candidate.reference === undefined) return
@@ -375,21 +399,8 @@ export function useWaitPalette({
     [query],
   )
 
-  const reset = useCallback(() => {
-    requestId.current += 1
-    setQuery('')
-    setSelectedCandidates([])
-    setRelatedRecords([])
-    setSearchRecords([])
-    setIsLoading(false)
-    setError(null)
-  }, [])
-
-  useEffect(() => {
-    if (sessionId === null) reset()
-  }, [reset, sessionId])
-
   return {
+    taskSetup,
     sessionTitle: session?.title ?? '',
     sessionCategory: session?.category ?? 'needs_action',
     sessionTask:
@@ -406,7 +417,9 @@ export function useWaitPalette({
     relatedCandidates,
     candidates: matchingCandidates,
     recentCandidates,
-    selectedCandidates,
+    selectedCandidates: selectedCandidates.filter(
+      (candidate) => ownTaskId === null || candidate.reference !== ownTaskId,
+    ),
     query,
     isLoading,
     error,

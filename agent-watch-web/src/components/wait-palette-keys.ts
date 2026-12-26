@@ -6,6 +6,48 @@ import {
   type WaitPaletteScope,
 } from '#components/wait-palette-groups'
 import type { WaitCandidate } from '#components/wait-palette-types'
+import type { OpenTqTask } from '#session-task-api'
+
+export function handleTaskListKeyDown(
+  event: KeyboardEvent<HTMLElement>,
+  {
+    search,
+    tasks,
+    activeIndex,
+    onBack,
+    onNavigate,
+    onLink,
+  }: {
+    search: HTMLInputElement | null
+    tasks: readonly OpenTqTask[]
+    // Null where no row is picked for Enter, as on a phone.
+    activeIndex: number | null
+    onBack: () => void
+    onNavigate: (index: number) => void
+    onLink: (task: OpenTqTask) => void
+  },
+) {
+  if (event.nativeEvent.isComposing) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    onBack()
+    return
+  }
+  if (event.target !== search || activeIndex === null) return
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    if (tasks.length === 0) return
+    const step = event.key === 'ArrowDown' ? 1 : -1
+    onNavigate((activeIndex + step + tasks.length) % tasks.length)
+    return
+  }
+  // A held Enter that opened the list must not go on to link a task.
+  if (event.key === 'Enter' && !event.repeat && !isImeKey(event)) {
+    event.preventDefault()
+    const task = tasks[activeIndex]
+    if (task !== undefined) onLink(task)
+  }
+}
 
 export function handleWaitPaletteKeyDown(
   event: KeyboardEvent<HTMLElement>,
@@ -14,7 +56,7 @@ export function handleWaitPaletteKeyDown(
     search,
     isMobile,
     isSubmitting,
-    noTask,
+    canSave,
     query,
     activeScope,
     activeCandidateId,
@@ -31,7 +73,8 @@ export function handleWaitPaletteKeyDown(
     search: HTMLInputElement | null
     isMobile: boolean
     isSubmitting: boolean
-    noTask: boolean
+    // Whether there is a tq task to save the picked candidates on.
+    canSave: boolean
     query: string
     activeScope: WaitPaletteScope
     activeCandidateId: string | null
@@ -113,7 +156,6 @@ export function handleWaitPaletteKeyDown(
   if (
     event.key === ' ' &&
     inSearch &&
-    !noTask &&
     !isSubmitting &&
     activeCandidateId !== null
   ) {
@@ -129,7 +171,7 @@ export function handleWaitPaletteKeyDown(
   if (
     event.key === 'Enter' &&
     (event.metaKey || event.ctrlKey) &&
-    !noTask &&
+    canSave &&
     !isSubmitting &&
     selectedCandidates.length > 0
   ) {

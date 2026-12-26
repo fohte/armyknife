@@ -33,6 +33,7 @@ const appTestFiles = [
   'src/use-session-refresh-revisions.browser.test.tsx',
   'src/app-workspace.browser.test.tsx',
   'src/app-workspace-later-overlays.browser.test.tsx',
+  'src/wait-palette-task.browser.test.tsx',
   'src/use-later-session-actions.browser.test.tsx',
   'src/inbox-later-content.browser.test.tsx',
   'src/use-app-session-projection.browser.test.tsx',

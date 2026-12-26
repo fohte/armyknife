@@ -1,7 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { WaitPalette } from '#components/wait-palette'
-import type { WaitCandidate } from '#components/wait-palette-types'
+import {
+  NO_TASK_SETUP,
+  type WaitCandidate,
+} from '#components/wait-palette-types'
 
 const currentTask: WaitCandidate = {
   id: 'task-imaginary-launch',
@@ -167,6 +170,41 @@ export const DesktopCannotLoadCandidates: Story = {
   name: 'The desktop palette reports when candidates cannot be loaded',
   args: {
     errors: [{ type: 'load', message: 'Could not load wait candidates.' }],
+  },
+}
+
+export const DesktopWaitsForTheNewTask: Story = {
+  name: 'The desktop picker keeps Wait off while the tq task is being created',
+  args: {
+    sessionTask: null,
+    linkedSessionCount: 0,
+    selectedCandidates: [relatedPullRequest],
+    taskSetup: { ...NO_TASK_SETUP, pending: { type: 'create' } },
+  },
+}
+
+export const DesktopListsTasksToLink: Story = {
+  name: 'The desktop palette lists the open tq tasks to link',
+  args: {
+    sessionTask: null,
+    linkedSessionCount: 0,
+    taskSetup: {
+      ...NO_TASK_SETUP,
+      taskList: {
+        query: '',
+        status: 'ready',
+        tasks: [
+          {
+            id: 'task-imaginary-plants',
+            number: 64,
+            title: 'Water the fictional plants',
+            priority: 2,
+            project: 'paper-boat',
+            updatedAt: null,
+          },
+        ],
+      },
+    },
   },
 }
 

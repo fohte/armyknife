@@ -1000,6 +1000,7 @@ function recordingFeedback() {
     openInTerminal: () => undefined,
     openSession: () => undefined,
     openDraftConflict: () => undefined,
+    presentToast: () => undefined,
   }
   return { feedback, starts, runs }
 }

@@ -40,6 +40,7 @@ export type AsyncActionFeedbackValue = {
   requestOpenDraft: (id: number) => void
   consumeOpenDraft: () => void
   dismissToast: (id: number) => void
+  presentToast: (id: number) => void
   cancel: (id: number) => void
   clearFinished: () => void
   openActivity: (actionId?: number, anchor?: HTMLElement) => void

@@ -97,6 +97,12 @@ export function AsyncActionFeedbackProvider({
     setToastIds((current) => current.filter((toastId) => toastId !== id))
   }, [])
 
+  const presentToast = useCallback((id: number) => {
+    setToastIds((current) =>
+      current.includes(id) ? current : [id, ...current],
+    )
+  }, [])
+
   const cancel = useCallback((id: number) => {
     cancelHandlers.current.get(id)?.()
   }, [])
@@ -172,9 +178,11 @@ export function AsyncActionFeedbackProvider({
         stopTimer()
         addToast()
       }
+      // The toast of a session task can be presented while the action runs.
       if (
-        showToast &&
-        (outcome.status === 'merged' ||
+        (showToast || outcome.status === 'sessionTaskSet') &&
+        (outcome.status === 'sessionTaskSet' ||
+          outcome.status === 'merged' ||
           outcome.status === 'alreadyMerged' ||
           outcome.status === 'queued' ||
           outcome.status === 'closed' ||
@@ -212,7 +220,11 @@ export function AsyncActionFeedbackProvider({
         cancelHandlers.current.set(id, options.onCancel)
       }
       closeActionHandlers.current.register(id, options)
-      if (options.kind === 'launch' || options.kind === 'until_done') {
+      if (
+        options.kind === 'launch' ||
+        options.kind === 'until_done' ||
+        options.kind === 'session_task'
+      ) {
         openSessionHandlers.current.set(id, options.onOpenSession)
       }
       if (options.onOpenDraftConflict !== undefined) {
@@ -436,6 +448,7 @@ export function AsyncActionFeedbackProvider({
         requestOpenDraft,
         consumeOpenDraft,
         dismissToast,
+        presentToast,
         cancel,
         clearFinished,
         openActivity,

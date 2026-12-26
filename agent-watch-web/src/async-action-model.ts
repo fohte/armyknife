@@ -58,6 +58,9 @@ export type AsyncActionStatus =
   | 'settingWorkType'
   | 'workTypeSet'
   | 'workTypeFailed'
+  | 'sessionTaskRunning'
+  | 'sessionTaskSet'
+  | 'sessionTaskFailed'
 
 export type AsyncActionNote = {
   tone: 'body' | 'error' | 'muted'
@@ -92,6 +95,7 @@ export type AsyncAction = {
     | 'restart_all'
     | 'cancel_all_restarts'
     | 'work_type'
+    | 'session_task'
   status: AsyncActionStatus
   command?: string
   // The held or queued message that the action is on.
@@ -201,6 +205,11 @@ export type AsyncActionOutcome =
   | { status: 'workTypeSet' }
   | { status: 'workTypeFailed'; error: string }
   | {
+      status: 'sessionTaskSet' | 'sessionTaskFailed'
+      title: string
+      notes: AsyncActionNote[]
+    }
+  | {
       status: 'restartAllPartial'
       title: string
       notes: AsyncActionNote[]
@@ -269,11 +278,14 @@ type StartAsyncActionBaseOptions = {
 
 export type StartAsyncActionOptions =
   | (StartAsyncActionBaseOptions & {
-      kind: 'launch' | 'until_done'
+      kind: 'launch' | 'until_done' | 'session_task'
       onOpenSession: () => void
     })
   | (StartAsyncActionBaseOptions & {
-      kind: Exclude<AsyncAction['kind'], 'launch' | 'until_done'>
+      kind: Exclude<
+        AsyncAction['kind'],
+        'launch' | 'until_done' | 'session_task'
+      >
     })
 
 export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
@@ -300,7 +312,8 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
     status === 'restartAllFailed' ||
     status === 'cancelAllRestartsPartial' ||
     status === 'cancelAllRestartsFailed' ||
-    status === 'workTypeFailed'
+    status === 'workTypeFailed' ||
+    status === 'sessionTaskFailed'
   )
 }
 
@@ -325,7 +338,8 @@ export function isAsyncActionRunningStatus(status: AsyncActionStatus) {
     status === 'untilDoneNotifying' ||
     status === 'restartingAll' ||
     status === 'cancelingAllRestarts' ||
-    status === 'settingWorkType'
+    status === 'settingWorkType' ||
+    status === 'sessionTaskRunning'
   )
 }
 
@@ -366,5 +380,7 @@ export function runningStatusFor(kind: AsyncAction['kind']): AsyncActionStatus {
       return 'cancelingAllRestarts'
     case 'work_type':
       return 'settingWorkType'
+    case 'session_task':
+      return 'sessionTaskRunning'
   }
 }
