@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1287](https://github.com/fohte/armyknife/compare/v0.1.1286...v0.1.1287) (2026-12-26)
+
+
+### Bug Fixes
+
+* **watch-web:** restart after a failed turn ([#3320](https://github.com/fohte/armyknife/issues/3320)) ([53901f6](https://github.com/fohte/armyknife/commit/53901f60ce5e883fb0bb8549beee521a286bc9cd))
+
 ## [0.1.1286](https://github.com/fohte/armyknife/compare/v0.1.1285...v0.1.1286) (2026-12-26)
 
 
