@@ -390,16 +390,16 @@ async fn first_message_of_a_new_session_reaches_other_screens(action_context: Ac
 }
 
 #[rstest]
-#[case::delete(|dir| store::delete_watch_web_queued_prompts_from(dir, SESSION_ID, &[99]))]
+#[case::delete(|dir: &Path| store::delete_watch_web_queued_prompts_from(dir, SESSION_ID, &[99]))]
 #[case::move_from_launch(
-    |dir| store::claim_watch_web_launch_prompt_from(dir, "fixture-launch", SESSION_ID)
+    |dir: &Path| store::claim_watch_web_launch_prompt_from(dir, "fixture-launch", SESSION_ID)
 )]
-#[case::claim(|dir| held_prompts::claim(dir, SESSION_ID, 1, Utc::now()).map(drop))]
-#[case::finish(|dir| held_prompts::finish(dir, SESSION_ID, 1, false))]
-#[case::give_up(|dir| held_prompts::give_up(dir, SESSION_ID))]
-#[case::mark_undelivered(|dir| held_prompts::mark_undelivered(dir, SESSION_ID, 99))]
+#[case::claim(|dir: &Path| held_prompts::claim(dir, SESSION_ID, 1, Utc::now()).map(drop))]
+#[case::finish(|dir: &Path| held_prompts::finish(dir, SESSION_ID, 1, false))]
+#[case::give_up(|dir: &Path| held_prompts::give_up(dir, SESSION_ID))]
+#[case::mark_undelivered(|dir: &Path| held_prompts::mark_undelivered(dir, SESSION_ID, 99))]
 #[case::delete_resend_source(
-    |dir| held_prompts::delete_resend_source(dir, SESSION_ID, "fixture-message")
+    |dir: &Path| held_prompts::delete_resend_source(dir, SESSION_ID, "fixture-message")
 )]
 fn write_that_changes_no_row_keeps_the_revision(
     #[case] write: fn(&Path) -> anyhow::Result<()>,
