@@ -103,7 +103,14 @@ it('cuts off a long location without shrinking the time or Refresh', () => {
   render({ location: `${'long-session-name-'.repeat(6)}:12.3` })
   const target = targetElement()
 
-  expect(target.scrollWidth > target.clientWidth).toBe(true)
-  expect(getComputedStyle(target).textOverflow).toBe('ellipsis')
-  expect(headerWidths()).toEqual(shortWidths)
+  const layoutOutput = () => ({
+    truncated: target.scrollWidth > target.clientWidth,
+    textOverflow: getComputedStyle(target).textOverflow,
+    widths: headerWidths(),
+  })
+  expect(layoutOutput()).toEqual({
+    truncated: true,
+    textOverflow: 'ellipsis',
+    widths: shortWidths,
+  })
 })
