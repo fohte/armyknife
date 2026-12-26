@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { ConversationPaneView } from '#components/conversation-pane-view'
+import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import type { Session } from '#types'
 
 let container: HTMLDivElement
@@ -88,50 +89,75 @@ function lines(count: number) {
   ).join('\n')
 }
 
-// Renders with a saved draft and images, while the keyboard is closed.
+const sampleMessages = Array.from({ length: 20 }, (_, index) => ({
+  type: 'assistant' as const,
+  text: `Sample message ${String(index)}`,
+}))
+
+// Renders with a saved draft and images, while the keyboard is closed. Returns
+// how to show other messages in the same pane.
 async function render(
   draft: string,
   {
     error = 'Sample error',
     images = 1,
     sending = false,
-  }: { error?: string | null; images?: number; sending?: boolean } = {},
+    interrupt = true,
+    onAction = () => Promise.resolve(true),
+    messages = sampleMessages,
+  }: {
+    error?: string | null
+    images?: number
+    sending?: boolean
+    interrupt?: boolean
+    onAction?: ConversationPaneViewProps['onAction']
+    messages?: ConversationPaneViewProps['messages']
+  } = {},
 ) {
   window.localStorage.setItem(
     `agent-watch-web:composer-draft:${session.id}`,
     draft,
   )
   root = createRoot(container)
-  act(() => {
-    root.render(
-      <ConversationPaneView
-        session={session}
-        sessions={[session]}
-        messages={Array.from({ length: 20 }, (_, index) => ({
-          type: 'assistant' as const,
-          text: `Sample message ${String(index)}`,
-        }))}
-        actions={{
-          message: true,
-          answerQuestion: true,
-          permission: { approve: true, reject: true },
-          interrupt: true,
-          openInTerminal: true,
-          rewind: false,
-        }}
-        skills={Array.from({ length: 8 }, (_, index) => ({
-          name: `sample-${String(index + 1)}`,
-          description: 'A sample skill',
-        }))}
-        isMobile
-        loading={false}
-        error={error}
-        sending={sending}
-        onAction={() => Promise.resolve(true)}
-        onSelectSession={() => undefined}
-      />,
-    )
-  })
+  const show = (shown: ConversationPaneViewProps['messages']) => {
+    act(() => {
+      root.render(
+        <ConversationPaneView
+          session={session}
+          sessions={[session]}
+          messages={shown}
+          // Left out, each would be a new value on every render of the pane,
+          // which reads the conversation again as if it had changed.
+          newerMessages={[]}
+          linkedWindowMessages={[]}
+          onPruneOldMessages={() => undefined}
+          actions={{
+            message: true,
+            answerQuestion: true,
+            permission: { approve: true, reject: true },
+            interrupt,
+            openInTerminal: true,
+            rewind: false,
+          }}
+          skills={Array.from({ length: 8 }, (_, index) => ({
+            name: `sample-${String(index + 1)}`,
+            description: 'A sample skill',
+          }))}
+          isMobile
+          loading={false}
+          error={error}
+          sending={sending}
+          onAction={onAction}
+          onSelectSession={() => undefined}
+        />,
+      )
+    })
+  }
+  show(messages)
+  // Waits before pasting: a scroll event from opening the pane that arrives
+  // after the image has grown the reply counts as a scroll away from the latest
+  // message.
+  await nextFrames()
   const clipboard = new DataTransfer()
   const gif = Uint8Array.from(
     window.atob('R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='),
@@ -151,12 +177,15 @@ async function render(
       }),
     )
   })
-  await act(async () => {
-    await vi.waitFor(() =>
-      find(`.composer-attachment:nth-child(${String(images)})`),
-    )
-  })
+  if (images > 0) {
+    await act(async () => {
+      await vi.waitFor(() =>
+        find(`.composer-attachment:nth-child(${String(images)})`),
+      )
+    })
+  }
   await nextFrames()
+  return show
 }
 
 async function openKeyboard() {
@@ -318,6 +347,253 @@ it('returns to its usual height without the keyboard and grows again with it', a
     grown: true,
     closed: resting,
     reopened: opened,
+  })
+})
+
+function replyRow() {
+  const scroll = find('.conversation-scroll')
+  const buttons = Array.from(
+    find('.conversation-composer').querySelectorAll(
+      'button:not([role="option"])',
+    ),
+  ).filter((button) => button.checkVisibility())
+  return {
+    form: height('.conversation-composer'),
+    text: height(message),
+    buttons: buttons.map(
+      (button) => button.getAttribute('aria-label') ?? button.textContent,
+    ),
+    icons: buttons.map((button) => {
+      const icon = button.querySelector('svg')
+      return icon === null
+        ? null
+        : Math.round(icon.getBoundingClientRect().width)
+    }),
+    skills: container.querySelectorAll('[role="option"]').length,
+    value: textarea().value,
+    fromBottom: Math.round(
+      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight,
+    ),
+  }
+}
+
+it('is one line without the keyboard and keeps the draft for the next opening', async () => {
+  const draft = `${lines(5)} /sample`
+  session = { ...session, isTurnRunning: true }
+  await render(draft, { images: 0, error: null })
+  const field = textarea()
+  const resting = replyRow()
+  await openKeyboard()
+  const opened = replyRow()
+  await closeKeyboard()
+  const closed = replyRow()
+  const text = find('.composer-thin-text')
+
+  const actual = () => ({
+    resting,
+    opened: {
+      grown: opened.text > resting.text,
+      buttons: opened.buttons,
+      skills: opened.skills,
+      value: opened.value,
+      fromBottom: opened.fromBottom,
+    },
+    closed,
+    sameField: textarea() === field,
+    cut: text.scrollWidth > text.clientWidth,
+  })
+  // 6px above the 44px row, 30px under it and 1px of border.
+  const row = {
+    form: 81,
+    text: 44,
+    buttons: ['Add attachment', 'Interrupt'],
+    icons: [22, 22],
+    skills: 0,
+    value: draft,
+    fromBottom: 0,
+  }
+  expect(actual()).toEqual({
+    resting: row,
+    opened: {
+      grown: true,
+      buttons: ['Add attachment', 'Interrupt', 'When idle', 'Send message'],
+      skills: 8,
+      value: draft,
+      fromBottom: 0,
+    },
+    closed: row,
+    sameField: true,
+    cut: true,
+  })
+})
+
+it('brings the latest message to the bottom as the reply grows over spacing', async () => {
+  await render(lines(5), { images: 0, error: null })
+  const scroll = find('.conversation-scroll')
+  const below = () => {
+    const latest = Array.from(
+      scroll.querySelectorAll('.chat-assistant-message'),
+    ).at(-1)
+    if (latest === undefined) throw new Error('Missing the latest message')
+    return Math.round(
+      scroll.getBoundingClientRect().bottom -
+        latest.getBoundingClientRect().bottom,
+    )
+  }
+  const resting = below()
+  // What is left behind as a card at the end of the conversation shrinks.
+  scroll.style.setProperty(
+    '--conversation-anchor-extra-padding-bottom',
+    '100px',
+  )
+  await openKeyboard()
+
+  expect(below()).toEqual(resting)
+})
+
+it('keeps following after a wheel that moves nothing and a taller reply', async () => {
+  const todo = {
+    type: 'todo' as const,
+    seq: 1,
+    title: 'Sample todo',
+    detail: lines(6).replaceAll('\n', '\n\n'),
+    completed: false,
+    resolution: null,
+    comment: null,
+  }
+  // Tall enough to show a message above the card, which holds its place as the
+  // card shrinks.
+  container.style.height = '800px'
+  const show = await render('Sample reply', {
+    images: 0,
+    error: null,
+    messages: [...sampleMessages, todo],
+  })
+  const scroll = find('.conversation-scroll')
+  const below = () => {
+    const latest = scroll.lastElementChild
+    if (latest === null) throw new Error('Missing the latest message')
+    return Math.round(
+      scroll.getBoundingClientRect().bottom -
+        latest.getBoundingClientRect().bottom,
+    )
+  }
+  // Opened first: opening changes more than the reply box, while typing only
+  // makes the reply box taller.
+  await openKeyboard()
+  const resting = below()
+  // The card shrinks as it is completed, which leaves spacing under it.
+  show([
+    ...sampleMessages,
+    { ...todo, completed: true, resolution: 'completed' as const },
+  ])
+  await nextFrames()
+  const spacing = below() - resting
+  // Nothing is left to scroll, so no scroll event follows the wheel.
+  act(() => {
+    scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
+  })
+  const before = height('.conversation-composer')
+  await type('{Shift>}{Enter}{/Shift}')
+  const growth = height('.conversation-composer') - before
+  await type('{Shift>}{Enter}{Enter}{Enter}{/Shift}')
+
+  const actual = () => ({
+    spacingOutgrowsReply: growth > 0 && spacing > growth,
+    below: below(),
+  })
+  expect(actual()).toEqual({ spacingOutgrowsReply: true, below: resting })
+})
+
+it('shows the start of a scrolled draft in the one line', async () => {
+  await render(lines(40), { images: 0, error: null })
+  await openKeyboard()
+  const openedScrolled = textarea().scrollTop > 0
+  await closeKeyboard()
+
+  const actual = () => ({ openedScrolled, closed: textarea().scrollTop })
+  expect(actual()).toEqual({ openedScrolled: true, closed: 0 })
+})
+
+async function press(selector: string) {
+  await act(async () => {
+    await userEvent.click(find(selector))
+  })
+  await nextFrames()
+}
+
+it('sends from the one line while no turn runs', async () => {
+  const onAction = vi.fn<ConversationPaneViewProps['onAction']>(() =>
+    Promise.resolve(true),
+  )
+  await render('Sample reply', {
+    images: 0,
+    error: null,
+    interrupt: false,
+    onAction,
+  })
+  const { buttons, icons } = replyRow()
+  await press('[aria-label="Send message"]')
+
+  const actual = () => ({
+    buttons,
+    icons,
+    calls: onAction.mock.calls,
+    value: textarea().value,
+  })
+  expect(actual()).toEqual({
+    buttons: ['Add attachment', 'Send message'],
+    icons: [22, 22],
+    calls: [['messages', { content: 'Sample reply' }]],
+    value: '',
+  })
+})
+
+it('goes back to one line as the image is removed', async () => {
+  await render('Sample reply', { error: null })
+  const tall = replyRow().form > 81
+  await press('[aria-label="Remove sample-0.gif"]')
+
+  const actual = () => ({ tall, removed: replyRow().form })
+  expect(actual()).toEqual({ tall: true, removed: 81 })
+})
+
+it('stays one line when the keyboard closes after a quoting reply', async () => {
+  await render('', { images: 0, error: null })
+  const quoted = Array.from(
+    container.querySelectorAll('.chat-assistant-message p'),
+  ).at(-1)
+  if (quoted === undefined) throw new Error('Missing a message to quote')
+  act(() => {
+    window.getSelection()?.selectAllChildren(quoted)
+  })
+  await act(async () => {
+    await vi.waitFor(() => find('.conversation-selection-reply button'))
+  })
+  await press('.conversation-selection-reply button')
+  const replying = document.activeElement === textarea()
+  textarea().setSelectionRange(0, 0)
+  await closeKeyboard()
+  const closed = {
+    typing: document.activeElement === textarea(),
+    text: height(message),
+  }
+  act(() => {
+    textarea().focus()
+  })
+  await nextFrames()
+
+  const actual = () => ({
+    replying,
+    closed,
+    caret: textarea().selectionStart,
+    value: textarea().value,
+  })
+  expect(actual()).toEqual({
+    replying: true,
+    closed: { typing: false, text: 44 },
+    caret: 0,
+    value: '> Sample message 19\n\n',
   })
 })
 

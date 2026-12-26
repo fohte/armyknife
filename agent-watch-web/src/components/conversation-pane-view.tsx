@@ -471,6 +471,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
             ) : null}
             <MessageComposer
               {...composerProps}
+              keyboardClosed={keyboard !== 'reply'}
               focusDraft={focusDraft}
               focusRequestId={composerFocusRequestId}
               onFocusRequestHandled={onComposerFocusRequestHandled}
