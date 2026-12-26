@@ -67,7 +67,7 @@ async fn tq_tasks(
 ) -> Result<Json<TqTasksResponse>, StatusCode> {
     let text = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
     let number = text.and_then(task_number);
-    // tq finds nothing for `tq-12`, so a task number is searched by its digits.
+    // tq does not match `tq-12` against task numbers, only digits with an optional `#`.
     let filter = match (number, text) {
         (Some(number), _) => TqOpenTasks::Matching(number.to_string()),
         (None, Some(text)) => TqOpenTasks::Matching(text.to_string()),
