@@ -581,6 +581,17 @@ mod tests {
             *self.codex_idle.lock().unwrap()
         }
 
+        fn codex_running_turn(
+            &self,
+            _thread_id: &str,
+        ) -> crate::commands::agent::codex_steer::RunningTurn {
+            self.codex_turns
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(crate::commands::agent::codex_steer::RunningTurn::Idle)
+        }
+
         fn resume_session(&self, session: &Session) -> Result<Option<String>> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "resume",

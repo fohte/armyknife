@@ -139,6 +139,21 @@ fn message_that_may_not_be_lost_stays_as_it_is(
 }
 
 #[rstest]
+fn message_sent_after_startup_stays_queued(action_context: ActionContext) {
+    action_context.save_session(&codex_session(&action_context, &[]));
+    insert(&action_context, &message_id(1), "first", None);
+    let mut lost = find(&action_context);
+    insert(&action_context, &message_id(2), "second", None);
+
+    lost.check(action_context.runtime.as_ref());
+
+    assert_eq!(
+        holds(&action_context),
+        vec![held("first", UNDELIVERED), held("second", None)],
+    );
+}
+
+#[rstest]
 fn received_message_is_not_looked_at_again(action_context: ActionContext) {
     action_context.save_session(&codex_session(&action_context, &[1]));
     insert(&action_context, &message_id(1), "first", None);
