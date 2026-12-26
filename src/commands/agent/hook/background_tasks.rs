@@ -278,18 +278,18 @@ mod tests {
     }
 
     #[rstest]
-    #[case::missing_transcript(None, None)]
-    #[case::subagent_hook(Some("fixture-parent"), None)]
-    #[case::codex(None, Some("codex"))]
+    #[case::missing_transcript(None, None, false)]
+    #[case::subagent_hook(Some("fixture-parent"), None, true)]
+    #[case::codex(None, Some("codex"), true)]
     fn leaves_pending_work_unchanged(
         #[values(HookEvent::StopFailure, HookEvent::Interrupt)] event: HookEvent,
         #[case] agent_id: Option<&str>,
         #[case] engine: Option<&str>,
+        #[case] transcript_exists: bool,
     ) {
         let temp_dir = tempfile::tempdir().unwrap();
         let transcript_path = temp_dir.path().join("fixture-transcript.jsonl");
-        // Only the missing-transcript case leaves the file absent.
-        if agent_id.is_some() || engine.is_some() {
+        if transcript_exists {
             std::fs::write(&transcript_path, format!("{}\n", queued("fixture-agent"))).unwrap();
         }
         let mut payload = json!({

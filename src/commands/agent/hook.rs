@@ -1019,10 +1019,11 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     }
 
     // Refresh in-flight background tasks (Bash bg shells and Task-tool
-    // subagents) from Claude Code's task events. PostToolUse records a newly
-    // launched Bash task so a delayed reminder can see it before the next
-    // Stop; each Stop then overwrites both sets from the registry's current
-    // snapshot. The immediately-following Stop after a launch fires
+    // subagents) from Claude Code's task events. PostToolUse adds launched or
+    // resumed work and removes stopped tasks, so a delayed reminder sees it
+    // before the next Stop. StopFailure and Interrupt only drop work the
+    // transcript shows as finished. Each Stop overwrites both sets from the
+    // registry's current snapshot. The immediately-following Stop after a launch fires
     // synthetically -- Claude moves on as soon as the task is spawned, not
     // when it finishes -- so a non-empty set here means "the user is still
     // mid-task even though Claude's main loop went idle":
@@ -1059,7 +1060,6 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     } else if event == HookEvent::PostToolUse {
         background_tasks::record_tool_result(&mut session, &input);
     } else if matches!(event, HookEvent::StopFailure | HookEvent::Interrupt) {
-        // Neither event carries `background_tasks`.
         background_tasks::drop_finished_tasks(&mut session, &input);
     }
     let active_permission_request_ids = session
