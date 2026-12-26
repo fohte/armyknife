@@ -26,7 +26,7 @@ export const Enabled: Story = {
 export const Inherited: Story = {
   name: 'The header identifies an inherited session',
   args: {
-    mode: { mode: 'inherited', ancestorSessionId: 'sample-parent' },
+    mode: { mode: 'inherited', parentTitle: 'Sample parent' },
   },
 }
 
@@ -43,7 +43,7 @@ export const Unavailable: Story = {
 export const InheritedSheetIsOpen: Story = {
   name: 'The mobile sheet shows the inherited state',
   args: {
-    mode: { mode: 'inherited', ancestorSessionId: 'sample-parent' },
+    mode: { mode: 'inherited', parentTitle: 'Sample parent' },
     isMobile: true,
     open: true,
   },

@@ -3,11 +3,13 @@ import type { VibeMode } from '#types'
 export function isVibeMode(value: unknown): value is VibeMode {
   if (!isRecord(value)) return false
   const mode = value['mode']
+  const parentTitle = value['parentTitle']
   return (
-    mode === 'enabled' ||
     mode === 'disabled' ||
     mode === 'repo_disabled' ||
-    (mode === 'inherited' && typeof value['ancestorSessionId'] === 'string')
+    (mode === 'enabled' &&
+      (parentTitle === undefined || typeof parentTitle === 'string')) ||
+    (mode === 'inherited' && typeof parentTitle === 'string')
   )
 }
 
@@ -45,28 +47,65 @@ export function vibeModeIsOn(mode: VibeMode) {
   return mode.mode === 'enabled' || mode.mode === 'inherited'
 }
 
-export function vibeModeReason(mode: VibeMode, repo: string) {
+// For the conversation header's bolt: no visible text there names the parent.
+export function vibeModeTitleMarkLabel(mode: VibeMode) {
+  if (mode.mode === 'inherited') {
+    return `${vibeModeLabel(mode)}, from ${mode.parentTitle}`
+  }
+  if (mode.mode === 'enabled' && mode.parentTitle !== undefined) {
+    return `${vibeModeLabel(mode)}, also on in ${mode.parentTitle}`
+  }
+  return vibeModeLabel(mode)
+}
+
+export function vibeModeRowMarkLabel(mode: VibeMode) {
+  return mode.mode === 'inherited'
+    ? 'Vibe mode on, inherited from a parent session'
+    : 'Vibe mode on'
+}
+
+export function vibeModeHeading(mode: VibeMode) {
   switch (mode.mode) {
     case 'enabled':
-      return `This session can merge pull requests and submit without human review in ${repo}.`
+      return 'Vibe mode is on'
     case 'inherited':
-      return `Vibe mode is inherited from ancestor session ${mode.ancestorSessionId}. Turn it on here to keep it enabled if the ancestor turns it off.`
+      return 'Vibe mode is on · inherited'
     case 'disabled':
-      return `Vibe mode is off for this session. Turning it on allows this session to merge pull requests and submit without human review in ${repo}.`
+      return 'Vibe mode is off'
     case 'repo_disabled':
-      return `Vibe mode is disabled by the repository setting for ${repo}. Enable repo.vibe to turn it on.`
+      return 'Vibe mode is unavailable'
+  }
+}
+
+export function vibeModeReason(mode: VibeMode, repo: string) {
+  const repoName = repo === '' ? 'this repository' : repo
+  switch (mode.mode) {
+    case 'enabled':
+      return mode.parentTitle === undefined
+        ? `This session may merge PRs and submit without human review in ${repoName}. Child sessions it launches while vibe mode is on inherit it.`
+        : `Set on this session. ${mode.parentTitle} also has it on, so after you turn it off here it stays on (inherited).`
+    case 'inherited':
+      return `Inherited from the parent session ${mode.parentTitle}. Turn it on here too to keep it on after that session turns it off.`
+    case 'disabled':
+      return `Turn it on to let this session merge PRs and submit without human review in ${repoName}. Child sessions it launches while vibe mode is on inherit it.`
+    case 'repo_disabled':
+      return `${repo === '' ? 'This repository' : repo} does not allow vibe mode, so it cannot be turned on here. Change the repository setting to allow it.`
   }
 }
 
 export function vibeModeChange(mode: VibeMode) {
-  const enabled = mode.mode === 'inherited' || mode.mode === 'disabled'
-  return {
-    enabled,
-    actionLabel:
-      mode.mode === 'inherited'
-        ? 'Turn on here'
-        : enabled
-          ? 'Turn on'
-          : 'Turn off',
+  switch (mode.mode) {
+    case 'enabled':
+      return {
+        enabled: false,
+        actionLabel:
+          mode.parentTitle === undefined ? 'Turn off' : 'Turn off here',
+      }
+    case 'inherited':
+      return { enabled: true, actionLabel: 'Turn on here' }
+    case 'disabled':
+      return { enabled: true, actionLabel: 'Turn on' }
+    case 'repo_disabled':
+      return { enabled: false, actionLabel: '' }
   }
 }

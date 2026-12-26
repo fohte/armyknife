@@ -18,6 +18,7 @@ import {
 } from '#until-done-presentation'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 import { usePageClockTime } from '#use-page-clock-time'
+import { vibeModeRowMarkLabel } from '#vibe-mode'
 
 export type SessionRowData = Pick<
   Session,
@@ -192,7 +193,10 @@ export const SessionRow = memo(function SessionRow({
             {session.title}
           </span>
           {session.vibeMode === undefined ? null : (
-            <VibeIndicator mode={session.vibeMode} />
+            <VibeIndicator
+              mode={session.vibeMode}
+              label={vibeModeRowMarkLabel(session.vibeMode)}
+            />
           )}
           {showAge ? (
             <SessionAge

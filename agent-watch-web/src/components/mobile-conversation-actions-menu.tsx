@@ -13,6 +13,8 @@ import {
   RotateCcw,
   Star,
   X,
+  Zap,
+  ZapOff,
 } from 'lucide-react'
 import { type Ref, useState } from 'react'
 
@@ -21,7 +23,7 @@ import { PersistentWorkTypeStatus } from '#components/persistent-work-type-statu
 import { useCopySessionId } from '#components/use-copy-session-id'
 import { VibeIndicator } from '#components/vibe-indicator'
 import type { VibeMode } from '#types'
-import { vibeModeShortLabel } from '#vibe-mode'
+import { vibeModeIsOn, vibeModeShortLabel } from '#vibe-mode'
 import type { WorkTypeOption, WorkTypeStatus } from '#work-type-api'
 
 type MobileConversationActionsMenuProps = {
@@ -128,10 +130,22 @@ export function MobileConversationActionsMenu({
                   className="mobile-conversation-actions-menu-item mobile-conversation-actions-menu-vibe"
                   onClick={onOpenVibe}
                 >
-                  <VibeIndicator mode={vibeMode} size={16} />
+                  {vibeModeIsOn(vibeMode) ? (
+                    <VibeIndicator mode={vibeMode} size={16} />
+                  ) : vibeMode.mode === 'repo_disabled' ? (
+                    <ZapOff aria-hidden="true" size={16} />
+                  ) : (
+                    <Zap aria-hidden="true" size={16} />
+                  )}
                   <span>Vibe mode</span>
                   <span className="mobile-conversation-actions-menu-state">
                     {vibeModeShortLabel(vibeMode)}
+                  </span>
+                  <span
+                    className="mobile-conversation-actions-menu-chevron"
+                    aria-hidden="true"
+                  >
+                    ›
                   </span>
                 </Menu.Item>
               )}

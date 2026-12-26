@@ -104,6 +104,7 @@ const appTestFiles = [
   'src/components/conversation-pane-footer.browser.test.tsx',
   'src/components/merge-band.browser.test.tsx',
   'src/components/vibe-mode-control.browser.test.tsx',
+  'src/components/vibe-panel.test.tsx',
   'src/components/session-pull-requests.test.tsx',
   'src/components/conversation-selection-reply.test.tsx',
   'src/components/user-with-content.browser.test.tsx',

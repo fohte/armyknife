@@ -182,7 +182,7 @@ export const VibeInheritedSession: Story = {
   args: {
     session: {
       ...session,
-      vibeMode: { mode: 'inherited', ancestorSessionId: 'sample-parent' },
+      vibeMode: { mode: 'inherited', parentTitle: 'Sample parent' },
     },
   },
 }

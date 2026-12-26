@@ -102,25 +102,14 @@ pub(super) async fn get_messages(
                 let identity = repo
                     .as_ref()
                     .map(|(owner, repo)| (owner.as_str(), repo.as_str()));
-                let initial_state =
-                    crate::commands::agent::vibe::state_for(&session, identity, &config, &[]);
-                if session.vibe_enabled
-                    || !session.launched_with_vibe
-                    || matches!(
-                        initial_state,
-                        crate::commands::agent::vibe::VibeState::RepoDisabled
-                    )
-                {
-                    Some(initial_state)
-                } else {
-                    crate::commands::agent::vibe::state_for_with_ancestor_loader(
-                        &session,
-                        identity,
-                        &config,
-                        |ancestor_id| load_session(ancestor_id),
-                    )
-                    .ok()
-                }
+                crate::commands::agent::vibe::state_for_with_ancestor_loader(
+                    &session,
+                    identity,
+                    &config,
+                    |ancestor_id| load_session(ancestor_id),
+                    super::super::sessions::cached_session_display_name,
+                )
+                .ok()
             }
             _ => None,
         };

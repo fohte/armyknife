@@ -580,13 +580,16 @@ it.each([
   },
   {
     name: 'inherited',
-    mode: { mode: 'inherited', ancestorSessionId: 'fixture-parent' } as const,
+    mode: { mode: 'inherited', parentTitle: 'Fixture parent' } as const,
     fill: 'none',
   },
 ])('shows the $name vibe state beside the session title', ({ mode, fill }) => {
   renderRow('full', { ...session, vibeMode: mode })
   expect(vibeIndicatorState()).toEqual({
-    label: mode.mode === 'enabled' ? 'Vibe on' : 'Vibe on · inherited',
+    label:
+      mode.mode === 'enabled'
+        ? 'Vibe mode on'
+        : 'Vibe mode on, inherited from a parent session',
     fill,
   })
 })

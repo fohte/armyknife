@@ -71,9 +71,14 @@ export const OpenForAStarredDoneSession: Story = {
 export const OpenWithInheritedVibe: Story = {
   name: 'The open menu puts the inherited vibe state first',
   args: {
-    vibeMode: { mode: 'inherited', ancestorSessionId: 'sample-parent' },
+    vibeMode: { mode: 'inherited', parentTitle: 'Sample parent' },
     open: true,
   },
+}
+
+export const OpenWithUnavailableVibe: Story = {
+  name: 'The open menu shows a crossed-out bolt for unavailable vibe mode',
+  args: { vibeMode: { mode: 'repo_disabled' }, open: true },
 }
 
 export const OpenWithRestartActions: Story = {

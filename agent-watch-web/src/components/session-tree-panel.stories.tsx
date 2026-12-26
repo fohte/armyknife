@@ -40,7 +40,7 @@ const meta = {
         elapsedSeconds: 45,
         task: null,
         repo: 'sample/repo',
-        vibeMode: { mode: 'inherited', ancestorSessionId: 'root-session' },
+        vibeMode: { mode: 'inherited', parentTitle: 'Root session' },
         pullRequest: null,
       },
       {

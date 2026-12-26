@@ -47,21 +47,20 @@ pub(super) async fn set_vibe(
     }
 
     let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;
-    let resulting_vibe_mode = if request.enabled {
-        vibe::VibeState::Enabled
-    } else {
+    let resulting_vibe_mode = {
         let sessions_dir = sessions_dir.clone();
-        let mut session_after_off = session.clone();
-        session_after_off.vibe_enabled = false;
+        let mut session_after_change = session.clone();
+        session_after_change.vibe_enabled = request.enabled;
         let repo_identity = repo_identity.clone();
         run_blocking(move || {
             vibe::state_for_with_ancestor_loader(
-                &session_after_off,
+                &session_after_change,
                 repo_identity
                     .as_ref()
                     .map(|(owner, repo)| (owner.as_str(), repo.as_str())),
                 &vibe_config,
                 |ancestor_session_id| store::load_session_from(&sessions_dir, ancestor_session_id),
+                super::super::sessions::cached_session_display_name,
             )
         })
         .await?

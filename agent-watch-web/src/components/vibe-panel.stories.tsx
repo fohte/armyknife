@@ -19,10 +19,15 @@ export const Enabled: Story = {
   name: 'The enabled session can turn vibe mode off',
 }
 
+export const EnabledOnParentToo: Story = {
+  name: 'The session says it stays on through its parent after turning off',
+  args: { mode: { mode: 'enabled', parentTitle: 'Sample parent' } },
+}
+
 export const Inherited: Story = {
   name: 'The inherited session can enable vibe mode for itself',
   args: {
-    mode: { mode: 'inherited', ancestorSessionId: 'sample-parent' },
+    mode: { mode: 'inherited', parentTitle: 'Sample parent' },
   },
 }
 
@@ -47,7 +52,7 @@ export const FailedChange: Story = {
 export const InheritedOnMobile: Story = {
   name: 'The inherited session details fit in a mobile sheet',
   args: {
-    mode: { mode: 'inherited', ancestorSessionId: 'sample-parent' },
+    mode: { mode: 'inherited', parentTitle: 'Sample parent' },
     isMobile: true,
   },
   decorators: [

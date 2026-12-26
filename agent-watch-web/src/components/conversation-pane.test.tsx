@@ -4652,7 +4652,7 @@ it('updates latest-side status and proposal state while a linked window is open'
       (element) => element.textContent.replace(/ · .+$/, ' · <elapsed>'),
     ),
     vibeMode: container
-      .querySelector('.vibe-indicator')
+      .querySelector('.vibe-control-trigger')
       ?.getAttribute('aria-label'),
     proposalPlaceholder: container
       .querySelector<HTMLTextAreaElement>('.conversation-composer textarea')

@@ -1107,13 +1107,44 @@ it('runs Later from the desktop actions menu', async () => {
   expect(onLater.mock.calls).toEqual([[]])
 })
 
+it.each([
+  {
+    description: 'on for this session',
+    vibeMode: { mode: 'enabled' } as const,
+    label: 'Vibe on',
+  },
+  {
+    description: 'on for this session and a parent',
+    vibeMode: { mode: 'enabled', parentTitle: 'Fixture parent' } as const,
+    label: 'Vibe on, also on in Fixture parent',
+  },
+  {
+    description: 'inherited',
+    vibeMode: { mode: 'inherited', parentTitle: 'Fixture parent' } as const,
+    label: 'Vibe on · inherited, from Fixture parent',
+  },
+])(
+  'labels the phone title bolt when vibe mode is $description',
+  ({ vibeMode, label }) => {
+    renderHeader(
+      true,
+      vi.fn(() => Promise.resolve(true)),
+      { ...session, vibeMode },
+    )
+
+    expect(
+      container.querySelector('.vibe-indicator')?.getAttribute('aria-label'),
+    ).toBe(label)
+  },
+)
+
 it('opens the inherited vibe sheet from the first mobile menu item', async () => {
   renderHeader(
     true,
     vi.fn(() => Promise.resolve(true)),
     {
       ...session,
-      vibeMode: { mode: 'inherited', ancestorSessionId: 'fixture-parent' },
+      vibeMode: { mode: 'inherited', parentTitle: 'Fixture parent' },
     },
   )
   await act(async () => {
@@ -1137,9 +1168,9 @@ it('opens the inherited vibe sheet from the first mobile menu item', async () =>
     preview: document.body.querySelector('.vibe-panel-message'),
   })
   expect(snapshot()).toEqual({
-    firstItem: 'Vibe modeOn · inherited',
+    firstItem: 'Vibe modeOn · inherited›',
     menuClosed: true,
-    sheetTitle: 'Vibe on · inherited',
+    sheetTitle: 'Vibe mode is on · inherited',
     preview: null,
   })
 })

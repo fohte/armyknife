@@ -440,11 +440,11 @@ it.each([
 it.each([
   {
     name: 'inherited vibe mode',
-    vibeMode: { mode: 'inherited', ancestorSessionId: 'fixture-parent' },
+    vibeMode: { mode: 'inherited', parentTitle: 'Fixture parent' },
     expected: true,
   },
   {
-    name: 'vibe mode with a missing ancestor id',
+    name: 'vibe mode with a missing parent title',
     vibeMode: { mode: 'inherited' },
     expected: false,
   },

@@ -462,8 +462,9 @@ export type PendingCard = {
 }
 
 export type VibeMode =
-  | { mode: 'enabled' }
-  | { mode: 'inherited'; ancestorSessionId: string }
+  // `parentTitle`: an ancestor that keeps vibe mode on after it is turned off here.
+  | { mode: 'enabled'; parentTitle?: string }
+  | { mode: 'inherited'; parentTitle: string }
   | { mode: 'disabled' }
   | { mode: 'repo_disabled' }
 
