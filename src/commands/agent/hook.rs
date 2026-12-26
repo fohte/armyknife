@@ -466,7 +466,7 @@ fn new_session_record(
         pending_permission_agent_ids: BTreeSet::new(),
         status_after_permission: None,
         pending_permission_request_ids: Default::default(),
-        read_at: None,
+        read_at: (status == SessionStatus::Stopped).then_some(now),
         sweep_signaled: false,
         stop_blocked_by_armyknife: false,
         agent_status: None,
@@ -905,7 +905,6 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     let session_lock = initialized.lock;
     let existing_session = initialized.existing_session;
     let (pr_context, work_type_pinned) = initialized.captured.unwrap_or_default();
-    let is_new_record = existing_session.is_none();
     let mut session = existing_session.unwrap_or_else(|| {
         new_session_record(
             &input,
@@ -1138,9 +1137,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
                 session.complete_turn();
             }
             // `idle_prompt` for a turn that never reached `Stop`.
-            Some(SessionStatus::Stopped)
-                if previous_status != SessionStatus::Stopped || is_new_record =>
-            {
+            Some(SessionStatus::Stopped) if previous_status != SessionStatus::Stopped => {
                 session.interrupt_turn();
             }
             Some(status) => session.set_turn_status(status),
@@ -3171,6 +3168,7 @@ mod tests {
             socket_path: Some("test-socket".to_string()),
         });
         expected.status = expected_status;
+        expected.read_at = (expected_status == SessionStatus::Stopped).then_some(Utc::now());
         let mut expected = serde_json::to_value(expected).expect("session should serialize");
         normalize_session_timestamps(&mut actual);
         normalize_session_timestamps(&mut expected);
@@ -6619,8 +6617,10 @@ mod tests {
     fn normalize_session_timestamps(snapshot: &mut serde_json::Value) {
         snapshot["created_at"] = serde_json::json!("<timestamp>");
         snapshot["updated_at"] = serde_json::json!("<timestamp>");
-        if !snapshot["last_prompted_at"].is_null() {
-            snapshot["last_prompted_at"] = serde_json::json!("<timestamp>");
+        for field in ["last_prompted_at", "read_at"] {
+            if !snapshot[field].is_null() {
+                snapshot[field] = serde_json::json!("<timestamp>");
+            }
         }
     }
 
