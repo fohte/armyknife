@@ -119,7 +119,8 @@
 
 .later-menu-overlay {
   position: fixed;
-  /* Above a full screen web UI, below the command palette and dialogs. */
+  /* Above a full screen web UI and below dialogs. The command palette shares this
+     layer and stays in front by coming later in the DOM. */
   z-index: var(--layer-palette);
   display: grid;
   place-items: center;
