@@ -5,17 +5,18 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 
-use super::proposals::{ProposalItem, sent_proposal_answer};
+use super::proposals::ProposalItem;
 use crate::commands::agent::file::{self, storage_root};
 use crate::commands::agent::file_attachment_support::{
     MAX_AGENT_FILE_BYTES, inspect_bounded_image, read_bounded_image,
 };
-use crate::commands::agent::proposal::ProposalAnswer;
 use crate::commands::agent::watch_web::image_attachments::MAX_IMAGES_PER_MESSAGE;
 
 mod descendant_cards;
+mod proposal_answers;
 
 use descendant_cards::attach_pending_cards_with_storage_root;
+use proposal_answers::attach_to_proposal_answers;
 
 const MAX_MESSAGE_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 
@@ -31,47 +32,6 @@ pub(super) fn attach(
         proposals,
         storage_root().ok().as_deref(),
     );
-}
-
-/// Gives the images in the comment of a message that answers a proposal the sources that the
-/// proposal's card has.
-fn attach_to_proposal_answers(
-    session_id: &str,
-    conversation: &mut super::ConversationResponse,
-    proposals: &[ProposalItem],
-    storage_root: Option<&Path>,
-) {
-    for (message_index, message) in conversation.messages.iter().enumerate() {
-        let Some(answer) = sent_proposal_answer(message, proposals) else {
-            continue;
-        };
-        let mut card = super::ConversationResponse {
-            messages: vec![super::ChatItem::Proposal {
-                seq: answer.seq,
-                title: answer.title,
-                summary: None,
-                options: Vec::new(),
-                answer: Some(ProposalAnswer {
-                    choice: None,
-                    comment: answer.comment,
-                }),
-                resolved: true,
-                resolution: None,
-                session_ended_at: None,
-                comment: None,
-            }],
-            ..Default::default()
-        };
-        match storage_root {
-            Some(storage_root) => attach_with_storage_root(session_id, &mut card, storage_root),
-            None => attach_unavailable_images(&mut card),
-        }
-        if let Some(sources) = card.message_image_sources.remove(&0) {
-            conversation
-                .message_image_sources
-                .insert(conversation.start + message_index, sources);
-        }
-    }
 }
 
 fn attach_with_storage_root_result(
@@ -565,13 +525,12 @@ mod tests {
 
     use super::{
         MAX_AGENT_FILE_BYTES, MAX_IMAGES_PER_MESSAGE, attach_pending_cards_with_storage_root,
-        attach_to_proposal_answers, attach_with_storage_root, attach_with_storage_root_result,
-        image_key, legacy_image_key, markdown_image_paths,
+        attach_with_storage_root, attach_with_storage_root_result, image_key, legacy_image_key,
+        markdown_image_paths,
     };
     use crate::commands::agent::file::{self, remove_session_storage};
     use crate::commands::agent::store::{TodoResolution, WatchWebTodoEventData};
     use crate::commands::agent::watch_web::messages::pending_cards::PendingCard;
-    use crate::commands::agent::watch_web::messages::proposals::ProposalItem;
     use crate::commands::agent::watch_web::messages::{ChatItem, ConversationResponse, EventKind};
 
     const PNG_HEADER: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10];
@@ -595,65 +554,6 @@ mod tests {
             text,
             timestamp: None,
         }
-    }
-
-    #[rstest]
-    fn gives_an_answer_message_the_image_source_of_its_card(image_directories: (TempDir, TempDir)) {
-        let (sources, storage) = image_directories;
-        let path = image_file(&sources, "fixture.png", 8);
-        let card = ChatItem::Proposal {
-            seq: 4,
-            title: "A choice".to_owned(),
-            summary: None,
-            options: Vec::new(),
-            answer: Some(ProposalAnswer {
-                choice: None,
-                comment: Some(format!("![](<{}>)", path.display())),
-            }),
-            resolved: true,
-            resolution: None,
-            session_ended_at: None,
-            comment: None,
-        };
-        let proposals = [ProposalItem {
-            seq: 4,
-            created_at: chrono::DateTime::UNIX_EPOCH,
-            item: card.clone(),
-        }];
-        let mut conversation = ConversationResponse {
-            messages: vec![
-                card.clone(),
-                ChatItem::User {
-                    id: None,
-                    text: "proposal-4 A choice: none of the options fit. Propose another option."
-                        .to_owned(),
-                    rewind_id: None,
-                    queued_prompt_id: None,
-                    timestamp: None,
-                    from: None,
-                },
-            ],
-            ..ConversationResponse::default()
-        };
-
-        attach_with_storage_root("fixture-session", &mut conversation, storage.path());
-        attach_to_proposal_answers(
-            "fixture-session",
-            &mut conversation,
-            &proposals,
-            Some(storage.path()),
-        );
-
-        let path = path.display().to_string();
-        let key = image_key("fixture-session", &card, &path).unwrap();
-        let expected = BTreeMap::from([(
-            path,
-            Some(format!("/api/sessions/fixture-session/answer-images/{key}")),
-        )]);
-        assert_eq!(
-            conversation.message_image_sources,
-            BTreeMap::from([(0, expected.clone()), (1, expected)]),
-        );
     }
 
     fn todo(seq: i64, detail: Option<String>, comment: Option<String>) -> ChatItem {
