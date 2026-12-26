@@ -144,7 +144,7 @@ fn has_task_notification_marker(record: &Value) -> bool {
 
 pub(super) fn finished_task_notification_id(text: &str) -> Option<&str> {
     let body = task_notification_body(text)?;
-    if is_waiting_for_own_background_work(body) {
+    if will_notify_again(body) {
         return None;
     }
     let task_id = tagged_value(body, "task-id")?;
@@ -173,18 +173,19 @@ fn task_notification_body(text: &str) -> Option<&str> {
 const WAITING_FOR_OWN_BACKGROUND_WORK_SUMMARY: &str = "is waiting on its own background work";
 const WAITING_FOR_OWN_BACKGROUND_WORK_NOTE: &str =
     "This agent stopped with background work of its own still running";
+// Claude Code resumes the agent by itself, leaving no resume result to read.
+const RESUMING_WITH_LATE_MESSAGES_NOTE: &str =
+    "The agent is being resumed with them and will notify again";
 
-fn is_waiting_for_own_background_work(body: &str) -> bool {
-    ["summary", "note"].into_iter().any(|tag| {
-        tagged_value(body, tag).is_some_and(|value| {
-            let marker = match tag {
-                "summary" => WAITING_FOR_OWN_BACKGROUND_WORK_SUMMARY,
-                "note" => WAITING_FOR_OWN_BACKGROUND_WORK_NOTE,
-                _ => return false,
-            };
-            value.contains(marker)
-        })
-    })
+/// Whether the agent keeps running and sends another notification.
+fn will_notify_again(body: &str) -> bool {
+    [
+        ("summary", WAITING_FOR_OWN_BACKGROUND_WORK_SUMMARY),
+        ("note", WAITING_FOR_OWN_BACKGROUND_WORK_NOTE),
+        ("note", RESUMING_WITH_LATE_MESSAGES_NOTE),
+    ]
+    .into_iter()
+    .any(|(tag, marker)| tagged_value(body, tag).is_some_and(|value| value.contains(marker)))
 }
 
 #[derive(Clone)]
@@ -943,6 +944,7 @@ mod tests {
         "Agent \"Fixture agent\" is waiting on its own background work"
     )]
     #[case::note("note", "Agent \"Fixture agent\" has interim work")]
+    #[case::resuming_with_late_messages("resume", "Agent \"Fixture agent\" has interim work")]
     fn keeps_subagent_until_its_own_background_work_finishes(
         mut async_agent_transcript: String,
         #[case] retained_reason_tag: &str,
@@ -979,6 +981,12 @@ mod tests {
             interim_notification = interim_notification.replace(
                 "Agent \\\"Fixture agent\\\" is waiting on its own background work",
                 "Agent \\\"Fixture agent\\\" has interim work",
+            );
+        }
+        if retained_reason_tag == "resume" {
+            interim_notification = interim_notification.replace(
+                "This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.",
+                "One or more messages sent to this agent arrived after this run's last step, too late for the result below. The agent is being resumed with them and will notify again. Wait for that notification before resending.",
             );
         }
         let final_notification = indoc! {r#"

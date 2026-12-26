@@ -213,6 +213,14 @@ mod tests {
         })
     }
 
+    fn at(mut record: Value, second: u8) -> Value {
+        record["timestamp"] = json!(format!("2000-01-01T00:00:0{second}.000Z"));
+        record
+    }
+
+    const RESUMING_NOTE: &str =
+        "<note>The agent is being resumed with them and will notify again.</note>\n";
+
     fn resumed(agent_id: &str) -> Value {
         let body = json!({"success": true, "resumedAgentId": agent_id}).to_string();
         json!({"type": "user", "message": {"content": [{
@@ -241,6 +249,40 @@ mod tests {
     )]
     #[case::finished_after_resuming(
         vec![resumed("fixture-agent"), queued("fixture-agent")],
+        &["fixture-shell"],
+        &[],
+    )]
+    #[case::resuming_with_late_messages(
+        vec![delivered("fixture-agent", RESUMING_NOTE)],
+        &["fixture-shell"],
+        &["fixture-agent"],
+    )]
+    #[case::finished_after_late_messages(
+        vec![delivered("fixture-agent", RESUMING_NOTE), delivered("fixture-agent", "")],
+        &["fixture-shell"],
+        &[],
+    )]
+    #[case::older_notification_written_after_resume(
+        vec![at(resumed("fixture-agent"), 2), at(queued("fixture-agent"), 1)],
+        &["fixture-shell"],
+        &["fixture-agent"],
+    )]
+    #[case::newer_notification_after_an_older_one(
+        vec![
+            at(resumed("fixture-agent"), 2),
+            at(queued("fixture-agent"), 1),
+            at(queued("fixture-agent"), 3),
+        ],
+        &["fixture-shell"],
+        &[],
+    )]
+    #[case::notification_at_the_resume_time(
+        vec![at(resumed("fixture-agent"), 1), at(queued("fixture-agent"), 1)],
+        &["fixture-shell"],
+        &["fixture-agent"],
+    )]
+    #[case::resume_without_a_timestamp(
+        vec![resumed("fixture-agent"), at(queued("fixture-agent"), 1)],
         &["fixture-shell"],
         &[],
     )]

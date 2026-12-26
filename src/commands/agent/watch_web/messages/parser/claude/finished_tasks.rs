@@ -1,7 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
 use std::path::Path;
+
+use chrono::DateTime;
 
 use memchr::memmem;
 use serde_json::Value;
@@ -10,7 +12,7 @@ use super::background_tasks::{finished_task_notification_id, task_notification_t
 use super::incremental::visit_prefix_lines_reverse;
 use super::state::tool_result_text;
 
-/// Returns the `ids` whose latest transcript event is a finished notification
+/// Returns the `ids` whose newest transcript event is a finished notification
 /// rather than a `SendMessage` resume.
 pub(in crate::commands::agent) fn finished_task_ids(
     transcript_path: &Path,
@@ -18,7 +20,8 @@ pub(in crate::commands::agent) fn finished_task_ids(
 ) -> io::Result<BTreeSet<String>> {
     let mut file = File::open(transcript_path)?;
     let length = file.metadata()?.len();
-    let mut finished = BTreeSet::new();
+    // The newest timestamp among each ID's finished notifications.
+    let mut finished = BTreeMap::new();
     visit_prefix_lines_reverse(&mut file, length, |line| {
         let has_notification = memmem::find(line, b"<task-notification>").is_some();
         let has_resume = memmem::find(line, b"resumedAgentId").is_some();
@@ -32,21 +35,35 @@ pub(in crate::commands::agent) fn finished_task_ids(
         let Ok(record) = serde_json::from_slice::<Value>(line) else {
             return true;
         };
+        let timestamp = record
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(|timestamp| DateTime::parse_from_rfc3339(timestamp).ok());
+        // A notification never settles an ID: one queued before a resume can be
+        // written after it.
         if has_notification
             && let Some(text) = task_notification_text(&record)
             && let Some(id) = finished_task_notification_id(&text)
-            && ids.remove(id)
+            && ids.contains(id)
         {
-            finished.insert(id.to_owned());
+            let newest = finished.entry(id.to_owned()).or_insert(timestamp);
+            *newest = (*newest).max(timestamp);
         }
         if has_resume {
             for id in resumed_agent_ids(&record) {
-                ids.remove(&id);
+                // The first resume from the end settles the ID. Without both
+                // timestamps, the file order decides.
+                if ids.remove(&id)
+                    && let Some(Some(notified)) = finished.get(&id)
+                    && timestamp.is_some_and(|resumed| resumed >= *notified)
+                {
+                    finished.remove(&id);
+                }
             }
         }
         !ids.is_empty()
     })?;
-    Ok(finished)
+    Ok(finished.into_keys().collect())
 }
 
 // Read from the result body: transcript slimming drops `toolUseResult.resumedAgentId`.
