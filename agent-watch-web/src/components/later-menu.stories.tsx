@@ -106,6 +106,33 @@ export const IPhoneLaterSheetForFailedSession: Story = {
   decorators: phoneFrame,
 }
 
+export const IPhoneLaterSheetForWaitingSession: Story = {
+  name: 'The iPhone Later sheet shows a round gray mark for a waiting session',
+  args: {
+    isMobile: true,
+    session: { ...session, category: 'waiting', kind: null },
+  },
+  decorators: phoneFrame,
+}
+
+export const IPhoneLaterSheetForTodoSession: Story = {
+  name: 'The iPhone Later sheet shows Todo in yellow',
+  args: { isMobile: true, session: { ...session, kind: 'Todo' } },
+  decorators: phoneFrame,
+}
+
+export const IPhoneLaterSheetForStoppedSession: Story = {
+  name: 'The iPhone Later sheet shows Stopped in yellow',
+  args: { isMobile: true, session: { ...session, kind: 'Stopped' } },
+  decorators: phoneFrame,
+}
+
+export const IPhoneLaterSheetForFailedLaterSession: Story = {
+  name: 'The iPhone Later sheet keeps a failed Later session gray',
+  args: { isMobile: true, session: { ...laterSession, kind: 'Error' } },
+  decorators: phoneFrame,
+}
+
 export const IPhoneLaterSheetWithLongTitle: Story = {
   name: 'The iPhone Later sheet cuts a long title off after the state',
   args: {

@@ -69,7 +69,9 @@ function find(selector: string) {
 const style = (selector: string) => getComputedStyle(find(selector))
 
 const square = '0px'
+const round = '50%'
 const yellow = 'rgb(251, 191, 36)'
+const gray = 'rgb(161, 161, 170)'
 
 it.each<{
   name: string
@@ -94,7 +96,7 @@ it.each<{
     },
     state: 'Working',
     color: 'rgb(96, 165, 250)',
-    radius: '50%',
+    radius: round,
   },
   {
     name: 'a Done session',
@@ -104,17 +106,45 @@ it.each<{
     radius: square,
   },
   {
+    name: 'a waiting session',
+    change: { category: 'waiting', kind: null },
+    state: 'Waiting',
+    color: gray,
+    radius: round,
+  },
+  {
     name: 'a Later session',
     change: { category: 'later', kind: null },
     state: 'Later',
-    color: 'rgb(161, 161, 170)',
-    radius: square,
+    color: gray,
+    radius: round,
+  },
+  {
+    name: 'a Later session whose last run failed',
+    change: { category: 'later', kind: 'Error' },
+    state: 'Later',
+    color: gray,
+    radius: round,
   },
   {
     name: 'a failed session',
     change: { kind: 'Error' },
     state: 'Error',
     color: 'rgb(248, 113, 113)',
+    radius: square,
+  },
+  {
+    name: 'a session with a todo',
+    change: { kind: 'Todo' },
+    state: 'Todo',
+    color: yellow,
+    radius: square,
+  },
+  {
+    name: 'a stopped session',
+    change: { kind: 'Stopped' },
+    state: 'Stopped',
+    color: yellow,
     radius: square,
   },
 ])(

@@ -1,16 +1,20 @@
 import '#components/later-today.css'
+import '#components/session-row.css'
 
 import { Button } from '@fohte/ui/button'
 import { type RefObject, useRef } from 'react'
 
 import { MobileSheet } from '#components/mobile-sheet'
-import { SessionSheetStatus } from '#components/session-sheet-status'
 import { useDismissableLayer } from '#components/use-dismissable-layer'
 import {
   LATER_PRESET_OPTIONS,
   type LaterPreset,
   type LaterPresetTimes,
 } from '#session-navigation'
+import {
+  sessionRowStatusClassName,
+  sessionRowStatusLabel,
+} from '#session-row-status'
 import type { Session } from '#types'
 
 type LaterMenuProps = {
@@ -40,6 +44,10 @@ export function LaterMenu({
 }: LaterMenuProps) {
   const menuRef = useRef<HTMLElement>(null)
   const isLater = session.category === 'later'
+  // A session set aside stays gray even when its last run failed.
+  const statusClassName = sessionRowStatusClassName(
+    isLater ? { category: 'later', kind: null } : session,
+  )
   useDismissableLayer(
     !isMobile,
     (open) => {
@@ -54,7 +62,12 @@ export function LaterMenu({
         <>
           <h2>Later</h2>
           <div className="later-menu-mobile-session">
-            <SessionSheetStatus session={session} />
+            <span
+              className={`${statusClassName} session-row-status--confirmation`}
+            >
+              <span aria-hidden="true" className="session-row-status-mark" />
+              <span>{isLater ? 'Later' : sessionRowStatusLabel(session)}</span>
+            </span>
             <span
               className="later-menu-mobile-session-title"
               title={session.title}
