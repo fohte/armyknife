@@ -144,6 +144,9 @@ export function useConversationScrollObservers({
       if (scrollContainer.clientHeight === containerHeight) return
       containerHeight = scrollContainer.clientHeight
       if (!followLatestRef.current) return
+      // Input left over from before, such as a wheel at the end, would make the
+      // scroll event of this move read as scrolling up.
+      userScrollInputRef.current = false
       const previousScrollTop = scrollContainer.scrollTop
       // Also drops the spacing that held a position, which would keep the
       // latest message above the bottom.
