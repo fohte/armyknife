@@ -122,6 +122,10 @@ pub(super) fn delivery_text(engine: Engine, number: u8, body: &str) -> String {
 
 /// The messages of the conversation route, read from the store that the delivery wrote.
 async fn conversation(context: &ActionContext) -> Value {
+    conversation_response(context, "").await["messages"].clone()
+}
+
+async fn conversation_response(context: &ActionContext, query: &str) -> Value {
     let dir = sessions_dir(context);
     let (marker_dir, prompts_dir, resolved_dir) = (dir.clone(), dir.clone(), dir.clone());
     let router = messages::routes_with_proposals_and_peer_out_messages(
@@ -139,7 +143,7 @@ async fn conversation(context: &ActionContext) -> Value {
     let response = router
         .oneshot(
             Request::builder()
-                .uri(format!("/sessions/{SESSION_ID}/messages"))
+                .uri(format!("/sessions/{SESSION_ID}/messages{query}"))
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -148,7 +152,14 @@ async fn conversation(context: &ActionContext) -> Value {
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
-    serde_json::from_slice::<Value>(&body).unwrap()["messages"].clone()
+    serde_json::from_slice(&body).unwrap()
+}
+
+/// What the event feed compares to tell which conversations to refetch.
+fn session_revision(context: &ActionContext) -> i64 {
+    store::WatchWebReadStore::open(&sessions_dir(context))
+        .session_revisions_by_session()
+        .unwrap()[SESSION_ID]
 }
 
 pub(super) fn holds(context: &ActionContext) -> Vec<(String, Option<WatchWebPromptHold>)> {
@@ -1015,6 +1026,48 @@ async fn cancel_takes_back_a_queued_message(action_context: ActionContext) {
     );
 }
 
+#[rstest]
+#[case::held(false)]
+#[case::handed_over(true)]
+#[tokio::test]
+async fn cancel_reaches_other_screens(#[case] handed_over: bool, action_context: ActionContext) {
+    if handed_over {
+        send_to_busy_session(&action_context, json!([])).await;
+    } else {
+        let mut running = session(SESSION_ID);
+        running.status = SessionStatus::Running;
+        save_with_empty_transcript(&action_context, running);
+        insert_held(&action_context, 1, "first");
+    }
+    let before = session_revision(&action_context);
+
+    let first = cancel_with(&action_context, live_loaders(&action_context)).await;
+    let cancelled_at = session_revision(&action_context);
+    let second = cancel_with(&action_context, live_loaders(&action_context)).await;
+    let after_repeat = session_revision(&action_context);
+    let query = format!("?pendingPromptIds={}", message_id(1));
+    let refetched = conversation_response(&action_context, &query).await;
+
+    assert_eq!(
+        (
+            first,
+            second,
+            cancelled_at > before,
+            after_repeat == cancelled_at,
+            &refetched["messages"],
+            &refetched["confirmedQueuedPromptIds"],
+        ),
+        (
+            cancelled_first(),
+            cancelled_first(),
+            true,
+            true,
+            &json!([]),
+            &json!([message_id(1)]),
+        ),
+    );
+}
+
 #[derive(Debug, Clone, Copy)]
 enum NotQueued {
     Codex,
@@ -1080,16 +1133,23 @@ async fn cancel_refuses_a_message_that_is_not_queued(
         }
     }
 
+    let before = session_revision(&action_context);
+
     let response = cancel_with(&action_context, loaders).await;
 
     assert_eq!(
-        (response, holds(&action_context)),
+        (
+            response,
+            holds(&action_context),
+            session_revision(&action_context),
+        ),
         (
             json!({
                 "status": StatusCode::CONFLICT.as_u16(),
                 "body": { "error": "queued prompt is not held" },
             }),
             vec![held("first", None)],
+            before,
         ),
     );
 }
