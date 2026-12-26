@@ -211,7 +211,10 @@ export function useConversationReading({
     pane.addEventListener('click', stopUserScroll, true)
     pane.addEventListener('focusin', onFocus)
     scroll.addEventListener('scroll', onScroll, { passive: true })
+    // Added after `onScroll`, which has to count a scroll before this hears it.
     const unwatch = watchConversationPosition(scroll, () => {
+      // Content that changes size moves the anchor with no scroll.
+      measure()
       if (!isReading()) return
       if (atEitherEnd()) show()
       else setBelow()

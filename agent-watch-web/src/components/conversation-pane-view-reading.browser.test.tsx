@@ -66,6 +66,7 @@ afterEach(() => {
   window.getSelection()?.removeAllRanges()
   window.localStorage.clear()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 async function nextFrames() {
@@ -148,17 +149,24 @@ async function jumpTo(scrollTop: number) {
 // A touch that moves the conversation by each step in turn, the later ones as
 // its momentum.
 async function userScroll(...steps: number[]) {
-  const scroll = scrollElement()
-  act(() => {
-    scroll.dispatchEvent(new TouchEvent('touchmove', { bubbles: true }))
-  })
-  for (const step of steps) {
-    act(() => {
-      scroll.scrollTop += step
-    })
-    await nextFrames()
-  }
+  touch()
+  for (const step of steps) await scrollBy(step)
   await settle()
+}
+
+function touch() {
+  act(() => {
+    scrollElement().dispatchEvent(
+      new TouchEvent('touchmove', { bubbles: true }),
+    )
+  })
+}
+
+async function scrollBy(step: number) {
+  act(() => {
+    scrollElement().scrollTop += step
+  })
+  await nextFrames()
 }
 
 // Renders in the middle of the conversation, and scrolls down to hide the bars.
@@ -198,10 +206,10 @@ it.each([
   ['10px down', [10], 'shown'],
   ['more than 10px down', [11], 'hidden'],
   ['small moves down', [6, 6], 'hidden'],
-  ['down from the highest place', [8, -100, 8], 'shown'],
+  ['down from the highest place', [-100, 11], 'hidden'],
   ['23px up while hidden', [40, -23], 'hidden'],
   ['24px up while hidden', [40, -24], 'shown'],
-  ['up from the lowest place', [40, -20, 100, -20], 'hidden'],
+  ['up from the lowest place', [40, 100, -24], 'shown'],
 ])('after the user scrolls %s, the bars are %s', async (_, steps, expected) => {
   await render()
   await jumpTo(500)
@@ -228,16 +236,24 @@ it('shows the bars as the content shrinks to the end', async () => {
 })
 
 it.each([
-  ['near the start', 0, 'shown'],
+  ['near the start', () => 0],
   // What hiding gains is less than 300px, and more than 100px.
-  ['closer to the end than what hiding gains', -100, 'shown'],
-  ['further from the end than that', -300, 'hidden'],
-])('scrolling down %s leaves the bars %s', async (_, from, expected) => {
+  ['closer to the end than what hiding gains', () => maxScrollTop() - 100],
+])('does not hide as the user scrolls down %s', async (_, from) => {
   await render()
-  await jumpTo(from === 0 ? 0 : maxScrollTop() + from)
+  await jumpTo(from())
   await userScroll(20)
 
-  expect(bars()).toBe(expected)
+  // A hide undone on arriving at an end leaves the attribute behind.
+  expect(find('.conversation-pane').dataset['reading']).toBeUndefined()
+})
+
+it('hides as the user scrolls down further from the end than that', async () => {
+  await render()
+  await jumpTo(maxScrollTop() - 300)
+  await userScroll(20)
+
+  expect(bars()).toBe('hidden')
 })
 
 it.each([
@@ -439,4 +455,140 @@ it('keeps the bars on a wide screen', async () => {
   })
 
   expect(result()).toEqual({ bars: 'shown', reading: undefined })
+})
+
+it('counts momentum that goes on past a second as a scroll of the user', async () => {
+  const realNow = performance.now.bind(performance)
+  let elapsed = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => realNow() + elapsed)
+  await render()
+  await jumpTo(500)
+
+  touch()
+  for (let step = 0; step < 3; step += 1) {
+    elapsed += 600
+    await scrollBy(4)
+  }
+  await settle()
+
+  expect(bars()).toBe('hidden')
+})
+
+it('stays shown as a new message arrives while following the latest', async () => {
+  await render()
+  touch()
+  await render({ messages: [...messages, ...sampleMessages(90, 3)] })
+
+  const result = () => ({
+    fromEnd: Math.round(maxScrollTop() - scrollElement().scrollTop),
+    reading: find('.conversation-pane').dataset['reading'],
+  })
+
+  expect(result()).toEqual({ fromEnd: 0, reading: undefined })
+})
+
+// The scroll position that puts the element at the top of the conversation.
+function positionOf(selector: string) {
+  return (
+    scrollElement().scrollTop +
+    find(selector).getBoundingClientRect().top -
+    scrollElement().getBoundingClientRect().top
+  )
+}
+
+function ownMessage(id: string): ChatItem {
+  return { type: 'user', id: `${session.id}-${id}`, text: `Sample ${id}` }
+}
+
+it.each([
+  // Below both of your messages, hidden by the scroll, then up.
+  ['Previous', 'hidden', 100, 40],
+  // Between your messages, with too small a scroll to hide, then down.
+  ['Next', 'shown', -300, 5],
+])(
+  'the %s arrow of the band leaves the bars %s',
+  async (arrow, expected, fromSecond, step) => {
+    await render({
+      messages: [
+        ...sampleMessages(0, 10),
+        ownMessage('first'),
+        ...sampleMessages(10, 25),
+        ownMessage('second'),
+        ...sampleMessages(35, 40),
+      ],
+    })
+    await jumpTo(
+      positionOf(`[data-message-id="${session.id}-second"]`) + fromSecond,
+    )
+    await userScroll(step)
+    const before = scrollElement().scrollTop
+    await act(async () => {
+      find(`[aria-label="${arrow} message of mine"]`).click()
+      await Promise.resolve()
+    })
+    await settle()
+
+    const result = () => ({
+      moved: scrollElement().scrollTop !== before,
+      bars: bars(),
+    })
+
+    expect(result()).toEqual({ moved: true, bars: expected })
+  },
+)
+
+// Long enough to be folded, and short enough to leave messages below on screen
+// when opened.
+function longMessage(): ChatItem {
+  return {
+    type: 'user',
+    id: `${session.id}-long`,
+    text: Array.from(
+      { length: 14 },
+      (_, index) => `Sample line ${String(index + 1)}`,
+    ).join('\n'),
+  }
+}
+
+// Renders with the long message just below the top of the conversation, where
+// folding it does not scroll, and returns that position.
+async function renderAtLongMessage() {
+  await render({
+    messages: [
+      ...sampleMessages(0, 10),
+      longMessage(),
+      ...sampleMessages(10, 40),
+    ],
+  })
+  const position = positionOf('.chat-user-group') - 8
+  await jumpTo(position)
+  return position
+}
+
+async function toggleLongMessage() {
+  act(() => {
+    find('.folded-user-text-toggle').click()
+  })
+  await settle()
+}
+
+it('does not count a message opened above as a scroll up', async () => {
+  await renderAtLongMessage()
+  await userScroll(11)
+  await toggleLongMessage()
+  await userScroll(5)
+
+  expect(bars()).toBe('hidden')
+})
+
+it('does not count a message folded above as a scroll down', async () => {
+  const position = await renderAtLongMessage()
+  await toggleLongMessage()
+  // A move, so that the position is measured with the message opened.
+  await jumpTo(0)
+  await jumpTo(position)
+  await toggleLongMessage()
+  await userScroll(-5)
+
+  expect(find('.conversation-pane').dataset['reading']).toBeUndefined()
 })
