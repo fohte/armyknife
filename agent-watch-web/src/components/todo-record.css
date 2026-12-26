@@ -95,3 +95,33 @@
   border-radius: var(--aw-radius);
   object-fit: contain;
 }
+
+.chat-todo-record-files {
+  margin: 0;
+  padding: 0;
+  color: var(--aw-text-body);
+  list-style: none;
+}
+
+.chat-todo-record-files li {
+  display: flex;
+  gap: 8px;
+  padding: 0 14px 10px;
+}
+
+/* Right under the strip or the fold button, which leave no space of their own. */
+.chat-todo-record-files:first-child,
+.folded-user-text:has(> .folded-user-text-toggle:not([hidden]))
+  + .chat-todo-record-files {
+  padding-top: 10px;
+}
+
+.chat-todo-record-files svg {
+  flex: none;
+  margin-top: 4px;
+  color: var(--aw-text-muted);
+}
+
+.chat-todo-record-files span {
+  min-width: 0;
+}

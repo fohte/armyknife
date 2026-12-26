@@ -178,6 +178,77 @@ it('shows trailing images below the text and keeps others in it', () => {
   })
 })
 
+// The names with their places: what precedes the list and the space around each.
+function fileRows() {
+  return Array.from(
+    container.querySelectorAll('.chat-todo-record-files li'),
+    (row) => {
+      const list = requireElement(row.parentElement)
+      const style = getComputedStyle(row)
+      return {
+        name: row.textContent,
+        after: list.previousElementSibling?.className ?? null,
+        spaceAbove:
+          row === list.firstElementChild
+            ? getComputedStyle(list).paddingTop
+            : style.paddingTop,
+        padding: `${style.paddingRight} ${style.paddingBottom} ${style.paddingLeft}`,
+      }
+    },
+  )
+}
+
+const fileRow = (name: string, after: string | null, spaceAbove: string) => ({
+  name,
+  after,
+  spaceAbove,
+  padding: '14px 10px 14px',
+})
+
+it.each([
+  { name: 'the strip', seq: 40, comment: null, after: null, space: '10px' },
+  {
+    name: 'a comment',
+    seq: 41,
+    comment: 'Short.',
+    after: 'folded-user-text',
+    space: '0px',
+  },
+  {
+    name: 'a folded comment',
+    seq: 42,
+    comment: numbered(13),
+    after: 'folded-user-text',
+    space: '10px',
+  },
+  {
+    name: 'an image',
+    seq: 43,
+    comment: `${numbered(13)}\n\n${image('a.png')}`,
+    after: 'chat-todo-record-images',
+    space: '0px',
+  },
+])('lists the files in order below $name', ({ seq, comment, after, space }) => {
+  render({ todo: todo({ seq, comment }), files: ['b.csv', 'a.txt'] })
+
+  expect(fileRows()).toEqual([
+    fileRow('b.csv', after, space),
+    fileRow('a.txt', after, '0px'),
+  ])
+})
+
+it('keeps the space below the fold button of an opened comment', () => {
+  render({
+    todo: todo({ seq: 44, comment: numbered(13) }),
+    files: ['sample.csv'],
+  })
+  act(() => toggle()?.click())
+
+  expect(fileRows()).toEqual([
+    fileRow('sample.csv', 'folded-user-text', '10px'),
+  ])
+})
+
 it('shows a comment of images alone without a text', () => {
   render({ todo: todo({ comment: image('a.png') }) })
 

@@ -171,6 +171,7 @@ function renderMessageContent({
       return (
         <TodoRecord
           todo={message.todo}
+          files={message.files}
           timestamp={message.timestamp}
           sessionId={sessionId}
           imageSources={imageSources}

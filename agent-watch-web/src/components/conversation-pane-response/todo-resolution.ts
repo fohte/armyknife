@@ -2,6 +2,13 @@ export function hasValidOptionalTodoResolution(
   value: Record<string, unknown>,
 ): boolean {
   const todo = value['todo']
+  const files = value['files']
+  if (
+    files !== undefined &&
+    !(Array.isArray(files) && files.every((name) => typeof name === 'string'))
+  ) {
+    return false
+  }
   if (todo === undefined) return true
   return (
     typeof todo === 'object' &&

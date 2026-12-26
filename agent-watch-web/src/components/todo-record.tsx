@@ -1,6 +1,6 @@
 import '#components/todo-record.css'
 
-import { Check, X } from 'lucide-react'
+import { Check, File as FileIcon, X } from 'lucide-react'
 import { useEffect } from 'react'
 
 import { FoldedUserText } from '#components/folded-user-text'
@@ -20,6 +20,7 @@ const RESOLUTIONS = {
 /** The user's answer to a to-do, at the time of the action. */
 export function TodoRecord({
   todo: { seq, title, resolution, comment },
+  files = [],
   timestamp,
   sessionId,
   imageSources,
@@ -27,6 +28,7 @@ export function TodoRecord({
   now,
 }: {
   todo: TodoResolutionRecord
+  files?: readonly string[] | undefined
   timestamp?: string | undefined
   sessionId?: string | undefined
   imageSources?: Readonly<Record<string, string | null>> | undefined
@@ -82,7 +84,7 @@ export function TodoRecord({
         </div>
         {time === null ? null : <time dateTime={timestamp}>{time}</time>}
       </div>
-      {text === '' && images === '' ? null : (
+      {text === '' && images === '' && files.length === 0 ? null : (
         <div className="chat-todo-record-body">
           {text === '' ? null : (
             <FoldedUserText
@@ -97,6 +99,16 @@ export function TodoRecord({
             <div className="chat-todo-record-images">
               <MarkdownMessage {...sources}>{images}</MarkdownMessage>
             </div>
+          )}
+          {files.length === 0 ? null : (
+            <ul className="chat-todo-record-files">
+              {files.map((name, index) => (
+                <li key={`${String(index)}-${name}`}>
+                  <FileIcon aria-hidden="true" size={14} />
+                  <span>{name}</span>
+                </li>
+              ))}
+            </ul>
           )}
         </div>
       )}

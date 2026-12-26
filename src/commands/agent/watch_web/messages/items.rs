@@ -117,6 +117,8 @@ pub(super) enum ChatItem {
         #[serde(skip_serializing_if = "Option::is_none")]
         timestamp: Option<String>,
         todo: crate::commands::agent::store::WatchWebTodoEventData,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        files: Vec<String>,
     },
     FileAttachment {
         files: Vec<super::super::file_attachments::ChatFile>,
