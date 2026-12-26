@@ -1,0 +1,3 @@
+.conversation-actions-positioner {
+  z-index: var(--layer-popover);
+}
