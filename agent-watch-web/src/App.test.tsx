@@ -8095,12 +8095,14 @@ it('shows and runs Close in a Done conversation header', async () => {
 it.each([
   {
     outcome: 'asks before closing',
-    category: 'in_progress' as const,
+    category: 'later' as const,
+    sectionToggle: '.later-collapsed-row',
     expected: { confirmationOpen: true, closeUrls: [] },
   },
   {
     outcome: 'closes without asking',
     category: 'done' as const,
+    sectionToggle: '.done-toggle',
     expected: {
       confirmationOpen: false,
       closeUrls: ['/api/sessions/session-open/close'],
@@ -8108,7 +8110,7 @@ it.each([
   },
 ])(
   '$outcome a $category conversation shown beside the list from the command palette',
-  async ({ category, expected }) => {
+  async ({ category, sectionToggle, expected }) => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockImplementation(mockSessionActionFetch)
@@ -8118,10 +8120,8 @@ it.each([
       revision: 1,
       sessions: [session('session-open', 'Open work', category)],
     })
-    if (category === 'done') clickButton('.done-toggle')
-    act(() => {
-      container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-    })
+    clickButton(sectionToggle)
+    clickButton('[data-session-row]')
     await act(async () => {
       await flushAsyncState()
     })
@@ -8160,9 +8160,7 @@ it('does not offer Close this session on an Inbox item screen', async () => {
     revision: 1,
     sessions: [session('session-item', 'Answer a question', 'needs_action')],
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  clickButton('[data-session-row]')
   await act(async () => {
     await flushAsyncState()
   })
@@ -8178,11 +8176,16 @@ it('does not offer Close this session on an Inbox item screen', async () => {
     await userEvent.type(input, '>close')
   })
 
-  expect(
-    Array.from(container.querySelectorAll('.command-palette-item strong')).map(
-      (title) => title.textContent,
-    ),
-  ).toEqual(['Close all done'])
+  const snapshot = () => ({
+    itemPaneOpen: container.querySelector('.inbox-item-pane') !== null,
+    commands: Array.from(
+      container.querySelectorAll('.command-palette-item strong'),
+    ).map((title) => title.textContent),
+  })
+  expect(snapshot()).toEqual({
+    itemPaneOpen: true,
+    commands: ['Close all done'],
+  })
 })
 
 it('does not start a second close batch while the first is pending', async () => {
