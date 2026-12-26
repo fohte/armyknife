@@ -5929,11 +5929,9 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn active_tool_route_returns_the_frontend_tool_item_shape() {
-        let directory = tempfile::tempdir().unwrap();
-        let transcript_path = directory.path().join("transcript.jsonl");
-        let record = json!({
+    #[rstest]
+    #[case::running_tool(
+        json!({
             "type": "response_item",
             "payload": {
                 "type": "custom_tool_call",
@@ -5941,7 +5939,30 @@ mod tests {
                 "name": "exec",
                 "input": "cargo check",
             },
-        });
+        }),
+        r#"{"type":"tool_in_progress","tool":"exec","target":"cargo check"}"#
+    )]
+    #[case::rest(
+        json!({
+            "timestamp": "2026-01-02T03:00:00Z",
+            "type": "response_item",
+            "payload": {
+                "type": "function_call",
+                "call_id": "fixture-call-id",
+                "namespace": "clock",
+                "name": "sleep",
+                "arguments": r#"{"duration_ms":1800000}"#,
+            },
+        }),
+        r#"{"type":"tool_in_progress","tool":"sleep","target":"{\"duration_ms\":1800000}","rest":{"since":"2026-01-02T03:00:00+00:00","until":"2026-01-02T03:30:00+00:00"}}"#
+    )]
+    #[tokio::test]
+    async fn active_tool_route_returns_the_frontend_tool_item_shape(
+        #[case] record: serde_json::Value,
+        #[case] message: &str,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("transcript.jsonl");
         std::fs::write(&transcript_path, serde_json::to_vec(&record).unwrap()).unwrap();
 
         let mut session = stored_session();
@@ -5968,7 +5989,9 @@ mod tests {
             (
                 StatusCode::OK,
                 Some("application/json".to_string()),
-                r#"{"messages":[{"type":"tool_in_progress","tool":"exec","target":"cargo check"}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
+                format!(
+                    r#"{{"messages":[{message}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null}}"#
+                ),
             )
         );
     }

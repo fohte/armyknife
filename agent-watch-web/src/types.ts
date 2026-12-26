@@ -382,7 +382,8 @@ export type UserContentPart =
   | { type: 'image'; source: string; available: boolean }
   | { type: 'file'; name: string }
 
-// A timed wait the agent put itself into, which ends by itself at `until`.
+// A timed wait the agent put itself into. `until` is only the planned end: a
+// user message ends it earlier, and it can still be reported after that time.
 export type Rest = {
   since: string
   until: string

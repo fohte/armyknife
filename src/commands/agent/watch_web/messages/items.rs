@@ -386,7 +386,8 @@ pub(super) enum UserContentPart {
     File { name: String },
 }
 
-/// A timed wait the agent put itself into, which ends by itself at `until`.
+/// A timed wait the agent put itself into. `until` is only the planned end: a user message ends it
+/// earlier, and it can still be reported after that time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Rest {
     pub(super) since: String,

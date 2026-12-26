@@ -81,6 +81,22 @@ it.each([
   expect(isConversationResponse(response(message))).toEqual(expected)
 })
 
+const times = {
+  since: '2030-05-02T14:02:00+00:00',
+  until: '2030-05-02T14:32:00+00:00',
+}
+
+it.each([
+  { name: 'both times', rest: times, expected: true },
+  { name: 'no end', rest: { since: times.since }, expected: false },
+  { name: 'a numeric start', rest: { ...times, since: 42 }, expected: false },
+  { name: 'a string for a rest', rest: times.until, expected: false },
+])('validates the rest of a running tool: $name', ({ rest, expected }) => {
+  const message = { type: 'tool_in_progress', tool: 'sleep', rest }
+
+  expect(isConversationResponse(response(message))).toEqual(expected)
+})
+
 const timedMessages = [
   { type: 'assistant', text: 'A fictional response.' },
   { type: 'narration', text: 'A fictional narration.' },

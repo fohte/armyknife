@@ -129,7 +129,8 @@ impl CodexParserState {
                 self.pending_tool_calls.last().map(|pending| {
                     let tool = pending.name.clone();
                     let target = operation_target(&pending.name, pending.input.as_ref());
-                    // A call an earlier turn left without an output is no longer running.
+                    // A call an earlier turn left without an output must not hide the rest,
+                    // though it can still be reported as in progress.
                     let mut running = self
                         .pending_tool_calls
                         .iter()
