@@ -170,6 +170,7 @@ mod tests {
     #[case::reasoning_effort_override(&["a", "--type", "review", "--reasoning-effort", "low"], Engine::Codex, "model-ember", ReasoningEffort::Low)]
     #[case::engine_and_model_override(&["a", "--type", "review", "--engine", "claude", "--model", "model-raven"], Engine::Claude, "model-raven", ReasoningEffort::High)]
     #[case::matching_engine_override(&["a", "--type", "review", "--engine", "codex"], Engine::Codex, "model-ember", ReasoningEffort::High)]
+    #[case::codex_persistent_effort(&["a", "--type", "review", "--reasoning-effort", "persistent"], Engine::Codex, "model-ember", ReasoningEffort::Persistent)]
     fn resolves_type_flags_and_profile_fallbacks(
         #[case] argv: &[&str],
         #[case] expected_engine: Engine,

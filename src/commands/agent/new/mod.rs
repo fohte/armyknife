@@ -103,7 +103,7 @@ pub struct CommonNewArgs {
     /// `-c model_reasoning_effort=...` otherwise. With `--type`, defaults to
     /// its reasoning effort; otherwise falls back to the selected engine's kind
     /// profile, then Codex's global `agent.codex.reasoning_effort` when the
-    /// selected engine is Codex.
+    /// selected engine is Codex. `persistent` is Codex-only.
     #[arg(long, value_enum)]
     pub reasoning_effort: Option<ReasoningEffort>,
 }
