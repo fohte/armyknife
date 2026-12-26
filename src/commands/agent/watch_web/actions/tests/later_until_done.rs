@@ -10,7 +10,7 @@ use super::super::tests::{ActionContext, action_context, session};
 use super::send_stop_message_with_runtime;
 use crate::commands::agent::store::{
     self, PermissionRequestDecision, PermissionRequestWait, WatchWebActionEventData,
-    WatchWebActionEventKind, WatchWebWaitTarget, WatchWebWaitTargetKind,
+    WatchWebActionEventKind, WatchWebPromptEventData, WatchWebWaitTarget, WatchWebWaitTargetKind,
 };
 use crate::commands::agent::types::{Engine, SessionStatus};
 
@@ -70,7 +70,9 @@ async fn later_until_done_sends_the_stop_message_and_records_a_structured_divide
                 message_id: Some("<message-id>".to_owned()),
                 content: "Later until Fixture pull request".to_owned(),
                 action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
-                action_event_data: Some(event_data.clone()),
+                action_event_data: Some(WatchWebPromptEventData::LaterUntilDone(
+                    event_data.clone()
+                )),
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: None,
@@ -197,17 +199,19 @@ async fn later_until_done_resolves_only_pending_questions_after_sending(
                 message_id: Some("<message-id>".to_owned()),
                 content: "Later until Fixture pull request".to_owned(),
                 action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
-                action_event_data: Some(WatchWebActionEventData {
-                    attempted_question_request_ids: vec![
-                        "question-request-agent-2".to_owned(),
-                        "question-request-main".to_owned(),
-                    ],
-                    sent_question_request_ids: vec![
-                        "question-request-agent-2".to_owned(),
-                        "question-request-main".to_owned(),
-                    ],
-                    ..event_data()
-                }),
+                action_event_data: Some(WatchWebPromptEventData::LaterUntilDone(
+                    WatchWebActionEventData {
+                        attempted_question_request_ids: vec![
+                            "question-request-agent-2".to_owned(),
+                            "question-request-main".to_owned(),
+                        ],
+                        sent_question_request_ids: vec![
+                            "question-request-agent-2".to_owned(),
+                            "question-request-main".to_owned(),
+                        ],
+                        ..event_data()
+                    }
+                )),
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: Some(4242),
@@ -294,10 +298,12 @@ async fn later_until_done_resolves_the_question_when_delivery_metadata_cannot_be
                 message_id: Some("<message-id>".to_owned()),
                 content: "Later until Fixture pull request".to_owned(),
                 action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
-                action_event_data: Some(WatchWebActionEventData {
-                    attempted_question_request_ids: vec!["question-request-main".to_owned()],
-                    ..event_data()
-                }),
+                action_event_data: Some(WatchWebPromptEventData::LaterUntilDone(
+                    WatchWebActionEventData {
+                        attempted_question_request_ids: vec!["question-request-main".to_owned()],
+                        ..event_data()
+                    }
+                )),
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: Some(4242),
@@ -396,7 +402,9 @@ async fn later_until_done_records_a_divider_without_waking_an_inactive_session(
                 message_id: Some("<message-id>".to_owned()),
                 content: "Later until Fixture pull request".to_owned(),
                 action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
-                action_event_data: Some(event_data_without_delivery),
+                action_event_data: Some(WatchWebPromptEventData::LaterUntilDone(
+                    event_data_without_delivery
+                )),
                 attachments: Vec::new(),
                 resolved: true,
                 receiver_pid: None,

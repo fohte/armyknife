@@ -400,6 +400,100 @@ async fn resend_preserves_action_event_tags(action_context: ActionContext) {
 
 #[rstest]
 #[tokio::test]
+async fn resend_preserves_the_resolved_todo_and_its_attachment(action_context: ActionContext) {
+    action_context.save_session(&session("sample-session"));
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    let attachment_path = action_context
+        .temp_dir
+        .path()
+        .join("attachments/fixture-file.txt");
+    std::fs::create_dir_all(attachment_path.parent().unwrap()).unwrap();
+    std::fs::write(&attachment_path, "fixture content").unwrap();
+    let attachments = vec![store::WatchWebQueuedAttachment::File {
+        name: "fixture-file.txt".to_owned(),
+        path: Some(attachment_path.to_string_lossy().into_owned()),
+    }];
+    let todo = store::WatchWebTodoEventData {
+        seq: 2,
+        title: "Check the page".to_owned(),
+        resolution: store::TodoResolution::Rejected,
+        comment: Some("No longer needed.".to_owned()),
+    };
+    let prompt_id = store::insert_watch_web_todo_event_from(
+        &sessions_dir,
+        "sample-session",
+        "11111111-1111-4111-8111-111111111111",
+        "The user rejected the to-do: Check the page. No longer needed.",
+        &attachments,
+        (store::WatchWebActionEventKind::TodoRejected, &todo),
+        Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+    )
+    .unwrap();
+    store::set_watch_web_queued_prompt_receiver_pid_from(
+        &sessions_dir,
+        "sample-session",
+        prompt_id,
+        4242,
+    )
+    .unwrap();
+
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/sessions/sample-session/queued-prompts/11111111-1111-4111-8111-111111111111/resend",
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    let mut response = response_snapshot(response, &action_context).await;
+    response["calls"][0]["content"] = response["calls"][0]["content"]
+        .as_str()
+        .unwrap()
+        .replace(&*attachment_path.to_string_lossy(), "<attachment-path>")
+        .into();
+    let mut prompts =
+        store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
+    for prompt in &mut prompts {
+        prompt.id = 0;
+        prompt.message_id = Some("<replacement-message>".to_owned());
+        prompt.sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+    }
+
+    assert_eq!(
+        (response, prompts),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true, "queuedPromptId": "<message-id>" },
+                "calls": [{
+                    "kind": "message",
+                    "sessionId": "sample-session",
+                    "content": indoc! {"
+                        <armyknife-todo-rejected>The user rejected the to-do: Check the page. No longer needed.</armyknife-todo-rejected>
+
+                        Attached file(s):
+                        - <attachment-path>"},
+                }],
+            }),
+            vec![store::WatchWebQueuedPrompt {
+                id: 0,
+                message_id: Some("<replacement-message>".to_owned()),
+                content: "The user rejected the to-do: Check the page. No longer needed."
+                    .to_owned(),
+                action_event_kind: Some(store::WatchWebActionEventKind::TodoRejected),
+                action_event_data: Some(store::WatchWebPromptEventData::Todo(todo)),
+                attachments,
+                resolved: false,
+                receiver_pid: Some(4242),
+                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                hold: None,
+            }],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn resend_later_until_done_sends_the_stop_message_and_preserves_the_divider(
     action_context: ActionContext,
 ) {
@@ -470,7 +564,7 @@ async fn resend_later_until_done_sends_the_stop_message_and_preserves_the_divide
                 message_id: Some("<replacement-message>".to_owned()),
                 content: "Later until Fixture task".to_owned(),
                 action_event_kind: Some(store::WatchWebActionEventKind::LaterUntilDone),
-                action_event_data: Some(event_data),
+                action_event_data: Some(store::WatchWebPromptEventData::LaterUntilDone(event_data)),
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: Some(4242),

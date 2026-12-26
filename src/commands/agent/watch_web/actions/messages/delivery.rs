@@ -21,7 +21,7 @@ pub(in crate::commands::agent::watch_web::actions) struct QueuedPromptDelivery {
     pub(in crate::commands::agent::watch_web::actions) action_event_kind:
         Option<store::WatchWebActionEventKind>,
     pub(in crate::commands::agent::watch_web::actions) action_event_data:
-        Option<store::WatchWebActionEventData>,
+        Option<store::WatchWebPromptEventData>,
     pub(in crate::commands::agent::watch_web::actions) queued_content: String,
     pub(in crate::commands::agent::watch_web::actions) message_content: String,
     pub(in crate::commands::agent::watch_web::actions) queued_attachments:
@@ -115,16 +115,17 @@ where
         cleanup_attachments_on_failure,
     } = delivery;
     let message_id = message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let sent_at = action_event_data
-        .as_ref()
-        .map_or_else(Utc::now, |event_data| event_data.set_at);
+    let sent_at = match &action_event_data {
+        Some(store::WatchWebPromptEventData::LaterUntilDone(event_data)) => event_data.set_at,
+        Some(store::WatchWebPromptEventData::Todo(_)) | None => Utc::now(),
+    };
     let queued_prompt_id = run_blocking({
         let sessions_dir = sessions_dir.clone();
         let session_id = session.session_id.clone();
         let message_id = message_id.clone();
         let action_event_data = action_event_data.clone();
-        move || {
-            if let Some(event_data) = action_event_data {
+        move || match (action_event_data, action_event_kind) {
+            (Some(store::WatchWebPromptEventData::LaterUntilDone(event_data)), _) => {
                 store::insert_watch_web_later_until_done_event_from(
                     &sessions_dir,
                     &session_id,
@@ -132,7 +133,19 @@ where
                     &queued_content,
                     &event_data,
                 )
-            } else {
+            }
+            (Some(store::WatchWebPromptEventData::Todo(todo)), Some(kind)) => {
+                store::insert_watch_web_todo_event_from(
+                    &sessions_dir,
+                    &session_id,
+                    &message_id,
+                    &queued_content,
+                    &queued_attachments,
+                    (kind, &todo),
+                    sent_at,
+                )
+            }
+            (None, _) | (Some(store::WatchWebPromptEventData::Todo(_)), None) => {
                 store::insert_watch_web_queued_prompt_from(
                     &sessions_dir,
                     &session_id,

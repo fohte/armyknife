@@ -13,6 +13,7 @@ pub(super) struct ActionEventMessage<'a> {
     pub(super) event_text: &'a str,
     pub(super) attachments: &'a [store::WatchWebQueuedAttachment],
     pub(super) action_event_kind: store::WatchWebActionEventKind,
+    pub(super) todo: Option<&'a store::WatchWebTodoEventData>,
 }
 
 pub(super) fn send_action_event_message(
@@ -22,15 +23,26 @@ pub(super) fn send_action_event_message(
     deliver: impl FnOnce(&Session, &str) -> Result<Option<u32>>,
 ) -> Result<()> {
     let message_id = super::super::messages::action_event::new_action_message_id();
-    let queued_prompt_id = store::insert_watch_web_queued_prompt_from(
-        sessions_dir,
-        &session.session_id,
-        &message_id,
-        message.event_text,
-        message.attachments,
-        Some(message.action_event_kind),
-        Utc::now(),
-    )?;
+    let queued_prompt_id = match message.todo {
+        Some(todo) => store::insert_watch_web_todo_event_from(
+            sessions_dir,
+            &session.session_id,
+            &message_id,
+            message.event_text,
+            message.attachments,
+            (message.action_event_kind, todo),
+            Utc::now(),
+        ),
+        None => store::insert_watch_web_queued_prompt_from(
+            sessions_dir,
+            &session.session_id,
+            &message_id,
+            message.event_text,
+            message.attachments,
+            Some(message.action_event_kind),
+            Utc::now(),
+        ),
+    }?;
     let content = super::messages::watch_web_message_content(
         session,
         message.marker,
@@ -137,6 +149,7 @@ mod tests {
                 event_text: "The user marked the to-do as done: Review the fixture.",
                 attachments: &[],
                 action_event_kind: WatchWebActionEventKind::TodoCompleted,
+                todo: None,
             },
             |session, content| {
                 delivered_message = Some((session.session_id.clone(), content.to_owned()));
@@ -199,6 +212,7 @@ mod tests {
                 event_text: "The user rejected the to-do: Review the fixture.",
                 attachments: &[],
                 action_event_kind: WatchWebActionEventKind::TodoRejected,
+                todo: None,
             },
             |_, _| Err(anyhow::anyhow!("delivery failed")),
         )
