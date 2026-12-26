@@ -55,7 +55,7 @@
 
 .vibe-panel-backdrop {
   position: fixed;
-  z-index: var(--layer-dialog);
+  z-index: var(--layer-full-screen);
   inset: 0;
   display: flex;
   align-items: flex-end;
