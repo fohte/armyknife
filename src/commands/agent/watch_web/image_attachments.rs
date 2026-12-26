@@ -11,10 +11,11 @@ use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use percent_encoding::percent_decode_str;
 use std::sync::Arc;
 
 use super::super::file_attachment_support::{
-    MAX_AGENT_FILE_BYTES, image_format_from_bytes, read_bounded_image,
+    MAX_AGENT_FILE_BYTES, image_format_from_bytes, read_bounded_image, sanitize_filename,
 };
 
 pub(super) const MAX_IMAGE_BYTES: usize = MAX_AGENT_FILE_BYTES as usize;
@@ -38,13 +39,14 @@ pub(super) fn storage_directory() -> anyhow::Result<PathBuf> {
 }
 
 pub(super) fn image_is_available(source: &str) -> bool {
-    let Some(filename) = source.strip_prefix("/api/images/") else {
-        return false;
-    };
-    let Ok(directory) = storage_directory() else {
-        return false;
-    };
-    image_file_is_safe(&directory, filename)
+    storage_directory().is_ok_and(|directory| image_is_available_in(&directory, source))
+}
+
+fn image_is_available_in(directory: &Path, source: &str) -> bool {
+    source
+        .strip_prefix("/api/images/")
+        .and_then(|encoded| percent_decode_str(encoded).decode_utf8().ok())
+        .is_some_and(|filename| image_file_is_safe(directory, &filename))
 }
 
 pub(super) fn routes() -> Router {
@@ -192,13 +194,7 @@ fn is_valid_image_filename(filename: &str) -> bool {
 }
 
 fn is_valid_sanitized_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 180
-        && !name.starts_with('.')
-        && !name.ends_with('.')
-        && name.chars().all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
-        })
+    sanitize_filename(name) == name
 }
 
 fn is_uuid(value: &str) -> bool {
@@ -243,7 +239,98 @@ mod tests {
     use rstest::{fixture, rstest};
     use tower::ServiceExt;
 
-    use super::{ATTACHMENT_RETENTION, is_known_expired, routes_with};
+    use super::super::attachments;
+    use super::{ATTACHMENT_RETENTION, image_is_available_in, is_known_expired, routes_with};
+
+    const PNG_BYTES: &[u8] = &[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
+
+    #[rstest]
+    #[tokio::test]
+    async fn serves_an_image_named_in_japanese_at_its_saved_url(
+        attachment_directory: (tempfile::TempDir, std::path::PathBuf),
+    ) {
+        let (_directory, directory_path) = attachment_directory;
+        let validated = attachments::validate(
+            vec![attachments::Request {
+                name: "見本 #1 (50%).png".to_string(),
+                mime_type: Some("image/png".to_string()),
+                size: 8,
+                data: "iVBORw0KGgo=".to_string(),
+            }],
+            vec![],
+        )
+        .unwrap();
+        let saved = attachments::save(validated, Some(directory_path.clone())).unwrap();
+        let source = saved[0].image_source.clone().unwrap();
+        let route_directory = directory_path.clone();
+        let response = routes_with(move || Some(route_directory.clone()))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri(source.strip_prefix("/api").unwrap())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let file_name = saved[0].path.file_name().unwrap().to_str().unwrap();
+        let (id, _) = file_name.split_once('~').unwrap();
+        let actual = (
+            source.replace(id, "<id>"),
+            image_is_available_in(&directory_path, &source),
+            response.status(),
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        );
+
+        assert_eq!(
+            actual,
+            (
+                "/api/images/<id>~image~%E8%A6%8B%E6%9C%AC%20%231%20%2850%25%29.png".to_string(),
+                true,
+                StatusCode::OK,
+                PNG_BYTES.to_vec(),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::traversal("outside.png", "%2E%2E%2Foutside.png")]
+    #[case::shell_character(
+        "attachments/00000000-0000-4000-8000-000000000010~image~a$b.png",
+        "00000000-0000-4000-8000-000000000010~image~a%24b.png"
+    )]
+    #[case::separator_character(
+        "attachments/00000000-0000-4000-8000-000000000011~image~a~b.png",
+        "00000000-0000-4000-8000-000000000011~image~a~b.png"
+    )]
+    #[case::control_character(
+        "attachments/00000000-0000-4000-8000-000000000012~image~a\nb.png",
+        "00000000-0000-4000-8000-000000000012~image~a%0Ab.png"
+    )]
+    #[tokio::test]
+    async fn image_route_rejects_names_that_were_not_sanitized(
+        attachment_directory: (tempfile::TempDir, std::path::PathBuf),
+        #[case] existing_file: &str,
+        #[case] requested: &str,
+    ) {
+        let (_directory, root) = attachment_directory;
+        let directory_path = root.join("attachments");
+        fs::create_dir(&directory_path).unwrap();
+        fs::write(root.join(existing_file), PNG_BYTES).unwrap();
+        let response = routes_with(move || Some(directory_path.clone()))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri(format!("/images/{requested}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
 
     #[fixture]
     fn attachment_directory() -> (tempfile::TempDir, std::path::PathBuf) {

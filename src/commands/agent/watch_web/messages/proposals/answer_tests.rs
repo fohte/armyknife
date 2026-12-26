@@ -343,6 +343,13 @@ const PREVIEW: &str =
         {CSV}"},
     json!(["sample.csv"]),
 )]
+#[case::japanese_name_with_spaces(
+    None,
+    formatdoc! {"
+        Attached file(s):
+        - /fixture/00000000-0000-4000-8000-000000000001~file~議事録（第 3 回）　最終 版.pdf"},
+    json!(["議事録（第 3 回）　最終 版.pdf"]),
+)]
 #[tokio::test]
 async fn names_the_files_attached_to_an_answer(
     #[case] comment: Option<String>,

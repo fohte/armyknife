@@ -16,6 +16,78 @@ use super::{
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, SessionStatus};
 use crate::commands::agent::watch_web::attachments;
+use crate::commands::agent::watch_web::messages::{
+    RouteLoaders, routes_with_proposals_and_peer_out_messages,
+};
+
+#[rstest]
+#[tokio::test]
+async fn send_message_keeps_a_japanese_file_name(action_context: ActionContext) {
+    let transcript_path = action_context.temp_dir.path().join("transcript.jsonl");
+    std::fs::write(&transcript_path, "").unwrap();
+    let mut session = session("sample-session");
+    session.transcript_path = Some(transcript_path);
+    action_context.save_session(&session);
+    let sent = action_context
+        .router()
+        .oneshot(post(
+            "/sessions/sample-session/messages",
+            json!({
+                "content": "",
+                "attachments": [{ "name": "見本 (1).csv", "size": 3, "data": "YSxi" }],
+            }),
+        ))
+        .await
+        .unwrap();
+
+    let path = action_context.runtime.calls.lock().unwrap()[0]["content"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("- "))
+        .map(PathBuf::from)
+        .unwrap();
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    let prompts_dir = sessions_dir.clone();
+    let response = routes_with_proposals_and_peer_out_messages(
+        move |id| store::load_session_from(&sessions_dir, id),
+        |_| Ok(None),
+        RouteLoaders::new(
+            move |id| store::watch_web_queued_prompts_from(&prompts_dir, id),
+            |_| Ok(Vec::new()),
+            |_, _| Ok(()),
+            |_| Ok(Vec::new()),
+        ),
+    )
+    .oneshot(
+        Request::builder()
+            .uri("/sessions/sample-session/messages")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    let statuses = (sent.status(), response.status());
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let contents = body["messages"].as_array().map(|messages| {
+        messages
+            .iter()
+            .map(|message| message["content"].clone())
+            .collect::<Vec<_>>()
+    });
+
+    assert_eq!(
+        (statuses, std::fs::read(&path).unwrap(), contents),
+        (
+            (StatusCode::OK, StatusCode::OK),
+            b"a,b".to_vec(),
+            Some(vec![json!([{ "type": "file", "name": "見本 (1).csv" }])]),
+        ),
+    );
+}
 
 fn normalize_message_ids(ids: Vec<String>, labels: &mut HashMap<String, String>) -> Vec<String> {
     ids.into_iter()

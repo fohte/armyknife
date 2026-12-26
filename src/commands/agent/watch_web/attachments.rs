@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::Context;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -19,6 +20,12 @@ const STORAGE_FILE_OVERHEAD_BYTES: u64 = 64 * 1024;
 const ATTACHMENT_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const ATTACHMENT_PATHS_HEADING: &str = "Attached file(s):";
 static STORAGE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+// Saved names keep characters that would break a URL or a Markdown link.
+const IMAGE_URL_ENCODED: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -182,9 +189,8 @@ fn ensure_image_extension(name: String, extension: &str) -> String {
     if image_extension_from_name(&name) == Some(extension) {
         name
     } else {
-        let stem_length = 180 - extension.len() - 1;
-        let stem = name.chars().take(stem_length).collect::<String>();
-        format!("{}.{extension}", stem.trim_end_matches('.'))
+        // Sanitizing again makes room for the extension within the name limit.
+        sanitize_filename(&format!("{name}.{extension}"))
     }
 }
 
@@ -437,11 +443,13 @@ fn save_one(directory: &Path, attachment: Attachment) -> anyhow::Result<SavedAtt
     }
     let path = path.canonicalize()?;
     let image_source = image.then(|| {
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
         format!(
             "/api/images/{}",
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default()
+            utf8_percent_encode(file_name, IMAGE_URL_ENCODED)
         )
     });
     Ok(SavedAttachment {
@@ -527,15 +535,15 @@ mod tests {
     }
 
     #[rstest]
-    #[case::nameless_png("image/png", "Pasted file", PNG_SIGNATURE, "Pasted_file.png")]
+    #[case::nameless_png("image/png", "Pasted file", PNG_SIGNATURE, "Pasted file.png")]
     #[case::jpeg_with_another_extension(
         "image/jpeg",
         "diagram.png",
         b"\xff\xd8\xff",
         "diagram.png.jpg"
     )]
-    #[case::gif("image/gif", "Pasted file", GIF_SIGNATURE, "Pasted_file.gif")]
-    #[case::webp("image/webp", "Pasted file", WEBP_SIGNATURE, "Pasted_file.webp")]
+    #[case::gif("image/gif", "Pasted file", GIF_SIGNATURE, "Pasted file.gif")]
+    #[case::webp("image/webp", "Pasted file", WEBP_SIGNATURE, "Pasted file.webp")]
     fn retains_previewable_image_types_in_saved_names(
         #[case] mime_type: &str,
         #[case] name: &str,
@@ -555,9 +563,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn retains_the_image_extension_when_the_original_name_is_long() {
-        let name = "a".repeat(180);
+    #[rstest]
+    #[case::ascii("a".repeat(180), "a".repeat(176))]
+    #[case::japanese("あ".repeat(100), "あ".repeat(58))]
+    fn retains_the_image_extension_when_the_original_name_is_long(
+        #[case] name: String,
+        #[case] expected_stem: String,
+    ) {
         let attachments = validate(
             vec![request_with_mime_type(&name, "image/png", PNG_SIGNATURE)],
             vec![],
@@ -567,7 +579,7 @@ mod tests {
         assert_eq!(
             attachments,
             vec![Attachment {
-                name: format!("{}.png", "a".repeat(176)),
+                name: format!("{expected_stem}.png"),
                 bytes: PNG_SIGNATURE.to_vec(),
                 kind: AttachmentKind::Image,
             }]
@@ -658,10 +670,48 @@ mod tests {
             (snapshot, paths[0].path != paths[1].path),
             (
                 vec![
-                    (true, true, "design_mock.html".to_string(), b"one".to_vec(),),
-                    (true, true, "design_mock.html".to_string(), b"two".to_vec(),),
+                    (true, true, "design mock.html".to_string(), b"one".to_vec(),),
+                    (true, true, "design mock.html".to_string(), b"two".to_vec(),),
                 ],
                 true
+            )
+        );
+    }
+
+    #[rstest]
+    #[case::parent_directory("../見本.csv", "見本.csv")]
+    #[case::windows_parent_directory(r"..\..\見本.csv", "見本.csv")]
+    #[case::absolute("/fixture/見本.csv", "見本.csv")]
+    #[case::dots("..", "attachment")]
+    #[case::newline("見本\n.csv", "見本_.csv")]
+    #[case::nul("見本\0.csv", "見本_.csv")]
+    fn save_creates_files_directly_under_the_attachment_directory(
+        #[case] name: &str,
+        #[case] expected_name: &str,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let saved = super::save(
+            vec![Attachment {
+                name: name.to_string(),
+                bytes: b"data".to_vec(),
+                kind: AttachmentKind::File,
+            }],
+            Some(directory.path().to_path_buf()),
+        )
+        .unwrap();
+        let path = &saved[0].path;
+
+        assert_eq!(
+            (
+                path.parent().map(std::path::Path::to_path_buf),
+                path.file_name()
+                    .and_then(|file_name| file_name.to_str())
+                    .and_then(|file_name| file_name.split_once("~file~"))
+                    .map(|(_, saved_name)| saved_name.to_string()),
+            ),
+            (
+                Some(directory.path().canonicalize().unwrap()),
+                Some(expected_name.to_string()),
             )
         );
     }

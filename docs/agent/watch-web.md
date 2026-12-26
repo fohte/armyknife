@@ -93,7 +93,7 @@ New session marks the default model and effort with **(default)**. For Claude Co
 
 ## Session files and images
 
-Files attached in the browser are added to the prompt sent to the session. A message can include up to 16 files with a combined size of 50 MiB. watch-web stores uploaded files for 30 days, subject to a 1 GiB storage cap.
+Files attached in the browser are added to the prompt sent to the session. A message can include up to 16 files with a combined size of 50 MiB. watch-web stores uploaded files for 30 days, subject to a 1 GiB storage cap. Uploaded files keep their names, including non-ASCII characters, but path components are dropped, long names are shortened, and control characters, bidirectional controls, zero-width spaces, and characters such as `$`, `?`, and `~` are replaced.
 
 The conversation can also show local images referenced by an assistant reply's Markdown. On first load, watch-web snapshots eligible PNG, JPEG, GIF, or WebP files from absolute local paths. Each source image must be a regular file no larger than 10 MiB; a reply can display up to 16 images with 50 MiB combined. Cached image copies expire after 30 days.
 

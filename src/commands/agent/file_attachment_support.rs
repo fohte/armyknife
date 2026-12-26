@@ -304,10 +304,56 @@ fn is_text_file_name(name: &str) -> bool {
     ) || TEXT_EXTENSIONS.contains(&extension.as_str())
 }
 
+const MAX_UPLOADED_NAME_BYTES: usize = 180;
+
+/// The name a file uploaded from the browser is saved under. It returns its own results unchanged,
+/// which the image route relies on to recognize saved names.
 pub(crate) fn sanitize_filename(name: &str) -> String {
-    let basename = name.replace('\\', "/");
-    let basename = basename.rsplit('/').next().unwrap_or_default();
-    sanitize_basename(basename)
+    let basename = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let replaced: String = basename.chars().map(uploaded_name_character).collect();
+    let trimmed = trim_uploaded_name(&replaced);
+    if trimmed.is_empty() {
+        "attachment".to_owned()
+    } else {
+        truncate_uploaded_name(trimmed)
+    }
+}
+
+fn uploaded_name_character(character: char) -> char {
+    match character {
+        // `~` separates the parts of a saved name.
+        '<' | '>' | ':' | '"' | '|' | '?' | '*' | '$' | '`' | '~' => '_',
+        // Invisible characters and bidirectional controls can disguise a name.
+        '\u{061C}'
+        | '\u{200B}'
+        | '\u{200E}'..='\u{200F}'
+        | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{2069}'
+        | '\u{FEFF}' => '_',
+        _ if character.is_control() => '_',
+        '\u{3000}' => character,
+        _ if character.is_whitespace() => ' ',
+        _ => character,
+    }
+}
+
+fn trim_uploaded_name(name: &str) -> &str {
+    name.trim_matches(|character: char| character == '.' || character.is_whitespace())
+}
+
+/// Cuts a name to the byte limit, keeping its extension when a part of the stem still fits.
+fn truncate_uploaded_name(name: &str) -> String {
+    if name.len() <= MAX_UPLOADED_NAME_BYTES {
+        return name.to_owned();
+    }
+    if let Some((stem, extension)) = name.rsplit_once('.') {
+        let stem_limit = MAX_UPLOADED_NAME_BYTES.saturating_sub(extension.len() + 1);
+        let stem = trim_uploaded_name(&stem[..stem.floor_char_boundary(stem_limit)]);
+        if !stem.is_empty() {
+            return format!("{stem}.{extension}");
+        }
+    }
+    trim_uploaded_name(&name[..name.floor_char_boundary(MAX_UPLOADED_NAME_BYTES)]).to_owned()
 }
 
 pub(crate) fn sanitize_basename(name: &str) -> String {
@@ -334,7 +380,52 @@ pub(crate) fn sanitize_basename(name: &str) -> String {
 mod tests {
     use rstest::rstest;
 
-    use super::{FILE_TYPE_PREFIX_BYTES, FilePreviewType, file_preview_type};
+    use super::{FILE_TYPE_PREFIX_BYTES, FilePreviewType, file_preview_type, sanitize_filename};
+
+    #[rstest]
+    #[case::ascii_symbols("見本 (1) #2 50%.csv", "見本 (1) #2 50%.csv")]
+    #[case::fullwidth_symbols_and_space(
+        "議事録（第 3 回）　最終.pdf",
+        "議事録（第 3 回）　最終.pdf"
+    )]
+    #[case::emoji("📎見本！.txt", "📎見本！.txt")]
+    #[case::slash("../../見本.csv", "見本.csv")]
+    #[case::backslash(r"..\..\見本.csv", "見本.csv")]
+    #[case::absolute("/fixture/見本.csv", "見本.csv")]
+    #[case::newline("見本\n- b.csv", "見本_- b.csv")]
+    #[case::nul("見本\0.csv", "見本_.csv")]
+    #[case::shell_characters("$(id)~a.csv", "_(id)_a.csv")]
+    #[case::reserved_characters("a<b>c:d\"e|f?g*h`i", "a_b_c_d_e_f_g_h_i")]
+    #[case::invisible_characters(
+        "a\u{061C}b\u{200B}c\u{200E}d\u{202E}e\u{2066}f\u{FEFF}g",
+        "a_b_c_d_e_f_g"
+    )]
+    #[case::other_spaces("a\u{00A0}b\u{202F}c\u{2028}d", "a b c d")]
+    #[case::surrounding_dots_and_spaces(" .　見本.csv. 　", "見本.csv")]
+    #[case::empty("", "attachment")]
+    #[case::parent_directory("..", "attachment")]
+    #[case::trailing_separator("見本/", "attachment")]
+    #[case::long_name_keeps_extension(
+        &format!("{}.pdf", "あ".repeat(100)),
+        &format!("{}.pdf", "あ".repeat(58))
+    )]
+    #[case::long_name_without_extension(&"あ".repeat(100), &"あ".repeat(60))]
+    #[case::long_extension(
+        &format!("a.{}", "b".repeat(200)),
+        &format!("a.{}", "b".repeat(178))
+    )]
+    #[case::no_room_for_the_stem(
+        &format!("あ.{}", "b".repeat(178)),
+        &format!("あ.{}", "b".repeat(176))
+    )]
+    fn sanitizes_uploaded_file_names(#[case] name: &str, #[case] expected: &str) {
+        let sanitized = sanitize_filename(name);
+
+        assert_eq!(
+            (sanitize_filename(&sanitized), sanitized),
+            (expected.to_owned(), expected.to_owned())
+        );
+    }
 
     #[rstest]
     #[case::markdown("notes.md", b"# Heading", FilePreviewType::Markdown)]
