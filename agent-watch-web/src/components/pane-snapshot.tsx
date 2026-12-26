@@ -29,7 +29,7 @@ export function PaneSnapshot({
   const updatedTime = formatSessionLocalTime(snapshot?.capturedAt, true)
 
   const location = snapshot?.location ?? ''
-  // tmux replaces `:` in session names, so the last one starts `:<window>.<pane>`.
+  // `location` is `<session>:<window>.<pane>`.
   const separator = location.lastIndexOf(':')
 
   return (
