@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1292](https://github.com/fohte/armyknife/compare/v0.1.1291...v0.1.1292) (2026-12-26)
+
+
+### Features
+
+* **watch-web:** create or link a tq task from "Later until" ([#3336](https://github.com/fohte/armyknife/issues/3336)) ([e7bb730](https://github.com/fohte/armyknife/commit/e7bb73012da0ffda656f1ef851ddb6fc1c910780))
+* **watch-web:** show file names in to-do records ([#3337](https://github.com/fohte/armyknife/issues/3337)) ([57c3731](https://github.com/fohte/armyknife/commit/57c373183763945a077b54dc9009793e2a7bc013))
+
 ## [0.1.1291](https://github.com/fohte/armyknife/compare/v0.1.1290...v0.1.1291) (2026-12-26)
 
 
