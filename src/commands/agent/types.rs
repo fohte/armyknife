@@ -31,6 +31,16 @@ pub enum Engine {
 }
 
 impl Engine {
+    /// Tells the engine that issued a session ID: Codex thread IDs are UUIDv7,
+    /// while Claude session IDs are UUIDv4.
+    pub fn from_session_id(session_id: &str) -> Option<Self> {
+        match uuid::Uuid::try_parse(session_id).ok()?.get_version_num() {
+            4 => Some(Self::Claude),
+            7 => Some(Self::Codex),
+            _ => None,
+        }
+    }
+
     /// Process name to look for in a tmux pane's process tree.
     pub fn process_name(&self) -> &'static str {
         match self {
