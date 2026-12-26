@@ -446,7 +446,7 @@ it('shows an em dash when a task has no priority', () => {
 })
 
 it.each([
-  ['before anything is typed', undefined],
+  ['before anything is typed', ''],
   ['in a search', 's'],
   ['in the Commands scope', '>'],
 ])(
