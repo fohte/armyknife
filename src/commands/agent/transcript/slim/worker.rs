@@ -270,7 +270,7 @@ mod tests {
                         Err(anyhow::anyhow!("{message}"))
                     }
                 },
-                Duration::from_millis(50),
+                Duration::ZERO,
             )
             .err()
             .expect("post-replacement writer inspection should fail")
