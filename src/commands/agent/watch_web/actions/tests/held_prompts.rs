@@ -670,6 +670,29 @@ async fn pending_restart_goes_before_a_held_message(action_context: ActionContex
 }
 
 #[rstest]
+#[tokio::test]
+async fn failed_turn_holds_back_a_restart_until_no_message_is_held(action_context: ActionContext) {
+    save_idle(&action_context, Engine::Claude);
+    let mut session = idle_session(Engine::Claude);
+    session.status = SessionStatus::Failed;
+    session.updated_at = Utc::now() - chrono::Duration::seconds(11);
+    action_context.save_session(&session);
+    insert_held(&action_context, 1, "first");
+    store::set_watch_web_restart_when_idle(&sessions_dir(&action_context), SESSION_ID, true)
+        .unwrap();
+
+    process(&action_context).await;
+    let while_held = calls(&action_context);
+    post_action(&action_context, 1, "cancel").await;
+    process(&action_context).await;
+
+    assert_eq!(
+        (while_held, calls(&action_context)),
+        (Vec::new(), vec!["restart".to_owned()]),
+    );
+}
+
+#[rstest]
 #[case::ended(true)]
 #[case::archived(false)]
 #[tokio::test]

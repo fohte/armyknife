@@ -24,6 +24,19 @@ pub(in crate::commands::agent::watch_web) fn stopped_restart_grace_remaining(
         .ok()
 }
 
+/// Whether a restart loses no work. Unlike `Session::is_idle`, this counts a failed turn.
+pub(in crate::commands::agent::watch_web) fn has_no_work_to_lose(session: &Session) -> bool {
+    session.is_idle()
+        || (session.status == SessionStatus::Failed
+            && !session.has_active_work(session.status)
+            && !session.has_pending_permission_requests())
+}
+
+/// Statuses a turn may start from as soon as a message arrives, which shows only in `updated_at`.
+pub(in crate::commands::agent::watch_web) fn may_be_starting_turn(status: SessionStatus) -> bool {
+    matches!(status, SessionStatus::Stopped | SessionStatus::Failed)
+}
+
 pub(super) trait Host: Send + Sync {
     fn stop_agent(&self, session: &Session) -> Result<StopOutcome>;
     fn respawn_session(&self, session: &Session, stop_outcome: StopOutcome) -> Result<()>;
@@ -96,7 +109,7 @@ pub(super) fn restart_session_when_idle(
     let Some(session) = store::load_session_from(sessions_dir, &session.session_id)? else {
         return Ok(false);
     };
-    if !can_restart(&session) || !session.is_idle() || !is_idle(&session) {
+    if !can_restart(&session) || !has_no_work_to_lose(&session) || !is_idle(&session) {
         return Ok(false);
     }
     restart_session_locked(sessions_dir, &session, host, true, Some(session.updated_at))
@@ -169,8 +182,8 @@ fn mark_restart_started(
     store::update_session_in(sessions_dir, session_id, |session| {
         if !can_restart(session)
             || (require_idle
-                && (!session.is_idle()
-                    || (session.status == SessionStatus::Stopped
+                && (!has_no_work_to_lose(session)
+                    || (may_be_starting_turn(session.status)
                         && expected_updated_at.as_ref() != Some(&session.updated_at))))
         {
             return false;
@@ -368,6 +381,38 @@ mod tests {
     }
 
     #[rstest]
+    #[case::stopped(SessionStatus::Stopped)]
+    #[case::failed(SessionStatus::Failed)]
+    fn deferred_restart_is_dropped_when_the_session_is_updated_just_before(
+        restart_fixture: (TempDir, Session),
+        #[case] status: SessionStatus,
+    ) {
+        let (directory, mut session) = restart_fixture;
+        let sessions_dir = directory.path().join("sessions");
+        session.status = status;
+        store::save_session_to(&sessions_dir, &session).unwrap();
+        let host = FakeHost {
+            calls: Mutex::new(Vec::new()),
+            failure_point: None,
+            stop_outcome: StopOutcome::Stopped,
+        };
+
+        let result = restart_session_when_idle(&sessions_dir, &session, &host, |_| {
+            store::update_session_in(&sessions_dir, &session.session_id, |current| {
+                current.updated_at += chrono::Duration::seconds(1);
+                true
+            })
+            .unwrap();
+            true
+        });
+
+        assert_eq!(
+            (result.unwrap(), host.calls.into_inner().unwrap()),
+            (false, Vec::new()),
+        );
+    }
+
+    #[rstest]
     #[case::stop(
         FailurePoint::Stop,
         "agent stop failed",
@@ -496,6 +541,12 @@ mod tests {
     #[rstest]
     #[case::subagent_outlives_the_turn(SessionStatus::Paused, &["fixture-subagent"], &[])]
     #[case::permission_request(SessionStatus::WaitingInput, &[], &["fixture-agent"])]
+    #[case::subagent_outlives_a_failed_turn(SessionStatus::Failed, &["fixture-subagent"], &[])]
+    #[case::permission_request_outlives_a_failed_turn(
+        SessionStatus::Failed,
+        &[],
+        &["fixture-agent"]
+    )]
     fn restart_waits_for_pending_background_and_permission_work(
         restart_fixture: (TempDir, Session),
         #[case] status: SessionStatus,

@@ -261,7 +261,10 @@ async fn process_pending_inner(
         }
         return Ok(false);
     }
-    if !super::accepts_held_message_except_codex(&session) {
+    // A failed turn lets a reserved restart through, but not while a message is held.
+    let failed_restart =
+        restart_pending && unsent.is_empty() && session.status == SessionStatus::Failed;
+    if !failed_restart && !super::accepts_held_message_except_codex(&session) {
         return Ok(false);
     }
 

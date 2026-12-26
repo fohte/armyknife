@@ -18,6 +18,16 @@ pub(super) fn should_restart_when_idle_except_codex(session: &Session) -> bool {
     is_idle_except_codex(session) && super::super::session_restart::can_restart(session)
 }
 
+/// Whether the app server says the thread is not running. `None` for a status that does not tell.
+pub(super) fn codex_thread_status_is_idle(status: Option<&str>) -> Option<bool> {
+    match status {
+        // Codex reports `systemError` only for a thread with no turn or request left.
+        Some("idle" | "systemError") => Some(true),
+        Some("active") => Some(false),
+        _ => None,
+    }
+}
+
 /// Whether a held message may go out. Background tasks and subagents don't hold it back.
 fn accepts_held_message_except_codex(session: &Session) -> bool {
     session.has_turn_ended()
@@ -27,7 +37,7 @@ fn accepts_held_message_except_codex(session: &Session) -> bool {
 
 /// Whether the agent has nothing left to do, so a restart loses no work.
 fn is_idle_except_codex(session: &Session) -> bool {
-    session.is_idle() && !session.sweep_signaled
+    super::super::session_restart::has_no_work_to_lose(session) && !session.sweep_signaled
 }
 
 #[cfg(test)]
@@ -138,6 +148,50 @@ mod tests {
         },
         false
     )]
+    #[case::failed_turn(
+        IdleConditions {
+            status: SessionStatus::Failed,
+            has_background_task: false,
+            has_subagent: false,
+            has_permission_request: false,
+            engine: Engine::Claude,
+            codex_idle: true,
+        },
+        true
+    )]
+    #[case::failed_turn_with_a_background_task(
+        IdleConditions {
+            status: SessionStatus::Failed,
+            has_background_task: true,
+            has_subagent: false,
+            has_permission_request: false,
+            engine: Engine::Claude,
+            codex_idle: true,
+        },
+        false
+    )]
+    #[case::failed_turn_with_a_subagent(
+        IdleConditions {
+            status: SessionStatus::Failed,
+            has_background_task: false,
+            has_subagent: true,
+            has_permission_request: false,
+            engine: Engine::Claude,
+            codex_idle: true,
+        },
+        false
+    )]
+    #[case::failed_turn_with_a_permission_request(
+        IdleConditions {
+            status: SessionStatus::Failed,
+            has_background_task: false,
+            has_subagent: false,
+            has_permission_request: true,
+            engine: Engine::Claude,
+            codex_idle: true,
+        },
+        false
+    )]
     #[case::codex_thread_is_active(
         IdleConditions {
             status: SessionStatus::Stopped,
@@ -177,6 +231,19 @@ mod tests {
             should_restart_when_idle(&session, conditions.codex_idle),
             expected
         );
+    }
+
+    #[rstest]
+    #[case::idle(Some("idle"), Some(true))]
+    #[case::system_error(Some("systemError"), Some(true))]
+    #[case::active(Some("active"), Some(false))]
+    #[case::not_loaded(Some("notLoaded"), None)]
+    #[case::missing(None, None)]
+    fn reads_whether_a_codex_thread_is_idle(
+        #[case] status: Option<&str>,
+        #[case] expected: Option<bool>,
+    ) {
+        assert_eq!(codex_thread_status_is_idle(status), expected);
     }
 
     fn write_task_marker(tasks_root: &Path, session_id: &str, command: Option<&[&str]>) {
