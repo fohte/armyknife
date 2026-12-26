@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 58] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 60] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -571,5 +571,22 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 58] = [
     MigrationEntry::new(
         "add_watch_web_queued_prompt_resend_after_prompt_id",
         "ALTER TABLE watch_web_queued_prompt ADD COLUMN resend_after_prompt_id TEXT;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_queued_prompt_refusal",
+        "ALTER TABLE watch_web_queued_prompt ADD COLUMN refused_at TEXT;
+        ALTER TABLE watch_web_queued_prompt ADD COLUMN refused_prompt_id TEXT;",
+    ),
+    MigrationEntry::new(
+        "create_watch_web_passed_prompt",
+        "CREATE TABLE watch_web_passed_prompt (
+            session_id TEXT PRIMARY KEY NOT NULL,
+            passed_at TEXT NOT NULL
+        );
+        CREATE TRIGGER watch_web_passed_prompt_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_passed_prompt WHERE session_id = OLD.session_id;
+            END;",
     ),
 ];

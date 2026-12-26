@@ -7,6 +7,19 @@ pub(super) const ANOTHER_CLAUDE_SESSION_MESSAGE_PREFIX: &str =
 pub(super) const ANOTHER_PEER_SESSION_MESSAGE_PREFIX: &str =
     "Another peer session sent a message:\n";
 
+/// The prompt a hook sends so that Claude answers messages that reached it without a turn.
+pub(super) const ANSWER_WAITING_MESSAGES: &str = "<armyknife-answer-waiting-messages>The user cancelled a message that was waiting before the messages above, and that kept them from getting a reply. Answer every message above that has no reply yet.</armyknife-answer-waiting-messages>";
+
+/// Whether the text is [`ANSWER_WAITING_MESSAGES`], bare or as a transcript keeps a received one.
+pub(super) fn is_answer_waiting_messages(text: &str) -> bool {
+    let text = text
+        .strip_prefix(ANOTHER_CLAUDE_SESSION_MESSAGE_PREFIX)
+        .unwrap_or(text);
+    let text = without_transport_notice(text).trim();
+    text.starts_with("<armyknife-answer-waiting-messages>")
+        && text.ends_with("</armyknife-answer-waiting-messages>")
+}
+
 pub(super) fn is_peer_message(prompt: Option<&str>) -> bool {
     prompt.is_some_and(|prompt| {
         prompt.starts_with(ANOTHER_CLAUDE_SESSION_MESSAGE_PREFIX)
@@ -17,7 +30,9 @@ pub(super) fn is_peer_message(prompt: Option<&str>) -> bool {
 
 pub(super) fn is_notification_prompt(prompt: Option<&str>) -> bool {
     is_peer_message(prompt)
-        || prompt.is_some_and(|prompt| task_notification_envelope(prompt).is_some())
+        || prompt.is_some_and(|prompt| {
+            is_answer_waiting_messages(prompt) || task_notification_envelope(prompt).is_some()
+        })
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -1,12 +1,21 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use chrono::{TimeDelta, Utc};
 
 use super::ProcessResult;
 use super::side_effects::PromptResender;
+use crate::commands::agent::peer_message::{ANSWER_WAITING_MESSAGES, is_answer_waiting_messages};
 use crate::commands::agent::store::{self, held_prompts};
 use crate::commands::agent::types::{Engine, HookInput, Session};
 use crate::commands::agent::watch_web::{add_queued_prompt_marker, queued_prompt_id};
+
+/// A prompt that passed longer than this before a refusal belongs to an earlier batch. Short, as a
+/// prompt read inside a running turn can be followed by a new batch within seconds.
+const PASSED_WINDOW: TimeDelta = TimeDelta::seconds(1);
+/// A prompt that passes longer than this after a refusal belongs to a later batch. Generous, for
+/// hooks that run slowly.
+const REFUSAL_WINDOW: TimeDelta = TimeDelta::seconds(5);
 
 /// Records that Claude Code is reading a watch-web message, unless the hook has to refuse it.
 ///
@@ -36,6 +45,13 @@ pub(super) fn refuse_prompt(
             {
                 tracing::warn!(
                     event = "agent.hook.watch_web_prompt_resend_request_failed",
+                    session = %session_id,
+                    error = %error,
+                );
+            }
+            if let Err(error) = record_refusal(sessions_dir, input, message_id) {
+                tracing::warn!(
+                    event = "agent.hook.watch_web_prompt_refusal_record_failed",
                     session = %session_id,
                     error = %error,
                 );
@@ -96,6 +112,62 @@ fn send_again(
     })
 }
 
+/// Remembers a refusal that may leave the rest of its batch without a turn. That is not so when a
+/// prompt just passed: the turn it starts covers the rest.
+fn record_refusal(sessions_dir: &Path, input: &HookInput, message_id: &str) -> Result<()> {
+    let session_id = &input.session_id;
+    let now = Utc::now();
+    if held_prompts::last_passed_prompt_at(sessions_dir, session_id)?
+        .is_some_and(|at| now - at <= PASSED_WINDOW)
+    {
+        return Ok(());
+    }
+    let prompt_id = input.prompt_id.as_deref().unwrap_or_default();
+    held_prompts::record_refusal(sessions_dir, session_id, message_id, prompt_id, now)
+}
+
+/// Asks the agent to answer the prompts that reached it without a turn because a cancelled one
+/// was refused ahead of them. Call it for every prompt that passes.
+///
+/// A prompt with a marker is sent again by itself (see [`send_again`]).
+pub(super) fn answer_waiting_messages(
+    sessions_dir: &Path,
+    input: &HookInput,
+    resender: Option<&PromptResender>,
+) {
+    if input.engine != Engine::Claude {
+        return;
+    }
+    let send = || -> Result<()> {
+        let session_id = &input.session_id;
+        let now = Utc::now();
+        let refusals = held_prompts::record_passed_prompt(sessions_dir, session_id, now)?;
+        let prompt = input.prompt.as_deref().unwrap_or_default();
+        if is_answer_waiting_messages(prompt)
+            || prompt.lines().any(|line| queued_prompt_id(line).is_some())
+        {
+            return Ok(());
+        }
+        // Under the same `prompt_id` the running turn reads on by itself.
+        let left_without_turn = refusals.iter().any(|(at, refused_under)| {
+            now - *at <= REFUSAL_WINDOW
+                && input.prompt_id.as_deref() != Some(refused_under.as_str())
+        });
+        if left_without_turn {
+            let resender = resender.context("no way to send the message")?;
+            resender(session_id, ANSWER_WAITING_MESSAGES)?;
+        }
+        Ok(())
+    };
+    if let Err(error) = send() {
+        tracing::warn!(
+            event = "agent.hook.watch_web_answer_request_failed",
+            session = %input.session_id,
+            error = %error,
+        );
+    }
+}
+
 pub(super) fn claim_launch_prompt(sessions_dir: &Path, session: &Session) {
     let Some(launch_id) = session.launch_id.as_deref() else {
         return;
@@ -116,15 +188,16 @@ pub(super) fn claim_launch_prompt(sessions_dir: &Path, session: &Session) {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use chrono::{DateTime, TimeZone, Utc};
+    use chrono::{DateTime, TimeDelta, TimeZone, Utc};
     use indoc::{formatdoc, indoc};
     use rstest::rstest;
 
     use super::super::ProcessResult;
     use super::super::side_effects::SideEffects;
     use super::refuse_prompt;
+    use crate::commands::agent::peer_message::ANSWER_WAITING_MESSAGES;
     use crate::commands::agent::store::{self, held_prompts};
-    use crate::commands::agent::types::{HookEvent, HookInput};
+    use crate::commands::agent::types::{AgentStatus, HookEvent, HookInput};
     use crate::commands::agent::watch_web_user_marker::prefix_message;
     use crate::shared::env_var::EnvVars;
 
@@ -276,11 +349,31 @@ mod tests {
                     Fixture notice.",
                 self.sent_text(message_id)
             };
+            self.submit_prompt(&prompt, prompt_id, delivers)
+        }
+
+        fn submit_prompt(
+            &self,
+            prompt: &str,
+            prompt_id: Option<&str>,
+            delivers: bool,
+        ) -> ProcessResult {
+            self.submit_from(None, prompt, prompt_id, delivers)
+        }
+
+        fn submit_from(
+            &self,
+            agent_id: Option<&str>,
+            prompt: &str,
+            prompt_id: Option<&str>,
+            delivers: bool,
+        ) -> ProcessResult {
             let input: HookInput = serde_json::from_value(serde_json::json!({
                 "session_id": "test-123",
                 "cwd": "/fixture/project",
                 "prompt": prompt,
                 "prompt_id": prompt_id,
+                "agent_id": agent_id,
             }))
             .expect("prompt input should be valid");
             let sends = self.sends.clone();
@@ -403,6 +496,212 @@ mod tests {
         assert_eq!(
             (result, batch.sends()),
             (ProcessResult::PromptCancelled, Vec::new()),
+        );
+    }
+
+    /// A prompt as Claude Code hands it to the hook, under the `prompt_id` of the given turn.
+    #[derive(Clone, Copy)]
+    enum Submitted {
+        /// A message cancelled in watch-web.
+        Cancelled(Option<&'static str>),
+        /// A prompt without a marker, such as an answer to a proposal.
+        Unmarked(Option<&'static str>),
+        /// A prompt of a subagent.
+        Subagent(Option<&'static str>),
+        /// A notification from another session.
+        Notified(Option<&'static str>),
+        /// A watch-web message that still waits.
+        Marked(Option<&'static str>),
+        /// The request for replies itself.
+        Request(Option<&'static str>),
+    }
+
+    fn submit_all(batch: &Batch, prompts: &[Submitted], delivers: bool) {
+        for (index, prompt) in prompts.iter().enumerate() {
+            let second = 10 + u32::try_from(index).expect("index should fit");
+            match *prompt {
+                Submitted::Cancelled(prompt_id) => {
+                    let message_id = format!("fixture-cancelled-{index}");
+                    let id = batch.send(&message_id, second);
+                    batch.cancel(id);
+                    batch.submit(&message_id, prompt_id, delivers);
+                }
+                Submitted::Unmarked(prompt_id) => {
+                    batch.submit_prompt("Fixture answer.", prompt_id, delivers);
+                }
+                Submitted::Subagent(prompt_id) => {
+                    let agent_id = Some("fixture-subagent");
+                    batch.submit_from(agent_id, "Fixture task.", prompt_id, delivers);
+                }
+                Submitted::Notified(prompt_id) => {
+                    batch.submit_prompt(NOTIFICATION, prompt_id, delivers);
+                }
+                Submitted::Marked(prompt_id) => {
+                    let message_id = format!("fixture-waiting-{index}");
+                    batch.send(&message_id, second);
+                    batch.submit(&message_id, prompt_id, delivers);
+                }
+                Submitted::Request(prompt_id) => {
+                    batch.submit_prompt(ANSWER_WAITING_MESSAGES, prompt_id, delivers);
+                }
+            }
+        }
+    }
+
+    fn requests(count: usize) -> Vec<(String, String)> {
+        vec![("test-123".to_owned(), ANSWER_WAITING_MESSAGES.to_owned()); count]
+    }
+
+    use Submitted::{Cancelled, Marked, Notified, Request, Subagent, Unmarked};
+
+    const TURN_1: Option<&str> = Some("fixture-turn-1");
+    const TURN_2: Option<&str> = Some("fixture-turn-2");
+    const TURN_3: Option<&str> = Some("fixture-turn-3");
+
+    /// A notification from another session, which leaves `last_prompted_at` alone.
+    const NOTIFICATION: &str = indoc! {"
+        <peer-message>
+        - From session_id: fixture-peer
+
+        Fixture notice.
+        </peer-message>"};
+
+    #[rstest]
+    // A turn that ends or is interrupted hands over the whole batch, each under its own ID.
+    #[case::starting_a_turn(&[Cancelled(TURN_1), Unmarked(TURN_2), Unmarked(TURN_3)], 1)]
+    #[case::without_prompt_ids(&[Cancelled(None), Unmarked(None)], 1)]
+    #[case::inside_the_running_turn(&[Cancelled(TURN_1), Unmarked(TURN_1), Unmarked(TURN_1)], 0)]
+    #[case::cancelled_at_both_ends(&[Cancelled(TURN_1), Unmarked(TURN_2), Cancelled(TURN_3)], 1)]
+    #[case::cancelled_twice_in_a_row(&[Cancelled(TURN_1), Cancelled(TURN_2), Unmarked(TURN_3)], 1)]
+    #[case::behind_a_prompt_that_passed(
+        &[Unmarked(TURN_1), Cancelled(TURN_2), Unmarked(TURN_3)],
+        0
+    )]
+    #[case::behind_a_notification_that_passed(
+        &[Notified(TURN_1), Cancelled(TURN_2), Unmarked(TURN_3)],
+        0
+    )]
+    #[case::behind_a_prompt_of_a_subagent(
+        &[Subagent(TURN_1), Cancelled(TURN_2), Unmarked(TURN_3)],
+        1
+    )]
+    #[case::a_marked_prompt_passes_first(
+        &[Cancelled(TURN_1), Marked(TURN_1), Unmarked(TURN_2)],
+        0
+    )]
+    #[case::the_request_itself(&[Cancelled(TURN_1), Request(TURN_2), Unmarked(TURN_3)], 0)]
+    fn prompt_without_a_marker_behind_a_cancelled_one_asks_for_replies_once(
+        #[case] prompts: &[Submitted],
+        #[case] expected: usize,
+    ) {
+        let batch = Batch::new();
+
+        submit_all(&batch, prompts, true);
+
+        assert_eq!(batch.sends(), requests(expected));
+    }
+
+    #[rstest]
+    fn failing_to_ask_for_replies_lets_the_prompt_pass() {
+        let batch = Batch::new();
+        batch.submit("fixture-cancelled", TURN_1, false);
+
+        let results = (
+            batch.submit_prompt("Fixture answer.", TURN_2, false),
+            batch.submit_prompt("Fixture answer.", TURN_3, false),
+        );
+
+        assert_eq!(
+            (results, batch.sends()),
+            (
+                (ProcessResult::SessionSaved, ProcessResult::SessionSaved),
+                requests(1),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::recent(TimeDelta::seconds(2), 1)]
+    #[case::old(TimeDelta::seconds(6), 0)]
+    fn only_a_recent_refusal_asks_for_replies(#[case] age: TimeDelta, #[case] expected: usize) {
+        let batch = Batch::new();
+        held_prompts::record_refusal(
+            batch.sessions_dir.path(),
+            "test-123",
+            "fixture-cancelled",
+            "fixture-turn-1",
+            Utc::now() - age,
+        )
+        .expect("refusal should be recorded");
+
+        batch.submit_prompt("Fixture answer.", TURN_2, true);
+
+        assert_eq!(batch.sends(), requests(expected));
+    }
+
+    #[rstest]
+    fn prompt_that_passed_seconds_before_does_not_cover_a_refusal() {
+        let batch = Batch::new();
+        batch.submit_prompt("Fixture answer.", TURN_1, true);
+        held_prompts::record_passed_prompt(
+            batch.sessions_dir.path(),
+            "test-123",
+            Utc::now() - TimeDelta::seconds(3),
+        )
+        .expect("passed prompt should be recorded");
+
+        submit_all(&batch, &[Cancelled(TURN_2), Unmarked(TURN_3)], true);
+
+        assert_eq!(batch.sends(), requests(1));
+    }
+
+    #[rstest]
+    fn deleting_a_session_forgets_when_its_prompt_passed() {
+        let batch = Batch::new();
+        batch.submit_prompt("Fixture answer.", TURN_1, true);
+        let dir = batch.sessions_dir.path();
+        let passed = || {
+            held_prompts::last_passed_prompt_at(dir, "test-123")
+                .expect("passed prompt should load")
+                .is_some()
+        };
+        let before = passed();
+
+        store::delete_session_from_with_storage(dir, "test-123", None)
+            .expect("session should be deleted");
+
+        assert_eq!((before, passed()), (true, false));
+    }
+
+    #[rstest]
+    fn request_for_replies_leaves_the_session_as_a_peer_message_does() {
+        let batch = Batch::new();
+        batch.submit_prompt("Fixture answer.", TURN_1, true);
+        let status = AgentStatus {
+            kind: "work_finished".to_string(),
+            note: "Example completion.".to_string(),
+            set_at: None,
+            wait: None,
+        };
+        let prompted_at = Utc
+            .with_ymd_and_hms(2026, 1, 2, 3, 4, 5)
+            .single()
+            .expect("time should be valid");
+        store::update_session_in(batch.sessions_dir.path(), "test-123", |session| {
+            session.agent_status = Some(status.clone());
+            session.last_prompted_at = Some(prompted_at);
+            true
+        })
+        .expect("session should be updated");
+
+        batch.submit_prompt(ANSWER_WAITING_MESSAGES, TURN_2, true);
+
+        let session = store::load_session_from(batch.sessions_dir.path(), "test-123")
+            .expect("session should load")
+            .expect("session should exist");
+        assert_eq!(
+            (session.agent_status, session.last_prompted_at),
+            (Some(status), Some(prompted_at)),
         );
     }
 

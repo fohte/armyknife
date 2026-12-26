@@ -1,7 +1,8 @@
 use serde_json::Value;
 
 use crate::commands::agent::peer_message::{
-    ExtractedPeerMessage, extract_peer_message, task_notification_envelope,
+    ExtractedPeerMessage, extract_peer_message, is_answer_waiting_messages,
+    task_notification_envelope,
 };
 
 use super::super::action_event;
@@ -65,7 +66,7 @@ fn classify_inbound_with_tags(
     }
 
     let tagged = tagged_body(text);
-    if tagged.is_some_and(|(tag, _)| is_hidden_tag(tag)) {
+    if tagged.is_some_and(|(tag, _)| is_hidden_tag(tag)) || is_answer_waiting_messages(text) {
         return MessageKind::Hidden;
     }
     if let Some(report) = subagent_report(record) {
