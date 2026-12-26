@@ -374,54 +374,60 @@ fn restore_missing_session(
     pane_info: &PaneInfoWithPid,
     tmux_info: &TmuxInfo,
 ) -> Result<()> {
+    // The ID wins over the state file, which can carry a wrongly guessed engine.
+    let engine = Engine::from_session_id(&pane_session.session_id).or(pane_session.engine);
     let cwd = PathBuf::from(&pane_info.pane_current_path);
     let initialized =
         session_init::load_or_capture(sessions_dir, &pane_session.session_id, &cwd, |_| ())?;
     let now = Utc::now();
-    let mut session = initialized.existing_session.unwrap_or_else(|| Session {
-        launch_id: None,
-        archived_at: None,
-        pr_context: None,
-        created_pr_urls: Vec::new(),
-        crit_urls: Vec::new(),
-        crit_not_waiting_urls: Default::default(),
-        web_uis: Vec::new(),
-        pending_human_review_ids: Default::default(),
-        session_id: pane_session.session_id.clone(),
-        cwd,
-        transcript_path: None,
-        tty: None,
-        tmux_info: None,
-        status: SessionStatus::Paused,
-        agent_status: None,
-        agent_status_clear_pending: false,
-        created_at: now,
-        updated_at: now,
-        last_prompted_at: None,
-        last_message: None,
-        current_tool: None,
-        current_tool_name: None,
-        label: None,
-        work_type: pane_session.work_type.clone(),
-        vibe_enabled: false,
-        launched_with_vibe: pane_session.launched_with_vibe,
-        work_type_pinned: false,
-        child_launch: Default::default(),
-        ancestor_session_ids: pane_session.ancestor_session_ids.clone(),
-        pending_bg_task_ids: Default::default(),
-        pending_agent_task_ids: Default::default(),
-        pending_permission_agent_ids: Default::default(),
-        status_after_permission: None,
-        pending_permission_request_ids: Default::default(),
-        read_at: None,
-        sweep_signaled: false,
-        stop_blocked_by_armyknife: false,
-        prompt_id: None,
-        engine: pane_session.engine.unwrap_or(Engine::Claude),
-        model: None,
-        effort: None,
-        persistent_skill: None,
-    });
+    let mut session = match (initialized.existing_session, engine) {
+        (Some(session), _) => session,
+        (None, Some(engine)) => Session {
+            launch_id: None,
+            archived_at: None,
+            pr_context: None,
+            created_pr_urls: Vec::new(),
+            crit_urls: Vec::new(),
+            crit_not_waiting_urls: Default::default(),
+            web_uis: Vec::new(),
+            pending_human_review_ids: Default::default(),
+            session_id: pane_session.session_id.clone(),
+            cwd,
+            transcript_path: None,
+            tty: None,
+            tmux_info: None,
+            status: SessionStatus::Paused,
+            agent_status: None,
+            agent_status_clear_pending: false,
+            created_at: now,
+            updated_at: now,
+            last_prompted_at: None,
+            last_message: None,
+            current_tool: None,
+            current_tool_name: None,
+            label: None,
+            work_type: pane_session.work_type.clone(),
+            vibe_enabled: false,
+            launched_with_vibe: pane_session.launched_with_vibe,
+            work_type_pinned: false,
+            child_launch: Default::default(),
+            ancestor_session_ids: pane_session.ancestor_session_ids.clone(),
+            pending_bg_task_ids: Default::default(),
+            pending_agent_task_ids: Default::default(),
+            pending_permission_agent_ids: Default::default(),
+            status_after_permission: None,
+            pending_permission_request_ids: Default::default(),
+            read_at: None,
+            sweep_signaled: false,
+            stop_blocked_by_armyknife: false,
+            prompt_id: None,
+            engine,
+            model: None,
+            effort: None,
+            persistent_skill: None,
+        },
+        (None, None) => anyhow::bail!("cannot tell which engine the session belongs to"),
+    };
 
     let mut changed = session.restore_from_archive();
     if !matches!(session.status, SessionStatus::Paused | SessionStatus::Ended) {
@@ -593,6 +599,63 @@ mod tests {
                 TMUX_SESSION_OPTION.to_string(),
                 "fixture-session".to_string(),
             ]]
+        );
+    }
+
+    #[rstest]
+    #[case::codex_id_without_saved_engine(
+        "00000000-0000-7000-8000-000000000001",
+        None,
+        Some(Engine::Codex)
+    )]
+    #[case::codex_id_over_saved_engine(
+        "00000000-0000-7000-8000-000000000001",
+        Some(Engine::Claude),
+        Some(Engine::Codex)
+    )]
+    #[case::unknown_engine("fixture-session", None, None)]
+    fn recreates_a_missing_record_only_with_a_known_engine(
+        sessions_dir: TempDir,
+        restored_pane_session: RestoredPaneSession,
+        restored_pane_info: PaneInfoWithPid,
+        restored_tmux_info: TmuxInfo,
+        #[case] session_id: &str,
+        #[case] saved_engine: Option<Engine>,
+        #[case] expected_engine: Option<Engine>,
+    ) {
+        let pane_session = RestoredPaneSession {
+            session_id: session_id.to_string(),
+            engine: saved_engine,
+            ..restored_pane_session
+        };
+
+        let plan = prepare_restored_pane(
+            sessions_dir.path(),
+            &pane_session,
+            &restored_pane_info,
+            &restored_tmux_info,
+            Ok(None),
+        );
+        let engine = store::load_session_from(sessions_dir.path(), session_id)
+            .expect("session should load")
+            .map(|session| session.engine);
+
+        let expected_warnings = match expected_engine {
+            Some(_) => Vec::new(),
+            None => vec![RestoreWarning::SessionRecordRestoreFailed(
+                "cannot tell which engine the session belongs to".to_string(),
+            )],
+        };
+        assert_eq!(
+            (plan, engine),
+            (
+                PaneRestorePlan {
+                    commands: restore_pane_commands("%9", session_id),
+                    pause_candidate: None,
+                    warnings: expected_warnings,
+                },
+                expected_engine,
+            ),
         );
     }
 
