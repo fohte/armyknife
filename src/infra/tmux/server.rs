@@ -357,6 +357,31 @@ fn capture_pane_for_socket_result_with(
     ))
 }
 
+/// Returns a pane's current `session:window.pane` position on its recorded server.
+pub(crate) fn pane_location_for_socket(socket_path: Option<&str>, pane_id: &str) -> Option<String> {
+    pane_location_for_socket_with(socket_path, pane_id, super::run_tmux_output)
+}
+
+fn pane_location_for_socket_with(
+    socket_path: Option<&str>,
+    pane_id: &str,
+    run_tmux_output: impl FnOnce(&[OsString]) -> super::Result<String>,
+) -> Option<String> {
+    run_tmux_output(&socket_command_args(
+        socket_path,
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            pane_id,
+            "#{session_name}:#{window_index}.#{pane_index}",
+        ],
+    ))
+    .ok()
+    // `display-message` succeeds with empty fields for a missing pane.
+    .filter(|location| !location.starts_with(':'))
+}
+
 /// Sends keys to a pane on its recorded server.
 pub fn send_keys_for_socket(socket_path: Option<&str>, pane_id: &str, keys: &str) -> Result<()> {
     send_keys_sequence_for_socket(socket_path, pane_id, &[keys])
@@ -561,6 +586,51 @@ mod tests {
                     "-t".to_owned(),
                     "%47".to_owned(),
                 ]),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::live_pane(Ok("sample:2.1"), Some("sample:2.1"))]
+    #[case::missing_pane(Ok(":."), None)]
+    #[case::tmux_failure(Err("fixture tmux failure"), None)]
+    fn pane_location_is_read_from_the_recorded_socket(
+        #[case] output: std::result::Result<&str, &str>,
+        #[case] expected: Option<&str>,
+    ) {
+        let mut actual_args = None;
+        let location = pane_location_for_socket_with(
+            Some("/tmp/armyknife-test/private.sock"),
+            "%47",
+            |args| {
+                actual_args = Some(
+                    args.iter()
+                        .map(|arg| arg.to_string_lossy().into_owned())
+                        .collect::<Vec<_>>(),
+                );
+                output
+                    .map(str::to_owned)
+                    .map_err(|error| super::super::TmuxError::Internal(error.to_owned()))
+            },
+        );
+
+        assert_eq!(
+            (location.as_deref(), actual_args),
+            (
+                expected,
+                Some(
+                    [
+                        "-S",
+                        "/tmp/armyknife-test/private.sock",
+                        "display-message",
+                        "-p",
+                        "-t",
+                        "%47",
+                        "#{session_name}:#{window_index}.#{pane_index}",
+                    ]
+                    .map(str::to_owned)
+                    .to_vec()
+                ),
             ),
         );
     }

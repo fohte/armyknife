@@ -10,7 +10,8 @@ function isPaneSnapshot(value: unknown): value is PaneSnapshotData {
     'content' in value &&
     typeof value.content === 'string' &&
     'capturedAt' in value &&
-    typeof value.capturedAt === 'string'
+    typeof value.capturedAt === 'string' &&
+    (!('location' in value) || typeof value.location === 'string')
   )
 }
 

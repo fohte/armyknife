@@ -9,6 +9,9 @@ use super::{ActionState, ApiError, load_session, require_tmux, run_blocking};
 pub(super) struct PaneSnapshotResponse {
     content: String,
     captured_at: String,
+    /// `session:window.pane` as tmux reports it at capture time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    location: Option<String>,
 }
 
 pub(super) async fn get_pane_snapshot(
@@ -18,11 +21,16 @@ pub(super) async fn get_pane_snapshot(
     let session = load_session(state.clone(), id).await?;
     let tmux_info = require_tmux(&session)?.clone();
     let runtime = state.runtime;
-    let content = run_blocking(move || runtime.capture_pane(&tmux_info)).await?;
+    let (content, location) = run_blocking(move || {
+        let content = runtime.capture_pane(&tmux_info)?;
+        Ok((content, runtime.pane_location(&tmux_info)))
+    })
+    .await?;
     let captured_at = chrono::Utc::now().to_rfc3339();
 
     Ok(Json(PaneSnapshotResponse {
         content,
         captured_at,
+        location,
     }))
 }

@@ -482,6 +482,7 @@ mod tests {
         retry_resume_before_generation_check: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         pane_snapshot: Mutex<Option<String>>,
         pane_snapshot_error: Mutex<Option<String>>,
+        pane_location: Mutex<Option<String>>,
         pane_has_agent_process: Mutex<bool>,
         pane_command_matches: Mutex<bool>,
         close_error: Mutex<Option<FakeCloseFailure>>,
@@ -529,6 +530,7 @@ mod tests {
                 retry_resume_before_generation_check: Mutex::new(None),
                 pane_snapshot: Mutex::new(None),
                 pane_snapshot_error: Mutex::new(None),
+                pane_location: Mutex::new(None),
                 pane_has_agent_process: Mutex::new(true),
                 pane_command_matches: Mutex::new(true),
                 close_error: Mutex::new(None),
@@ -792,6 +794,15 @@ mod tests {
                 .unwrap()
                 .clone()
                 .ok_or_else(|| anyhow::anyhow!("pane snapshot is not configured"))
+        }
+
+        fn pane_location(&self, tmux_info: &TmuxInfo) -> Option<String> {
+            self.calls.lock().unwrap().push(json!({
+                "kind": "pane-location",
+                "paneId": tmux_info.pane_id,
+                "socketPath": tmux_info.socket_path,
+            }));
+            self.pane_location.lock().unwrap().clone()
         }
 
         fn send_claude_escape_if_agent_is_running(
@@ -1184,6 +1195,10 @@ mod tests {
 
         fn set_pane_snapshot(&self, snapshot: &str) {
             *self.runtime.pane_snapshot.lock().unwrap() = Some(snapshot.to_string());
+        }
+
+        fn set_pane_location(&self, location: &str) {
+            *self.runtime.pane_location.lock().unwrap() = Some(location.to_string());
         }
 
         fn set_pane_snapshot_error(&self, error: &str) {
