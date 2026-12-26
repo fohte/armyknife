@@ -33,6 +33,7 @@ mod session_store_watcher;
 mod sessions;
 mod shutdown_signal;
 mod stale_session_cleanup;
+mod tq_tasks;
 mod until_done;
 mod usage;
 mod web_ui_proxy;
@@ -678,6 +679,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         .merge(directories::router())
         .merge(model_options::router())
         .merge(repository_labels::router())
+        .merge(tq_tasks::router())
         .merge(events::router(
             read_store,
             enrichment_updates,

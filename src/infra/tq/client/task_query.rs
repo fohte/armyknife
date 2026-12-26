@@ -4,8 +4,8 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 
 use super::{
-    Result, SessionTasks, TqError, TqTaskSearchResult, TqTaskSummary, parse_session_list,
-    parse_task_list, run_tq_command,
+    Result, SessionTasks, TqError, TqOpenTasks, TqTaskSearchResult, TqTaskSummary,
+    parse_session_list, parse_task_list, run_tq_command,
 };
 
 const SESSION_LIST_ARGS: &[&str] = &["session", "list", "--limit", "unlimited"];
@@ -22,6 +22,20 @@ const TASK_LIST_ARGS: &[&str] = &[
     "priority",
 ];
 const TASK_SEARCH_ARGS: &[&str] = &["task", "search"];
+const OPEN_TASK_LIST_ARGS: &[&str] = &[
+    "task",
+    "list",
+    "--context",
+    "all",
+    "--status",
+    "todo",
+    "--sort-by",
+    "updated",
+    "--order",
+    "desc",
+    "--limit",
+    "50",
+];
 
 /// Keep variable query parameters below common reverse-proxy request-line
 /// limits while reserving space for the endpoint and fixed filters.
@@ -63,6 +77,22 @@ pub(super) fn build_task_list_args(task_ids: &[String]) -> Vec<String> {
     args.push("--ids".to_string());
     args.push(task_ids.join(","));
     args
+}
+
+pub(super) fn build_open_task_list_args(filter: &TqOpenTasks) -> Vec<String> {
+    let mut args: Vec<String> = OPEN_TASK_LIST_ARGS.iter().map(|s| s.to_string()).collect();
+    match filter {
+        TqOpenTasks::All => {}
+        // Joined with `=` so that text starting with `-` is not read as a flag.
+        TqOpenTasks::Matching(text) => args.push(format!("--q={text}")),
+        TqOpenTasks::Numbered(number) => args.extend(["--ids".to_string(), number.to_string()]),
+    }
+    args
+}
+
+pub(super) fn run_open_task_list(args: &[String]) -> Result<Vec<TqTaskSummary>> {
+    let output = run_tq_command(args)?;
+    parse_task_list(&String::from_utf8_lossy(&output.stdout))
 }
 
 pub(super) fn build_task_search_args(query: &str) -> Vec<String> {
@@ -413,6 +443,33 @@ mod tests {
                 "--ids",
                 "task-one,task-two",
             ],
+        );
+    }
+
+    #[rstest]
+    #[case::all(TqOpenTasks::All, &[])]
+    #[case::text(TqOpenTasks::Matching("sample query".to_string()), &["--q=sample query"])]
+    #[case::option_like_text(TqOpenTasks::Matching("-foo".to_string()), &["--q=-foo"])]
+    #[case::number(TqOpenTasks::Numbered(12), &["--ids", "12"])]
+    fn builds_open_task_list_args(#[case] filter: TqOpenTasks, #[case] filter_args: &[&str]) {
+        let base: &[&str] = &[
+            "task",
+            "list",
+            "--context",
+            "all",
+            "--status",
+            "todo",
+            "--sort-by",
+            "updated",
+            "--order",
+            "desc",
+            "--limit",
+            "50",
+        ];
+
+        assert_eq!(
+            build_open_task_list_args(&filter),
+            [base, filter_args].concat(),
         );
     }
 
