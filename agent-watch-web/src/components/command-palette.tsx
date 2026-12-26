@@ -34,6 +34,7 @@ type CommandPaletteProps = CommandPaletteActionHandlers & {
   initialActionItemId?: string
   initialSheetItemId?: string
   initialPickedItemId?: string
+  openSessionId?: string | undefined
   mobile?: boolean
   pendingFocusSessionId?: string | null
 }
@@ -61,6 +62,7 @@ export function CommandPalette({
   initialActionItemId,
   initialSheetItemId,
   initialPickedItemId,
+  openSessionId,
   mobile = false,
   pendingFocusSessionId = null,
   onClose,
@@ -94,9 +96,15 @@ export function CommandPalette({
   const groups = useMemo(
     () =>
       picked === null
-        ? buildCommandPaletteGroups(sessions, query, scope, recentSessionIds)
+        ? buildCommandPaletteGroups(
+            sessions,
+            query,
+            scope,
+            recentSessionIds,
+            openSessionId,
+          )
         : buildPickedSessionGroups(sessions, picked.item, query),
-    [picked, query, recentSessionIds, scope, sessions],
+    [openSessionId, picked, query, recentSessionIds, scope, sessions],
   )
   const items = groups.flatMap((group) => group.items)
   const shortcut = getCommandPaletteShortcut(navigator.platform)
@@ -117,7 +125,7 @@ export function CommandPalette({
       onOpenSessionBeside,
       onLater,
       onOpenInTerminal,
-      onRunCommand,
+      onRunCommand: runCommand,
     },
   })
   const inputLabel =
@@ -159,6 +167,14 @@ export function CommandPalette({
       ?.scrollIntoView({ block: 'nearest' })
   }, [activeIndex, picked])
 
+  function runCommand(command: Extract<PaletteItem, { type: 'command' }>) {
+    if (command.closeSessionId !== undefined) {
+      onCloseSession(command.closeSessionId)
+      return
+    }
+    onRunCommand(command)
+  }
+
   function activate(item: PaletteItem | undefined) {
     if (item === undefined) return
     if (item.type === 'session') {
@@ -166,7 +182,7 @@ export function CommandPalette({
       return
     }
     if (item.type === 'command') {
-      onRunCommand(item)
+      runCommand(item)
       return
     }
     setPicked({ item, back: { query, scope } })
@@ -186,6 +202,7 @@ export function CommandPalette({
       query,
       scope,
       recentSessionIds,
+      openSessionId,
     )
       .flatMap((group) => group.items)
       .findIndex((item) => item.id === picked.item.id)

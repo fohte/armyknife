@@ -5,7 +5,7 @@ import { Button } from '@fohte/ui/button'
 import { X } from 'lucide-react'
 
 import { MobileSheet } from '#components/mobile-sheet'
-import { getSessionCloseCopy } from '#session-close-copy'
+import { getSessionCloseState } from '#session-close-copy'
 import { sessionRowStatusClassName } from '#session-row-status'
 import type { Session } from '#types'
 
@@ -20,8 +20,7 @@ export function SessionRowActionsSheet({
   onCloseSession,
   onCancel,
 }: SessionRowActionsSheetProps) {
-  const state =
-    session.category === 'done' ? 'Done' : getSessionCloseCopy(session).state
+  const state = getSessionCloseState(session)
 
   return (
     <MobileSheet

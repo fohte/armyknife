@@ -47,6 +47,15 @@ export function AppWorkspace({
     state.newSessionMode !== 'form' && state.conversationOpen
       ? state.selectedSession
       : undefined
+  // Unlike `openSession`, this includes the conversation a desktop shows beside
+  // the Inbox list.
+  const shownSession =
+    state.newSessionMode !== 'form' &&
+    state.itemPane?.type !== 'item' &&
+    state.itemPane?.type !== 'empty' &&
+    (!state.isMobile || state.showMobileConversation)
+      ? state.selectedSession
+      : undefined
   // A desktop gives an open conversation or new session form the whole width.
   const inboxHidden = !state.isMobile && isInboxListHidden(state)
   const navFolds = useNavFolds(state.sessions, openSession?.id, state.loaded)
@@ -310,6 +319,7 @@ export function AppWorkspace({
             }}
             recentSessionIds={state.recentSessionIds}
             sessions={state.sessions}
+            openSessionId={shownSession?.id}
             pendingFocusSessionId={state.pendingFocusSessionId}
             mobile={state.isMobile}
           />

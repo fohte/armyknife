@@ -174,6 +174,30 @@ export const SearchShowsMatchingDestinations: Story = {
   args: { initialQuery: 'notification' },
 }
 
+export const OpenSessionCanBeClosedAfterAsking: Story = {
+  name: 'Close this session says it asks before closing the open conversation',
+  args: { initialQuery: '>close', openSessionId: 'session-review' },
+}
+
+export const OpenDoneSessionClosesWithoutAsking: Story = {
+  name: 'Close this session on a Done conversation does not say it asks',
+  args: { initialQuery: '>close', openSessionId: 'session-docs' },
+}
+
+export const EndedSessionCannotBeClosed: Story = {
+  name: 'Close this session is absent while the open conversation has ended',
+  args: {
+    initialQuery: '>close',
+    openSessionId: 'session-review',
+    sessions: sessions.map((session) => ({ ...session, isEnded: true })),
+  },
+}
+
+export const NoConversationIsOpen: Story = {
+  name: 'Close this session is absent while no conversation is open',
+  args: { initialQuery: '>close' },
+}
+
 export const TaskScopeShowsMatchingTasks: Story = {
   name: 'The task scope shows matching tq tasks',
   args: { initialQuery: '#notification' },

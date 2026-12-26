@@ -4,7 +4,10 @@ import { useCallback, useRef, useState } from 'react'
 import { type AsyncAction, useAsyncActionStarter } from '#async-action-feedback'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import { clearSessionAttachments } from '#components/use-composer-message'
-import { isLivingDirectChildOf } from '#session-child-state'
+import {
+  closesWithoutAsking,
+  isLivingDirectChildOf,
+} from '#session-child-state'
 import {
   canDiscardWorktrees,
   type CloseWorktreeChecks,
@@ -278,10 +281,7 @@ export function useSessionClose({
         (candidate) => candidate.id === sessionId,
       )
       if (session === undefined) return
-      const hasLivingChildren = sessionsRef.current.some((candidate) =>
-        isLivingDirectChildOf(candidate, session.id),
-      )
-      if (session.category === 'done' && !hasLivingChildren) {
+      if (closesWithoutAsking(session, sessionsRef.current)) {
         closeDoneSession(sessionId)
       } else {
         setConfirmationSessionId(sessionId)

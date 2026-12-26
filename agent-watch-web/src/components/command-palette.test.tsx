@@ -767,6 +767,42 @@ it('requests closing the highlighted session from its actions submenu', async ()
   expect(onCloseSession.mock.calls).toEqual([['session-alerts']])
 })
 
+it.each([
+  {
+    state: 'needs an answer',
+    category: 'needs_action' as const,
+    subtitle: 'Review notification settings · Question · Asks before closing',
+  },
+  {
+    state: 'is Done',
+    category: 'done' as const,
+    subtitle: 'Review notification settings · Done',
+  },
+])(
+  'shows what closing does when the open session $state',
+  ({ category, subtitle }) => {
+    renderPalette({
+      sessions: [{ ...session, category }],
+      openSessionId: session.id,
+      initialQuery: '>close',
+    })
+
+    expect(
+      Array.from(container.querySelectorAll('.command-palette-item')).map(
+        (row) => ({
+          title: row.querySelector('strong')?.textContent,
+          subtitle:
+            row.querySelector('.command-palette-item-subtitle')?.textContent ??
+            null,
+        }),
+      ),
+    ).toEqual([
+      { title: 'Close this session', subtitle },
+      { title: 'Close all done', subtitle: null },
+    ])
+  },
+)
+
 it('uses the server restart capability and confirms the restart with Enter', async () => {
   const fetchMock = vi.fn<typeof fetch>(() =>
     Promise.resolve(actionsResponse(true)),

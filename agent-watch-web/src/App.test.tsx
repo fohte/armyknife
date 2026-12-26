@@ -8092,6 +8092,102 @@ it('shows and runs Close in a Done conversation header', async () => {
   })
 })
 
+it.each([
+  {
+    outcome: 'asks before closing',
+    category: 'later' as const,
+    sectionToggle: '.later-collapsed-row',
+    expected: { confirmationOpen: true, closeUrls: [] },
+  },
+  {
+    outcome: 'closes without asking',
+    category: 'done' as const,
+    sectionToggle: '.done-toggle',
+    expected: {
+      confirmationOpen: false,
+      closeUrls: ['/api/sessions/session-open/close'],
+    },
+  },
+])(
+  '$outcome a $category conversation shown beside the list from the command palette',
+  async ({ category, sectionToggle, expected }) => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(mockSessionActionFetch)
+    vi.stubGlobal('fetch', fetchMock)
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [session('session-open', 'Open work', category)],
+    })
+    clickButton(sectionToggle)
+    clickButton('[data-session-row]')
+    await act(async () => {
+      await flushAsyncState()
+    })
+
+    act(() => {
+      dispatchKey(window, 'k', { ctrlKey: true })
+    })
+    const input = container.querySelector<HTMLInputElement>(
+      '[aria-label="Jump to a session, tq task or project, or type > for commands"]',
+    )
+    if (input === null) throw new Error('Palette input was not rendered')
+    await act(async () => {
+      await userEvent.type(input, '>Close this session')
+      await userEvent.keyboard('{Enter}')
+      await flushAsyncState()
+    })
+
+    const snapshot = () => ({
+      confirmationOpen:
+        document.querySelector('.session-close-confirmation') !== null,
+      closeUrls: fetchMock.mock.calls
+        .map(([request]) => requestUrl(request))
+        .filter((url) => url.endsWith('/close')),
+    })
+    expect(snapshot()).toEqual(expected)
+  },
+)
+
+it('does not offer Close this session on an Inbox item screen', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>().mockImplementation(mockSessionActionFetch),
+  )
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-item', 'Answer a question', 'needs_action')],
+  })
+  clickButton('[data-session-row]')
+  await act(async () => {
+    await flushAsyncState()
+  })
+
+  act(() => {
+    dispatchKey(window, 'k', { ctrlKey: true })
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Jump to a session, tq task or project, or type > for commands"]',
+  )
+  if (input === null) throw new Error('Palette input was not rendered')
+  await act(async () => {
+    await userEvent.type(input, '>close')
+  })
+
+  const snapshot = () => ({
+    itemPaneOpen: container.querySelector('.inbox-item-pane') !== null,
+    commands: Array.from(
+      container.querySelectorAll('.command-palette-item strong'),
+    ).map((title) => title.textContent),
+  })
+  expect(snapshot()).toEqual({
+    itemPaneOpen: true,
+    commands: ['Close all done'],
+  })
+})
+
 it('does not start a second close batch while the first is pending', async () => {
   const closeRequest = {
     resolve: null as ((response: Response) => void) | null,
