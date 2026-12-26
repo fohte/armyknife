@@ -6152,6 +6152,8 @@ mod tests {
         Write(SessionStatus),
         /// A record saved without the status to return to.
         ForgetStatusAfterPermission,
+        /// A session the user has not read.
+        ForgetReadAt,
     }
 
     #[derive(Clone, Copy)]
@@ -6200,6 +6202,13 @@ mod tests {
         SessionStatus::Running,
         Some("agent-a"),
         &[ASK_A, Step::IdlePrompt],
+        SessionStatus::Stopped,
+        false
+    )]
+    #[case::idle_prompt_while_waiting_and_unread(
+        SessionStatus::Running,
+        Some("agent-a"),
+        &[Step::ForgetReadAt, ASK_A, Step::IdlePrompt],
         SessionStatus::Stopped,
         false
     )]
@@ -6340,6 +6349,13 @@ mod tests {
                 Step::ForgetStatusAfterPermission => {
                     store::update_session_in(sessions_dir, session_id, |session| {
                         session.status_after_permission = None;
+                        true
+                    })
+                    .expect("record should be written");
+                }
+                Step::ForgetReadAt => {
+                    store::update_session_in(sessions_dir, session_id, |session| {
+                        session.read_at = None;
                         true
                     })
                     .expect("record should be written");
@@ -6530,7 +6546,7 @@ mod tests {
         "{}",
         ReadAt::Kept
     )]
-    fn only_a_completed_turn_makes_a_session_unread(
+    fn read_at_changes_only_on_completion_interruption_or_resume(
         #[case] initial_status: Option<SessionStatus>,
         #[case] initially_read: bool,
         #[case] event: HookEvent,
