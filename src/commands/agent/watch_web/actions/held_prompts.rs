@@ -302,11 +302,11 @@ pub(super) async fn send_now(
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let (_, prompt) = load_for_send_now(&state, &sessions_dir, &id, &message_id).await?;
-    if prompt.hold == Some(WatchWebPromptHold::Held) {
+    if prompt.hold.is_some_and(WatchWebPromptHold::is_held) {
         let guard = lock_session_action(&state.session_action_locks, &id).await;
         let (session, prompt) = load_for_send_now(&state, &sessions_dir, &id, &message_id).await?;
         match prompt.hold {
-            Some(WatchWebPromptHold::Held) => {
+            Some(WatchWebPromptHold::Held | WatchWebPromptHold::HeldAfterFailedTurn) => {
                 let delivered = deliver(
                     sessions_dir,
                     state.runtime,

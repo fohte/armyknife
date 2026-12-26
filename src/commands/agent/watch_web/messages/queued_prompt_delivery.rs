@@ -104,6 +104,7 @@ mod tests {
             queued_prompt_id: prompt.message_id.clone(),
             undelivered: false,
             when_idle: false,
+            turn_failed: false,
             from: None,
             timestamp: None,
         }
@@ -155,6 +156,7 @@ mod tests {
                 queued_prompt_id: Some("fixture-message-id".to_owned()),
                 undelivered: expected,
                 when_idle: false,
+                turn_failed: false,
                 from: None,
                 timestamp: None,
             }],
@@ -182,6 +184,7 @@ mod tests {
                 queued_prompt_id: Some("fixture-message-id".to_owned()),
                 undelivered: false,
                 when_idle: false,
+                turn_failed: false,
                 from: None,
                 timestamp: None,
             }],

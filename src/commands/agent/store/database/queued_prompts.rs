@@ -37,6 +37,7 @@ impl WatchWebQueuedPrompt {
             self.hold,
             Some(
                 WatchWebPromptHold::Held
+                    | WatchWebPromptHold::HeldAfterFailedTurn
                     | WatchWebPromptHold::Undelivered
                     | WatchWebPromptHold::Cancelled
             )
@@ -331,7 +332,7 @@ pub(super) fn query_queued_prompts(
 ) -> Result<Vec<WatchWebQueuedPrompt>> {
     super::validate_session_id(session_id)?;
     let mut statement = connection.prepare(
-        "SELECT id, message_id, content, attachments, action_event_kind, action_event_data, resolved, receiver_pid, sent_at, hold_state
+        "SELECT id, message_id, content, attachments, action_event_kind, action_event_data, resolved, receiver_pid, sent_at, hold_state, awaiting_turn
          FROM watch_web_queued_prompt
          WHERE session_id = ?1 AND (?2 OR hold_state IS NOT 'cancelled')",
     )?;
@@ -347,6 +348,7 @@ pub(super) fn query_queued_prompts(
             row.get::<_, Option<u32>>(7)?,
             row.get::<_, String>(8)?,
             row.get::<_, Option<String>>(9)?,
+            row.get::<_, bool>(10)?,
         ))
     })?;
     let mut prompts = rows
@@ -362,8 +364,15 @@ pub(super) fn query_queued_prompts(
                 receiver_pid,
                 sent_at,
                 hold_state,
+                awaiting_turn,
             ) = row?;
-            let hold = WatchWebPromptHold::from_db_value(hold_state)?;
+            let hold = match WatchWebPromptHold::from_db_value(hold_state)? {
+                // On other rows `awaiting_turn` only spaces deliveries.
+                Some(WatchWebPromptHold::Held) if awaiting_turn => {
+                    Some(WatchWebPromptHold::HeldAfterFailedTurn)
+                }
+                hold => hold,
+            };
             Ok(WatchWebQueuedPrompt {
                 id,
                 message_id,

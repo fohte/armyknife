@@ -139,15 +139,26 @@ export function UserWithContent({
   const commandResult = userCommandResult(message)
   const unread = isUnread(message)
   const time = formatMessageTime(message.timestamp, now)
-  const label = waits
-    ? 'You · Sends when idle'
-    : queued
-      ? unread
-        ? 'You · Queued'
-        : 'You'
-      : message.from != null && message.from !== ''
-        ? `From ${message.from}`
-        : 'You'
+  const label = waits ? (
+    message.type === 'queued_user' && message.turnFailed === true ? (
+      // One element, since the name row puts a gap between its children.
+      <span>
+        You · <span className="chat-held-not-sent">Not sent yet</span>
+      </span>
+    ) : (
+      'You · Sends when idle'
+    )
+  ) : queued ? (
+    unread ? (
+      'You · Queued'
+    ) : (
+      'You'
+    )
+  ) : message.from != null && message.from !== '' ? (
+    `From ${message.from}`
+  ) : (
+    'You'
+  )
   const messageId = 'id' in message ? message.id : undefined
   // The id of a queued prompt stays when the message is delivered.
   const textId = message.queuedPromptId ?? messageId
@@ -356,6 +367,14 @@ export function UserWithContent({
           />
         )}
       </MessageActions>
+      {held?.unsentCount === undefined ? null : (
+        <div className="chat-held-failed" role="status">
+          <span className="chat-held-failed-reason">The turn failed.</span>{' '}
+          {held.unsentCount === 1
+            ? 'This will be sent after the next turn finishes.'
+            : `These ${String(held.unsentCount)} will be sent in order after the next turn finishes.`}
+        </div>
+      )}
       {undeliveredState !== 'no' && undeliveredState !== 'grouped' ? (
         <div className="chat-undelivered-band">
           <div className="chat-undelivered-description">

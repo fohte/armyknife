@@ -606,6 +606,7 @@ mod tests {
                 queued_prompt_id: Some(message_id.to_owned()),
                 undelivered: false,
                 when_idle: false,
+                turn_failed: false,
                 from: None,
                 timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
             }

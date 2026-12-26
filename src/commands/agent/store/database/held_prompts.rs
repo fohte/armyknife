@@ -14,12 +14,19 @@ use crate::shared::file_lock::LockedFile;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WatchWebPromptHold {
     Held,
+    /// Held until the next turn finishes, because the last one failed.
+    HeldAfterFailedTurn,
     Delivering,
     Undelivered,
     Cancelled,
 }
 
 impl WatchWebPromptHold {
+    /// Whether the server keeps the message to send it later.
+    pub(crate) fn is_held(self) -> bool {
+        matches!(self, Self::Held | Self::HeldAfterFailedTurn)
+    }
+
     pub(super) fn from_db_value(value: Option<String>) -> Result<Option<Self>> {
         let Some(value) = value else {
             return Ok(None);
@@ -45,10 +52,22 @@ pub(crate) fn insert(
     let attachments = serde_json::to_string(attachments)?;
     let mut connection = connection(sessions_dir, session_id)?;
     write_shown(&mut connection, session_id, |connection| {
+        // A message held after a failed turn waits for the next turn like the earlier ones, even
+        // once a restart has changed the status.
         connection.execute(
             "INSERT INTO watch_web_queued_prompt
-                 (session_id, message_id, content, attachments, sent_at, hold_state, resolved)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'held', 0)",
+                 (session_id, message_id, content, attachments, sent_at, hold_state, resolved,
+                  awaiting_turn)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'held', 0,
+                 EXISTS (SELECT 1 FROM watch_web_queued_prompt
+                         WHERE session_id = ?1 AND hold_state = 'held' AND awaiting_turn = 1)
+                 OR EXISTS (SELECT 1 FROM sessions
+                            WHERE session_id = ?1 AND CASE WHEN json_valid(data)
+                                THEN CASE json_extract(data, '$.status')
+                                    WHEN 'waiting_input'
+                                    THEN json_extract(data, '$.status_after_permission')
+                                    ELSE json_extract(data, '$.status')
+                                END = 'failed' END))",
             params![
                 session_id,
                 message_id,
@@ -126,7 +145,7 @@ pub(crate) fn cancel(sessions_dir: &Path, session_id: &str, id: i64) -> Result<b
         sessions_dir,
         session_id,
         id,
-        "UPDATE watch_web_queued_prompt SET hold_state = 'cancelled'
+        "UPDATE watch_web_queued_prompt SET hold_state = 'cancelled', awaiting_turn = 0
          WHERE session_id = ?1 AND id = ?2 AND hold_state = 'held'",
     )
 }
@@ -303,7 +322,7 @@ pub(crate) fn give_up(sessions_dir: &Path, session_id: &str) -> Result<()> {
     let mut connection = connection(sessions_dir, session_id)?;
     write_shown(&mut connection, session_id, |connection| {
         connection.execute(
-            "UPDATE watch_web_queued_prompt SET hold_state = 'undelivered'
+            "UPDATE watch_web_queued_prompt SET hold_state = 'undelivered', awaiting_turn = 0
              WHERE session_id = ?1 AND hold_state = 'held'",
             [session_id],
         )
@@ -405,7 +424,7 @@ pub(super) fn write_shown(
     Ok(changed)
 }
 
-/// Whether a delivered held message has not yet started a turn.
+/// Whether held messages wait for a turn to run: one was just delivered, or the turn failed.
 pub(crate) fn awaiting_turn(sessions_dir: &Path, session_id: &str) -> Result<bool> {
     Ok(connection(sessions_dir, session_id)?.query_row(
         "SELECT EXISTS(

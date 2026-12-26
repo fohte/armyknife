@@ -201,6 +201,49 @@ it('reloads the conversation opened while a Cancel was running', async () => {
   expect(document.querySelector('.chat-held-actions')).toBeNull()
 })
 
+it.each([
+  {
+    name: 'one message',
+    ids: ['first'],
+    reasons: [
+      'The turn failed. This will be sent after the next turn finishes.',
+    ],
+  },
+  {
+    name: 'two messages',
+    ids: ['first', 'second'],
+    reasons: [
+      null,
+      'The turn failed. These 2 will be sent in order after the next turn finishes.',
+    ],
+  },
+])(
+  'says why $name of a failed turn is not sent yet',
+  async ({ ids, reasons }) => {
+    await renderPane(
+      () =>
+        ids.map((id) => ({
+          ...heldMessage,
+          queuedPromptId: id,
+          turnFailed: true,
+        })),
+      cancelledResponse,
+    )
+    await waitFor(() => document.querySelector('.chat-held-failed') !== null)
+
+    const shown = Array.from(
+      document.querySelectorAll('.chat-user-group'),
+      (group) => ({
+        name: group.querySelector('.chat-from > span')?.textContent,
+        reason: group.querySelector('.chat-held-failed')?.textContent ?? null,
+      }),
+    )
+    expect(shown).toEqual(
+      reasons.map((reason) => ({ name: 'You · Not sent yet', reason })),
+    )
+  },
+)
+
 it('cannot cancel again a cancelled message that is still shown', async () => {
   await renderPane(() => [heldMessage], cancelledResponse)
   await waitFor(() => document.querySelector('.chat-held-cancel') !== null)

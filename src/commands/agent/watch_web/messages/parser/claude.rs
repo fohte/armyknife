@@ -1680,6 +1680,7 @@ mod tests {
                 queued_prompt_id: None,
                 undelivered: false,
                 when_idle: false,
+                turn_failed: false,
                 timestamp: None,
                 from: None,
             }],

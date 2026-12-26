@@ -383,7 +383,6 @@ enum Busy {
     Running,
     Permission,
     CodexThread,
-    Failed,
     SweepSignaled,
 }
 
@@ -393,7 +392,6 @@ enum Busy {
 #[case::codex_running(Engine::Codex, Busy::Running)]
 #[case::codex_permission(Engine::Codex, Busy::Permission)]
 #[case::codex_active_thread(Engine::Codex, Busy::CodexThread)]
-#[case::claude_failed(Engine::Claude, Busy::Failed)]
 #[case::claude_sweep_signaled(Engine::Claude, Busy::SweepSignaled)]
 #[case::codex_sweep_signaled(Engine::Codex, Busy::SweepSignaled)]
 #[tokio::test]
@@ -413,7 +411,6 @@ async fn held_message_waits_until_the_session_is_idle(
                 .insert("fixture-agent".to_owned());
         }
         Busy::CodexThread => *action_context.runtime.codex_idle.lock().unwrap() = false,
-        Busy::Failed => session.status = SessionStatus::Failed,
         Busy::SweepSignaled => session.sweep_signaled = true,
     }
     action_context.save_session(&session);
@@ -669,26 +666,235 @@ async fn pending_restart_goes_before_a_held_message(action_context: ActionContex
     );
 }
 
-#[rstest]
-#[tokio::test]
-async fn failed_turn_holds_back_a_restart_until_no_message_is_held(action_context: ActionContext) {
-    save_idle(&action_context, Engine::Claude);
+/// Saves the Claude session as a turn that ended with an API error.
+fn save_failed(context: &ActionContext) {
     let mut session = idle_session(Engine::Claude);
     session.status = SessionStatus::Failed;
-    session.updated_at = Utc::now() - chrono::Duration::seconds(11);
-    action_context.save_session(&session);
-    insert_held(&action_context, 1, "first");
+    context.save_session(&session);
+}
+
+#[rstest]
+#[case::held_before_the_failure(true)]
+#[case::held_after_the_failure(false)]
+#[tokio::test]
+async fn failed_turn_restarts_but_keeps_messages_until_the_next_turn_ends(
+    #[case] held_before: bool,
+    action_context: ActionContext,
+) {
+    save_running(&action_context);
+    if held_before {
+        insert_held(&action_context, 1, "first");
+    }
+    save_failed(&action_context);
+    if !held_before {
+        insert_held(&action_context, 1, "first");
+    }
     store::set_watch_web_restart_when_idle(&sessions_dir(&action_context), SESSION_ID, true)
         .unwrap();
+    let resume_pending =
+        super::super::resume::PendingSessionResumes::new(action_context.resume_updates.clone());
+    let locks = action_context.session_action_locks.clone();
 
-    process(&action_context).await;
-    let while_held = calls(&action_context);
-    post_action(&action_context, 1, "cancel").await;
+    process_with(&action_context, &resume_pending, locks.clone())
+        .await
+        .unwrap();
+    action_context.record_session_start(&idle_session(Engine::Claude));
+    insert_held(&action_context, 2, "second");
+    process_with(&action_context, &resume_pending, locks.clone())
+        .await
+        .unwrap();
+    let after_restart = (holds(&action_context), calls(&action_context));
+    save_running(&action_context);
+    let during_next_turn = holds(&action_context);
+    save_idle(&action_context, Engine::Claude);
+    process_with(&action_context, &resume_pending, locks)
+        .await
+        .unwrap();
+
+    let both = |hold| vec![held("first", Some(hold)), held("second", Some(hold))];
+    assert_eq!(
+        (after_restart, during_next_turn, calls(&action_context)),
+        (
+            (
+                both(WatchWebPromptHold::HeldAfterFailedTurn),
+                vec!["restart".to_owned()]
+            ),
+            both(WatchWebPromptHold::Held),
+            vec![
+                "restart".to_owned(),
+                delivery_text(Engine::Claude, 1, "first")
+            ],
+        ),
+    );
+}
+
+#[rstest]
+#[case::stopped(SessionStatus::Stopped, None)]
+#[case::paused(SessionStatus::Paused, None)]
+#[case::permission_wait_after_the_failure(SessionStatus::WaitingInput, Some(SessionStatus::Failed))]
+#[case::permission_wait_after_a_restart(SessionStatus::WaitingInput, Some(SessionStatus::Stopped))]
+#[tokio::test]
+async fn failed_turn_message_stays_when_the_status_changes_without_a_turn(
+    #[case] status: SessionStatus,
+    #[case] status_after_permission: Option<SessionStatus>,
+    action_context: ActionContext,
+) {
+    save_running(&action_context);
+    insert_held(&action_context, 1, "first");
+    save_failed(&action_context);
+    let mut session = idle_session(Engine::Claude);
+    session.status = status;
+    session.status_after_permission = status_after_permission;
+    action_context.save_session(&session);
+    save_idle(&action_context, Engine::Claude);
+
     process(&action_context).await;
 
     assert_eq!(
-        (while_held, calls(&action_context)),
-        (Vec::new(), vec!["restart".to_owned()]),
+        (holds(&action_context), calls(&action_context)),
+        (
+            vec![held("first", Some(WatchWebPromptHold::HeldAfterFailedTurn))],
+            Vec::new()
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn failed_turn_message_goes_out_after_a_turn_run_with_a_leftover_permission_request(
+    action_context: ActionContext,
+) {
+    save_running(&action_context);
+    insert_held(&action_context, 1, "first");
+    save_failed(&action_context);
+    // A denied subagent request stays pending until `Stop`, so the next turn is never `Running`.
+    let mut session = idle_session(Engine::Claude);
+    session
+        .pending_permission_agent_ids
+        .insert("agent-1".to_owned());
+    session.set_turn_status(SessionStatus::Running);
+    action_context.save_session(&session);
+    save_idle(&action_context, Engine::Claude);
+
+    process(&action_context).await;
+
+    assert_eq!(
+        calls(&action_context),
+        vec![delivery_text(Engine::Claude, 1, "first")]
+    );
+}
+
+#[rstest]
+#[case::held_before_the_failure(true)]
+#[case::held_after_the_failure(false)]
+#[tokio::test]
+async fn turn_failed_during_a_permission_wait_keeps_messages_back(
+    #[case] held_before: bool,
+    action_context: ActionContext,
+) {
+    save_running(&action_context);
+    if held_before {
+        insert_held(&action_context, 1, "first");
+    }
+    let mut session = idle_session(Engine::Claude);
+    session.wait_for_input(SessionStatus::Failed);
+    action_context.save_session(&session);
+    if !held_before {
+        insert_held(&action_context, 1, "first");
+    }
+
+    assert_eq!(
+        holds(&action_context),
+        vec![held("first", Some(WatchWebPromptHold::HeldAfterFailedTurn))]
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn failed_turn_message_can_be_sent_now(action_context: ActionContext) {
+    save_running(&action_context);
+    insert_held(&action_context, 1, "first");
+    save_failed(&action_context);
+
+    let sent = post_action(&action_context, 1, "send-now").await;
+
+    assert_eq!(
+        (sent, holds(&action_context), calls(&action_context)),
+        (
+            json!({ "status": StatusCode::OK.as_u16(), "body": { "ok": true } }),
+            vec![held("first", None)],
+            vec![delivery_text(Engine::Claude, 1, "first")],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn cancelled_failed_turn_message_does_not_hold_back_later_ones(
+    action_context: ActionContext,
+) {
+    save_running(&action_context);
+    insert_held(&action_context, 1, "first");
+    save_failed(&action_context);
+    post_action(&action_context, 1, "cancel").await;
+    save_idle(&action_context, Engine::Claude);
+    insert_held(&action_context, 2, "second");
+
+    process(&action_context).await;
+
+    assert_eq!(
+        calls(&action_context),
+        vec![delivery_text(Engine::Claude, 2, "second")]
+    );
+}
+
+#[rstest]
+#[case::ended(true)]
+#[case::archived(false)]
+#[tokio::test]
+async fn failed_turn_of_a_session_that_is_over_does_not_hold_back_later_messages(
+    #[case] ended: bool,
+    action_context: ActionContext,
+) {
+    save_running(&action_context);
+    insert_held(&action_context, 1, "first");
+    save_failed(&action_context);
+    let mut session = idle_session(Engine::Claude);
+    if ended {
+        session.status = SessionStatus::Ended;
+    } else {
+        session.archived_at = Some(Utc::now());
+    }
+    action_context.save_session(&session);
+    save_idle(&action_context, Engine::Claude);
+    insert_held(&action_context, 2, "second");
+
+    process(&action_context).await;
+
+    assert_eq!(
+        calls(&action_context),
+        vec![delivery_text(Engine::Claude, 2, "second")]
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn conversation_marks_a_message_of_a_failed_turn(action_context: ActionContext) {
+    let mut failed = idle_session(Engine::Claude);
+    failed.status = SessionStatus::Failed;
+    save_with_empty_transcript(&action_context, failed);
+    insert_held(&action_context, 1, "first");
+
+    assert_eq!(
+        conversation(&action_context).await,
+        json!([{
+            "type": "queued_user",
+            "content": [{ "type": "text", "text": "first" }],
+            "queuedPromptId": message_id(1),
+            "whenIdle": true,
+            "turnFailed": true,
+            "timestamp": "2026-01-02T03:04:05+00:00",
+        }]),
     );
 }
 

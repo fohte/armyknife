@@ -2094,6 +2094,55 @@ fn removes_the_pane_release_exemption(
 }
 
 #[rstest]
+fn keeps_back_the_held_messages_of_already_failed_turns(mut database_fixture: DatabaseFixture) {
+    let connection = &mut database_fixture.connection;
+    let applied = MIGRATION_ENTRIES
+        .iter()
+        .position(|migration| migration.name == "fix_engine_of_codex_sessions")
+        .expect("last applied migration");
+    migrate_named_entries(connection, &MIGRATION_ENTRIES[..=applied]).expect("previous schema");
+    connection
+        .execute_batch(indoc! {r#"
+            INSERT INTO sessions (session_id, data, rev) VALUES
+                ('failed-session', '{"status":"failed"}', 0),
+                ('stopped-session', '{"status":"stopped"}', 0),
+                ('asking-session',
+                    '{"status":"waiting_input","status_after_permission":"failed"}', 0);
+            INSERT INTO watch_web_queued_prompt
+                (session_id, message_id, content, attachments, sent_at, hold_state, resolved)
+            VALUES
+                ('failed-session', 'a', 'held', '[]', '2026-01-01T00:00:00+00:00', 'held', 0),
+                ('failed-session', 'b', 'sent', '[]', '2026-01-01T00:00:00+00:00', NULL, 0),
+                ('stopped-session', 'c', 'held', '[]', '2026-01-01T00:00:00+00:00', 'held', 0),
+                ('asking-session', 'd', 'held', '[]', '2026-01-01T00:00:00+00:00', 'held', 0);
+        "#})
+        .expect("prompts");
+
+    migrate_if_needed(connection).expect("migrate");
+
+    let rows = connection
+        .prepare(
+            "SELECT message_id, awaiting_turn FROM watch_web_queued_prompt ORDER BY message_id",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<(String, bool)>>>()
+        })
+        .expect("prompts");
+    let row = |id: &str, awaiting_turn| (id.to_string(), awaiting_turn);
+    assert_eq!(
+        rows,
+        vec![
+            row("a", true),
+            row("b", false),
+            row("c", false),
+            row("d", true)
+        ],
+    );
+}
+
+#[rstest]
 fn corrects_the_engine_of_misrecorded_codex_sessions(mut database_fixture: DatabaseFixture) {
     let connection = &mut database_fixture.connection;
     let applied = MIGRATION_ENTRIES

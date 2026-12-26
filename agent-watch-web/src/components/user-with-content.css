@@ -22,6 +22,17 @@
 
 .conversation-scroll
   > .chat-user-group:not([data-mobile='true'])
+  > .chat-held-failed {
+  max-width: 80%;
+}
+
+/* Cancels the bottom padding of the bubble's `.message-actions`, leaving only the group's gap. */
+.chat-user-group:not([data-mobile='true']) > .chat-held-failed {
+  margin-top: -4px;
+}
+
+.conversation-scroll
+  > .chat-user-group:not([data-mobile='true'])
   > .chat-undelivered-band {
   width: min(420px, 100%);
   align-self: flex-end;
@@ -107,6 +118,25 @@
 .chat-user-group[data-mobile='true'] .chat-held-actions button {
   min-height: 44px;
   padding: 0 10px;
+  font-size: 13px;
+}
+
+.chat-held-not-sent {
+  color: var(--aw-color-warning);
+}
+
+.chat-held-failed {
+  align-self: flex-end;
+  color: #d4d4d8;
+  font-size: 12.5px;
+  text-align: right;
+}
+
+.chat-held-failed-reason {
+  color: var(--aw-color-error);
+}
+
+.chat-user-group[data-mobile='true'] .chat-held-failed {
   font-size: 13px;
 }
 
