@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1291](https://github.com/fohte/armyknife/compare/v0.1.1290...v0.1.1291) (2026-12-26)
+
+
+### Features
+
+* **watch-web:** add an API listing open tq tasks ([#3329](https://github.com/fohte/armyknife/issues/3329)) ([d7cca82](https://github.com/fohte/armyknife/commit/d7cca829072c4bd9fd114851df73ab8ada0590ae))
+
 ## [0.1.1290](https://github.com/fohte/armyknife/compare/v0.1.1289...v0.1.1290) (2026-12-26)
 
 
