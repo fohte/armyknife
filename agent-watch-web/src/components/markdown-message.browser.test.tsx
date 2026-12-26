@@ -820,7 +820,7 @@ ${fencedCode}~~~`}</MarkdownMessage>
     selectedIds: onSelectSession.mock.calls.map(([id]) => id),
   })
   const expected = {
-    text: `The session Inspect the retry path is active, while ${unknownId} is unknown.\nUse ${linkedId} to open it.\nrustCopylet sessionId = "${linkedId}";\nlet unknownId = "${unknownId}";\n`,
+    text: `The session Inspect the retry path is active, while ${unknownId} is unknown.\nUse Inspect the retry path to open it.\nrustCopylet sessionId = "${linkedId}";\nlet unknownId = "${unknownId}";\n`,
     highlightedCode: true,
     links: [
       {
@@ -833,12 +833,12 @@ ${fencedCode}~~~`}</MarkdownMessage>
         insidePre: false,
       },
       {
-        text: linkedId,
+        text: 'Inspect the retry path',
         title: '',
         underlineStyle: 'dotted',
-        state: null,
+        state: 'Working',
         href: `?session=${linkedId}&screen=conversation`,
-        insideCode: true,
+        insideCode: false,
         insidePre: false,
       },
       {

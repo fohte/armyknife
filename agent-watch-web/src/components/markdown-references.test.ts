@@ -292,12 +292,23 @@ it.each([
     node: { type: 'inlineCode', value: 'see example-org/sample#12' },
   },
   {
-    name: 'inline code with a task',
-    node: { type: 'inlineCode', value: 'tq-12' },
+    name: 'inline code with a missing task',
+    node: { type: 'inlineCode', value: 'tq-999' },
   },
 ])('leaves $name as it is', ({ node }) => {
   expect(transform(node)).toEqual([node])
 })
+
+it.each(['tq-12', firstId, 'proposal-4', `${firstId}/todo-2`])(
+  'replaces inline code of %s with the reference',
+  (value) => {
+    expect(
+      transform({ type: 'inlineCode', value }, { writerId: firstId }),
+    ).toEqual([
+      linkNode(`https://watch-reference.invalid/${value}`, textNode(value)),
+    ])
+  },
+)
 
 it.each([
   {

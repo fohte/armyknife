@@ -513,8 +513,8 @@ it('links a file, a session, a task and a pull request of one message', async ()
     .poll(() => texts('.reference-link'))
     .toEqual([
       'src/notify/retry.ts',
-      id,
-      'tq-2048',
+      '0f9a3c1e',
+      'tq-2048Pass the retry limit through the config',
       `${pullRequest}Move notification retries into retry()`,
     ])
 })
