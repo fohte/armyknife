@@ -419,6 +419,17 @@ fn keeps_a_pane_whose_conversation_may_exist(
     assert_eq!(result, (vec![], vec![]));
 }
 
+#[rstest]
+fn keeps_a_pane_of_a_session_with_no_record_whose_conversation_exists(store_dir: TempDir) {
+    let config_dir = claude_config_dir(&store_dir);
+    write_conversation(&config_dir.join(format!("projects/-fixture-other/{CLAUDE_ID}.jsonl")));
+    let host = host_with_config_dir(Some(CLAUDE_ID), config_dir);
+
+    let result = check(&store_dir, &[], &host, false);
+
+    assert_eq!(result, (vec![], vec![]));
+}
+
 fn edit_pane(world: &mut World, edit: impl FnOnce(&mut PaneState)) {
     world.panes.entry("%1".to_owned()).and_modify(edit);
 }
