@@ -3,7 +3,7 @@
   --pending-cards-indent: calc(var(--pending-cards-inset) + 15px);
 
   position: relative;
-  z-index: 4;
+  z-index: var(--layer-band);
   display: flex;
   min-height: 0;
   /* May cover the whole conversation, and shrinks rather than overflow its top. */
