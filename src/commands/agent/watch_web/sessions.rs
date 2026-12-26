@@ -1905,14 +1905,14 @@ mod tests {
     #[case::running(&[leave_later, start_turn], "in_progress", "working", false, 0, 0)]
     #[case::running_with_work(&[leave_later, start_turn, leave_background_task], "in_progress", "working", false, 1, 0)]
     #[case::running_with_a_proposal(&[leave_later, start_turn, old_proposal], "needs_action", "working", false, 0, 0)]
-    #[case::running_in_later(&[start_turn], "later", "working", false, 0, 0)]
-    #[case::stopped(&[leave_later], "needs_action", "stopped", false, 0, 0)]
+    #[case::running_in_later(&[start_turn as fn(&mut TestSessionSource)], "later", "working", false, 0, 0)]
+    #[case::stopped(&[leave_later as fn(&mut TestSessionSource)], "needs_action", "stopped", false, 0, 0)]
     #[case::stopped_with_a_background_task(&[leave_later, leave_background_task], "waiting", "stopped", true, 1, 0)]
     #[case::stopped_with_a_subagent(&[leave_later, leave_subagent], "waiting", "stopped", true, 0, 1)]
     #[case::registered_wait(&[leave_later, register_wait], "waiting", "waiting", false, 0, 0)]
     #[case::registered_wait_with_work(&[leave_later, register_wait, leave_background_task], "waiting", "waiting", true, 1, 0)]
     #[case::stopped_with_work_and_a_proposal(&[leave_later, leave_background_task, old_proposal], "needs_action", "stopped", false, 1, 0)]
-    #[case::stopped_with_work_in_later(&[leave_background_task], "later", "stopped", true, 1, 0)]
+    #[case::stopped_with_work_in_later(&[leave_background_task as fn(&mut TestSessionSource)], "later", "stopped", true, 1, 0)]
     #[case::permission_prompt(&[leave_later, ask_permission], "needs_action", "stopped", false, 0, 0)]
     #[case::failed(&[leave_later, failure], "needs_action", "stopped", false, 0, 0)]
     #[case::paused(&[leave_later, pause], "done", "stopped", false, 0, 0)]
@@ -2473,7 +2473,7 @@ mod tests {
                 Utc.timestamp_opt(responded_at, 0).unwrap(),
             );
         }
-        let mut expected = expected_response(
+        let expected = expected_response(
             "in_progress",
             None,
             false,
