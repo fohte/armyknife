@@ -222,6 +222,9 @@ mod tests {
         <note>The agent is being resumed with them and will notify again.</note>
     "};
 
+    const RESUME_CALL_TAG: &str = "<tool-use-id>fixture-tool</tool-use-id>";
+    const EARLIER_CALL_TAG: &str = "<tool-use-id>fixture-earlier-tool</tool-use-id>";
+
     fn resumed(agent_id: &str) -> Value {
         let body = json!({"success": true, "resumedAgentId": agent_id}).to_string();
         json!({"type": "user", "message": {"content": [{
@@ -284,6 +287,22 @@ mod tests {
     )]
     #[case::resume_without_a_timestamp(
         vec![resumed("fixture-agent"), at(queued("fixture-agent"), 1)],
+        &["fixture-shell"],
+        &[],
+    )]
+    #[case::earlier_run_notification_after_resume(
+        vec![
+            at(resumed("fixture-agent"), 1),
+            at(delivered("fixture-agent", EARLIER_CALL_TAG), 2),
+        ],
+        &["fixture-shell"],
+        &["fixture-agent"],
+    )]
+    #[case::resumed_run_notification_older_than_resume(
+        vec![
+            at(resumed("fixture-agent"), 2),
+            at(delivered("fixture-agent", RESUME_CALL_TAG), 1),
+        ],
         &["fixture-shell"],
         &[],
     )]

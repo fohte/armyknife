@@ -152,6 +152,10 @@ pub(super) fn finished_task_notification_id(text: &str) -> Option<&str> {
     matches!(status, "completed" | "failed" | "killed" | "stopped").then_some(task_id)
 }
 
+pub(super) fn task_notification_tool_use_id(text: &str) -> Option<&str> {
+    tagged_value(task_notification_body(text)?, "tool-use-id")
+}
+
 fn notification_text(record: &Value) -> Option<String> {
     if record.get("type").and_then(Value::as_str) == Some("user")
         && let Some(message) = record.get("message")
