@@ -80,10 +80,10 @@ export function ConversationPaneFooter({
     hiddenReviews: isEnded || actions?.startup === 'stuck',
   }
   const hasPendingLine = useListedPendingItems(pendingSource).listed.length > 0
-  // A pending restart shows a band too, but its session still runs.
+  // A pending restart shows a lifecycle band too, but its session still runs.
   const showsBand = !isEnded && actions?.startup === undefined
-  // On the phone, the waiting line stands in for a band that would add only that
-  // the session stopped for its items, or how long the turn has run.
+  // On the phone, the waiting line replaces these bands to save height, even
+  // though their detail (running tool, reason, task counts) is then not shown.
   const lineCanReplaceBand = isMobile && showsBand && hasPendingLine
   const lineShowsWorking =
     lineCanReplaceBand &&

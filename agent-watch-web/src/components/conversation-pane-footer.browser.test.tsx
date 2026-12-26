@@ -132,8 +132,7 @@ function render({
   })
 }
 
-// The band's title, and the parts of the waiting line.
-function below() {
+function bandTitleAndLineParts() {
   const line = document.querySelector('.pending-cards-line')
   return {
     band:
@@ -279,7 +278,7 @@ it.each<{
 ])('draws the band and the line for $name', ({ scene, band, line }) => {
   render(scene)
 
-  expect(below()).toEqual({ band, line })
+  expect(bandTitleAndLineParts()).toEqual({ band, line })
 })
 
 it('advances the running time on the line each second', async () => {
@@ -290,7 +289,7 @@ it('advances the running time on the line each second', async () => {
     await vi.advanceTimersByTimeAsync(1_000)
   })
 
-  expect(below()).toEqual({
+  expect(bandTitleAndLineParts()).toEqual({
     band: null,
     line: '|To-do|Sample to-do 1|Working1m 13s|▴',
   })
@@ -304,8 +303,12 @@ it('tells that the phone line is open by its mark and state', async () => {
     await userEvent.click(line)
   })
 
-  expect(line.getAttribute('aria-expanded')).toBe('true')
-  expect(below()).toEqual({
+  const openState = () => ({
+    expanded: line.getAttribute('aria-expanded'),
+    ...bandTitleAndLineParts(),
+  })
+  expect(openState()).toEqual({
+    expanded: 'true',
     band: null,
     line: '|1 waiting for you|Working1m 12s|▾',
   })
