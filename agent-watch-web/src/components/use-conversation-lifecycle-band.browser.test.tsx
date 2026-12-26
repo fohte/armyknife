@@ -111,7 +111,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('shows the tmux location and the session repository in the pane header', async () => {
+it('shows the tmux location in the pane header', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn<typeof fetch>().mockResolvedValue(
@@ -136,7 +136,7 @@ it('shows the tmux location and the session repository in the pane header', asyn
 
   expect(
     container.querySelector('.stuck-pane-snapshot-target')?.textContent,
-  ).toBe('sample:2.1 · example/service')
+  ).toBe('sample:2.1')
 })
 
 it('labels a retry as a resumed startup after a message-started attempt', async () => {

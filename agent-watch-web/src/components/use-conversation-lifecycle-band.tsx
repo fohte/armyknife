@@ -15,7 +15,6 @@ type ConversationAction = (
 
 type UseConversationLifecycleBandOptions = {
   sessionId: string
-  repo: string
   sessionRefreshKey: number
   startup: SessionActions['startup']
   startupAt: SessionActions['startupAt']
@@ -36,7 +35,6 @@ type UseConversationLifecycleBandOptions = {
 
 export function useConversationLifecycleBand({
   sessionId,
-  repo,
   sessionRefreshKey,
   startup,
   startupAt,
@@ -102,7 +100,6 @@ export function useConversationLifecycleBand({
   }, [onRetryStuckResume])
   const pane = (
     <PaneSnapshot
-      repo={repo}
       snapshot={paneSnapshot.snapshot}
       loading={paneSnapshot.loading}
       error={paneSnapshot.error}
@@ -156,7 +153,6 @@ export function sessionLifecycleOptions(
 ) {
   return {
     sessionId: session.id,
-    repo: session.repo,
     startup: actions?.startup,
     startupAt: actions?.startupAt,
     isEnded: actions?.message === false,

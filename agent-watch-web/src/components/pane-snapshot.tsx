@@ -12,7 +12,6 @@ export type PaneSnapshotData = {
 }
 
 type PaneSnapshotProps = {
-  repo: string
   snapshot: PaneSnapshotData | null
   loading: boolean
   error: string | null
@@ -21,7 +20,6 @@ type PaneSnapshotProps = {
 }
 
 export function PaneSnapshot({
-  repo,
   snapshot,
   loading,
   error,
@@ -30,16 +28,23 @@ export function PaneSnapshot({
 }: PaneSnapshotProps) {
   const updatedTime = formatSessionLocalTime(snapshot?.capturedAt, true)
 
-  const target = [snapshot?.location, isMobile ? '' : repo]
-    .filter(Boolean)
-    .join(' · ')
+  const location = snapshot?.location ?? ''
+  // `location` is `<session>:<window>.<pane>`.
+  const separator = location.lastIndexOf(':')
 
   return (
     <section className="stuck-pane-snapshot" aria-label="Session pane">
       <header className="stuck-pane-snapshot-header">
         <SquareTerminal aria-hidden="true" />
         <span>Pane</span>
-        <span className="stuck-pane-snapshot-target">{target}</span>
+        <span className="stuck-pane-snapshot-target">
+          <span className="stuck-pane-snapshot-session">
+            {location.slice(0, separator)}
+          </span>
+          <span className="stuck-pane-snapshot-window">
+            {location.slice(separator)}
+          </span>
+        </span>
         {updatedTime === null ? null : (
           <time
             className="stuck-pane-snapshot-updated"
