@@ -188,9 +188,7 @@ export function ReviewDocumentActions({
   }
 
   return (
-    <footer
-      className={`review-document-actions${primaryAction === null ? '' : ' review-document-direct-actions'}`}
-    >
+    <footer className="review-document-actions review-document-direct-actions">
       {newerVersionAvailable ? (
         <p className="review-document-newer-version" role="status">
           A newer draft version is available. Your edits are still here.
@@ -199,42 +197,50 @@ export function ReviewDocumentActions({
       {primaryAction === null ? (
         <>
           {editorRefusalAlert()}
-          <span aria-live="polite" className="review-document-status">
-            {status === 'saving'
-              ? 'Saving…'
-              : status === 'saved'
-                ? 'Saved'
-                : status === 'finishing'
-                  ? 'Finishing review…'
-                  : status === 'submitting'
-                    ? (actionLabel ?? 'Working…')
-                    : (error ?? (unsavedChanges ? 'Unsaved changes' : ''))}
-          </span>
-          {error === null ? null : (
-            <span className="review-document-error" role="alert">
-              {error}
+          <div className="review-document-direct-button-row">
+            <span aria-live="polite" className="review-document-status">
+              {status === 'saving'
+                ? 'Saving…'
+                : status === 'saved'
+                  ? 'Saved'
+                  : status === 'finishing'
+                    ? 'Finishing review…'
+                    : status === 'submitting'
+                      ? (actionLabel ?? 'Working…')
+                      : (error ?? (unsavedChanges ? 'Unsaved changes' : ''))}
             </span>
-          )}
-          {isMobile ? null : (
+            {error === null ? null : (
+              <span className="review-document-error" role="alert">
+                {error}
+              </span>
+            )}
+            {isMobile ? null : (
+              <button
+                className="review-document-save"
+                disabled={!canSave || busy}
+                type="button"
+                onClick={onSave}
+              >
+                Save
+              </button>
+            )}
             <button
-              className="review-document-save"
-              disabled={!canSave || busy}
+              className="review-document-finish"
+              disabled={!canFinish || busy}
               type="button"
-              onClick={onSave}
+              onClick={() => {
+                onFinish('Finish')
+              }}
             >
-              Save
+              Finish
             </button>
+          </div>
+          {summary === undefined ? null : (
+            <p className="review-document-direct-help">
+              Finish saves and closes the editor. The session reads the file
+              again.
+            </p>
           )}
-          <button
-            className="review-document-finish"
-            disabled={!canFinish || busy}
-            type="button"
-            onClick={() => {
-              onFinish('Finish')
-            }}
-          >
-            Finish
-          </button>
         </>
       ) : (
         <>

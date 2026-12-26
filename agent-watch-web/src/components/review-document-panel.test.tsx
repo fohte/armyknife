@@ -633,6 +633,71 @@ it('posts an issue comment through its action button and preserves Send back', a
   })
 })
 
+const comparedDocument = {
+  id: 'fixture-compared-draft',
+  revision: 'fixture-revision',
+  body: 'Example draft body',
+  frontmatter: {},
+}
+
+const plainDraft: ReviewDocumentSummary = {
+  id: 'fixture-plain-draft',
+  kind: 'draft',
+  target: { path: 'docs/sample-notes.md' },
+  canSave: true,
+  canFinish: true,
+}
+
+it.each([
+  {
+    name: 'a plain draft',
+    props: { summary: plainDraft },
+    expected: {
+      row: ['Unsaved changes', 'Save', 'Finish'],
+      help: 'Finish saves and closes the editor. The session reads the file again.',
+    },
+  },
+  {
+    name: 'a document of unknown kind',
+    props: {},
+    expected: { row: ['Unsaved changes', 'Save', 'Finish'], help: null },
+  },
+  {
+    name: 'a plain draft in Compare',
+    props: {
+      summary: plainDraft,
+      conflict: 'compare' as const,
+      baseDocument: comparedDocument,
+      latestDocument: comparedDocument,
+    },
+    expected: { row: [], help: null },
+  },
+])('explains Finish below the buttons of $name', ({ props, expected }) => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        {...props}
+        frontmatter={{}}
+        body="Example draft body"
+        unsavedChanges
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    row: Array.from(
+      container.querySelectorAll('.review-document-direct-button-row > *'),
+      (element) => element.textContent,
+    ),
+    help:
+      container.querySelector('.review-document-direct-help')?.textContent ??
+      null,
+  })
+
+  expect(snapshot()).toEqual(expected)
+})
+
 it('shows a save conflict error in the desktop direct action footer', () => {
   root = createRoot(container)
   act(() =>
