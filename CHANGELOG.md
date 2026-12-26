@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.1.1274](https://github.com/fohte/armyknife/compare/v0.1.1273...v0.1.1274) (2026-12-26)
+
+
+### Features
+
+* **watch-web:** keep the iPhone usage row on one line ([#3252](https://github.com/fohte/armyknife/issues/3252)) ([4cb08d5](https://github.com/fohte/armyknife/commit/4cb08d5699942301880950de375f2f4f1bd3f6bf))
+* **watch-web:** move past your last message to the latest with ↓ ([#3244](https://github.com/fohte/armyknife/issues/3244)) ([dfe7c56](https://github.com/fohte/armyknife/commit/dfe7c56ecf9fe86e48ef550d2718380c31d6fb98))
+* **watch-web:** open files referenced by links and absolute paths ([#3245](https://github.com/fohte/armyknife/issues/3245)) ([10d987c](https://github.com/fohte/armyknife/commit/10d987cfb7ca3335d17f127d596f38a506a01dc8))
+* **watch-web:** show links and URLs like bare references ([#3246](https://github.com/fohte/armyknife/issues/3246)) ([8f7474d](https://github.com/fohte/armyknife/commit/8f7474d11ab0be7b59a2a1b90779b7bcb6a81e80))
+* **watch-web:** show only the title in the iPhone header ([#3247](https://github.com/fohte/armyknife/issues/3247)) ([c5df6fc](https://github.com/fohte/armyknife/commit/c5df6fc4a3621bc94c975a75f4c723a2a0fa2f45))
+* **watch-web:** show that ⌥↑ has nowhere to go ([#3243](https://github.com/fohte/armyknife/issues/3243)) ([957c3bd](https://github.com/fohte/armyknife/commit/957c3bda359ccf1e45e071227e082ecee829a31b))
+* **watch-web:** show ticks for your own messages ([#3250](https://github.com/fohte/armyknife/issues/3250)) ([b2b2124](https://github.com/fohte/armyknife/commit/b2b2124132f9fd111deabc7344709f5ce83b191f))
+
+
+### Bug Fixes
+
+* **agent:** refuse early when bg run tasks remain ([#3241](https://github.com/fohte/armyknife/issues/3241)) ([96ad9a1](https://github.com/fohte/armyknife/commit/96ad9a1072a491cee8c8876f08e5b09db3796730))
+* **watch-web:** count presses made during a move ([#3248](https://github.com/fohte/armyknife/issues/3248)) ([e8e21fd](https://github.com/fohte/armyknife/commit/e8e21fd2bbf2ae2985ac2156ed547425e420ec2a))
+* **watch-web:** deliver Send when idle messages once the turn ends ([#3236](https://github.com/fohte/armyknife/issues/3236)) ([3a699f7](https://github.com/fohte/armyknife/commit/3a699f7ac612ce5f9bfc89cd1fe044d872c09ae2))
+
 ## [0.1.1273](https://github.com/fohte/armyknife/compare/v0.1.1272...v0.1.1273) (2026-12-25)
 
 
