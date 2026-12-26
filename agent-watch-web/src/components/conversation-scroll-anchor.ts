@@ -366,3 +366,9 @@ function restoreConversationAnchorSpacing(
     element.style.marginBlockStart = offset.originalMarginBlockStart
   }
 }
+
+// Temporary: records the follow state for one CI run.
+export function traceScroll(element: HTMLElement, ...values: unknown[]) {
+  element.dataset['trace'] =
+    `${element.dataset['trace'] ?? ''}|${values.map(String).join(' ')}`
+}

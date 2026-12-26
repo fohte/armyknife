@@ -4,6 +4,7 @@ import {
   clearConversationAnchorOffset,
   type ConversationAnchorSpacing,
   isConversationAtBottom,
+  traceScroll,
 } from '#components/conversation-scroll-anchor'
 
 type MutableRef<T> = { current: T }
@@ -143,11 +144,23 @@ export function useConversationScrollObservers({
     const containerObserver = new ResizeObserver(() => {
       if (scrollContainer.clientHeight === containerHeight) return
       containerHeight = scrollContainer.clientHeight
+      traceScroll(
+        scrollContainer,
+        'container',
+        containerHeight,
+        'follow',
+        followLatestRef.current,
+        'input',
+        userScrollInputRef.current,
+        'top',
+        scrollContainer.scrollTop,
+      )
       if (!followLatestRef.current) return
       const previousScrollTop = scrollContainer.scrollTop
       // Also drops the spacing that held a position, which would keep the
       // latest message above the bottom.
       clearCompensation(scrollContainer, true)
+      traceScroll(scrollContainer, 'cleared', scrollContainer.scrollTop)
       // The scroll event can come after the conversation has shrunk again, and
       // must not read as a scroll away from the latest message. Removing the
       // spacing can also move the conversation by itself.
@@ -167,7 +180,8 @@ export function useConversationScrollObservers({
         userLayoutChangeTimeoutRef.current = null
       }, 1000)
     }
-    const clearProgrammaticScrollTop = () => {
+    const clearProgrammaticScrollTop = (event: Event) => {
+      traceScroll(scrollContainer, 'user', event.type)
       programmaticScrollTopRef.current = null
       userScrollInputRef.current = true
     }
