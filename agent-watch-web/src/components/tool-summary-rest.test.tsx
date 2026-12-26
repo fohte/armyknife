@@ -1,12 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 
 import { ToolSummary } from '#components/tool-summary'
 import type { RestPeriod, ToolGroupItem } from '#types'
 
-vi.mock('#use-page-clock-time', () => ({
-  usePageClockTime: () => new Date(2030, 4, 2, 15, 0).getTime(),
-}))
+const now = new Date(2030, 4, 2, 15, 0)
 
 const at = (hours: number, minutes: number, seconds = 0) =>
   new Date(2030, 4, 2, hours, minutes, seconds).toISOString()
@@ -50,6 +48,7 @@ const render = (
       ]}
       isTurnRunning={isTurnRunning}
       open={open}
+      now={now}
     />,
   )
 
@@ -118,6 +117,7 @@ it('shows only the rest on the line of a group without tools', () => {
       operations={[]}
       items={[{ type: 'rest', ...resting }]}
       isTurnRunning
+      now={now}
     />,
   )
 

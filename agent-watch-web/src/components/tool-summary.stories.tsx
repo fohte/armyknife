@@ -1,11 +1,13 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
-import { clockAt } from '#components/resting-clock-fixtures.test'
 import { ToolSummary } from '#components/tool-summary'
 import type { ToolGroupItem } from '#types'
 
 const at = (hours: number, minutes: number) =>
   new Date(2030, 4, 2, hours, minutes).toISOString()
+
+// The day the rests are on, so their times are written without a date.
+const restDay = new Date(2030, 4, 2)
 
 const restedFor = (
   state: 'completed' | 'interrupted',
@@ -581,8 +583,8 @@ export const ThoughtRowsUseTouchSizedTargetsOnIPhone: Story = {
 
 export const RestingAfterOtherTools: Story = {
   name: 'the closed line leads with the planned end of a rest that is going on',
-  beforeEach: clockAt(14, 14),
   args: {
+    now: restDay,
     summary: 'Edit package.json · Shell ×1',
     operations: [],
     items: [editCall, shellCall, restingNow],
@@ -592,14 +594,13 @@ export const RestingAfterOtherTools: Story = {
 
 export const OpenedWhileResting: Story = {
   name: 'the opened list marks the rest that is going on with a grey hourglass',
-  beforeEach: clockAt(14, 14),
   args: { ...RestingAfterOtherTools.args, open: true },
 }
 
 export const OpenedWhileRestingWithoutTools: Story = {
   name: 'the heading of a rest without other tools has no count',
-  beforeEach: clockAt(14, 14),
   args: {
+    now: restDay,
     summary: '',
     operations: [],
     items: [restingNow],
@@ -610,8 +611,8 @@ export const OpenedWhileRestingWithoutTools: Story = {
 
 export const ResumedEarlyByAMessage: Story = {
   name: 'a rest a message ended early shows how long it really rested',
-  beforeEach: clockAt(15, 0),
   args: {
+    now: restDay,
     summary: 'Edit package.json · Shell ×1',
     operations: [],
     items: [restedFor('completed', at(14, 2), at(14, 14)), editCall, shellCall],
@@ -621,8 +622,8 @@ export const ResumedEarlyByAMessage: Story = {
 
 export const RestedTwiceShowsTheTotal: Story = {
   name: 'the closed line adds up the lengths of two rests',
-  beforeEach: clockAt(15, 0),
   args: {
+    now: restDay,
     summary: 'Shell ×2',
     operations: [],
     items: [
@@ -636,14 +637,13 @@ export const RestedTwiceShowsTheTotal: Story = {
 
 export const OpenedAfterTwoRests: Story = {
   name: 'the opened list gives each of two rests its own row',
-  beforeEach: clockAt(15, 0),
   args: { ...RestedTwiceShowsTheTotal.args, open: true },
 }
 
 export const RestInterrupted: Story = {
   name: 'an interrupted rest has a grey mark and its real length',
-  beforeEach: clockAt(15, 0),
   args: {
+    now: restDay,
     summary: 'Shell ×1',
     operations: [],
     items: [shellCall, restedFor('interrupted', at(14, 2), at(14, 14))],
@@ -653,8 +653,8 @@ export const RestInterrupted: Story = {
 
 export const RestCutOff: Story = {
   name: 'the closed line says that a rest was cut off',
-  beforeEach: clockAt(15, 0),
   args: {
+    now: restDay,
     summary: 'Shell ×1',
     operations: [],
     items: [shellCall, cutOffRest],
@@ -663,13 +663,11 @@ export const RestCutOff: Story = {
 
 export const OpenedRestCutOff: Story = {
   name: 'a cut off rest shows its start and an unknown end',
-  beforeEach: clockAt(15, 0),
   args: { ...RestCutOff.args, open: true },
 }
 
 export const RestOnPhone: Story = {
   name: 'the phone shows the same rest rows',
-  beforeEach: clockAt(15, 0),
   args: OpenedAfterTwoRests.args ?? {},
   decorators: [phoneWidthDecorator],
 }

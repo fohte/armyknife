@@ -229,6 +229,7 @@ function renderMessageContent({
         operations={message.operations ?? []}
         {...(message.items === undefined ? {} : { items: message.items })}
         isTurnRunning={isTurnRunning}
+        {...(now === undefined ? {} : { now })}
       />
     )
   }

@@ -15,7 +15,6 @@ import type {
   ToolGroupItem,
   ToolOperation,
 } from '#types'
-import { usePageClockTime } from '#use-page-clock-time'
 
 type ToolSummaryOperation = Omit<ToolOperation, 'target'> & {
   target?: string | null
@@ -55,6 +54,8 @@ type ToolSummaryProps = {
   openOutput?: boolean
   // Without it, a rest with no recorded end reads as cut off.
   isTurnRunning?: boolean
+  // The day that the times of rests are written against.
+  now?: Date
 }
 
 function RestRow({ rest, now }: { rest: RestPeriod; now: Date }) {
@@ -329,6 +330,7 @@ export function ToolSummary({
   showAllCommandLines = false,
   openOutput = false,
   isTurnRunning = false,
+  now = new Date(),
 }: ToolSummaryProps) {
   const [isOpen, setIsOpen] = useState(open)
   const failedSuffix = summary.match(/· \d+ failed$/)?.[0]
@@ -336,11 +338,12 @@ export function ToolSummary({
     failedSuffix === undefined
       ? summary
       : summary.slice(0, -failedSuffix.length).trimEnd()
-  const rests =
-    items?.flatMap((item) =>
-      item.type === 'rest' ? [settleRest(item, isTurnRunning)] : [],
-    ) ?? []
-  const now = new Date(usePageClockTime(60_000, 0, rests.length > 0))
+  const settledItems = items?.map((item) =>
+    item.type === 'rest'
+      ? { type: 'rest' as const, ...settleRest(item, isTurnRunning) }
+      : item,
+  )
+  const rests = settledItems?.filter((item) => item.type === 'rest') ?? []
   const restText = describeRests(rests, now)
   const line = [restText, summaryText]
     .filter((part) => part !== undefined && part !== '')
@@ -396,13 +399,9 @@ export function ToolSummary({
       {children}
       {hasGroupedItems ? (
         <ul className="chat-tool-operations">
-          {items.map((item, index) =>
+          {settledItems?.map((item, index) =>
             item.type === 'rest' ? (
-              <RestRow
-                key={`rest-${String(index)}`}
-                rest={settleRest(item, isTurnRunning)}
-                now={now}
-              />
+              <RestRow key={`rest-${String(index)}`} rest={item} now={now} />
             ) : item.type === 'thinking' ? (
               <li
                 className="chat-tool-thought"

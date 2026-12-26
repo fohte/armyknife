@@ -24203,3 +24203,45 @@ it.each([
     ),
   ).toEqual(rows)
 })
+
+it('redraws the row of a rest when the turn stops', () => {
+  const at = (hours: number, minutes: number) =>
+    new Date(2030, 8, 11, hours, minutes).toISOString()
+  const rowProps = {
+    actions,
+    actionsReady: true,
+    isMobile: false,
+    message: {
+      type: 'tool_summary' as const,
+      summary: '',
+      items: [
+        {
+          type: 'rest' as const,
+          state: 'resting' as const,
+          since: at(14, 2),
+          until: at(14, 32),
+        },
+      ],
+    },
+    now: new Date(2030, 8, 11),
+    pendingAction: null,
+    openInTerminalStatus: null,
+    sessionEngine: 'codex' as const,
+    onAction: () => Promise.resolve(true),
+    onOpenInTerminal: () => undefined,
+    onSelectSession: () => undefined,
+  }
+  const line = () =>
+    container.querySelector('.chat-tool-summary > summary')?.textContent
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(<ConversationMessageRow {...rowProps} isTurnRunning />)
+  })
+  expect(line()).toBe('Resting until 14:32')
+  act(() => {
+    root?.render(<ConversationMessageRow {...rowProps} isTurnRunning={false} />)
+  })
+
+  expect(line()).toBe('Rest cut off')
+})

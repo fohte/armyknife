@@ -17,7 +17,7 @@ pub(super) fn sleep_rest(started_at: Option<DateTime<Utc>>, input: Option<&Value
     })
 }
 
-/// Returns `None` when the output says that the call never rested.
+/// Returns `None` unless the output has a form Codex writes for a sleep that started.
 pub(super) fn ended_rest(
     rest: &Rest,
     result: &Value,
@@ -82,10 +82,11 @@ mod tests {
     use std::io::Cursor;
 
     use rstest::rstest;
+    use serde_json::{Value, json};
 
     use super::super::parse;
     use crate::commands::agent::watch_web::messages::{
-        ChatItem, Rest, RestPeriod, ToolGroupItem, ToolOperation,
+        ChatItem, Rest, RestPeriod, ToolFailure, ToolGroupItem, ToolOperation,
     };
 
     const TURN_ONE: &str = r#"{"type":"turn_context","payload":{"turn_id":"fixture-turn-one"}}"#;
@@ -270,6 +271,70 @@ mod tests {
     ) {
         assert_eq!(
             parse(Cursor::new(records.join("\n")), None).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn keeps_a_failure_beside_a_rest_in_the_items_only() {
+        const FAILED_EXEC: &str = r#"{"timestamp":"2026-01-02T02:59:01Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"fixture-exec","status":"failed"}}"#;
+        const SHELL: &str = r#"{"timestamp":"2026-01-02T02:59:02Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-shell","name":"shell","input":"printf other"}}"#;
+        const SHELL_DONE: &str = r#"{"timestamp":"2026-01-02T02:59:03Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"fixture-shell","output":"other"}}"#;
+        let records = [TURN_ONE, EXEC, FAILED_EXEC, SHELL, SHELL_DONE, SLEEP, SLEPT];
+
+        assert_eq!(
+            parse(Cursor::new(records.join("\n")), None).unwrap(),
+            vec![ChatItem::ToolSummaryWithThinking {
+                summary: "exec ×1 · shell ×1 · 1 failed".to_string(),
+                operations: vec![
+                    ToolOperation {
+                        failed: true,
+                        ..operation("exec", "printf sample")
+                    },
+                    operation("shell", "printf other"),
+                ],
+                items: vec![
+                    ToolGroupItem::ToolUse {
+                        tool: "exec".to_string(),
+                        target: Some("printf sample".to_string()),
+                        failed: true,
+                        failure: Some(ToolFailure::Failed {
+                            title: "Failed".to_string(),
+                            reason: None,
+                            output: None,
+                        }),
+                    },
+                    tool_use("shell", "printf other"),
+                    ToolGroupItem::Rest(completed("2026-01-02T03:30:00+00:00")),
+                ],
+                timestamp: Some("2026-01-02T02:59:00+00:00".to_string()),
+            }]
+        );
+    }
+
+    #[rstest]
+    #[case::resting(
+        resting(),
+        json!({"type": "rest", "state": "resting", "since": SINCE, "until": "2026-01-02T03:30:00+00:00"}),
+    )]
+    #[case::completed(
+        completed("2026-01-02T03:30:00+00:00"),
+        json!({"type": "rest", "state": "completed", "since": SINCE, "endedAt": "2026-01-02T03:30:00+00:00"}),
+    )]
+    #[case::interrupted(
+        interrupted(),
+        json!({"type": "rest", "state": "interrupted", "since": SINCE, "endedAt": "2026-01-02T03:12:00+00:00"}),
+    )]
+    #[case::cut_off(
+        cut_off(),
+        json!({"type": "rest", "state": "cut_off", "since": SINCE}),
+    )]
+    fn sends_each_rest_in_the_shape_the_page_reads(
+        #[case] period: RestPeriod,
+        #[case] expected: Value,
+    ) {
+        assert_eq!(
+            serde_json::to_value(ToolGroupItem::Rest(period)).unwrap(),
             expected
         );
     }
