@@ -150,13 +150,10 @@ where
     report.scanned += 1;
 
     let wait = evaluate_live(ctx, &mut session, now, report)?;
-    // Only an idle session has anything to do without a change to its record.
-    let idle = matches!(
-        session.status,
-        SessionStatus::Stopped | SessionStatus::Paused
-    );
+    // Only a stopped session has anything to do without a change to its record.
+    let stopped = session.has_turn_ended();
     Ok(Some(Evaluation {
-        wait: if idle { wait } else { Wait::default() },
+        wait: if stopped { wait } else { Wait::default() },
         session,
     }))
 }

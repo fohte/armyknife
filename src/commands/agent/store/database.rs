@@ -662,8 +662,11 @@ pub(super) fn read_stored_session(
 }
 
 fn decode_session(session_id: &str, data: &str) -> Option<Session> {
-    match serde_json::from_str(data) {
-        Ok(session) => Some(session),
+    match serde_json::from_str::<Session>(data) {
+        Ok(mut session) => {
+            session.drop_dead_permission_requests();
+            Some(session)
+        }
         Err(error) => {
             tracing::warn!(
                 target: "armyknife::commands::agent::store",

@@ -54,6 +54,7 @@ pub fn decide_pause_with_effective(
     timeout: Duration,
     effective_updated_at: DateTime<Utc>,
 ) -> PauseDecision {
+    // Not `has_turn_ended`: a `Paused` session must not be paused again.
     if session.status != SessionStatus::Stopped {
         return PauseDecision::NotStopped;
     }

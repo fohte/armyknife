@@ -57,10 +57,7 @@ async fn send_stop_message_with_runtime(
         .collect();
     event_data.attempted_question_request_ids = question_request_ids.clone();
     let event_text = action_event::later_until_done_event_text(&event_data);
-    if !matches!(
-        session.status,
-        SessionStatus::Running | SessionStatus::WaitingInput
-    ) {
+    if !session.status.is_mid_turn() {
         let mut event_data = event_data;
         event_data.recorded_without_delivery = true;
         let previously_recorded_request_ids =

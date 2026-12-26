@@ -96,7 +96,7 @@ pub(super) fn restart_session_when_idle(
     let Some(session) = store::load_session_from(sessions_dir, &session.session_id)? else {
         return Ok(false);
     };
-    if !can_restart(&session) || !is_idle_in_store(&session) || !is_idle(&session) {
+    if !can_restart(&session) || !session.is_idle() || !is_idle(&session) {
         return Ok(false);
     }
     restart_session_locked(sessions_dir, &session, host, true, Some(session.updated_at))
@@ -169,7 +169,7 @@ fn mark_restart_started(
     store::update_session_in(sessions_dir, session_id, |session| {
         if !can_restart(session)
             || (require_idle
-                && (!is_idle_in_store(session)
+                && (!session.is_idle()
                     || (session.status == SessionStatus::Stopped
                         && expected_updated_at.as_ref() != Some(&session.updated_at))))
         {
@@ -181,12 +181,6 @@ fn mark_restart_started(
         true
     })?;
     Ok(marked_session)
-}
-
-pub(in crate::commands::agent::watch_web) fn is_idle_in_store(session: &Session) -> bool {
-    session.has_turn_ended()
-        && !session.has_pending_bg_tasks()
-        && !session.has_pending_permission_requests()
 }
 
 fn clear_restart_marker(sessions_dir: &Path, session_id: &str) -> Result<()> {
@@ -500,16 +494,20 @@ mod tests {
     }
 
     #[rstest]
-    fn paused_session_waits_for_pending_background_and_permission_work(
+    #[case::subagent_outlives_the_turn(SessionStatus::Paused, &["fixture-subagent"], &[])]
+    #[case::permission_request(SessionStatus::WaitingInput, &[], &["fixture-agent"])]
+    fn restart_waits_for_pending_background_and_permission_work(
         restart_fixture: (TempDir, Session),
+        #[case] status: SessionStatus,
+        #[case] subagents: &[&str],
+        #[case] permission_agents: &[&str],
     ) {
         let (directory, mut session) = restart_fixture;
         let sessions_dir = directory.path().join("sessions");
-        session.status = SessionStatus::Paused;
-        session.pending_agent_task_ids =
-            std::collections::BTreeSet::from(["fixture-subagent".to_string()]);
+        session.status = status;
+        session.pending_agent_task_ids = subagents.iter().map(|id| id.to_string()).collect();
         session.pending_permission_agent_ids =
-            std::collections::BTreeSet::from(["fixture-agent".to_string()]);
+            permission_agents.iter().map(|id| id.to_string()).collect();
         store::save_session_to(&sessions_dir, &session).unwrap();
         let host = FakeHost {
             calls: Mutex::new(Vec::new()),
@@ -528,7 +526,7 @@ mod tests {
                     .unwrap()
                     .status,
             ),
-            (false, Vec::new(), SessionStatus::Paused),
+            (false, Vec::new(), status),
         );
     }
 

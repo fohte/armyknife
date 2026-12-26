@@ -1452,11 +1452,8 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     // Code has no built-in idle auto-compact, and the resume command it
     // spawns (`claude -r -p "/compact"`) is Claude-CLI-specific.
     //
-    // Skip while any background task launched in this session has not
-    // reported completion: the user is still mid-task even if Claude's
-    // main loop went idle (the post-launch Stop is synthetic). Claude Code
-    // task IDs are refreshed from `background_tasks`; armyknife's task marker
-    // is read from its separate registry for this Stop event.
+    // Skip while background tasks or subagents are pending: the user is still
+    // mid-task even though the main loop has stopped.
     if stop_block_reason.is_none() && side_effects.auto_compact && event == HookEvent::Stop {
         if session.engine != Engine::Claude {
             tracing::info!(
@@ -1464,12 +1461,13 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
                 session = %session.session_id,
                 reason = "unsupported_engine",
             );
-        } else if !session.pending_bg_task_ids.is_empty() {
+        } else if session.has_pending_bg_tasks() {
             tracing::info!(
                 event = "agent.auto_compact.skipped",
                 session = %session.session_id,
                 reason = "bg_task_pending",
-                pending = session.pending_bg_task_ids.len(),
+                pending_bg_tasks = session.pending_bg_task_ids.len(),
+                pending_agent_tasks = session.pending_agent_task_ids.len(),
             );
         } else {
             let config = cached_hook_config(&config_cache);
@@ -5441,6 +5439,43 @@ mod tests {
     }
 
     #[rstest]
+    #[case::nothing_pending("[]", &["task-sess"])]
+    #[case::shell_task(r#"[{"id":"shell-1","type":"shell","status":"running"}]"#, &[])]
+    #[case::subagent_only(r#"[{"id":"task-1","type":"subagent","status":"running"}]"#, &[])]
+    fn stop_schedules_auto_compact_only_without_pending_work(
+        #[case] background_tasks: &str,
+        #[case] expected: &[&str],
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let side_effects = SideEffects {
+            auto_compact: true,
+            auto_compact_calls: Some(calls.clone()),
+            ..SideEffects::none()
+        };
+        let payload = format!(
+            r#"{{"session_id":"task-sess","cwd":"/tmp/test","background_tasks":{background_tasks}}}"#
+        );
+        let input: HookInput = serde_json::from_str(&payload).expect("valid JSON");
+
+        temp_env::with_vars(
+            [("ARMYKNIFE_AGENT__AUTO_COMPACT__ENABLED", Some("true"))],
+            || {
+                process_hook_event_impl_with_instruction(
+                    HookEvent::Stop,
+                    input,
+                    temp_dir.path(),
+                    &side_effects,
+                    None,
+                )
+            },
+        )
+        .expect("hook should succeed");
+
+        assert_eq!(*calls.lock().expect("lock"), expected);
+    }
+
+    #[rstest]
     // A shell task and a subagent task both reported running -- each id
     // lands in the field matching its own `type`, not the other's. The
     // session still transitions to Stopped: `status` reflects the main loop
@@ -6327,6 +6362,16 @@ mod tests {
                 .expect("session exists")
         };
 
+        let agent_key = asker.unwrap_or(MAIN_THREAD_AGENT_KEY);
+        let pending_request_id = || {
+            load()
+                .pending_permission_request_ids
+                .get(agent_key)
+                .cloned()
+        };
+        // Loading a paused or ended session forgets its requests.
+        let mut request_id_before_write = None;
+
         for step in steps {
             match *step {
                 Step::Hook(event, agent_id) => run(event, agent_id, serde_json::json!({})),
@@ -6348,6 +6393,7 @@ mod tests {
                     ] }),
                 ),
                 Step::Write(status) => {
+                    request_id_before_write = pending_request_id();
                     store::update_session_in(sessions_dir, session_id, |session| {
                         session.status = status;
                         true
@@ -6371,12 +6417,9 @@ mod tests {
             }
         }
 
-        let agent_key = asker.unwrap_or(MAIN_THREAD_AGENT_KEY);
-        let request_id = load()
-            .pending_permission_request_ids
-            .get(agent_key)
-            .expect("request should be pending")
-            .clone();
+        let request_id = request_id_before_write
+            .or_else(pending_request_id)
+            .expect("request should be pending");
         let mut waiter = store::PermissionRequestWaiter::open(sessions_dir).expect("waiter");
         match answer {
             PermissionAnswer::WatchWeb => {

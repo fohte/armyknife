@@ -27,7 +27,7 @@ fn accepts_held_message_except_codex(session: &Session) -> bool {
 
 /// Whether the agent has nothing left to do, so a restart loses no work.
 fn is_idle_except_codex(session: &Session) -> bool {
-    accepts_held_message_except_codex(session) && !session.has_pending_bg_tasks()
+    session.is_idle() && !session.sweep_signaled
 }
 
 #[cfg(test)]

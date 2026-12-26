@@ -398,14 +398,10 @@ impl Followups {
             .as_ref()
             .filter(|_| listed && dead_sessions::claims_process(session))
             .map(|tmux_info| tmux_info.pane_id.clone());
-        let stopped = matches!(
-            session.status,
-            SessionStatus::Stopped | SessionStatus::Paused
-        );
         Seen {
             status: session.status,
             pane,
-            idle: listed && stopped && !session.has_pending_bg_tasks() && tasks.is_none(),
+            idle: listed && session.is_idle() && tasks.is_none(),
             redeliverable: listed && undelivered_redelivery::can_receive_redelivery(session),
             link_ports,
             unheld_reviews,

@@ -38,12 +38,7 @@ pub(super) fn unnotified_wait(session: &Session) -> Option<&AgentStatus> {
 
 /// The status of `session` if it is stopped on a wait it has not been told is over.
 pub(super) fn waiting_status(session: &Session) -> Option<&AgentStatus> {
-    unnotified_wait(session).filter(|_| {
-        matches!(
-            session.status,
-            SessionStatus::Stopped | SessionStatus::Paused
-        )
-    })
+    unnotified_wait(session).filter(|_| session.has_turn_ended())
 }
 
 /// Checks every session that waits, and returns how many were found done waiting.

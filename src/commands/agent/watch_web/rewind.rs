@@ -140,12 +140,7 @@ fn claude_file_rewind_command(session: &Session, message_id: &str) -> std::proce
 }
 
 pub(super) fn can_rewind(session: &Session) -> bool {
-    matches!(
-        session.status,
-        SessionStatus::Stopped | SessionStatus::Paused
-    ) && session.tmux_info.is_some()
-        && !session.has_pending_bg_tasks()
-        && !session.sweep_signaled
+    session.is_idle() && session.tmux_info.is_some() && !session.sweep_signaled
 }
 
 #[derive(Debug, thiserror::Error)]

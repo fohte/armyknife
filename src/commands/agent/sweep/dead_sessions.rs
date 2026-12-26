@@ -186,8 +186,7 @@ fn pause<T: TmuxStatusSyncer>(
         // Nothing but the dead process could have resolved these.
         current.pending_bg_task_ids.clear();
         current.pending_agent_task_ids.clear();
-        current.pending_permission_agent_ids.clear();
-        current.pending_permission_request_ids.clear();
+        current.drop_dead_permission_requests();
         current.sweep_signaled = false;
         current.updated_at = Utc::now();
         paused = Some(current.clone());

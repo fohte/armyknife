@@ -4,7 +4,7 @@ use std::future::Future;
 use anyhow::Result;
 
 use super::super::session_status::list_sessions_with_bg_run_status_with_cleanup;
-use super::super::types::{Session, SessionStatus};
+use super::super::types::Session;
 use crate::infra::git::{GitRepo, github_owner_and_repo};
 use crate::infra::github::{BranchPrQuery, GitHubClient, PrInfo, PrState};
 use crate::infra::notification::{Notification, merge_icon};
@@ -176,10 +176,7 @@ fn is_close_eligible(
     agent_config: &AgentConfig,
     merged_at: Option<&chrono::DateTime<chrono::Utc>>,
 ) -> bool {
-    matches!(
-        session.status,
-        SessionStatus::Stopped | SessionStatus::Paused
-    ) && !session.has_pending_bg_tasks()
+    session.is_idle()
         && !session.agent_status.as_ref().is_some_and(|status| {
             // A session with registered targets has work left once they settle.
             status.wait.is_some()
@@ -327,6 +324,7 @@ mod tests {
     use indoc::indoc;
     use rstest::rstest;
 
+    use super::super::super::types::SessionStatus;
     use super::*;
     use crate::infra::github::PrState;
     use crate::infra::notification::Notification;

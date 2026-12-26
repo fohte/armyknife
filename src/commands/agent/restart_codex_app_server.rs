@@ -49,13 +49,9 @@ fn select_turns(
     mut latest_turn: impl FnMut(&str, Instant) -> anyhow::Result<Option<(String, String)>>,
 ) -> TurnRecording {
     let mut recording = TurnRecording::default();
-    let candidates = sessions.into_iter().filter(|session| {
-        session.engine == Engine::Codex
-            && matches!(
-                session.status,
-                SessionStatus::Running | SessionStatus::WaitingInput
-            )
-    });
+    let candidates = sessions
+        .into_iter()
+        .filter(|session| session.engine == Engine::Codex && session.status.is_mid_turn());
     let deadline = Instant::now() + timeout;
     for session in candidates {
         if Instant::now() >= deadline {

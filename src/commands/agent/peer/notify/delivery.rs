@@ -5,7 +5,7 @@ use super::{
     notify_session, resolve_notification_target, send_to_claude, send_to_codex, session_needs_wake,
     store, wake,
 };
-use crate::commands::agent::types::{Engine, SessionStatus};
+use crate::commands::agent::types::Engine;
 
 pub(crate) fn notify_with_receiver_pid(
     session_id: &str,
@@ -75,10 +75,7 @@ fn notify_with_receiver_pid_inner(
                         Engine::Codex => send_to_codex(
                             &session.session_id,
                             content,
-                            matches!(
-                                session.status,
-                                SessionStatus::Running | SessionStatus::WaitingInput
-                            ),
+                            session.status.is_mid_turn(),
                             codex_steer::send_message,
                         ),
                     }

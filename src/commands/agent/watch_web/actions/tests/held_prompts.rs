@@ -407,6 +407,7 @@ async fn held_message_waits_until_the_session_is_idle(
     match busy {
         Busy::Running => session.status = SessionStatus::Running,
         Busy::Permission => {
+            session.status = SessionStatus::WaitingInput;
             session
                 .pending_permission_agent_ids
                 .insert("fixture-agent".to_owned());

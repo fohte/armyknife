@@ -206,10 +206,7 @@ pub(super) fn category_for(
         || session.is_current_tool_named("ExitPlanMode")
     {
         SessionCategory::NeedsAction
-    } else if matches!(
-        session.status,
-        SessionStatus::Stopped | SessionStatus::Paused
-    ) {
+    } else if session.has_turn_ended() {
         match agent_status_state {
             Some(AgentStatusState::User) => SessionCategory::NeedsAction,
             Some(AgentStatusState::Waiting) => SessionCategory::Waiting,
