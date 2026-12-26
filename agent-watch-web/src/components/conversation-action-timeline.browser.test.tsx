@@ -373,6 +373,38 @@ it('does not use the action start time when its completion time is missing', () 
   expect(snapshot()).toEqual({ result: 'Merged PR #7042', time: null })
 })
 
+it('leaves a session task out of the conversation', () => {
+  const action: AsyncAction = {
+    id: 1,
+    sessionId: session.id,
+    sessionTitle: session.title,
+    kind: 'session_task',
+    status: 'sessionTaskSet',
+    title: 'Linked tq-73',
+    createdAt: new Date(2034, 2, 19, 12, 3).getTime(),
+  }
+  act(() => {
+    root?.render(
+      <ConversationTimeline
+        actions={[action]}
+        hasActiveTool={false}
+        hasOlderMessages={false}
+        loading={false}
+        loadingOlder={false}
+        messageCount={0}
+        messages={[]}
+        onLoadOlder={() => {}}
+        onScroll={() => {}}
+        scrollRef={null}
+        sessionId={session.id}
+        sessionTitle={session.title}
+      />,
+    )
+  })
+
+  expect(container.querySelectorAll('.async-action-item').length).toEqual(0)
+})
+
 it('keeps merge feedback visible when it starts before the conversation is loaded', async () => {
   // Later than every message the load brings in.
   vi.spyOn(Date, 'now').mockReturnValue(new Date(2034, 2, 19, 12, 10).getTime())

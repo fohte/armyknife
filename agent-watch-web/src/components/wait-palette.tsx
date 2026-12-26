@@ -1,8 +1,7 @@
 import '#components/wait-palette.css'
 import '#components/wait-palette-mobile.css'
 
-import { Search } from 'lucide-react'
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { useFocusTrap } from '#components/use-focus-trap'
 import {
@@ -16,11 +15,23 @@ import {
   WAIT_PALETTE_SCOPES,
   type WaitPaletteScope,
 } from '#components/wait-palette-groups'
-import { handleWaitPaletteKeyDown } from '#components/wait-palette-keys'
+import { WaitPaletteHeader } from '#components/wait-palette-header'
+import {
+  handleTaskListKeyDown,
+  handleWaitPaletteKeyDown,
+} from '#components/wait-palette-keys'
+import { WaitPaletteNoTask } from '#components/wait-palette-no-task'
 import { WaitPaletteSummary } from '#components/wait-palette-summary'
-import type {
-  WaitCandidate,
-  WaitPaletteError,
+import {
+  WAIT_PALETTE_TASK_LIST_ID,
+  waitPaletteTaskDomId,
+  WaitPaletteTaskList,
+} from '#components/wait-palette-task-list'
+import {
+  NO_TASK_SETUP,
+  type WaitCandidate,
+  type WaitPaletteError,
+  type WaitPaletteTaskSetup,
 } from '#components/wait-palette-types'
 import type { PullRequestCondition } from '#types'
 
@@ -42,6 +53,7 @@ type WaitPaletteProps = {
   isLoading?: boolean
   isSubmitting?: boolean
   errors?: readonly WaitPaletteError[]
+  taskSetup?: WaitPaletteTaskSetup
   onQueryChange?: (query: string) => void
   onToggleCandidate?: (candidate: WaitCandidate) => void
   onRemoveCandidate?: (candidate: WaitCandidate) => void
@@ -51,62 +63,6 @@ type WaitPaletteProps = {
   ) => void
   onWait?: () => void
   onCancel?: () => void
-}
-
-function SessionChip({ title, category }: { title: string; category: string }) {
-  return (
-    <span className="wait-palette-session-chip" title={title}>
-      <span
-        aria-hidden="true"
-        className="wait-palette-session-state"
-        data-category={category}
-      />
-      <span>{title}</span>
-    </span>
-  )
-}
-
-function SearchField({
-  query,
-  searchRef,
-  activeCandidateId,
-  controlledListIds,
-  onQueryChange,
-  onSearchChanged,
-}: {
-  query: string
-  searchRef: RefObject<HTMLInputElement | null>
-  activeCandidateId: string | null
-  controlledListIds: string
-  onQueryChange?: ((query: string) => void) | undefined
-  onSearchChanged?: (() => void) | undefined
-}) {
-  return (
-    <label className="wait-palette-search">
-      <Search aria-hidden="true" />
-      <input
-        aria-autocomplete="list"
-        aria-label="Search sessions, tasks, issues, and pull requests"
-        aria-activedescendant={
-          activeCandidateId === null
-            ? undefined
-            : waitCandidateDomId(activeCandidateId)
-        }
-        aria-controls={
-          controlledListIds.length === 0 ? undefined : controlledListIds
-        }
-        aria-expanded={controlledListIds.length > 0}
-        placeholder="Search tq tasks, issues, PRs and sessions"
-        ref={searchRef}
-        role="combobox"
-        value={query}
-        onChange={(event) => {
-          onSearchChanged?.()
-          onQueryChange?.(event.currentTarget.value)
-        }}
-      />
-    </label>
-  )
 }
 
 export function WaitPalette({
@@ -125,6 +81,7 @@ export function WaitPalette({
   isLoading = false,
   isSubmitting = false,
   errors = [],
+  taskSetup = NO_TASK_SETUP,
   onQueryChange,
   onToggleCandidate,
   onRemoveCandidate,
@@ -134,6 +91,8 @@ export function WaitPalette({
 }: WaitPaletteProps) {
   const dialogRef = useRef<HTMLElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const createRef = useRef<HTMLButtonElement>(null)
+  const linkRef = useRef<HTMLButtonElement>(null)
   const [scope, setScope] = useState<WaitPaletteScope>('all')
   const [activeCandidateWasNavigated, setActiveCandidateWasNavigated] =
     useState(false)
@@ -143,7 +102,37 @@ export function WaitPalette({
     isActive: true,
   })
 
-  const noTask = sessionTask === null
+  const { pending, taskList } = taskSetup
+  // While the task is being made, what to wait for can already be picked.
+  const view =
+    sessionTask !== null || pending !== null
+      ? 'choose'
+      : taskList !== null
+        ? 'linkTask'
+        : 'noTask'
+  const failedFrom = taskSetup.failure?.from
+  const previousView = useRef(view)
+  // Declared after the focus trap, whose first focus this replaces.
+  useEffect(() => {
+    const leftList = previousView.current === 'linkTask'
+    previousView.current = view
+    // The button that was pressed takes the focus back.
+    const target =
+      view !== 'noTask'
+        ? searchRef
+        : leftList || failedFrom === 'link'
+          ? linkRef
+          : createRef
+    target.current?.focus()
+  }, [view, failedFrom])
+  const [activeTaskIndex, setActiveTaskIndex] = useState(0)
+  const tasks = taskList?.status === 'ready' ? taskList.tasks : []
+  const shownTaskIndex =
+    view !== 'linkTask' || isMobile
+      ? null
+      : Math.min(activeTaskIndex, Math.max(tasks.length - 1, 0))
+  const activeTaskId =
+    shownTaskIndex === null ? null : (tasks[shownTaskIndex]?.id ?? null)
   const selectedIds = selectedCandidates.map(({ id }) => id)
   const approvedIds = new Set(
     selectedCandidates
@@ -178,18 +167,19 @@ export function WaitPalette({
         null)
   // Candidate lists are rebuilt on every session update, so depending on them
   // would pull a scrolled list back to the active row.
+  const activeRowId = activeTaskId ?? shownActiveCandidateId
   useEffect(() => {
-    if (shownActiveCandidateId === null) return
+    if (activeRowId === null) return
     const activeRow = dialogRef.current?.querySelector<HTMLElement>(
       '.wait-palette-row[data-active="true"]',
     )
     activeRow?.scrollIntoView({ block: 'nearest' })
-  }, [shownActiveCandidateId])
+  }, [activeRowId])
   const controlledListIds = visibleGroups
     .map(({ title }) => waitCandidateGroupDomId(title))
     .join(' ')
   const waitButtonDisabled =
-    noTask || selectedCandidates.length === 0 || isSubmitting
+    sessionTask === null || selectedCandidates.length === 0 || isSubmitting
   const waitButtonLabel = isSubmitting
     ? 'Saving…'
     : selectedCandidates.length === 0
@@ -203,11 +193,15 @@ export function WaitPalette({
       onQueryChange?.(query.replace(/^\s*#\s*/, ''))
     }
   }
+  const openList = () => {
+    setActiveTaskIndex(0)
+    taskSetup.onOpenList()
+  }
   return (
     <div
       className="wait-palette-overlay"
       data-mobile={isMobile || undefined}
-      data-no-task={noTask || undefined}
+      data-no-task={view === 'noTask' || undefined}
     >
       <section
         aria-label="Choose what to wait for"
@@ -217,12 +211,28 @@ export function WaitPalette({
         ref={dialogRef}
         tabIndex={-1}
         onKeyDown={(event) => {
+          // A held Enter that opened ⌘K must not press the focused button.
+          if (view !== 'choose' && event.key === 'Enter' && event.repeat) {
+            event.preventDefault()
+            return
+          }
+          if (view === 'linkTask') {
+            handleTaskListKeyDown(event, {
+              search: searchRef.current,
+              tasks,
+              activeIndex: shownTaskIndex,
+              onBack: taskSetup.onCloseList,
+              onNavigate: setActiveTaskIndex,
+              onLink: taskSetup.onLink,
+            })
+            return
+          }
           handleWaitPaletteKeyDown(event, {
             dialog: dialogRef.current,
             search: searchRef.current,
             isMobile,
             isSubmitting,
-            noTask,
+            canSave: sessionTask !== null,
             query,
             activeScope,
             activeCandidateId: shownActiveCandidateId,
@@ -240,36 +250,42 @@ export function WaitPalette({
           })
         }}
       >
-        <header className="wait-palette-header">
-          {isMobile && !noTask ? (
-            <div className="wait-palette-mobile-search-row">
-              <SearchField
-                activeCandidateId={shownActiveCandidateId}
-                controlledListIds={controlledListIds}
-                onQueryChange={onQueryChange}
-                onSearchChanged={() => {
-                  setActiveCandidateWasNavigated(false)
-                  onActiveCandidateChange?.(null)
-                }}
-                query={query}
-                searchRef={searchRef}
-              />
-              <button
-                className="wait-palette-cancel"
-                disabled={isSubmitting}
-                type="button"
-                onClick={() => onCancel?.()}
-              >
-                Cancel
-              </button>
-            </div>
-          ) : null}
-          <div className="wait-palette-toolbar">
-            <span className="wait-palette-entry-chip">
-              <span aria-hidden="true">›</span> Later until done…
-            </span>
-            <SessionChip category={sessionCategory} title={sessionTitle} />
-            {selectedCandidates.length > 0 ? (
+        <WaitPaletteHeader
+          view={view}
+          isMobile={isMobile}
+          isSubmitting={isSubmitting}
+          sessionTitle={sessionTitle}
+          sessionCategory={sessionCategory}
+          query={view === 'linkTask' ? (taskList?.query ?? '') : query}
+          searchRef={searchRef}
+          activeDescendantId={
+            activeTaskId !== null
+              ? waitPaletteTaskDomId(activeTaskId)
+              : view === 'choose' && shownActiveCandidateId !== null
+                ? waitCandidateDomId(shownActiveCandidateId)
+                : undefined
+          }
+          controlledListIds={
+            view !== 'linkTask'
+              ? controlledListIds
+              : tasks.length > 0
+                ? WAIT_PALETTE_TASK_LIST_ID
+                : ''
+          }
+          onQueryChange={(nextQuery) => {
+            if (view === 'linkTask') {
+              setActiveTaskIndex(0)
+              taskSetup.onListQueryChange(nextQuery)
+              return
+            }
+            setActiveCandidateWasNavigated(false)
+            onActiveCandidateChange?.(null)
+            onQueryChange?.(nextQuery)
+          }}
+          onBack={taskSetup.onCloseList}
+          onCancel={() => onCancel?.()}
+          chips={
+            view === 'choose' && selectedCandidates.length > 0 ? (
               <WaitPaletteSelectedChips
                 candidates={selectedCandidates}
                 onRemove={
@@ -282,64 +298,57 @@ export function WaitPalette({
                   })
                 }
               />
-            ) : null}
-            {!isMobile && !noTask ? (
-              <>
-                <SearchField
-                  activeCandidateId={shownActiveCandidateId}
-                  controlledListIds={controlledListIds}
-                  onQueryChange={onQueryChange}
-                  onSearchChanged={() => {
-                    setActiveCandidateWasNavigated(false)
-                    onActiveCandidateChange?.(null)
-                  }}
-                  query={query}
-                  searchRef={searchRef}
-                />
-                <kbd className="wait-palette-escape-hint">esc</kbd>
-              </>
-            ) : null}
-            {isMobile && noTask ? (
-              <button
-                className="wait-palette-cancel"
-                disabled={isSubmitting}
-                type="button"
-                onClick={() => onCancel?.()}
-              >
-                Cancel
-              </button>
-            ) : null}
-          </div>
-          {noTask || isMobile ? null : (
-            <div aria-label="Filter candidates" className="wait-palette-tabs">
-              {WAIT_PALETTE_SCOPES.map(([value, label]) => (
-                <button
-                  aria-pressed={activeScope === value}
-                  className="wait-palette-tab"
-                  key={value}
-                  type="button"
-                  onMouseDown={(event) => {
-                    event.preventDefault()
-                  }}
-                  onClick={() => {
-                    selectScope(value)
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-        </header>
+            ) : null
+          }
+          tabs={
+            view !== 'choose' || isMobile ? null : (
+              <div aria-label="Filter candidates" className="wait-palette-tabs">
+                {WAIT_PALETTE_SCOPES.map(([value, label]) => (
+                  <button
+                    aria-pressed={activeScope === value}
+                    className="wait-palette-tab"
+                    key={value}
+                    type="button"
+                    onMouseDown={(event) => {
+                      event.preventDefault()
+                    }}
+                    onClick={() => {
+                      selectScope(value)
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )
+          }
+        />
         <div className="wait-palette-content">
-          {noTask ? (
-            <aside className="wait-palette-no-task">
-              <h2>This session has no tq task</h2>
-              <p>
-                What it waits for is saved on its tq task, so every session of
-                that task waits with it. Create or link a task first.
-              </p>
-            </aside>
+          {view === 'noTask' ? (
+            <WaitPaletteNoTask
+              sessionTitle={sessionTitle}
+              repo={taskSetup.repo}
+              failure={taskSetup.failure}
+              unlinkedTaskNumber={taskSetup.unlinkedTaskNumber}
+              createRef={createRef}
+              linkRef={linkRef}
+              onCreate={taskSetup.onCreate}
+              onOpenList={openList}
+            />
+          ) : view === 'linkTask' && taskList !== null ? (
+            <WaitPaletteTaskList
+              list={taskList}
+              now={new Date()}
+              activeTaskId={activeTaskId}
+              isMobile={isMobile}
+              onLink={taskSetup.onLink}
+              onCreate={taskSetup.onCreate}
+              onRetry={() => {
+                // The Retry button leaves with the failure.
+                searchRef.current?.focus()
+                taskSetup.onRetryList()
+              }}
+            />
           ) : (
             <>
               {errors.map((error) => (
@@ -382,10 +391,18 @@ export function WaitPalette({
             </>
           )}
         </div>
-        {!noTask && selectedCandidates.length > 0 ? (
+        {view === 'choose' && pending !== null && sessionTask === null ? (
+          <p className="wait-palette-pending" role="status">
+            {pending.type === 'create'
+              ? 'Creating the tq task for this session…'
+              : `Linking tq-${String(pending.taskNumber)} to this session…`}
+          </p>
+        ) : null}
+        {view === 'choose' && selectedCandidates.length > 0 ? (
           <WaitPaletteSummary
             candidates={selectedCandidates}
             task={sessionTask}
+            pendingTask={pending}
             linkedSessionCount={linkedSessionCount}
             onConditionChange={onConditionChange}
             onEscape={() => {
@@ -393,7 +410,22 @@ export function WaitPalette({
             }}
           />
         ) : null}
-        {noTask ? null : (
+        {view === 'linkTask' && !isMobile ? (
+          <footer className="wait-palette-footer">
+            <div className="wait-palette-hints">
+              <span>
+                <kbd>↑↓</kbd> Move
+              </span>
+              <span>
+                <kbd>↵</kbd> Link
+              </span>
+              <span>
+                <kbd>Esc</kbd> Back
+              </span>
+            </div>
+          </footer>
+        ) : null}
+        {view !== 'choose' ? null : (
           <footer className="wait-palette-footer">
             {isMobile ? null : (
               <div className="wait-palette-hints">

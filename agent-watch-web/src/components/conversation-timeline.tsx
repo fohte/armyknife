@@ -110,6 +110,7 @@ export function ConversationTimeline({
       (action) =>
         action.sessionId === sessionId &&
         action.kind !== 'until_done' &&
+        action.kind !== 'session_task' &&
         // The message itself shows what happens to it.
         action.kind !== 'send_held_message' &&
         action.kind !== 'cancel_held_message' &&

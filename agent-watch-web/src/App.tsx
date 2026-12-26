@@ -44,6 +44,7 @@ import { useNewSession } from '#use-new-session'
 import { useOpenDraftNavigation } from '#use-open-draft-navigation'
 import { usePendingMergeRetryNavigation } from '#use-pending-merge-retry-navigation'
 import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
+import { useSessionTaskSetup } from '#use-session-task-setup'
 import { useWaitPalette } from '#use-wait-palette'
 
 export function App() {
@@ -213,10 +214,19 @@ function AppContent() {
     runOperation: runSessionOperation,
     startAsyncAction,
   })
+  const waitPaletteSessionId = waitPaletteOpen ? laterSessionId : null
+  const taskSetups = useSessionTaskSetup({
+    openSessionId: waitPaletteSessionId,
+    onChooseWait: (sessionId) => {
+      openLater(sessionId)
+      openWaitPalette(sessionId)
+    },
+  })
   const waitPalette = useWaitPalette({
-    sessionId: waitPaletteOpen ? laterSessionId : null,
+    sessionId: waitPaletteSessionId,
     sessions: sessionsWithElapsedTime,
     recentSessionIds,
+    taskSetups,
   })
 
   const {

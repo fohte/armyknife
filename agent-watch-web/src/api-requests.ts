@@ -90,6 +90,7 @@ export function errorFromResponse(response: Response) {
     let message = fallback
     let code: string | null = null
     let checks: CloseWorktreeChecks | undefined
+    let createdTask: { id: string; number: number } | undefined
     const parsed =
       body === ''
         ? null
@@ -104,10 +105,21 @@ export function errorFromResponse(response: Response) {
       if (isCloseWorktreeChecks(parsed.value['checks'])) {
         checks = parsed.value['checks']
       }
+      if (
+        code === 'task_link_failed' &&
+        typeof parsed.value['taskId'] === 'string' &&
+        typeof parsed.value['taskNumber'] === 'number'
+      ) {
+        createdTask = {
+          id: parsed.value['taskId'],
+          number: parsed.value['taskNumber'],
+        }
+      }
     }
     return Object.assign(new Error(message), {
       code,
       ...(checks === undefined ? {} : { checks }),
+      ...(createdTask === undefined ? {} : { createdTask }),
     })
   })
 }

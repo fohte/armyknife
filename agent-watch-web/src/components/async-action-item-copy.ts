@@ -274,6 +274,11 @@ export function copyAsyncAction(action: AsyncAction) {
               line: 'Work type update failed',
             }
           : { title: '', line: '' }
+      case 'sessionTaskRunning':
+        return { title: action.runningTitle ?? '' }
+      case 'sessionTaskSet':
+      case 'sessionTaskFailed':
+        return { title: action.title ?? '' }
     }
   })()
   const icon =
@@ -292,7 +297,8 @@ export function copyAsyncAction(action: AsyncAction) {
     action.status === 'untilDoneNotifying' ||
     action.status === 'restartingAll' ||
     action.status === 'cancelingAllRestarts' ||
-    action.status === 'settingWorkType'
+    action.status === 'settingWorkType' ||
+    action.status === 'sessionTaskRunning'
       ? 'running'
       : action.status === 'merged' ||
           action.status === 'closed' ||
@@ -306,7 +312,8 @@ export function copyAsyncAction(action: AsyncAction) {
           action.status === 'launched' ||
           action.status === 'restartedAll' ||
           action.status === 'canceledAllRestarts' ||
-          action.status === 'workTypeSet'
+          action.status === 'workTypeSet' ||
+          action.status === 'sessionTaskSet'
         ? 'success'
         : action.status === 'queued' || action.status === 'untilDoneSet'
           ? 'queued'

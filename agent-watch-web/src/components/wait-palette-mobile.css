@@ -55,7 +55,8 @@
 
   .wait-palette-overlay[data-mobile='true'][data-no-task='true']
     .wait-palette-session-chip {
-    max-width: calc(100vw - 270px);
+    max-width: none;
+    flex: 0 1 auto;
   }
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-selected {

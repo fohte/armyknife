@@ -9,7 +9,10 @@ import {
   waitConditionSubject,
   waitConditionText,
 } from '#components/wait-condition-text'
-import type { WaitCandidate } from '#components/wait-palette-types'
+import type {
+  WaitCandidate,
+  WaitPalettePendingTask,
+} from '#components/wait-palette-types'
 import type { PullRequestCondition } from '#types'
 
 type ConditionHandlers = {
@@ -58,15 +61,23 @@ function savedBlockersSentence(
   return `Saved on ${taskReference}, so ${sessionDescription} to Later.`
 }
 
+function pendingBlockersSentence(pending: WaitPalettePendingTask) {
+  return pending.type === 'create'
+    ? 'Will be saved on the new tq task, so only this session goes to Later.'
+    : `Will be saved on tq-${String(pending.taskNumber)}, so all of its sessions go to Later.`
+}
+
 export function WaitPaletteSummary({
   candidates,
   task,
+  pendingTask = null,
   linkedSessionCount,
   onConditionChange,
   onEscape,
 }: {
   candidates: readonly WaitCandidate[]
-  task: WaitCandidate
+  task: WaitCandidate | null
+  pendingTask?: WaitPalettePendingTask | null
   linkedSessionCount: number
 } & ConditionHandlers) {
   const conditions = uniqueWaitConditions(candidates)
@@ -85,7 +96,11 @@ export function WaitPaletteSummary({
           </Fragment>
         ))}
       </p>
-      <p>{savedBlockersSentence(task, linkedSessionCount)}</p>
+      {task !== null ? (
+        <p>{savedBlockersSentence(task, linkedSessionCount)}</p>
+      ) : pendingTask !== null ? (
+        <p>{pendingBlockersSentence(pendingTask)}</p>
+      ) : null}
     </div>
   )
 }

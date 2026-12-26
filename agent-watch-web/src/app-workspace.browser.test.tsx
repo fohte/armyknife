@@ -9,6 +9,7 @@ import { page } from 'vitest/browser'
 import { AppWorkspace } from '#app-workspace'
 import { getCommandPaletteShortcut } from '#command-palette-shortcut'
 import type { SessionTabReference } from '#components/session-view-tabs'
+import { NO_TASK_SETUP } from '#components/wait-palette-types'
 import { createNewSessionStoryState } from '#new-session-story-fixtures.test'
 import { SessionOperationProvider } from '#session-operation-context'
 import type { ChatItem, Session, SessionActions } from '#types'
@@ -41,6 +42,7 @@ const emptyWaitPalette: AppWorkspaceProps['state']['waitPalette'] = {
   sessionTitle: '',
   sessionCategory: 'needs_action',
   sessionTask: null,
+  taskSetup: NO_TASK_SETUP,
   linkedSessionCount: 0,
   relatedCandidates: [],
   candidates: [],

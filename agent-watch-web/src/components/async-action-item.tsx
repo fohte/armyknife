@@ -7,13 +7,13 @@ import {
   Clock3,
   Diff,
   LoaderCircle,
-  Trash2,
   X,
 } from 'lucide-react'
 
 import { formatCloseFailureSummary } from '#async-action-close-summary'
 import { type AsyncAction } from '#async-action-feedback'
 import { AsyncActionCommandControls } from '#components/async-action-command-controls'
+import { AsyncActionDiscardControls } from '#components/async-action-discard-controls'
 import { AsyncActionDraftControls } from '#components/async-action-draft-controls'
 import { copyAsyncAction } from '#components/async-action-item-copy'
 import { AsyncActionItemUntilDone } from '#components/async-action-item-until-done'
@@ -215,81 +215,16 @@ export function AsyncActionItem({
           onCompare={onCompareDraftConflict}
           onOpenDraft={onOpenDraft}
         />
-        {showDiscardControls && form !== 'line' ? (
-          <>
-            <span className="async-action-control-caption">Close anyway</span>
-            <div className="async-action-controls async-action-controls--close-options">
-              <button
-                type="button"
-                aria-label="Close and keep worktree"
-                onClick={onCloseKeepWorktree}
-              >
-                Keep worktree
-              </button>
-              <button
-                className="async-action-discard"
-                type="button"
-                aria-haspopup="dialog"
-                aria-label="Discard changes and close…"
-                onClick={() => onDiscardChanges?.()}
-              >
-                <Trash2 aria-hidden="true" size={13} />
-                Discard changes…
-              </button>
-            </div>
-            <div className="async-action-controls async-action-controls--close-secondary">
-              {canRetry ? (
-                <button type="button" onClick={onRetry}>
-                  Retry
-                </button>
-              ) : null}
-              <button
-                type="button"
-                aria-label={form === 'row' ? undefined : 'Details in Activity'}
-                onClick={form === 'row' ? onOpenInTerminal : onDetails}
-              >
-                {form === 'row' ? 'Open in terminal' : 'Details'}
-              </button>
-            </div>
-          </>
-        ) : null}
-        {showDiscardControls && form === 'line' ? (
-          <>
-            <span className="async-action-control-caption">Close anyway</span>
-            <div className="async-action-controls async-action-controls--close-options">
-              <button
-                type="button"
-                aria-label="Close and keep worktree"
-                onClick={onCloseKeepWorktree}
-              >
-                Keep worktree
-              </button>
-              <button
-                className="async-action-discard"
-                type="button"
-                aria-haspopup="dialog"
-                aria-label="Discard changes and close…"
-                onClick={() => onDiscardChanges?.()}
-              >
-                <Trash2 aria-hidden="true" size={13} />
-                Discard changes…
-              </button>
-            </div>
-            <div className="async-action-controls async-action-controls--close-secondary">
-              {canRetry ? (
-                <button type="button" onClick={onRetry}>
-                  Retry
-                </button>
-              ) : null}
-              <button
-                type="button"
-                aria-label="Details in Activity"
-                onClick={onDetails}
-              >
-                Details
-              </button>
-            </div>
-          </>
+        {showDiscardControls ? (
+          <AsyncActionDiscardControls
+            form={form}
+            canRetry={canRetry}
+            onCloseKeepWorktree={onCloseKeepWorktree}
+            onDiscardChanges={onDiscardChanges}
+            onRetry={onRetry}
+            onDetails={onDetails}
+            onOpenInTerminal={onOpenInTerminal}
+          />
         ) : null}
         {isFailure &&
         !canShowCommandOutput &&
@@ -352,6 +287,7 @@ export function AsyncActionItem({
             ) : null}
             {action.kind === 'merge' ||
             action.kind === 'launch' ||
+            action.kind === 'session_task' ||
             hasCloseChecks ? (
               <button type="button" onClick={onDetails}>
                 Details
@@ -359,13 +295,14 @@ export function AsyncActionItem({
             ) : null}
           </div>
         ) : null}
-        {action.kind === 'launch' &&
-        action.status === 'launched' &&
+        {(action.status === 'launched' || action.status === 'sessionTaskSet') &&
         form !== 'line' &&
         onOpenSession !== undefined ? (
           <div className="async-action-controls">
             <button type="button" onClick={onOpenSession}>
-              Open
+              {action.status === 'launched'
+                ? 'Open'
+                : 'Choose what to wait for'}
             </button>
           </div>
         ) : null}
