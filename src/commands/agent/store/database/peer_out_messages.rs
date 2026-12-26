@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use super::open_connection;
 
@@ -41,7 +41,7 @@ pub(crate) fn insert_watch_web_peer_out_message(
         ],
     )?;
     let id = transaction.last_insert_rowid();
-    super::bump_session_revision_if_present(&transaction, from_session_id)?;
+    bump_peer_sender_revision(&transaction, from_session_id)?;
     transaction.commit()?;
     Ok(id)
 }
@@ -70,8 +70,22 @@ pub(crate) fn mark_watch_web_peer_out_message_delivered(
     if updated_rows == 0 {
         bail!("peer message {id} does not exist");
     }
-    super::bump_session_revision_if_present(&transaction, &from_session_id)?;
+    bump_peer_sender_revision(&transaction, &from_session_id)?;
     transaction.commit()?;
+    Ok(())
+}
+
+fn bump_peer_sender_revision(transaction: &Transaction<'_>, session_id: &str) -> Result<()> {
+    let session_exists = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id = ?1)",
+        [session_id],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if session_exists {
+        super::bump_session_revision(transaction, session_id)?;
+    } else {
+        super::increment_revision(transaction)?;
+    }
     Ok(())
 }
 

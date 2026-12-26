@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::resolution_lock::lock_resolution_file;
 use super::{WatchWebQueuedAttachment, WatchWebQueuedPrompt, open_connection, validate_session_id};
@@ -106,48 +106,25 @@ pub(crate) fn finish(
 
 /// Cancels a held message. Also `true` when it was already cancelled.
 pub(crate) fn cancel(sessions_dir: &Path, session_id: &str, id: i64) -> Result<bool> {
-    apply_cancel(
-        sessions_dir,
-        session_id,
-        id,
+    let updated = connection(sessions_dir, session_id)?.execute(
         "UPDATE watch_web_queued_prompt SET hold_state = 'cancelled'
-         WHERE session_id = ?1 AND id = ?2 AND hold_state = 'held'",
-    )
+         WHERE session_id = ?1 AND id = ?2 AND hold_state IN ('held', 'cancelled')",
+        params![session_id, id],
+    )?;
+    Ok(updated == 1)
 }
 
 /// Cancels a message the agent has been handed but not read. Also `true` when it was already
 /// cancelled.
 pub(crate) fn cancel_handed_over(sessions_dir: &Path, session_id: &str, id: i64) -> Result<bool> {
-    apply_cancel(
-        sessions_dir,
-        session_id,
-        id,
+    let updated = connection(sessions_dir, session_id)?.execute(
         "UPDATE watch_web_queued_prompt
          SET hold_state = 'cancelled', awaiting_turn = 0
          WHERE session_id = ?1 AND id = ?2 AND read_by_agent = 0
-             AND hold_state IS NULL AND resolved = 0",
-    )
-}
-
-/// `update` must not match a cancelled message, so that repeating a cancel leaves the session
-/// revision alone.
-fn apply_cancel(sessions_dir: &Path, session_id: &str, id: i64, update: &str) -> Result<bool> {
-    let mut connection = connection(sessions_dir, session_id)?;
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let updated = transaction.execute(update, params![session_id, id])? == 1;
-    if updated {
-        // Makes other screens refetch the conversation.
-        super::bump_session_revision_if_present(&transaction, session_id)?;
-    }
-    let cancelled = updated
-        || transaction.query_row(
-            "SELECT EXISTS (SELECT 1 FROM watch_web_queued_prompt
-             WHERE session_id = ?1 AND id = ?2 AND hold_state = 'cancelled')",
-            params![session_id, id],
-            |row| row.get(0),
-        )?;
-    transaction.commit()?;
-    Ok(cancelled)
+             AND (hold_state = 'cancelled' OR (hold_state IS NULL AND resolved = 0))",
+        params![session_id, id],
+    )?;
+    Ok(updated == 1)
 }
 
 /// Records that the agent is reading a message. `false` when it was cancelled first.
