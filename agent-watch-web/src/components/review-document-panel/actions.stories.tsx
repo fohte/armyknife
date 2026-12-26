@@ -72,7 +72,7 @@ const viewport = (
 )
 
 const phone = {
-  parameters: { phone: true, viewport: { defaultViewport: 'mobile1' } },
+  parameters: { phone: true, viewport: { defaultViewport: 'mobile2' } },
 }
 
 const meta = {
