@@ -148,7 +148,8 @@ pub(in crate::commands::agent::watch_web) fn spawn_settle_lost_prompts(sessions_
                 }
             };
             if !lost.is_empty() {
-                // Codex reports no interrupt, so this polls, only while a message is left.
+                // A Codex interrupt emits no hook or store change, and no subscription to the thread is
+                // held, so this polls, only while a message is left.
                 // ast-grep-ignore: no-polling-timer
                 tokio::time::sleep(POLL_INTERVAL).await;
             }
