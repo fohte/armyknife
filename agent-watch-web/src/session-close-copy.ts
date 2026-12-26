@@ -19,6 +19,12 @@ export function countRunningTasks(session: Session) {
   return backgroundTasks + subagents
 }
 
+export function getSessionCloseState(session: Session) {
+  return session.category === 'done'
+    ? 'Done'
+    : getSessionCloseCopy(session).state
+}
+
 export function getSessionCloseCopy(
   session: Session,
   runningCount = countRunningTasks(session),

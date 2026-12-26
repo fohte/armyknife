@@ -93,6 +93,84 @@ it.each(['tq', 'tq-', '#tq'])(
   },
 )
 
+const child: Session = {
+  ...session('session-child', 'Child work', 'in_progress', null, 'docs'),
+  ancestorSessionIds: ['session-c'],
+}
+
+const closeAllDone = 'Close all done: Close every done session'
+
+it.each([
+  {
+    name: 'a session that needs an answer',
+    list: sessions,
+    openSessionId: 'session-a',
+    query: '>close',
+    expected: [
+      'Close this session: Review alert copy · Question · Asks before closing',
+      closeAllDone,
+    ],
+  },
+  {
+    name: 'a Done session with nothing running',
+    list: sessions,
+    openSessionId: 'session-c',
+    query: '>close',
+    expected: ['Close this session: Update readme · Done', closeAllDone],
+  },
+  {
+    name: 'a Done session with a living child',
+    list: [...sessions, child],
+    openSessionId: 'session-c',
+    query: '>close',
+    expected: [
+      'Close this session: Update readme · Done · Asks before closing',
+      closeAllDone,
+    ],
+  },
+  {
+    name: 'an ended session',
+    list: sessions.map((item) => ({ ...item, isEnded: true })),
+    openSessionId: 'session-a',
+    query: '>close',
+    expected: [closeAllDone],
+  },
+  {
+    name: 'no open conversation',
+    list: sessions,
+    openSessionId: undefined,
+    query: '>close',
+    expected: [closeAllDone],
+  },
+  {
+    name: 'a search for the title of the open session',
+    list: sessions,
+    openSessionId: 'session-a',
+    query: '>Review alert copy',
+    expected: [],
+  },
+])(
+  'offers the command to close for $name',
+  ({ list, openSessionId, query, expected }) => {
+    expect(
+      buildCommandPaletteGroups(list, query, 'all', [], openSessionId).flatMap(
+        (group) =>
+          group.items.map((item) =>
+            item.type === 'command'
+              ? `${item.label}: ${item.description}`
+              : item.id,
+          ),
+      ),
+    ).toEqual(expected)
+  },
+)
+
+it('keeps the command to close the open session out of the default list', () => {
+  expect(
+    buildCommandPaletteGroups(sessions, '', 'all', [], 'session-a'),
+  ).toEqual(buildCommandPaletteGroups(sessions, '', 'all', []))
+})
+
 it('builds default groups from needs-action, recent, and available commands', () => {
   expect(buildCommandPaletteGroups(sessions, '', 'all', ['session-b'])).toEqual(
     [

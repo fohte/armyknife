@@ -1,5 +1,7 @@
 import { Result } from 'neverthrow'
 
+import { closesWithoutAsking } from '#session-child-state'
+import { getSessionCloseState } from '#session-close-copy'
 import { searchableTaskNumber } from '#task-reference'
 import type { Session } from '#types'
 
@@ -157,7 +159,30 @@ function projectItems(sessions: readonly Session[]): PaletteProjectItem[] {
   )
 }
 
-function baseCommands(): PaletteCommandItem[] {
+const CLOSE_SESSION_COMMAND_ID = 'close-session'
+
+function closeSessionCommands(
+  sessions: readonly Session[],
+  openSessionId: string | undefined,
+): PaletteCommandItem[] {
+  const session = sessions.find((candidate) => candidate.id === openSessionId)
+  if (session === undefined || session.isEnded === true) return []
+  const asks = closesWithoutAsking(session, sessions)
+    ? ''
+    : ' · Asks before closing'
+  return [
+    {
+      type: 'command',
+      id: CLOSE_SESSION_COMMAND_ID,
+      label: 'Close this session',
+      description: `${session.title} · ${getSessionCloseState(session)}${asks}`,
+    },
+  ]
+}
+
+function baseCommands(
+  closeSession: readonly PaletteCommandItem[] = [],
+): PaletteCommandItem[] {
   return [
     {
       type: 'command',
@@ -165,6 +190,7 @@ function baseCommands(): PaletteCommandItem[] {
       label: 'New session',
       description: 'Start Claude Code or Codex in a directory',
     },
+    ...closeSession,
     {
       type: 'command',
       id: 'close-done',
@@ -224,7 +250,12 @@ function itemMatches(query: string, item: PaletteItem) {
         ...item.sessions.map((session) => session.repo),
       )
     case 'command':
-      return matches(query, item.label, item.description)
+      // The description holds a session title, which a session search would hit.
+      return matches(
+        query,
+        item.label,
+        item.id === CLOSE_SESSION_COMMAND_ID ? null : item.description,
+      )
   }
 }
 
@@ -233,11 +264,11 @@ export function buildCommandPaletteGroups(
   input: string,
   selectedScope: PaletteScope,
   recentSessionIds: readonly string[],
+  openSessionId?: string,
 ): PaletteGroup[] {
   const { scope, query } = resolveScope(input, selectedScope)
   const tasks = taskItems(sessions)
   const projects = projectItems(sessions)
-  const commands = baseCommands()
 
   if (query.length === 0 && scope === 'all') {
     const sessionItem = (session: Session): PaletteSessionItem => ({
@@ -270,7 +301,7 @@ export function buildCommandPaletteGroups(
         items: needsAction,
       },
       { heading: 'RECENT', items: recentSessions },
-      { heading: 'COMMANDS', items: commands },
+      { heading: 'COMMANDS', items: baseCommands() },
     ]
     return groups.filter((group) => group.items.length > 0)
   }
@@ -280,6 +311,7 @@ export function buildCommandPaletteGroups(
       itemMatches(query, { type: 'session', id: session.id, session }),
     )
     .map((session) => ({ type: 'session' as const, id: session.id, session }))
+  const commands = baseCommands(closeSessionCommands(sessions, openSessionId))
   const candidates: Array<[PaletteScope, string, PaletteItem[]]> = [
     ['sessions', 'SESSIONS', sessionItems],
     ['tasks', 'TQ TASKS', tasks],
