@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1285](https://github.com/fohte/armyknife/compare/v0.1.1284...v0.1.1285) (2026-12-26)
+
+
+### Bug Fixes
+
+* **agent:** keep appended transcript rows after the deadline expires ([#3315](https://github.com/fohte/armyknife/issues/3315)) ([5da35fa](https://github.com/fohte/armyknife/commit/5da35fa08c706fe43cf99a69185395997bea5705))
+
 ## [0.1.1284](https://github.com/fohte/armyknife/compare/v0.1.1283...v0.1.1284) (2026-12-26)
 
 
