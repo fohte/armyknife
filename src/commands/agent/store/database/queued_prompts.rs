@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
+use super::held_prompts::write_shown;
 use super::{WatchWebPromptHold, open_connection};
 
 mod event_data;
@@ -222,7 +223,7 @@ fn insert_watch_web_queued_prompt_record(
     sent_at: DateTime<Utc>,
 ) -> Result<i64> {
     super::validate_session_id(session_id)?;
-    let connection = open_connection(sessions_dir)?;
+    let mut connection = open_connection(sessions_dir)?;
     let attachments = serde_json::to_string(attachments)?;
     let resolved = action_event.is_some_and(|event| {
         matches!(
@@ -234,7 +235,8 @@ fn insert_watch_web_queued_prompt_record(
         .and_then(|event| event.data)
         .map(serde_json::to_string)
         .transpose()?;
-    connection.execute(
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    transaction.execute(
         "INSERT INTO watch_web_queued_prompt (
             session_id, message_id, content, attachments, action_event_kind, action_event_data, sent_at, resolved
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -249,7 +251,20 @@ fn insert_watch_web_queued_prompt_record(
             resolved,
         ],
     )?;
-    Ok(connection.last_insert_rowid())
+    let id = transaction.last_insert_rowid();
+    // Deleting the message being resent announces its replacement instead, so that other screens
+    // do not list both while it is on its way.
+    let is_resend: bool = transaction.query_row(
+        "SELECT EXISTS (SELECT 1 FROM watch_web_queued_prompt
+         WHERE session_id = ?1 AND resend_message_id = ?2)",
+        params![session_id, message_id],
+        |row| row.get(0),
+    )?;
+    if !is_resend {
+        super::bump_session_revision_if_present(&transaction, session_id)?;
+    }
+    transaction.commit()?;
+    Ok(id)
 }
 
 pub(crate) fn move_watch_web_queued_prompts_to_session(
@@ -263,11 +278,13 @@ pub(crate) fn move_watch_web_queued_prompts_to_session(
         return Ok(());
     }
 
-    let connection = open_connection(sessions_dir)?;
-    connection.execute(
-        "UPDATE watch_web_queued_prompt SET session_id = ?2 WHERE session_id = ?1",
-        params![launch_session_id, session_id],
-    )?;
+    let mut connection = open_connection(sessions_dir)?;
+    write_shown(&mut connection, session_id, |connection| {
+        connection.execute(
+            "UPDATE watch_web_queued_prompt SET session_id = ?2 WHERE session_id = ?1",
+            params![launch_session_id, session_id],
+        )
+    })?;
     Ok(())
 }
 
@@ -459,14 +476,16 @@ pub(crate) fn delete_watch_web_queued_prompts(
     }
 
     let mut connection = open_connection(sessions_dir)?;
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    for id in ids {
-        transaction.execute(
-            "DELETE FROM watch_web_queued_prompt WHERE session_id = ?1 AND id = ?2",
-            params![session_id, id],
-        )?;
-    }
-    transaction.commit()?;
+    write_shown(&mut connection, session_id, |connection| {
+        let mut deleted = 0;
+        for id in ids {
+            deleted += connection.execute(
+                "DELETE FROM watch_web_queued_prompt WHERE session_id = ?1 AND id = ?2",
+                params![session_id, id],
+            )?;
+        }
+        Ok(deleted)
+    })?;
     Ok(())
 }
 

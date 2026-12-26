@@ -156,7 +156,7 @@ async fn conversation_response(context: &ActionContext, query: &str) -> Value {
 }
 
 /// What the event feed compares to tell which conversations to refetch.
-fn session_revision(context: &ActionContext) -> i64 {
+pub(super) fn session_revision(context: &ActionContext) -> i64 {
     store::WatchWebReadStore::open(&sessions_dir(context))
         .session_revisions_by_session()
         .unwrap()[SESSION_ID]
@@ -930,7 +930,7 @@ async fn rewind_moves_held_messages_to_the_new_session(action_context: ActionCon
 }
 
 /// The loaders of the server, with the process that received the message still alive.
-fn live_loaders(context: &ActionContext) -> messages::RouteLoaders {
+pub(super) fn live_loaders(context: &ActionContext) -> messages::RouteLoaders {
     let dir = sessions_dir(context);
     messages::RouteLoaders::new(
         move |id| store::WatchWebReadStore::open(&dir).watch_web_queued_prompts(id),
@@ -946,7 +946,7 @@ async fn cancel_with(context: &ActionContext, loaders: messages::RouteLoaders) -
     post_action_to(router, 1, "cancel").await
 }
 
-fn save_with_empty_transcript(context: &ActionContext, mut session: Session) -> PathBuf {
+pub(super) fn save_with_empty_transcript(context: &ActionContext, mut session: Session) -> PathBuf {
     let transcript = context.temp_dir.path().join("transcript.jsonl");
     std::fs::write(&transcript, "").unwrap();
     session.transcript_path = Some(transcript.clone());

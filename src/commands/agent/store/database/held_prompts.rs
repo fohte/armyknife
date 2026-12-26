@@ -42,18 +42,22 @@ pub(crate) fn insert(
     attachments: &[WatchWebQueuedAttachment],
     queued_at: DateTime<Utc>,
 ) -> Result<()> {
-    connection(sessions_dir, session_id)?.execute(
-        "INSERT INTO watch_web_queued_prompt
-             (session_id, message_id, content, attachments, sent_at, hold_state, resolved)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'held', 0)",
-        params![
-            session_id,
-            message_id,
-            content,
-            serde_json::to_string(attachments)?,
-            queued_at.to_rfc3339(),
-        ],
-    )?;
+    let attachments = serde_json::to_string(attachments)?;
+    let mut connection = connection(sessions_dir, session_id)?;
+    write_shown(&mut connection, session_id, |connection| {
+        connection.execute(
+            "INSERT INTO watch_web_queued_prompt
+                 (session_id, message_id, content, attachments, sent_at, hold_state, resolved)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'held', 0)",
+            params![
+                session_id,
+                message_id,
+                content,
+                attachments,
+                queued_at.to_rfc3339(),
+            ],
+        )
+    })?;
     Ok(())
 }
 
@@ -78,12 +82,15 @@ pub(crate) fn claim(
     id: i64,
     sent_at: DateTime<Utc>,
 ) -> Result<bool> {
-    let updated = connection(sessions_dir, session_id)?.execute(
-        "UPDATE watch_web_queued_prompt
-         SET hold_state = 'delivering', sent_at = ?3, awaiting_turn = 1
-         WHERE session_id = ?1 AND id = ?2 AND hold_state = 'held'",
-        params![session_id, id, sent_at.to_rfc3339()],
-    )?;
+    let mut connection = connection(sessions_dir, session_id)?;
+    let updated = write_shown(&mut connection, session_id, |connection| {
+        connection.execute(
+            "UPDATE watch_web_queued_prompt
+             SET hold_state = 'delivering', sent_at = ?3, awaiting_turn = 1
+             WHERE session_id = ?1 AND id = ?2 AND hold_state = 'held'",
+            params![session_id, id, sent_at.to_rfc3339()],
+        )
+    })?;
     Ok(updated == 1)
 }
 
@@ -93,14 +100,23 @@ pub(crate) fn finish(
     id: i64,
     delivered: bool,
 ) -> Result<()> {
-    let sql = if delivered {
-        "UPDATE watch_web_queued_prompt SET hold_state = NULL
-         WHERE session_id = ?1 AND id = ?2 AND hold_state = 'delivering'"
+    let mut connection = connection(sessions_dir, session_id)?;
+    if delivered {
+        // Shown the same as before, and recording the delivery writes the session next.
+        connection.execute(
+            "UPDATE watch_web_queued_prompt SET hold_state = NULL
+             WHERE session_id = ?1 AND id = ?2 AND hold_state = 'delivering'",
+            params![session_id, id],
+        )?;
     } else {
-        "UPDATE watch_web_queued_prompt SET hold_state = 'undelivered', awaiting_turn = 0
-         WHERE session_id = ?1 AND id = ?2 AND hold_state = 'delivering'"
-    };
-    connection(sessions_dir, session_id)?.execute(sql, params![session_id, id])?;
+        write_shown(&mut connection, session_id, |connection| {
+            connection.execute(
+                "UPDATE watch_web_queued_prompt SET hold_state = 'undelivered', awaiting_turn = 0
+                 WHERE session_id = ?1 AND id = ?2 AND hold_state = 'delivering'",
+                params![session_id, id],
+            )
+        })?;
+    }
     Ok(())
 }
 
@@ -133,21 +149,17 @@ pub(crate) fn cancel_handed_over(sessions_dir: &Path, session_id: &str, id: i64)
 /// revision alone.
 fn apply_cancel(sessions_dir: &Path, session_id: &str, id: i64, update: &str) -> Result<bool> {
     let mut connection = connection(sessions_dir, session_id)?;
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let updated = transaction.execute(update, params![session_id, id])? == 1;
-    if updated {
-        // Makes other screens refetch the conversation.
-        super::bump_session_revision_if_present(&transaction, session_id)?;
-    }
-    let cancelled = updated
-        || transaction.query_row(
+    let updated = write_shown(&mut connection, session_id, |connection| {
+        connection.execute(update, params![session_id, id])
+    })?;
+    // A cancelled message never leaves that state, so this check cannot race another write.
+    Ok(updated == 1
+        || connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM watch_web_queued_prompt
              WHERE session_id = ?1 AND id = ?2 AND hold_state = 'cancelled')",
             params![session_id, id],
             |row| row.get(0),
-        )?;
-    transaction.commit()?;
-    Ok(cancelled)
+        )?)
 }
 
 /// Records that the agent is reading a message. `false` when it was cancelled first.
@@ -288,21 +300,27 @@ pub(crate) fn last_passed_prompt_at(
 
 /// Marks every held message undelivered, for a session that will not become idle again.
 pub(crate) fn give_up(sessions_dir: &Path, session_id: &str) -> Result<()> {
-    connection(sessions_dir, session_id)?.execute(
-        "UPDATE watch_web_queued_prompt SET hold_state = 'undelivered'
-         WHERE session_id = ?1 AND hold_state = 'held'",
-        [session_id],
-    )?;
+    let mut connection = connection(sessions_dir, session_id)?;
+    write_shown(&mut connection, session_id, |connection| {
+        connection.execute(
+            "UPDATE watch_web_queued_prompt SET hold_state = 'undelivered'
+             WHERE session_id = ?1 AND hold_state = 'held'",
+            [session_id],
+        )
+    })?;
     Ok(())
 }
 
 /// Keeps a sent message whose delivery failed, so that it can be sent again or discarded.
 pub(crate) fn mark_undelivered(sessions_dir: &Path, session_id: &str, id: i64) -> Result<()> {
-    connection(sessions_dir, session_id)?.execute(
-        "UPDATE watch_web_queued_prompt SET hold_state = 'undelivered'
-         WHERE session_id = ?1 AND id = ?2 AND hold_state IS NULL",
-        params![session_id, id],
-    )?;
+    let mut connection = connection(sessions_dir, session_id)?;
+    write_shown(&mut connection, session_id, |connection| {
+        connection.execute(
+            "UPDATE watch_web_queued_prompt SET hold_state = 'undelivered'
+             WHERE session_id = ?1 AND id = ?2 AND hold_state IS NULL",
+            params![session_id, id],
+        )
+    })?;
     Ok(())
 }
 
@@ -355,18 +373,36 @@ pub(crate) fn unread(sessions_dir: &Path) -> Result<Vec<UnreadPrompt>> {
 }
 
 /// Deletes the message that `message_id` was sending again, so that only one of the two is left.
-/// `false` when there was none.
 pub(crate) fn delete_resend_source(
     sessions_dir: &Path,
     session_id: &str,
     message_id: &str,
-) -> Result<bool> {
-    let deleted = connection(sessions_dir, session_id)?.execute(
-        "DELETE FROM watch_web_queued_prompt
-         WHERE session_id = ?1 AND resend_message_id = ?2",
-        params![session_id, message_id],
-    )?;
-    Ok(deleted > 0)
+) -> Result<()> {
+    let mut connection = connection(sessions_dir, session_id)?;
+    write_shown(&mut connection, session_id, |connection| {
+        connection.execute(
+            "DELETE FROM watch_web_queued_prompt
+             WHERE session_id = ?1 AND resend_message_id = ?2",
+            params![session_id, message_id],
+        )
+    })?;
+    Ok(())
+}
+
+/// Runs a write to what the conversation shows of the queued prompts. When it changed a row,
+/// bumps the session revision, which makes other screens refetch the conversation.
+pub(super) fn write_shown(
+    connection: &mut Connection,
+    session_id: &str,
+    write: impl FnOnce(&Connection) -> rusqlite::Result<usize>,
+) -> Result<usize> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let changed = write(&transaction)?;
+    if changed > 0 {
+        super::bump_session_revision_if_present(&transaction, session_id)?;
+    }
+    transaction.commit()?;
+    Ok(changed)
 }
 
 /// Whether a delivered held message has not yet started a turn.

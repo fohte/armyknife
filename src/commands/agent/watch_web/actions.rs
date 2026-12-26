@@ -385,6 +385,9 @@ mod tests {
     #[path = "queued_delivery.rs"]
     mod queued_delivery;
 
+    #[path = "other_screens.rs"]
+    mod other_screens;
+
     #[path = "lost_prompts.rs"]
     mod lost_prompts;
 
