@@ -1,4 +1,5 @@
 import '#index.css'
+import '#components/inbox-filter.css'
 
 import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -225,32 +226,43 @@ it('shows the work type details in front of the pending line', async () => {
   expect(inFront('.persistent-work-type-card', '.pending-cards')).toBe('list')
 })
 
-it('shows the Inbox filter in front of the pending line beside it', async () => {
+it('shows the Inbox filter in front of the pending cards beside it', async () => {
   await useDesktopViewport()
-  await render({}, (pane) => (
-    <ResizableColumns
-      first={
-        <div style={{ position: 'relative' }}>
-          <InboxFilterDialog
-            mobile={false}
-            sessions={[session]}
-            query=""
-            onQueryChange={() => undefined}
-            onApply={() => undefined}
-            onClose={() => undefined}
-          />
-        </div>
-      }
-      second={pane}
-      storageKey={null}
-      firstSize={300}
-      firstMinSize={200}
-      secondMinSize={300}
-      label="Resize session list and conversation"
-    />
-  ))
-  // Tall enough to reach down to the pending line.
-  find('.inbox-filter-dialog').style.minHeight = '460px'
+  await render(
+    {
+      pendingDescendantCards: [
+        sampleTodo(session, 1, { detail: 'Sample detail\n\n'.repeat(60) }),
+      ],
+    },
+    (pane) => (
+      <ResizableColumns
+        // The overlay is placed against the columns, so this box, like the
+        // Inbox view, is not positioned.
+        first={
+          <div>
+            <InboxFilterDialog
+              mobile={false}
+              sessions={[session]}
+              query=""
+              onQueryChange={() => undefined}
+              onApply={() => undefined}
+              onClose={() => undefined}
+            />
+          </div>
+        }
+        second={pane}
+        storageKey={null}
+        firstSize={300}
+        firstMinSize={200}
+        secondMinSize={300}
+        label="Resize session list and conversation"
+      />
+    ),
+  )
+  // Open, the cards cover the conversation up to where the filter is.
+  act(() => {
+    find('.pending-cards-line').click()
+  })
   await nextFrames()
 
   expect(inFront('.inbox-filter-dialog', '.pending-cards')).toBe('list')
