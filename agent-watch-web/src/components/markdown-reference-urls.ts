@@ -16,6 +16,12 @@ const wholeGithubUrlPattern = new RegExp(`^${githubUrlSource}$`, 'i')
 const taskUrlSource = String.raw`https://tq\.fohte\.net/tasks/(\d{1,9})${urlEnd}`
 const taskUrlPattern = new RegExp(taskUrlSource, 'gi')
 const wholeTaskUrlPattern = new RegExp(`^${taskUrlSource}$`, 'i')
+// The UUID format that tq accepts.
+const taskIdSource =
+  '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+const taskIdUrlSource = String.raw`https://tq\.fohte\.net/tasks/(${taskIdSource})${urlEnd}`
+const taskIdUrlPattern = new RegExp(taskIdUrlSource, 'gi')
+const wholeTaskIdUrlPattern = new RegExp(`^${taskIdUrlSource}$`, 'i')
 
 // The `owner/repo#number` of the URL of an issue or pull request, which may
 // point at a comment in it.
@@ -39,6 +45,15 @@ export function findTaskUrlNumbers(value: string): string[] {
     toTaskNumber(digits),
   )
 }
+
+export function findTaskUrlIds(value: string): string[] {
+  return Array.from(value.matchAll(taskIdUrlPattern), ([, id = '']) =>
+    id.toLowerCase(),
+  )
+}
+
+// The numbers of tasks, keyed by their lowercased UUIDs.
+export type TasksById = ReadonlyMap<string, { number: number }>
 
 // What a watch-web query points at, or null if it is anything but a session, or
 // a proposal or to-do in one.
@@ -93,6 +108,7 @@ function watchWebTarget(url: string) {
 export function referenceOfUrl(
   url: string,
   writerId: string | null | undefined,
+  tasksById?: TasksById,
 ): { text: string; names: string[] } | null {
   const [, owner, repo, number] = url.match(wholeGithubUrlPattern) ?? []
   if (owner !== undefined && repo !== undefined && number !== undefined) {
@@ -111,8 +127,11 @@ export function referenceOfUrl(
   }
 
   const [, digits] = url.match(wholeTaskUrlPattern) ?? []
-  if (digits !== undefined) {
-    const task = toTaskNumber(digits)
+  const [, taskId] = url.match(wholeTaskIdUrlPattern) ?? []
+  const taskNumber =
+    digits ?? tasksById?.get(taskId?.toLowerCase() ?? '')?.number
+  if (taskNumber !== undefined) {
+    const task = toTaskNumber(String(taskNumber))
     return {
       text: `tq-${task}`,
       names: [String.raw`(?:tq-|#)?0*${task}(?!\d)`, 'tq', 'task', 'タスク'],

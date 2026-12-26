@@ -100,6 +100,7 @@ function withLookups(lookups: {
       <ReferencedItemsContext.Provider
         value={{
           tasks: { ...stores.tasks, get: () => lookups.task },
+          taskIds: stores.taskIds,
           taskSessions: { ...stores.taskSessions, get: () => taskSessions },
           github: { ...stores.github, get: () => lookups.github },
           cards: { ...stores.cards, get: () => lookups.card },

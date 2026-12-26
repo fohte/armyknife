@@ -40,6 +40,11 @@ export type ReferencedCard = {
   rejected?: boolean
 }
 
+type ReferencedTaskId = {
+  id: string
+  number: number
+}
+
 // The sessions related to a tq task, in no particular order.
 type ReferencedTaskSessions = {
   number: number
@@ -48,6 +53,8 @@ type ReferencedTaskSessions = {
 
 export type ReferencedItems = {
   tasks: ReferenceStore<ReferencedTask>
+  // Keyed by the UUID of a task.
+  taskIds: ReferenceStore<ReferencedTaskId>
   taskSessions: ReferenceStore<ReferencedTaskSessions>
   github: ReferenceStore<ReferencedGithubItem>
   cards: ReferenceStore<ReferencedCard>
@@ -88,6 +95,14 @@ function isReferencedTask(value: unknown): value is ReferencedTask {
     (value['priority'] === null || typeof value['priority'] === 'number') &&
     Array.isArray(value['labels']) &&
     value['labels'].every((label) => typeof label === 'string')
+  )
+}
+
+function isReferencedTaskId(value: unknown): value is ReferencedTaskId {
+  return (
+    isRecord(value) &&
+    typeof value['id'] === 'string' &&
+    typeof value['number'] === 'number'
   )
 }
 
@@ -146,7 +161,7 @@ function isReferencedCard(value: unknown): value is ReferencedCard {
 // Each kind is asked for on its own, so that a slow or failing one holds back no
 // other.
 function lookUp<T>(
-  kind: 'tasks' | 'taskSessions' | 'github' | 'cards',
+  kind: 'tasks' | 'taskIds' | 'taskSessions' | 'github' | 'cards',
   keys: readonly (number | string)[],
   isItem: (value: unknown) => value is T,
   keyOfItem: (item: T) => string,
@@ -180,6 +195,12 @@ export function createReferencedItemStores(): ReferencedItems {
           String(task.number),
         ),
       staleAfterMs,
+    }),
+    // The number of a task never changes, so an answer does not go stale.
+    taskIds: createReferenceStore<ReferencedTaskId>({
+      lookUp: (ids) =>
+        lookUp('taskIds', ids, isReferencedTaskId, (task) => task.id),
+      keyOf: (id) => id.toLowerCase(),
     }),
     taskSessions: createReferenceStore<ReferencedTaskSessions>({
       lookUp: (numbers) =>

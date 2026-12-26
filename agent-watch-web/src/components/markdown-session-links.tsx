@@ -12,8 +12,10 @@ import {
   findCardKeys,
   findGithubReferences,
   findTaskNumbers,
+  findTaskUrlIds,
+  type TasksById,
 } from '#components/markdown-references'
-import { useReferenceKeys } from '#reference-store'
+import { useReferenceKeys, useReferenceValues } from '#reference-store'
 import { ReferencedItemsContext } from '#referenced-items'
 import { ReferencedSessionsContext } from '#referenced-sessions'
 import type { SessionLinkTarget } from '#types'
@@ -25,6 +27,7 @@ type MarkdownSessionLinksValue = {
   taskNumbers?: ReadonlySet<string>
   githubReferences?: ReadonlySet<string>
   cardKeys?: ReadonlySet<string>
+  tasksById?: TasksById
   // Looks up the tasks, GitHub items and cards that a message mentions.
   requestItems?: (markdown: string, writerId: string | null) => void
   onSelectSession?: (id: string) => void
@@ -67,6 +70,7 @@ export function MarkdownSessionLinksProvider({
   | 'taskNumbers'
   | 'githubReferences'
   | 'cardKeys'
+  | 'tasksById'
   | 'requestItems'
   | 'requestReferences'
 > & {
@@ -109,12 +113,19 @@ export function MarkdownSessionLinksProvider({
   const taskNumbers = useReferenceKeys(items?.tasks)
   const githubReferences = useReferenceKeys(items?.github)
   const cardKeys = useReferenceKeys(items?.cards)
+  const tasksById = useReferenceValues(items?.taskIds)
   const requestItems = useMemo(
     () =>
       items === null
         ? undefined
         : (markdown: string, writerId: string | null) => {
             items.tasks.request(findTaskNumbers(markdown))
+            for (const id of findTaskUrlIds(markdown)) {
+              // `load` also asks again for an ID whose lookup has failed.
+              void items.taskIds.load(id).then((task) => {
+                if (task !== null) items.tasks.request([String(task.number)])
+              })
+            }
             items.github.request(findGithubReferences(markdown))
             items.cards.request(findCardKeys(markdown, writerId))
           },
@@ -162,6 +173,7 @@ export function MarkdownSessionLinksProvider({
       taskNumbers,
       githubReferences,
       cardKeys,
+      tasksById,
       ...(requestItems === undefined ? {} : { requestItems }),
       ...(onSelectSession === undefined
         ? {}
@@ -188,6 +200,7 @@ export function MarkdownSessionLinksProvider({
       taskNumbers,
       githubReferences,
       cardKeys,
+      tasksById,
       stableCallbacks,
       stableWebUis,
     ],

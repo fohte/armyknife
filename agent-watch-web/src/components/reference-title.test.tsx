@@ -74,6 +74,12 @@ it.each([
     body: 'tq-2048 and tq-2049',
   },
   {
+    name: 'a link to a task UUID',
+    title:
+      '[#2049](https://tq.fohte.net/tasks/0198c0de-0000-7000-8000-00000000000a)',
+    body: '#2049',
+  },
+  {
     name: 'a command',
     title: '`! ls`',
     body: '<code>! ls</code>',
