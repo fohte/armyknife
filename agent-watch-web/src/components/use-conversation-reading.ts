@@ -25,8 +25,8 @@ type UseConversationReadingOptions = {
   defaultReading: boolean
 }
 
-// The last child on screen. It keeps its place in the content when older
-// messages are added above.
+// The last child on screen. Scrolls are measured from it, so that older
+// messages added above do not count as one.
 function anchorOf(scroll: HTMLElement, top: number): HTMLElement | null {
   for (let index = scroll.children.length - 1; index >= 0; index -= 1) {
     const child = scroll.children[index]

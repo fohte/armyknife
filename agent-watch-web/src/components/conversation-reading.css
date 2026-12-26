@@ -1,6 +1,6 @@
-/* `data-reading` of the phone: the header and everything below the conversation
-   are pushed out of the screen while the user reads down. It is "false" while
-   they come back with motion. */
+/* The phone pushes the header and everything below the conversation out of the
+   screen while `data-reading` is "true". "false" is shown again, with the
+   transition kept. */
 .conversation-pane[data-mobile][data-reading] {
   /* `hidden` would let a focus scroll the pane. */
   overflow: clip;
