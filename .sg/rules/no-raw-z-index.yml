@@ -1,0 +1,13 @@
+id: no-raw-z-index
+language: css
+severity: error
+message: |
+  Use `auto` or a layer from agent-watch-web/src/layers.css
+  (`z-index: var(--layer-*)`) instead of any other z-index value.
+files:
+  - 'agent-watch-web/src/**/*.css'
+rule:
+  kind: declaration
+  all:
+    - has: { kind: property_name, regex: '^z-index$' }
+    - not: { regex: '^z-index:\s*(auto|var\(--layer-[a-z-]+\))\s*;?$' }

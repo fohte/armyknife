@@ -15,7 +15,7 @@
 
 .chat-question-choices [data-slot='button'] {
   position: absolute;
-  z-index: 0;
+  z-index: var(--layer-base);
   inset: 0;
   width: 100%;
   min-height: 0;
@@ -67,7 +67,7 @@
 .chat-question-choice-content {
   display: flex;
   position: relative;
-  z-index: 1;
+  z-index: var(--layer-raised);
   align-items: center;
   gap: 12px;
   padding: 8px 16px;
@@ -93,7 +93,7 @@
 
 .chat-question-choice-description {
   position: relative;
-  z-index: 1;
+  z-index: var(--layer-raised);
   padding: 0 16px 8px;
   color: var(--aw-text-muted);
   font-size: 12px;

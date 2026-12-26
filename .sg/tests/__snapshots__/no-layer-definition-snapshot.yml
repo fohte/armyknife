@@ -1,0 +1,48 @@
+id: no-layer-definition
+snapshots:
+  '.a { --layer-mine: 9999; z-index: var(--layer-mine); }':
+    labels:
+      - source: '--layer-mine: 9999;'
+        style: primary
+        start: 5
+        end: 24
+      - source: --layer-mine
+        style: secondary
+        start: 5
+        end: 17
+  '.a { --layer-raised: 9999; z-index: var(--layer-raised); }':
+    labels:
+      - source: '--layer-raised: 9999;'
+        style: primary
+        start: 5
+        end: 26
+      - source: --layer-raised
+        style: secondary
+        start: 5
+        end: 19
+  ':root { --layer-mine: 9999 }':
+    labels:
+      - source: '--layer-mine: 9999'
+        style: primary
+        start: 8
+        end: 26
+      - source: --layer-mine
+        style: secondary
+        start: 8
+        end: 20
+  '@media (width < 600px) { .a { --layer-raised: 5; } }':
+    labels:
+      - source: '--layer-raised: 5;'
+        style: primary
+        start: 30
+        end: 48
+      - source: --layer-raised
+        style: secondary
+        start: 30
+        end: 44
+  "@property --layer-mine { syntax: '<integer>'; inherits: true; initial-value: 9999; }":
+    labels:
+      - source: "@property --layer-mine { syntax: '<integer>'; inherits: true; initial-value: 9999; }"
+        style: primary
+        start: 0
+        end: 84

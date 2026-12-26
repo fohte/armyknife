@@ -1,0 +1,18 @@
+id: no-raw-z-index
+valid:
+  - '.a { z-index: var(--layer-band); }'
+  - '.a { z-index: var(--layer-dialog-popover) }'
+  - '.a { z-index: auto; }'
+  - '.a { transition: z-index 1s; }'
+  - '.a { will-change: z-index; }'
+invalid:
+  - '.a { z-index: 5; }'
+  - '.a { z-index: 0 }'
+  - '.a { z-index: -1; }'
+  - '.a { z-index : 5; }'
+  - '.a { z-index: 5 !important; }'
+  - '.a { z-index: calc(var(--layer-band) + 1); }'
+  - '.a { z-index: var(--other); }'
+  - '.a { z-index: inherit; }'
+  - '.a { .b { z-index: 5; } }'
+  - '@media (width < 600px) { .a { z-index: 5; } }'

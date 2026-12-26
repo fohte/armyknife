@@ -179,7 +179,7 @@
 }
 
 .review-document-view-toggle button[aria-pressed='true'] {
-  z-index: 1;
+  z-index: var(--layer-raised);
   border-color: #a1a1aa;
   color: #fafafa;
   background: #262626;

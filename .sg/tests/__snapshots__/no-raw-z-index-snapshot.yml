@@ -1,0 +1,102 @@
+id: no-raw-z-index
+snapshots:
+  '.a { .b { z-index: 5; } }':
+    labels:
+      - source: 'z-index: 5;'
+        style: primary
+        start: 10
+        end: 21
+      - source: z-index
+        style: secondary
+        start: 10
+        end: 17
+  '.a { z-index : 5; }':
+    labels:
+      - source: 'z-index : 5;'
+        style: primary
+        start: 5
+        end: 17
+      - source: z-index
+        style: secondary
+        start: 5
+        end: 12
+  '.a { z-index: -1; }':
+    labels:
+      - source: 'z-index: -1;'
+        style: primary
+        start: 5
+        end: 17
+      - source: z-index
+        style: secondary
+        start: 5
+        end: 12
+  '.a { z-index: 0 }':
+    labels:
+      - source: 'z-index: 0'
+        style: primary
+        start: 5
+        end: 15
+      - source: z-index
+        style: secondary
+        start: 5
+        end: 12
+  '.a { z-index: 5 !important; }':
+    labels:
+      - source: 'z-index: 5 !important;'
+        style: primary
+        start: 5
+        end: 27
+      - source: z-index
+        style: secondary
+        start: 5
+        end: 12
+  '.a { z-index: 5; }':
+    labels:
+      - source: 'z-index: 5;'
+        style: primary
+        start: 5
+        end: 16
+      - source: z-index
+        style: secondary
+        start: 5
+        end: 12
+  '.a { z-index: calc(var(--layer-band) + 1); }':
+    labels:
+      - source: 'z-index: calc(var(--layer-band) + 1);'
+        style: primary
+        start: 5
+        end: 42
+      - source: z-index
+        style: secondary
+        start: 5
+        end: 12
+  '.a { z-index: inherit; }':
+    labels:
+      - source: 'z-index: inherit;'
+        style: primary
+        start: 5
+        end: 22
+      - source: z-index
+        style: secondary
+        start: 5
+        end: 12
+  '.a { z-index: var(--other); }':
+    labels:
+      - source: 'z-index: var(--other);'
+        style: primary
+        start: 5
+        end: 27
+      - source: z-index
+        style: secondary
+        start: 5
+        end: 12
+  '@media (width < 600px) { .a { z-index: 5; } }':
+    labels:
+      - source: 'z-index: 5;'
+        style: primary
+        start: 30
+        end: 41
+      - source: z-index
+        style: secondary
+        start: 30
+        end: 37

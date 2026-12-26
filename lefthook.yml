@@ -71,7 +71,7 @@ pre-commit:
       run: pnpm exec eslint {staged_files}
 
     ast-grep:
-      glob: '*.{js,ts,jsx,tsx,mjs,cjs,mts,cts,rs}'
+      glob: '*.{js,ts,jsx,tsx,mjs,cjs,mts,cts,rs,css}'
       run: ast-grep scan {staged_files}
     # Using glob instead of file_types because text/x-rust is not supported
     # by the mimetype library used by lefthook.

@@ -42,7 +42,7 @@
 
 .resizable-columns-separator {
   position: relative;
-  z-index: 1;
+  z-index: var(--layer-raised);
   width: 8px;
   min-width: 8px;
   flex: 0 0 8px;
