@@ -389,14 +389,11 @@ where
                         .unwrap_or_else(|| "Codex turn failed".to_string()),
                 );
             } else {
-                current.set_turn_status(SessionStatus::Stopped);
+                current.interrupt_turn();
                 current.current_tool = None;
                 current.current_tool_name = None;
                 current.agent_status_clear_pending = current.agent_status.is_some();
                 current.sweep_signaled = false;
-                if current.status == SessionStatus::Stopped {
-                    current.read_at = None;
-                }
             }
             current.updated_at = Utc::now();
             updated_session = Some(current.clone());
@@ -741,9 +738,6 @@ mod tests {
         let expected_current_tool =
             (expected_status == SessionStatus::Failed).then(|| "fixture-tool".to_string());
         let expected_current_tool_name = expected_current_tool.clone();
-        let expected_read_at = (expected_status != SessionStatus::Stopped)
-            .then_some(session.read_at)
-            .flatten();
         let actual = (
             updates,
             (
@@ -785,13 +779,49 @@ mod tests {
                         .then_some(SessionStatus::Stopped),
                     expected_current_tool,
                     expected_current_tool_name,
-                    expected_read_at,
+                    session.read_at,
                     expected_last_message.map(str::to_string),
                 ),
                 vec!["fixture-thread-id".to_string()],
                 expected_sync,
                 expected_notifications,
             ),
+        );
+    }
+
+    #[rstest]
+    #[case::stopped(false, SessionStatus::Stopped)]
+    #[case::waiting_for_permission(true, SessionStatus::WaitingInput)]
+    fn marks_an_interrupted_unread_codex_session_read(
+        sessions_dir: TempDir,
+        #[case] has_permission_wait: bool,
+        #[case] expected_status: SessionStatus,
+    ) {
+        let mut session = session(
+            "fixture-thread-id",
+            SessionStatus::Running,
+            Engine::Codex,
+            Utc::now(),
+        );
+        if has_permission_wait {
+            session
+                .pending_permission_agent_ids
+                .insert("fixture-agent-id".to_string());
+        }
+        save_session_to(sessions_dir.path(), &session).expect("save session");
+
+        mark_finished_codex_sessions_with_reader(
+            sessions_dir.path(),
+            &RecordingTmuxStatusSyncer::default(),
+            false,
+            |_| Ok(Some(("interrupted".to_string(), None))),
+        )
+        .expect("mark interrupted turn");
+
+        let reloaded = load_session(sessions_dir.path(), "fixture-thread-id");
+        assert_eq!(
+            (reloaded.status, reloaded.read_at.is_some()),
+            (expected_status, true),
         );
     }
 
