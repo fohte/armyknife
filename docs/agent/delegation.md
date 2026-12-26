@@ -76,6 +76,8 @@ agent:
     </delegated-request>
 ```
 
+The merge notification is triggered by the worktree cleanup paths after they confirm the branch PR is merged. The unreported-stop check avoids repeating a report when the child has already sent a newer peer message. When a failure notification is sent, armyknife clears any deferred unreported-stop report for that failure to avoid a second notification.
+
 ### Unreported stop timing
 
 The first matching row applies. The last activity is the later of the Stop and the child's last message to its parent.
@@ -84,13 +86,11 @@ The first matching row applies. The last activity is the later of the Stop and t
 | ------------------------------------------------------------------------------------------------------- | ------------------------------------- |
 | Its agent status resolves to `done`                                                                     | None, and any deferred one is cleared |
 | A crit or draft review is open, or a [wait target](status-and-requests.md#wait-targets) has not settled | None while this lasts                 |
-| Background work or a subagent is pending                                                                | 2 hours after the last activity       |
-| Only other scheduled work, such as a session cron, is pending                                           | 30 minutes after the last activity    |
+| A background command, including `a agent bg run`, or a subagent is pending                              | 2 hours after the last activity       |
+| Only other background or scheduled work, such as a monitor or a session cron, is pending                | 30 minutes after the last activity    |
 | Anything else, including a status set without wait targets                                              | At the Stop                           |
 
-`a agent sweep` sends the delayed ones. It looks at a waiting child again every 30 minutes, so a child that stays stopped after its wait ends is reported at the next look. A child whose review, wait, or background work ended is due 30 minutes after the last activity. A Stop that the Stop hook blocks is not checked.
-
-The merge notification is triggered by the worktree cleanup paths after they confirm the branch PR is merged. The unreported-stop check avoids repeating a report when the child has already sent a newer peer message. When a failure notification is sent, armyknife clears any deferred unreported-stop report for that failure to avoid a second notification.
+`a agent sweep` sends the delayed ones. It looks at a waiting child again every 30 minutes, so a child that stays stopped after its wait ends is reported at the next look. A child whose review, wait, background command, or subagent ended is due 30 minutes after the last activity. A Stop that the Stop hook blocks is not checked.
 
 See [background-tasks.md](background-tasks.md) for background task lifecycle and output.
 
