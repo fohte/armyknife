@@ -14,6 +14,7 @@ import {
 } from '#components/wait-palette-candidates'
 import {
   visibleCandidateGroups,
+  WAIT_PALETTE_SCOPES,
   type WaitPaletteScope,
 } from '#components/wait-palette-groups'
 import { WaitPaletteSummary } from '#components/wait-palette-summary'
@@ -24,13 +25,6 @@ import type {
 import type { PullRequestCondition } from '#types'
 
 export type { WaitPaletteError } from '#components/wait-palette-types'
-
-const SCOPES = [
-  ['all', 'All'],
-  ['sessions', 'Sessions'],
-  ['tasks', 'tq tasks #'],
-  ['issues-and-prs', 'Issues and PRs'],
-] as const
 
 type WaitPaletteProps = {
   sessionTitle: string
@@ -229,8 +223,8 @@ export function WaitPalette({
             event.shiftKey &&
             event.target === searchRef.current
           ) {
-            // Shortcut to the summary: forward Tab passes every candidate
-            // first, and Shift+Tab would otherwise go to the chips.
+            // Shortcut to the summary: forward Tab does not lead there from
+            // here, and Shift+Tab would otherwise go to the chips.
             const condition = dialogRef.current?.querySelector<HTMLElement>(
               '.wait-condition-trigger',
             )
@@ -247,8 +241,12 @@ export function WaitPalette({
             event.target === searchRef.current
           ) {
             event.preventDefault()
-            const index = SCOPES.findIndex(([value]) => value === activeScope)
-            selectScope(SCOPES[(index + 1) % SCOPES.length]?.[0] ?? 'all')
+            const index = WAIT_PALETTE_SCOPES.findIndex(
+              ([value]) => value === activeScope,
+            )
+            const next =
+              WAIT_PALETTE_SCOPES[(index + 1) % WAIT_PALETTE_SCOPES.length]
+            selectScope(next?.[0] ?? 'all')
             return
           }
           const lastSelected = selectedCandidates.at(-1)
@@ -382,7 +380,7 @@ export function WaitPalette({
           </div>
           {noTask || isMobile ? null : (
             <div aria-label="Filter candidates" className="wait-palette-tabs">
-              {SCOPES.map(([value, label]) => (
+              {WAIT_PALETTE_SCOPES.map(([value, label]) => (
                 <button
                   aria-pressed={activeScope === value}
                   className="wait-palette-tab"
