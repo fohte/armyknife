@@ -10,6 +10,7 @@ use tower::ServiceExt;
 
 use super::super::session_task::{SessionTaskOperations, SessionTaskState};
 use super::{ActionContext, action_context, post, session};
+use crate::commands::agent::store;
 use crate::commands::agent::tq_session_tasks::SessionTask;
 use crate::commands::agent::types::Engine;
 use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache;
@@ -27,8 +28,14 @@ impl SessionTaskOperations for FakeSessionTasks {
     fn find(
         &self,
         session_id: String,
-        _primary_task_id: Option<String>,
+        primary_task_id: Option<String>,
     ) -> TqOperation<Option<LinkedTqTask>> {
+        if let Some(primary_task_id) = primary_task_id {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(json!({ "find": { "primaryTaskId": primary_task_id } }));
+        }
         // A task is found once this fake has linked one.
         let linked = !self.link_fails
             && self
@@ -201,6 +208,30 @@ async fn returns_the_task_the_session_already_has(action_context: ActionContext)
     let actual = send(action_context, Engine::Claude, fake, vec![create_request()]).await;
 
     assert_eq!(actual, (vec![created()], vec![], vec![cached_task()]));
+}
+
+#[rstest]
+#[tokio::test]
+async fn looks_up_the_task_with_the_saved_primary_task(action_context: ActionContext) {
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    action_context.save_session(&session("sample-session"));
+    store::set_watch_web_primary_task_in(&sessions_dir, "sample-session", "sample-primary-id")
+        .unwrap();
+    let fake = FakeSessionTasks {
+        existing: Some(sample_task()),
+        ..FakeSessionTasks::default()
+    };
+
+    let actual = send(action_context, Engine::Claude, fake, vec![create_request()]).await;
+
+    assert_eq!(
+        actual,
+        (
+            vec![created()],
+            vec![json!({ "find": { "primaryTaskId": "sample-primary-id" } })],
+            vec![cached_task()],
+        ),
+    );
 }
 
 #[rstest]

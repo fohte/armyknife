@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 
 use crate::commands::agent::store;
@@ -444,17 +445,20 @@ pub(super) fn load_primary_task_id(
             axum::http::StatusCode::INTERNAL_SERVER_ERROR
         })?,
     };
-    store::watch_web_session_states_from(&sessions_dir)
-        .map_err(|error| {
-            tracing::error!(%error, session_id = %id, "failed to read session task state");
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR
-        })
-        .map(|states| {
-            states
-                .into_iter()
-                .find(|session_state| session_state.session_id == id)
-                .and_then(|session_state| session_state.primary_task_id)
-        })
+    saved_primary_task_id(&sessions_dir, id).map_err(|error| {
+        tracing::error!(%error, session_id = %id, "failed to read session task state");
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+    })
+}
+
+pub(in crate::commands::agent::watch_web) fn saved_primary_task_id(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> anyhow::Result<Option<String>> {
+    Ok(store::watch_web_session_states_from(sessions_dir)?
+        .into_iter()
+        .find(|session_state| session_state.session_id == session_id)
+        .and_then(|session_state| session_state.primary_task_id))
 }
 
 #[cfg(test)]

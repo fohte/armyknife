@@ -63,8 +63,10 @@ impl SessionEnrichmentCache {
                 &session_ids,
             ),
             // The key stays invalidated, so the next listing retries in the background.
-            Ok(Err(error)) => tracing::warn!(%error, "failed to fetch tasks of a linked session"),
-            Err(_) => tracing::warn!("timed out fetching tasks of a linked session"),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, session_id, "failed to fetch tasks of a linked session")
+            }
+            Err(_) => tracing::warn!(session_id, "timed out fetching tasks of a linked session"),
         }
         self.tq.updates.notify();
     }
@@ -94,5 +96,74 @@ impl SessionEnrichmentCache {
             return Err("task metadata refresh failed for the until-done task".to_owned());
         }
         Ok(metadata)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use tokio::sync::Notify;
+
+    use super::super::test_support::{cache_with_fetchers, session, wait_for_refresh};
+    use super::super::{PullRequestFetcher, TaskMetadataFetcher};
+    use super::{FETCH_TIMEOUT, SessionTaskMetadata};
+    use crate::commands::agent::tq_session_tasks::SessionTask;
+    use crate::commands::agent::watch_web::EnrichmentUpdates;
+
+    fn linked_task() -> SessionTask {
+        SessionTask {
+            task_id: "sample-task-id".to_owned(),
+            task_number: 7,
+            task_title: "Sample title".to_owned(),
+            parent_task_id: None,
+            is_closed: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_running_refresh_does_not_overwrite_a_new_link() {
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let fetch_started = Arc::clone(&started);
+        let fetch_release = Arc::clone(&release);
+        let task_fetcher: TaskMetadataFetcher = Arc::new(move |_, _, plan| {
+            let started = Arc::clone(&fetch_started);
+            let release = Arc::clone(&fetch_release);
+            Box::pin(async move {
+                if plan.refresh_session_links {
+                    return Ok(SessionTaskMetadata {
+                        links: HashMap::from([("session-a".to_owned(), vec![linked_task()])]),
+                        ..SessionTaskMetadata::default()
+                    });
+                }
+                // The refresh that asked before the link existed answers after it.
+                started.notify_one();
+                release.notified().await;
+                Ok(SessionTaskMetadata::default())
+            })
+        });
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let updates = EnrichmentUpdates::new();
+        let cache = cache_with_fetchers(
+            updates.clone(),
+            FETCH_TIMEOUT,
+            task_fetcher,
+            pull_request_fetcher,
+        );
+
+        cache.task_metadata(&[session("session-a", None)]).await;
+        started.notified().await;
+        cache.refresh_session_links("session-a").await;
+        let mut receiver = updates.subscribe();
+        release.notify_one();
+        wait_for_refresh(&mut receiver).await;
+
+        assert_eq!(
+            cache.cached_task_metadata().await.links,
+            HashMap::from([("session-a".to_owned(), vec![linked_task()])]),
+        );
     }
 }

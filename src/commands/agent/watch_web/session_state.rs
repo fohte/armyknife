@@ -17,7 +17,7 @@ mod blockers;
 pub(super) use blockers::is_canonical_github_blocker_url;
 mod until_done;
 pub(super) use self::blockers::{
-    LinkedTqTask, LiveTqBlockerOperations, TqBlockerOperations, TqOperation,
+    LinkedTqTask, LiveTqBlockerOperations, TqBlockerOperations, TqOperation, saved_primary_task_id,
 };
 
 #[derive(Clone)]

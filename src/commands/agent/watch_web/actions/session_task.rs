@@ -9,11 +9,10 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::super::session_state::{
-    LinkedTqTask, LiveTqBlockerOperations, TqBlockerOperations, TqOperation,
+    LinkedTqTask, LiveTqBlockerOperations, TqBlockerOperations, TqOperation, saved_primary_task_id,
 };
 use super::support::{Success, load_session, resolve_sessions_dir, run_blocking};
 use super::{ActionState, ApiError, KeyedMutexRegistry};
-use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session};
 use crate::infra::tq::{TqClient, TqSessionProvider};
 
@@ -167,6 +166,13 @@ async fn apply(
                         .link(provider, session_id.clone(), task.id.clone())
                         .await
                     {
+                        tracing::warn!(
+                            %session_id,
+                            task_id = %task.id,
+                            task_number = task.number,
+                            error = %format!("{error:#}"),
+                            "failed to link a created task to the session"
+                        );
                         *unlinked = Some(task.clone());
                         return Ok(link_failed(&task, error));
                     }
@@ -206,13 +212,7 @@ async fn load_primary_task_id(
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let session_id = session_id.to_owned();
-    run_blocking(move || {
-        Ok(store::watch_web_session_states_from(&sessions_dir)?
-            .into_iter()
-            .find(|session_state| session_state.session_id == session_id)
-            .and_then(|session_state| session_state.primary_task_id))
-    })
-    .await
+    run_blocking(move || saved_primary_task_id(&sessions_dir, &session_id)).await
 }
 
 async fn repository_label(
