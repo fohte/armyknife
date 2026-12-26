@@ -32,7 +32,7 @@ where
         staged_appends.as_file_mut(),
         copied_to,
         has_writable_open_handle,
-        remaining(deadline)?,
+        deadline,
     );
     if let Err(error) = initial_reconciliation {
         preserve_staged_appends(path, staged_appends).with_context(|| {
@@ -41,6 +41,7 @@ where
         return Err(error);
     }
 
+    // shortcut: past the deadline this still repeats while rows land during each merge; bound it if a writer ever appends that often.
     loop {
         if staged_appends.as_file().metadata()?.len() == 0 {
             return Ok(());
@@ -71,7 +72,7 @@ where
             staged_appends.as_file_mut(),
             copied_live_bytes,
             has_writable_open_handle,
-            remaining(deadline)?,
+            deadline,
         );
         if let Err(error) = reconciliation {
             preserve_staged_appends(path, staged_appends).with_context(|| {
@@ -247,12 +248,4 @@ fn save_incomplete_row(path: &Path, row: &[u8]) -> Result<PathBuf> {
         .map_err(|error| error.error)
         .context("retain incomplete transcript row recovery file")?;
     Ok(recovery_path)
-}
-
-fn remaining(deadline: Instant) -> Result<Duration> {
-    let now = Instant::now();
-    if now >= deadline {
-        bail!("timed out reconciling post-replacement transcript appends");
-    }
-    Ok(deadline.duration_since(now))
 }

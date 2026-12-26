@@ -176,7 +176,7 @@ where
         &mut replacement_writer,
         copied_to,
         &mut has_writable_open_handle,
-        max_reconcile_wait,
+        Instant::now() + max_reconcile_wait,
     )
     .with_context(|| {
         format!(
@@ -280,9 +280,6 @@ fn reconcile_appends(
     }
     let deadline = Instant::now() + max_wait;
     loop {
-        if Instant::now() >= deadline {
-            bail!("timed out reconciling transcript appends before replacement");
-        }
         let current_len = source
             .metadata()
             .context("inspect open transcript during append reconciliation")?
@@ -300,6 +297,9 @@ fn reconcile_appends(
             .len();
         if latest_len == current_len && copied_to == current_len {
             return Ok(copied_to);
+        }
+        if Instant::now() >= deadline {
+            bail!("timed out reconciling transcript appends before replacement");
         }
         // This polls for a quiet transcript period; a watcher on the old inode can wake checks on appends.
         // ast-grep-ignore: no-polling-timer
@@ -368,23 +368,16 @@ fn reconcile_in_flight_appends<P>(
     replacement: &mut File,
     mut copied_to: u64,
     has_writable_open_handle: &mut P,
-    max_wait: Duration,
+    deadline: Instant,
 ) -> Result<u64>
 where
     P: FnMut(&Path) -> Result<bool>,
 {
     const POLL_INTERVAL: Duration = Duration::from_millis(25);
-    let deadline = Instant::now() + max_wait;
-    let mut last_inspection_error = None;
+    let mut inspection_failing = false;
 
+    // The deadline is checked only after an inspection, so an expired one still copies and inspects once.
     loop {
-        if Instant::now() >= deadline {
-            stage_final_appends(source, replacement, copied_to)?;
-            if let Some(error) = last_inspection_error {
-                bail!("timed out inspecting old transcript writers: {error}");
-            }
-            bail!("timed out waiting for old transcript writers to close");
-        }
         let current_len = source
             .metadata()
             .context("inspect original transcript for in-flight appends")?
@@ -398,15 +391,15 @@ where
 
         let has_writer = match has_writable_open_handle(old_inode_path) {
             Ok(has_writer) => {
-                last_inspection_error = None;
+                inspection_failing = false;
                 has_writer
             }
             Err(error) => {
                 let formatted_error = format!("{error:#}");
-                if last_inspection_error.is_none() {
+                if !inspection_failing {
                     eprintln!("Cannot inspect old transcript writers; retrying: {formatted_error}");
                 }
-                last_inspection_error = Some(formatted_error.clone());
+                inspection_failing = true;
                 if Instant::now() >= deadline {
                     stage_final_appends(source, replacement, copied_to)?;
                     bail!("timed out inspecting old transcript writers: {formatted_error}");
@@ -667,7 +660,7 @@ mod tests {
                 }
                 Ok(false)
             },
-            Duration::from_secs(1),
+            MAX_TRANSCRIPT_RECONCILE_WAIT,
         )
         .expect("transcript should be slimmed");
         assert_eq!(
@@ -679,6 +672,47 @@ mod tests {
                 {"type":"user","uuid":"fixture-before-replace","message":{"content":"fixture before replace"}}
                 {"type":"user","uuid":"fixture-new-path-after-replace","message":{"content":"fixture new path after replace"}}
                 {"type":"user","uuid":"fixture-old-fd-after-replace","message":{"content":"fixture old fd after replace"}}
+            "#})
+        );
+    }
+
+    #[test]
+    fn merges_old_inode_rows_after_the_deadline_when_no_writer_remains() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let transcript = directory.path().join("fixture-transcript.jsonl");
+        fs::write(
+            &transcript,
+            indoc! {r#"
+                {"type":"user","uuid":"fixture-before","message":{"content":"fixture before"}}
+                {"type":"system","subtype":"compact_boundary","compactMetadata":{"preservedMessages":{"uuids":[]}}}
+            "#},
+        )
+        .expect("fixture transcript should be written");
+        let mut old_writer = fs::OpenOptions::new()
+            .append(true)
+            .open(&transcript)
+            .expect("original transcript should be appendable");
+
+        slim_transcript_with(
+            &transcript,
+            || {},
+            || {},
+            || {
+                old_writer
+                    .write_all(b"{\"type\":\"user\",\"uuid\":\"fixture-after-replace\",\"message\":{\"content\":\"fixture appended\"}}\n")
+                    .expect("old inode append should succeed");
+            },
+            |_| Ok(false),
+            Duration::ZERO,
+        )
+        .expect("transcript should be slimmed");
+
+        assert_eq!(
+            parse_jsonl(&fs::read_to_string(&transcript).expect("transcript should be readable")),
+            parse_jsonl(indoc! {r#"
+                {"type":"user","uuid":"fixture-before","message":{"content":"fixture before"}}
+                {"type":"system","subtype":"compact_boundary","compactMetadata":{"preservedMessages":{"uuids":[]}}}
+                {"type":"user","uuid":"fixture-after-replace","message":{"content":"fixture appended"}}
             "#})
         );
     }
@@ -719,7 +753,7 @@ mod tests {
                 *monitor_path.borrow_mut() = Some(path.to_path_buf());
                 Ok(replacement_completed.get())
             },
-            Duration::from_millis(50),
+            Duration::ZERO,
         );
         let monitor_path = monitor_path
             .into_inner()
@@ -781,7 +815,7 @@ mod tests {
                 replacement_completed.set(true);
             },
             |_| Ok(replacement_completed.get()),
-            Duration::from_millis(50),
+            Duration::ZERO,
         );
         let recovery_files = fs::read_dir(directory.path())
             .expect("fixture directory should be readable")
@@ -853,7 +887,7 @@ mod tests {
                     Err(anyhow::anyhow!("fixture inspection failure"))
                 }
             },
-            Duration::from_millis(50),
+            Duration::ZERO,
         );
         let monitor_path = monitor_path
             .into_inner()
@@ -903,7 +937,7 @@ mod tests {
                 inspection_count.set(inspection_count.get() + 1);
                 Ok(inspection_count.get() > 1)
             },
-            Duration::from_millis(50),
+            Duration::ZERO,
         );
         let monitor_path = monitor_path
             .into_inner()
@@ -951,7 +985,7 @@ mod tests {
             || {},
             || {},
             |_| Ok(false),
-            Duration::from_millis(50),
+            Duration::ZERO,
         );
         let error = normalized_error(
             result
