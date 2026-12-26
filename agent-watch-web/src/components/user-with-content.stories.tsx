@@ -590,3 +590,100 @@ export const PhoneWaitingMessageButtonsAreDisabled: Story = {
     isMobile: true,
   },
 }
+
+const queuedMessage = {
+  type: 'queued_user' as const,
+  queuedPromptId: 'queued-fixture',
+  content: waitingMessage.content,
+}
+
+const queuedMessageWithAttachments = {
+  ...queuedMessage,
+  content: waitingMessageWithAttachments.content,
+}
+
+const lastOfTwo = { ...held, sendLabel: 'Send all 2 now' }
+
+const cancelOnly = { busy: false, onCancel: () => undefined }
+
+const sendOnly = { busy: false, onSendNow: () => undefined }
+
+const sendAllOnly = { ...sendOnly, sendLabel: 'Send all 2 now' }
+
+export const OnlyQueuedMessage: Story = {
+  name: 'The only queued message offers Send now and Cancel',
+  args: { message: queuedMessage, held },
+}
+
+export const LastOfQueuedMessages: Story = {
+  name: 'The last of two queued messages offers to send both, with attachments',
+  args: { message: queuedMessageWithAttachments, held: lastOfTwo },
+}
+
+export const EarlierQueuedMessage: Story = {
+  name: 'An earlier queued message offers only Cancel',
+  args: { message: queuedMessage, held: cancelOnly },
+}
+
+export const OnlyQueuedCodexMessage: Story = {
+  name: 'The only queued Codex message offers only Send now',
+  args: { message: queuedMessage, held: sendOnly },
+}
+
+export const LastOfQueuedCodexMessages: Story = {
+  name: 'The last of two queued Codex messages offers only to send both',
+  args: { message: queuedMessage, held: sendAllOnly },
+}
+
+export const EarlierQueuedCodexMessage: Story = {
+  name: 'An earlier queued Codex message has no buttons in its name row',
+  args: { message: queuedMessage },
+}
+
+export const QueuedMessageButtonsAreDisabled: Story = {
+  name: 'The buttons of a queued message are disabled while an action runs',
+  args: { message: queuedMessage, held: { ...lastOfTwo, busy: true } },
+}
+
+export const PhoneOnlyQueuedMessage: Story = {
+  name: 'The only queued iPhone message offers Send now and Cancel',
+  args: { message: queuedMessage, held, isMobile: true },
+}
+
+export const PhoneLastOfQueuedMessages: Story = {
+  name: 'The last of two queued iPhone messages offers to send both',
+  args: {
+    message: queuedMessageWithAttachments,
+    held: lastOfTwo,
+    isMobile: true,
+  },
+}
+
+export const PhoneEarlierQueuedMessage: Story = {
+  name: 'An earlier queued iPhone message offers only Cancel',
+  args: { message: queuedMessage, held: cancelOnly, isMobile: true },
+}
+
+export const PhoneOnlyQueuedCodexMessage: Story = {
+  name: 'The only queued Codex message on an iPhone offers only Send now',
+  args: { message: queuedMessage, held: sendOnly, isMobile: true },
+}
+
+export const PhoneLastOfQueuedCodexMessages: Story = {
+  name: 'The last of two queued Codex messages on an iPhone only sends both',
+  args: { message: queuedMessage, held: sendAllOnly, isMobile: true },
+}
+
+export const PhoneEarlierQueuedCodexMessage: Story = {
+  name: 'An earlier queued Codex message on an iPhone has no buttons',
+  args: { message: queuedMessage, isMobile: true },
+}
+
+export const PhoneQueuedMessageButtonsAreDisabled: Story = {
+  name: 'The buttons of a queued iPhone message are disabled',
+  args: {
+    message: queuedMessage,
+    held: { ...lastOfTwo, busy: true },
+    isMobile: true,
+  },
+}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useOptimistic, useRef } from 'react'
 
 import { commandResultMatchesCommands } from '#components/command-result-message'
+import { useSessionConversationCache } from '#components/session-conversation-cache'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import { useConversationPaneData } from '#components/use-conversation-pane-data'
 import { useConversationPaneOperation } from '#components/use-conversation-pane-operation'
@@ -13,7 +14,7 @@ import {
   applyConversationOperation,
   type SessionOperation,
 } from '#session-operations'
-import type { Session } from '#types'
+import type { ConversationResponse, Session } from '#types'
 
 type UseConversationPaneSessionOptions = {
   session: Session
@@ -64,10 +65,21 @@ export function useConversationPaneSession({
     startupAt: actions?.startupAt,
     refreshActions,
   })
+  const cache = useSessionConversationCache()
+  // A cancelled message leaves the server's list, which would bring back the
+  // stand-in of a send that is not confirmed yet.
+  const applyOperation = useCallback(
+    (current: ConversationResponse, operation: SessionOperation) =>
+      operation.type === 'message' &&
+      operation.queuedPromptId !== undefined &&
+      cache?.isPromptCancelled(operation.queuedPromptId) === true
+        ? current
+        : applyConversationOperation(current, operation),
+    [cache],
+  )
   const [optimisticConversation, dispatchConversationOperation] = useOptimistic(
     conversation,
-    (current, operation: SessionOperation) =>
-      applyConversationOperation(current, operation),
+    applyOperation,
   )
   const pendingConversationOperations = useMemo(
     () =>
@@ -105,11 +117,10 @@ export function useConversationPaneSession({
   const displayedConversation = useMemo(
     () =>
       pendingConversationOperations.reduce(
-        (current, { operation }) =>
-          applyConversationOperation(current, operation),
+        (current, { operation }) => applyOperation(current, operation),
         optimisticConversation,
       ),
-    [optimisticConversation, pendingConversationOperations],
+    [applyOperation, optimisticConversation, pendingConversationOperations],
   )
   const { onOpenInTerminal, openInTerminalStatus } =
     useConversationPaneTerminalAction({

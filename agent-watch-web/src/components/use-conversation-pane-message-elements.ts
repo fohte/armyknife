@@ -48,6 +48,12 @@ export function useConversationPaneMessagePages({
   const heldPrompt = useHeldPromptActions({
     sessionId,
     sessionTitle,
+    sessionEngine: options.sessionEngine,
+    messages: [
+      ...linkedWindow.messages,
+      ...newer.messages,
+      ...conversation.messages,
+    ],
     onRefresh,
   })
   const messageElementOptions = {

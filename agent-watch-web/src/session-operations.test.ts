@@ -1702,6 +1702,7 @@ const conversationReducerCases: [
               available: true,
             },
           ],
+          sending: true,
         },
       ],
       total: 5,
@@ -2121,6 +2122,8 @@ it('shows the queued message before delivery while a tool is in progress', () =>
       {
         type: 'queued_user',
         content: [{ type: 'text', text: 'A message' }],
+        queuedPromptId: 'fixture-message-id',
+        sending: true,
       },
     ],
     total: 2,
@@ -2204,7 +2207,12 @@ it('keeps a same-text message with a different queued ID unconfirmed', () => {
     ...serverConversation,
     messages: [
       ...serverConversation.messages,
-      { type: 'queued_user', content: [{ type: 'text', text: 'A message' }] },
+      {
+        type: 'queued_user',
+        content: [{ type: 'text', text: 'A message' }],
+        queuedPromptId: 'fixture-message-id',
+        sending: true,
+      },
     ],
     total: serverConversation.total + 1,
   }
@@ -2869,7 +2877,12 @@ it('keeps messages waiting for idle after the ones sent at once', () => {
       conversation,
     ).messages,
   ).toEqual([
-    { type: 'queued_user', content: [{ type: 'text', text: 'now' }] },
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'now' }],
+      queuedPromptId: 'now',
+      sending: true,
+    },
     {
       type: 'queued_user',
       content: [{ type: 'text', text: 'later' }],
