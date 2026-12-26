@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.1290](https://github.com/fohte/armyknife/compare/v0.1.1289...v0.1.1290) (2026-12-26)
+
+
+### Features
+
+* **watch-web:** describe each command in ⌘K ([#3327](https://github.com/fohte/armyknife/issues/3327)) ([b13b748](https://github.com/fohte/armyknife/commit/b13b748daae7d74b644d29fc045f970fdc9ae6e5))
+* **watch-web:** return proposal answers as a separate choice and comment ([#3331](https://github.com/fohte/armyknife/issues/3331)) ([ed4079f](https://github.com/fohte/armyknife/commit/ed4079f96b7eaba4c485c79fddfc83f224012bef))
+* **watch-web:** show Codex rests in tool rows ([#3330](https://github.com/fohte/armyknife/issues/3330)) ([cd00dee](https://github.com/fohte/armyknife/commit/cd00dee14aba1c2bb676dd9cee1ea0e487aa7b43))
+* **watch-web:** show the full comment of a rejected or completed to-do ([#3328](https://github.com/fohte/armyknife/issues/3328)) ([162440e](https://github.com/fohte/armyknife/commit/162440ef497c43664b30071f57d7c59c592a3af7))
+
+
+### Bug Fixes
+
+* **watch-web:** say why kept messages are not sent ([#3332](https://github.com/fohte/armyknife/issues/3332)) ([63268d6](https://github.com/fohte/armyknife/commit/63268d6651f061117f64102dda19d18eeda41c06))
+
 ## [0.1.1289](https://github.com/fohte/armyknife/compare/v0.1.1288...v0.1.1289) (2026-12-26)
 
 
