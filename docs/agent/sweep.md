@@ -30,14 +30,16 @@ A sweep closes the panes that hold only an idle shell, which returns their ptys.
 
 - it is on the default tmux server (`tmux -L default`) and its process is running
 - its terminal holds only its shell and the history `sqlite3` that the shell started
-- no session other than an `Ended` one is recorded with its pane ID, whichever server the record names, including archived sessions and sessions replaced by a rewind
-- its session option names no session, an `Ended` one, or one recorded in another existing pane of the server whose option names it too
+- no session other than an `Ended` one or one whose conversation is gone is recorded with its pane ID, whichever server the record names, including archived sessions and sessions replaced by a rewind
+- its session option names no session, an `Ended` one, one whose conversation is gone, or one recorded in another existing pane of the server whose option names it too
 - the later of its terminal's last input and its shell's start is at least 24 hours old
 - no client shows its window
 
-So the pane of a paused session is kept, as is one whose option names a session with no record. Nothing is closed when a session record or the pane list cannot be read. The last input, processes, shell, and viewers are checked again right before a pane is closed.
+The conversation of a Claude session, which Claude Code [deletes when left unused](https://code.claude.com/docs/en/settings-reference#cleanupperioddays), is gone when its file is neither at the recorded transcript path nor in any directory under `projects/` of the Claude configuration directory (`CLAUDE_CONFIG_DIR` of the sweep process, or `~/.claude`). This applies to a `Paused` record, and to a Claude session ID with no record. A conversation counts as still there when this cannot be checked.
 
-The [resident process](#resident-process) checks at start and then every hour; a one-shot run checks once. `--dry-run` prints each pane's position and kind, `no_session`, `ended_session`, or `resumed_elsewhere`, instead of closing it. Each closed pane is logged as `agent.sweep.unused_pane_closed` with its position, kind, and session ID if it has one.
+So the pane of a paused session is kept while its conversation may exist, as is one whose option names a Codex session with no record. Nothing is closed when a session record or the pane list cannot be read. The last input, processes, shell, and viewers are checked again right before a pane is closed.
+
+The [resident process](#resident-process) checks at start and then every hour; a one-shot run checks once. `--dry-run` prints each pane's position and kind, `no_session`, `ended_session`, `resumed_elsewhere`, or `conversation_gone`, instead of closing it. Each closed pane is logged as `agent.sweep.unused_pane_closed` with its position, kind, and session ID if it has one.
 
 ## Servers in use
 

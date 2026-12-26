@@ -1,4 +1,6 @@
 use std::cell::{Cell, RefCell};
+use std::fs;
+use std::os::unix::fs::symlink;
 
 use chrono::TimeZone;
 use rstest::{fixture, rstest};
@@ -11,6 +13,9 @@ use crate::commands::agent::test_support::deferred_stop_delegate;
 const SERVER: &str = "/tmp/fixture-tmux";
 const SHELL: u32 = 7101;
 const TTY: &str = "/dev/ttys001";
+const CLAUDE_ID: &str = "00000000-0000-4000-8000-000000000001";
+const OTHER_CLAUDE_ID: &str = "00000000-0000-4000-8000-000000000002";
+const CODEX_ID: &str = "00000000-0000-7000-8000-000000000001";
 
 fn now() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 10, 10, 12, 0, 0).unwrap()
@@ -32,6 +37,7 @@ struct FakeHost {
     listings: Cell<usize>,
     unlistable: bool,
     unkillable: Option<&'static str>,
+    claude_config_dir: Option<PathBuf>,
     killed: RefCell<Vec<String>>,
 }
 
@@ -43,6 +49,7 @@ impl FakeHost {
             listings: Cell::new(0),
             unlistable: false,
             unkillable: None,
+            claude_config_dir: None,
             killed: RefCell::default(),
         }
     }
@@ -73,6 +80,10 @@ impl PaneHost for FakeHost {
 
     fn last_input(&self, _tty: &str) -> Option<DateTime<Utc>> {
         self.world().last_input
+    }
+
+    fn claude_config_dir(&self) -> Option<PathBuf> {
+        self.claude_config_dir.clone()
     }
 
     fn kill_pane(&self, pane_id: &str, _pid: u32) -> Result<bool> {
@@ -278,6 +289,132 @@ fn keeps_a_pane_a_rewound_record_points_at(store_dir: TempDir) {
     let resumed = record("session-cedar", SessionStatus::Paused, "%1", None);
 
     let result = check(&store_dir, &[resumed], &FakeHost::new(idle(None)), false);
+
+    assert_eq!(result, (vec![], vec![]));
+}
+
+fn claude_record(session_id: &str, status: SessionStatus) -> Session {
+    Session {
+        engine: Engine::Claude,
+        ..record(session_id, status, "%1", None)
+    }
+}
+
+/// A Claude configuration directory that holds no conversation.
+fn claude_config_dir(directory: &TempDir) -> PathBuf {
+    let config_dir = directory.path().join("claude");
+    fs::create_dir_all(config_dir.join("projects/-fixture-other")).expect("project directory");
+    fs::write(config_dir.join("projects/.DS_Store"), "").expect("plain file");
+    config_dir
+}
+
+fn host_with_config_dir(session_id: Option<&str>, config_dir: PathBuf) -> FakeHost {
+    FakeHost {
+        claude_config_dir: Some(config_dir),
+        ..FakeHost::new(idle(session_id))
+    }
+}
+
+#[rstest]
+#[case::paused_session_of_this_pane(
+    Some(CLAUDE_ID),
+    vec![claude_record(CLAUDE_ID, SessionStatus::Paused)]
+)]
+#[case::paused_session_of_a_pane_without_the_option(
+    None,
+    vec![claude_record(CLAUDE_ID, SessionStatus::Paused)]
+)]
+#[case::session_with_no_record(Some(CLAUDE_ID), vec![])]
+fn closes_a_pane_whose_conversation_is_gone(
+    store_dir: TempDir,
+    #[case] session_id: Option<&str>,
+    #[case] records: Vec<Session>,
+) {
+    let host = host_with_config_dir(session_id, claude_config_dir(&store_dir));
+
+    let result = check(&store_dir, &records, &host, false);
+
+    assert_eq!(
+        result,
+        (
+            vec![closed(0, Kind::ConversationGone, session_id)],
+            vec!["%1".to_owned()]
+        ),
+    );
+}
+
+#[rstest]
+#[case::running_session(
+    Some(CLAUDE_ID),
+    vec![claude_record(CLAUDE_ID, SessionStatus::Running)]
+)]
+#[case::paused_codex_session(
+    Some(CLAUDE_ID),
+    vec![record(CLAUDE_ID, SessionStatus::Paused, "%1", None)]
+)]
+#[case::codex_id_recorded_as_claude(
+    Some(CODEX_ID),
+    vec![claude_record(CODEX_ID, SessionStatus::Paused)]
+)]
+#[case::codex_session_with_no_record(Some(CODEX_ID), vec![])]
+#[case::another_live_session_of_the_pane(
+    Some(CLAUDE_ID),
+    vec![
+        claude_record(CLAUDE_ID, SessionStatus::Paused),
+        claude_record(OTHER_CLAUDE_ID, SessionStatus::Running),
+    ]
+)]
+fn keeps_a_pane_of_another_session_without_a_conversation(
+    store_dir: TempDir,
+    #[case] session_id: Option<&str>,
+    #[case] records: Vec<Session>,
+) {
+    let host = host_with_config_dir(session_id, claude_config_dir(&store_dir));
+
+    let result = check(&store_dir, &records, &host, false);
+
+    assert_eq!(result, (vec![], vec![]));
+}
+
+fn write_conversation(path: &Path) {
+    fs::create_dir_all(path.parent().expect("parent")).expect("conversation directory");
+    fs::write(path, "").expect("conversation");
+}
+
+fn in_another_project(config_dir: &Path, _record: &mut Session) {
+    write_conversation(&config_dir.join(format!("projects/-fixture-moved/{CLAUDE_ID}.jsonl")));
+}
+
+fn at_the_recorded_path(config_dir: &Path, record: &mut Session) {
+    let path = config_dir.join("elsewhere.jsonl");
+    write_conversation(&path);
+    record.transcript_path = Some(path);
+}
+
+fn without_projects(config_dir: &Path, _record: &mut Session) {
+    fs::remove_dir_all(config_dir.join("projects")).expect("remove projects");
+}
+
+fn with_an_unreadable_project(config_dir: &Path, _record: &mut Session) {
+    // A symlink loop fails with an error other than "not found", even for root.
+    symlink("loop", config_dir.join("projects/loop")).expect("symlink loop");
+}
+
+#[rstest]
+#[case::in_another_project(in_another_project)]
+#[case::at_the_recorded_path(at_the_recorded_path)]
+#[case::without_projects(without_projects)]
+#[case::with_an_unreadable_project(with_an_unreadable_project)]
+fn keeps_a_pane_whose_conversation_may_exist(
+    store_dir: TempDir,
+    #[case] arrange: fn(&Path, &mut Session),
+) {
+    let config_dir = claude_config_dir(&store_dir);
+    let mut session = claude_record(CLAUDE_ID, SessionStatus::Paused);
+    arrange(&config_dir, &mut session);
+    let host = host_with_config_dir(Some(CLAUDE_ID), config_dir);
+
+    let result = check(&store_dir, &[session], &host, false);
 
     assert_eq!(result, (vec![], vec![]));
 }

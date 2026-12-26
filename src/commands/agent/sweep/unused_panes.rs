@@ -3,14 +3,16 @@
 //! ptys is limited, on macOS to `kern.tty.ptmx_max`.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, ensure};
 use chrono::{DateTime, TimeDelta, Utc};
 
+use super::super::claude_sessions::encode_project_path;
 use super::super::store;
 use super::super::types::{
-    Session, SessionStatus, TMUX_SESSION_OPTION, TMUX_SESSION_OPTION_LEGACY, TmuxInfo,
+    Engine, Session, SessionStatus, TMUX_SESSION_OPTION, TMUX_SESSION_OPTION_LEGACY, TmuxInfo,
 };
 use crate::infra::process::{
     ProcessInfo, SHELL_COMMANDS, get_process_info, is_histdb_query, process_start_info,
@@ -31,6 +33,8 @@ enum Kind {
     EndedSession,
     /// Its session was resumed in another pane.
     ResumedElsewhere,
+    /// The conversation of its Claude session is deleted.
+    ConversationGone,
 }
 
 impl Kind {
@@ -39,6 +43,7 @@ impl Kind {
             Self::NoSession => "no_session",
             Self::EndedSession => "ended_session",
             Self::ResumedElsewhere => "resumed_elsewhere",
+            Self::ConversationGone => "conversation_gone",
         }
     }
 }
@@ -69,6 +74,7 @@ trait PaneHost {
     fn terminal_processes(&self, tty: &str) -> Option<Vec<(u32, Option<ProcessInfo>)>>;
     fn process_started_at(&self, pid: u32) -> Option<DateTime<Utc>>;
     fn last_input(&self, tty: &str) -> Option<DateTime<Utc>>;
+    fn claude_config_dir(&self) -> Option<PathBuf>;
     /// Returns false, having done nothing, when the pane no longer runs `pid`
     /// or a client now shows it.
     fn kill_pane(&self, pane_id: &str, pid: u32) -> Result<bool>;
@@ -104,6 +110,10 @@ impl PaneHost for LivePaneHost {
     fn last_input(&self, tty: &str) -> Option<DateTime<Utc>> {
         // Reading from a terminal updates its access time.
         Some(std::fs::metadata(tty).ok()?.accessed().ok()?.into())
+    }
+
+    fn claude_config_dir(&self) -> Option<PathBuf> {
+        crate::shared::dirs::claude_config_dir()
     }
 
     fn kill_pane(&self, pane_id: &str, pid: u32) -> Result<bool> {
@@ -251,33 +261,53 @@ fn judge(
             .as_deref()
             .is_none_or(|socket| socket == pane.socket_path)
     };
+    let config_dir = host.claude_config_dir();
+    let is_gone = |session_id: &str, record: Option<&Session>| {
+        config_dir
+            .as_deref()
+            .is_some_and(|dir| is_conversation_gone(dir, session_id, record))
+    };
+    let is_paused_for_good = |record: &Session| {
+        record.status == SessionStatus::Paused
+            && record.engine == Engine::Claude
+            // A record can carry a wrongly guessed engine.
+            && Engine::from_session_id(&record.session_id) != Some(Engine::Codex)
+            && is_gone(&record.session_id, Some(record))
+    };
     // Sockets are not compared here: one server can be reached by paths that
     // differ, such as through a symlink.
-    let claimed = records.values().any(|record| {
-        record.status != SessionStatus::Ended
-            && record
-                .tmux_info
-                .as_ref()
-                .is_some_and(|info| info.pane_id == pane_id)
+    let claimants = records.values().filter(|record| {
+        record
+            .tmux_info
+            .as_ref()
+            .is_some_and(|info| info.pane_id == pane_id)
     });
-    if claimed {
-        return None;
+    let mut claimed_by_gone = false;
+    for record in claimants.filter(|record| record.status != SessionStatus::Ended) {
+        if !is_paused_for_good(record) {
+            return None;
+        }
+        claimed_by_gone = true;
     }
     let kind = match &pane.session_id {
+        None if claimed_by_gone => Kind::ConversationGone,
         None => Kind::NoSession,
-        Some(id) => {
-            // With no record, the session may still be a paused one.
-            let record = records.get(id)?;
-            if record.status == SessionStatus::Ended {
-                Kind::EndedSession
-            } else {
+        Some(id) => match records.get(id) {
+            Some(record) if record.status == SessionStatus::Ended => Kind::EndedSession,
+            Some(record) if is_paused_for_good(record) => Kind::ConversationGone,
+            Some(record) => {
                 let info = record.tmux_info.as_ref().filter(on_this_server)?;
                 panes
                     .get(&info.pane_id)
                     .filter(|other| other.session_id.as_ref() == Some(id))?;
                 Kind::ResumedElsewhere
             }
-        }
+            // With no record, the session may still be a paused one.
+            None if Engine::from_session_id(id) == Some(Engine::Claude) && is_gone(id, None) => {
+                Kind::ConversationGone
+            }
+            None => return None,
+        },
     };
     // A terminal number is reused, so it can show input from before the shell.
     let used_at = host
@@ -287,6 +317,33 @@ fn judge(
         return None;
     }
     is_idle_shell(&host.terminal_processes(&pane.tty)?, pid).then_some(kind)
+}
+
+/// Whether the conversation of a Claude session is confirmed to be deleted, as
+/// Claude Code does to one left unused, so that it cannot be resumed. What
+/// cannot be checked counts as still there.
+fn is_conversation_gone(config_dir: &Path, session_id: &str, record: Option<&Session>) -> bool {
+    let projects = config_dir.join("projects");
+    let file_name = format!("{session_id}.jsonl");
+    // Where the conversation usually is, which spares looking into every project.
+    let usual_paths = record.into_iter().flat_map(|record| {
+        let by_cwd = projects
+            .join(encode_project_path(&record.cwd))
+            .join(&file_name);
+        record.transcript_path.clone().into_iter().chain([by_cwd])
+    });
+    if !usual_paths.into_iter().all(|path| is_missing(&path)) {
+        return false;
+    }
+    std::fs::read_dir(&projects).is_ok_and(|mut entries| {
+        entries.all(|entry| entry.is_ok_and(|entry| is_missing(&entry.path().join(&file_name))))
+    })
+}
+
+fn is_missing(path: &Path) -> bool {
+    // `NotADirectory` comes from a plain file next to the project directories.
+    std::fs::metadata(path)
+        .is_err_and(|error| matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
 }
 
 /// Whether the terminal holds only the shell `shell` and its history plugin.
