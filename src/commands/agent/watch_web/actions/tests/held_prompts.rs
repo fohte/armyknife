@@ -729,12 +729,14 @@ async fn failed_turn_restarts_but_keeps_messages_until_the_next_turn_ends(
 }
 
 #[rstest]
-#[case::stopped(SessionStatus::Stopped)]
-#[case::paused(SessionStatus::Paused)]
-#[case::waiting_input(SessionStatus::WaitingInput)]
+#[case::stopped(SessionStatus::Stopped, None)]
+#[case::paused(SessionStatus::Paused, None)]
+#[case::permission_wait_after_the_failure(SessionStatus::WaitingInput, Some(SessionStatus::Failed))]
+#[case::permission_wait_after_a_restart(SessionStatus::WaitingInput, Some(SessionStatus::Stopped))]
 #[tokio::test]
 async fn failed_turn_message_stays_when_the_status_changes_without_a_turn(
     #[case] status: SessionStatus,
+    #[case] status_after_permission: Option<SessionStatus>,
     action_context: ActionContext,
 ) {
     save_running(&action_context);
@@ -742,6 +744,7 @@ async fn failed_turn_message_stays_when_the_status_changes_without_a_turn(
     save_failed(&action_context);
     let mut session = idle_session(Engine::Claude);
     session.status = status;
+    session.status_after_permission = status_after_permission;
     action_context.save_session(&session);
     save_idle(&action_context, Engine::Claude);
 
@@ -753,6 +756,56 @@ async fn failed_turn_message_stays_when_the_status_changes_without_a_turn(
             vec![held("first", Some(WatchWebPromptHold::HeldAfterFailedTurn))],
             Vec::new()
         ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn failed_turn_message_goes_out_after_a_turn_run_with_a_leftover_permission_request(
+    action_context: ActionContext,
+) {
+    save_running(&action_context);
+    insert_held(&action_context, 1, "first");
+    save_failed(&action_context);
+    // A denied subagent request stays pending until `Stop`, so the next turn is never `Running`.
+    let mut session = idle_session(Engine::Claude);
+    session
+        .pending_permission_agent_ids
+        .insert("agent-1".to_owned());
+    session.set_turn_status(SessionStatus::Running);
+    action_context.save_session(&session);
+    save_idle(&action_context, Engine::Claude);
+
+    process(&action_context).await;
+
+    assert_eq!(
+        calls(&action_context),
+        vec![delivery_text(Engine::Claude, 1, "first")]
+    );
+}
+
+#[rstest]
+#[case::held_before_the_failure(true)]
+#[case::held_after_the_failure(false)]
+#[tokio::test]
+async fn turn_failed_during_a_permission_wait_keeps_messages_back(
+    #[case] held_before: bool,
+    action_context: ActionContext,
+) {
+    save_running(&action_context);
+    if held_before {
+        insert_held(&action_context, 1, "first");
+    }
+    let mut session = idle_session(Engine::Claude);
+    session.wait_for_input(SessionStatus::Failed);
+    action_context.save_session(&session);
+    if !held_before {
+        insert_held(&action_context, 1, "first");
+    }
+
+    assert_eq!(
+        holds(&action_context),
+        vec![held("first", Some(WatchWebPromptHold::HeldAfterFailedTurn))]
     );
 }
 

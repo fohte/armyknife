@@ -606,13 +606,19 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 62] = [
                     THEN json_extract(data, '$.engine') IS NOT 'codex' END;",
     ),
     // `awaiting_turn` also keeps back the held messages of a failed turn, until a turn runs.
+    // The status is read from behind a permission wait, as `Session::status_behind_permission_wait`
+    // does: a request left over from a failed turn keeps the whole next turn at `waiting_input`.
     MigrationEntry::new(
         "keep_watch_web_held_prompts_of_failed_turns",
         "DROP TRIGGER watch_web_queued_prompt_turn_started;
         CREATE TRIGGER watch_web_queued_prompt_turn_started
             AFTER UPDATE OF data ON sessions
             WHEN CASE WHEN json_valid(NEW.data)
-                THEN json_extract(NEW.data, '$.status') = 'running' END
+                THEN CASE json_extract(NEW.data, '$.status')
+                    WHEN 'waiting_input'
+                    THEN COALESCE(json_extract(NEW.data, '$.status_after_permission'), 'running')
+                    ELSE json_extract(NEW.data, '$.status')
+                END = 'running' END
             BEGIN
                 UPDATE watch_web_queued_prompt SET awaiting_turn = 0
                     WHERE session_id = NEW.session_id AND awaiting_turn = 1;
@@ -620,7 +626,11 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 62] = [
         CREATE TRIGGER watch_web_queued_prompt_turn_failed
             AFTER UPDATE OF data ON sessions
             WHEN CASE WHEN json_valid(NEW.data)
-                THEN json_extract(NEW.data, '$.status') = 'failed' END
+                THEN CASE json_extract(NEW.data, '$.status')
+                    WHEN 'waiting_input'
+                    THEN json_extract(NEW.data, '$.status_after_permission')
+                    ELSE json_extract(NEW.data, '$.status')
+                END = 'failed' END
             BEGIN
                 UPDATE watch_web_queued_prompt SET awaiting_turn = 1
                     WHERE session_id = NEW.session_id AND hold_state = 'held';
@@ -641,6 +651,10 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 62] = [
             WHERE hold_state = 'held' AND session_id IN (
                 SELECT session_id FROM sessions
                 WHERE CASE WHEN json_valid(data)
-                    THEN json_extract(data, '$.status') = 'failed' END);",
+                    THEN CASE json_extract(data, '$.status')
+                        WHEN 'waiting_input'
+                        THEN json_extract(data, '$.status_after_permission')
+                        ELSE json_extract(data, '$.status')
+                    END = 'failed' END);",
     ),
 ];

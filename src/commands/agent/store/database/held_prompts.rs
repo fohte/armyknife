@@ -63,7 +63,11 @@ pub(crate) fn insert(
                          WHERE session_id = ?1 AND hold_state = 'held' AND awaiting_turn = 1)
                  OR EXISTS (SELECT 1 FROM sessions
                             WHERE session_id = ?1 AND CASE WHEN json_valid(data)
-                                THEN json_extract(data, '$.status') = 'failed' END))",
+                                THEN CASE json_extract(data, '$.status')
+                                    WHEN 'waiting_input'
+                                    THEN json_extract(data, '$.status_after_permission')
+                                    ELSE json_extract(data, '$.status')
+                                END = 'failed' END))",
             params![
                 session_id,
                 message_id,

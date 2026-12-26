@@ -2105,13 +2105,16 @@ fn keeps_back_the_held_messages_of_already_failed_turns(mut database_fixture: Da
         .execute_batch(indoc! {r#"
             INSERT INTO sessions (session_id, data, rev) VALUES
                 ('failed-session', '{"status":"failed"}', 0),
-                ('stopped-session', '{"status":"stopped"}', 0);
+                ('stopped-session', '{"status":"stopped"}', 0),
+                ('asking-session',
+                    '{"status":"waiting_input","status_after_permission":"failed"}', 0);
             INSERT INTO watch_web_queued_prompt
                 (session_id, message_id, content, attachments, sent_at, hold_state, resolved)
             VALUES
                 ('failed-session', 'a', 'held', '[]', '2026-01-01T00:00:00+00:00', 'held', 0),
                 ('failed-session', 'b', 'sent', '[]', '2026-01-01T00:00:00+00:00', NULL, 0),
-                ('stopped-session', 'c', 'held', '[]', '2026-01-01T00:00:00+00:00', 'held', 0);
+                ('stopped-session', 'c', 'held', '[]', '2026-01-01T00:00:00+00:00', 'held', 0),
+                ('asking-session', 'd', 'held', '[]', '2026-01-01T00:00:00+00:00', 'held', 0);
         "#})
         .expect("prompts");
 
@@ -2128,7 +2131,15 @@ fn keeps_back_the_held_messages_of_already_failed_turns(mut database_fixture: Da
         })
         .expect("prompts");
     let row = |id: &str, awaiting_turn| (id.to_string(), awaiting_turn);
-    assert_eq!(rows, vec![row("a", true), row("b", false), row("c", false)],);
+    assert_eq!(
+        rows,
+        vec![
+            row("a", true),
+            row("b", false),
+            row("c", false),
+            row("d", true)
+        ],
+    );
 }
 
 #[rstest]
