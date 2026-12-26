@@ -13178,6 +13178,8 @@ it('shows the agent status reason while the stopped session is waiting', () => {
 it.each([
   {
     kind: 'question',
+    sessionKind: 'Question' as const,
+    label: 'Question',
     messages: [
       question,
       {
@@ -13196,18 +13198,27 @@ it.each([
   },
   {
     kind: 'permission',
+    sessionKind: 'Approve' as const,
+    label: 'Permission',
+    messages: [permission, permissionDenied],
+    selector: '.chat-permission-card:not(.chat-permission-denied-card)',
+  },
+  {
+    kind: 'plan',
+    sessionKind: 'Plan' as const,
+    label: 'Plan',
     messages: [permission, permissionDenied],
     selector: '.chat-permission-card:not(.chat-permission-denied-card)',
   },
 ])(
   'scrolls to the pending $kind card from its status row',
-  async ({ kind, messages, selector }) => {
+  async ({ sessionKind, label, messages, selector }) => {
     renderView(
       vi.fn().mockResolvedValue(true),
       {
         ...session,
         category: 'needs_action',
-        kind: kind === 'question' ? 'Question' : 'Approve',
+        kind: sessionKind,
       },
       undefined,
       messages,
@@ -13225,12 +13236,15 @@ it.each([
     await act(async () => userEvent.click(toggle))
 
     const snapshot = () => ({
+      label: container.querySelector('.conversation-status-band-label')
+        ?.textContent,
       scrollTargets: scrollIntoView.mock.contexts,
       scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
       arrow: container.querySelector('.conversation-status-band-chevron')
         ?.textContent,
     })
     expect(snapshot()).toEqual({
+      label,
       scrollTargets: [card],
       scrollOptions: [{ behavior: 'smooth', block: 'center' }],
       arrow: '↑',
@@ -13466,7 +13480,7 @@ it('hides working status when the session is done', () => {
 it('keeps background tasks visible while the session waits for input', () => {
   renderView(
     vi.fn().mockResolvedValue(true),
-    { ...session, category: 'needs_action' },
+    { ...session, category: 'needs_action', kind: 'Stopped' },
     undefined,
     [],
     actions,
@@ -13489,9 +13503,9 @@ it('keeps background tasks visible while the session waits for input', () => {
   const snapshot = () => ({
     status: container.querySelector('.conversation-status-band-label')
       ?.textContent,
-    waitingHourglassVisible:
+    stoppedSquareVisible:
       container.querySelector(
-        '.conversation-status-band--waiting .conversation-status-band-hourglass',
+        '.conversation-status-band--stopped .conversation-status-band-dot--needs-action',
       ) !== null,
     backgroundTasks: container.querySelector('.conversation-status-band-counts')
       ?.textContent,
@@ -13499,8 +13513,8 @@ it('keeps background tasks visible while the session waits for input', () => {
   })
 
   expect(snapshot()).toEqual({
-    status: 'Waiting',
-    waitingHourglassVisible: true,
+    status: 'Stopped',
+    stoppedSquareVisible: true,
     backgroundTasks: 'Background tasks (1)',
     expanded: 'false',
   })
@@ -13670,6 +13684,7 @@ it('shows running tasks in the desktop session info and keeps one dot per task',
           session={{
             ...session,
             category: 'needs_action',
+            kind: 'Stopped',
             elapsedSeconds: 30,
           }}
           refreshKey={0}
@@ -13726,7 +13741,7 @@ it('shows running tasks in the desktop session info and keeps one dot per task',
         'Inspect the fictional module2h 0m',
         'cargo test -p fictional-crate2h 0m',
       ],
-      workingStatus: 'Waiting',
+      workingStatus: 'Stopped',
       backgroundTaskCount: 'Background tasks (1)·Subagents (1)',
       legacyTaskList: false,
     },
@@ -15008,6 +15023,7 @@ it('opens the draft session tab from the review band in one click', async () => 
       <ConversationPane
         session={{
           ...session,
+          kind: 'Review',
           reviewDocumentIds: ['fixture-review-document'],
           webUis: [],
         }}

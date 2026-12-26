@@ -96,29 +96,35 @@
   white-space: nowrap;
 }
 
-/* A wait lists what runs under its whole reason. */
-.conversation-status-band--waiting .conversation-status-band-running-work {
+/* Aligned with the label, which follows the square. */
+.conversation-status-band:not(.has-icon)
+  .conversation-status-band-counts-below {
+  padding-left: 27px;
+}
+
+/* A band with a reason lists what runs under the whole of it. */
+.conversation-status-band--reason .conversation-status-band-running-work {
   padding-top: 0;
 }
 
-/* Aligned with the label, which follows the hourglass. */
-.conversation-status-band.has-hourglass .conversation-status-band-running-work {
+/* Aligned with the label, which follows the icon. */
+.conversation-status-band.has-icon .conversation-status-band-running-work {
   padding-left: max(46px, calc((100% - 712px) / 2 + 22px));
 }
 
-.conversation-status-band--waiting .conversation-status-band-running-lead {
+.conversation-status-band--reason .conversation-status-band-running-lead {
   padding-bottom: 10px;
   overflow-wrap: anywhere;
   line-height: 1.4;
 }
 
 /* Leaves room between the underlines of wrapped links. */
-.conversation-status-band--waiting
+.conversation-status-band--reason
   .conversation-status-band-running-lead:has(a) {
   line-height: 1.8;
 }
 
-.conversation-status-band--waiting
+.conversation-status-band--reason
   .conversation-status-band-running-work
   li
   > span:first-child {
@@ -126,12 +132,12 @@
   white-space: normal;
 }
 
-.conversation-status-band.conversation-status-band--waiting.is-mobile
+.conversation-status-band.conversation-status-band--reason.is-mobile
   .conversation-status-band-running-work {
-  padding: 0 12px 10px 36px;
+  padding: 0 12px 10px 27px;
 }
 
-.conversation-status-band.has-hourglass.is-mobile
+.conversation-status-band.has-icon.is-mobile
   .conversation-status-band-running-work {
   padding-left: 36px;
 }
@@ -142,13 +148,12 @@
     font-size: 12.5px;
   }
 
-  .conversation-status-band.conversation-status-band--waiting
+  .conversation-status-band.conversation-status-band--reason
     .conversation-status-band-running-work {
-    padding: 0 12px 10px 36px;
+    padding: 0 12px 10px 27px;
   }
 
-  .conversation-status-band.has-hourglass
-    .conversation-status-band-running-work {
+  .conversation-status-band.has-icon .conversation-status-band-running-work {
     padding-left: 36px;
   }
 }

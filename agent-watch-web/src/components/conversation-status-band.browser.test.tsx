@@ -5,6 +5,7 @@ import { page, userEvent } from 'vitest/browser'
 
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
 import { ConversationStatusBand } from '#components/conversation-status-band'
+import { getConversationStatusBandState } from '#components/conversation-status-band-state'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { RunningTasksPanel } from '#components/running-tasks-panel'
 import { SessionElapsedStartedAtProvider } from '#components/session-elapsed-context'
@@ -12,6 +13,7 @@ import {
   createReferencedItemStores,
   ReferencedItemsContext,
 } from '#referenced-items'
+import type { Session } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -661,6 +663,13 @@ it.each([
   {
     name: 'question',
     state: { kind: 'question', detail: 'Check https://example.com/a' } as const,
+    backgroundTasks: [],
+    expanded: { before: null, after: null },
+    returnCalls: [[]],
+  },
+  {
+    name: 'plan',
+    state: { kind: 'plan', detail: 'Check https://example.com/a' } as const,
     backgroundTasks: [],
     expanded: { before: null, after: null },
     returnCalls: [[]],
@@ -1847,5 +1856,262 @@ it.each(
       ).size,
     })
     expect(snapshot()).toEqual(expected)
+  },
+)
+
+const stoppedSession: Session = {
+  id: 'fixture-session',
+  category: 'needs_action',
+  isPaused: false,
+  kind: null,
+  title: 'Refresh the sample service',
+  preview: 'Sample preview',
+  elapsedSeconds: 31,
+  unread: false,
+  task: null,
+  repo: 'sample-org/sample-repo',
+  project: 'sample service',
+  parent: null,
+  ancestorSessionIds: [],
+  pullRequest: null,
+}
+
+// The design tokens are not loaded here, so named stand-ins are set.
+const tokenColors = {
+  '--aw-color-warning': 'rgb(251, 191, 36)',
+  '--aw-color-error': 'rgb(248, 113, 113)',
+  '--aw-color-neutral': 'rgb(161, 161, 170)',
+  '--aw-color-working': 'rgb(96, 165, 250)',
+  '--aw-text-primary': 'rgb(250, 250, 250)',
+  '--aw-border': 'rgb(42, 42, 42)',
+}
+const colorNames: Record<string, string> = {
+  'rgb(251, 191, 36)': 'yellow',
+  'rgb(248, 113, 113)': 'red',
+  'rgb(161, 161, 170)': 'gray',
+  'rgb(96, 165, 250)': 'blue',
+  'rgb(250, 250, 250)': 'white',
+  'rgb(42, 42, 42)': 'dim',
+}
+
+function renderedBand() {
+  const band = container.querySelector('.conversation-status-band')
+  if (band === null) return null
+  const text = (selector: string) =>
+    container.querySelector(selector)?.textContent ?? null
+  const dot = container.querySelector('.conversation-status-band-dot')
+  const icon = container.querySelector(
+    '.conversation-status-band-hourglass, .conversation-status-band-check',
+  )
+  const label = container.querySelector('.conversation-status-band-label')
+  const color = (value: string) => colorNames[value] ?? value
+  const mark =
+    dot !== null
+      ? `${color(getComputedStyle(dot).backgroundColor)} ${getComputedStyle(dot).borderRadius === '0px' ? 'square' : 'dot'}`
+      : icon === null
+        ? null
+        : `${color(getComputedStyle(icon).color)} ${icon.classList.contains('conversation-status-band-check') ? 'check' : 'hourglass'}`
+  return {
+    mark,
+    label: label?.textContent,
+    labelColor: label === null ? null : color(getComputedStyle(label).color),
+    detail: text('.conversation-status-band-inline-detail'),
+    counts: text(
+      '.conversation-status-band-counts, .conversation-status-band-reason-counts, .conversation-status-band-counts-below',
+    ),
+    line: color(getComputedStyle(band).borderTopColor),
+  }
+}
+
+const stoppedBand = (label: string, mark: string, labelColor: string) => ({
+  mark,
+  label,
+  labelColor,
+  detail: 'Sample preview',
+  counts: null,
+  line: 'dim',
+})
+const cardBand = (label: string) => ({
+  mark: 'yellow square',
+  label,
+  labelColor: 'yellow',
+  detail: 'Sample preview',
+  counts: null,
+  line: 'yellow',
+})
+const compactingBand = (mark: string) => ({
+  mark,
+  label: 'Compacting…',
+  labelColor: 'white',
+  detail: '古い会話を要約しています',
+  counts: null,
+  line: 'dim',
+})
+
+it.each([
+  ...(
+    [
+      ['Proposal', stoppedBand('Proposal', 'yellow square', 'yellow')],
+      ['Todo', stoppedBand('To-do', 'yellow square', 'yellow')],
+      ['Stopped', stoppedBand('Stopped', 'yellow square', 'yellow')],
+      [null, stoppedBand('Stopped', 'yellow square', 'yellow')],
+      ['Error', stoppedBand('Error', 'red square', 'red')],
+      ['Review', stoppedBand('Review', 'yellow square', 'yellow')],
+      ['Question', cardBand('Question')],
+      ['Approve', cardBand('Permission')],
+      ['Plan', cardBand('Plan')],
+    ] as const
+  ).map(([kind, expected]) => ({
+    category: 'needs_action' as const,
+    kind,
+    isCompacting: false,
+    running: false,
+    expected,
+  })),
+  ...(
+    [
+      ['Plan', cardBand('Plan')],
+      ['Review', stoppedBand('Review', 'yellow square', 'yellow')],
+    ] as const
+  ).map(([kind, expected]) => ({
+    category: 'needs_action' as const,
+    kind,
+    isCompacting: false,
+    running: true,
+    expected: { ...expected, counts: 'Background tasks (2)' },
+  })),
+  {
+    category: 'later' as const,
+    kind: null,
+    isCompacting: false,
+    running: true,
+    expected: {
+      ...stoppedBand('Later', 'gray square', 'white'),
+      counts: 'Background tasks (2)',
+    },
+  },
+  {
+    category: 'later' as const,
+    kind: 'Error',
+    isCompacting: false,
+    running: true,
+    expected: {
+      ...stoppedBand('Later', 'red square', 'white'),
+      counts: 'Background tasks (2)',
+    },
+  },
+  {
+    category: 'later' as const,
+    kind: null,
+    isCompacting: false,
+    running: false,
+    expected: null,
+  },
+  {
+    category: 'waiting' as const,
+    kind: null,
+    isCompacting: false,
+    running: false,
+    expected: stoppedBand('Waiting', 'gray hourglass', 'white'),
+  },
+  {
+    category: 'done' as const,
+    kind: null,
+    isCompacting: false,
+    running: false,
+    expected: null,
+  },
+  ...(
+    [
+      ['waiting', null, 'gray hourglass'],
+      ['needs_action', 'Question', 'yellow square'],
+      ['needs_action', 'Error', 'red square'],
+      ['later', null, 'gray square'],
+      ['later', 'Error', 'red square'],
+      ['done', null, 'gray check'],
+      ['in_progress', null, 'blue dot'],
+    ] as const
+  ).map(([category, kind, mark]) => ({
+    category,
+    kind,
+    isCompacting: true,
+    running: true,
+    expected: compactingBand(mark),
+  })),
+])(
+  'marks a $category session of kind $kind (compacting: $isCompacting, running work: $running)',
+  ({ category, kind, isCompacting, running, expected }) => {
+    for (const [name, value] of Object.entries(tokenColors)) {
+      container.style.setProperty(name, value)
+    }
+    container.style.color = tokenColors['--aw-text-primary']
+    const state = getConversationStatusBandState({
+      session: {
+        ...stoppedSession,
+        category,
+        kind,
+        isCompacting,
+        activityStatus: category === 'waiting' ? 'waiting' : 'stopped',
+      },
+      messages: [],
+      backgroundTasks: running ? backgroundTasks : [],
+    })
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationStatusBand
+          state={state}
+          elapsedSeconds={0}
+          activeTool={undefined}
+          backgroundTasks={running ? backgroundTasks : []}
+        />,
+      )
+    })
+
+    expect(renderedBand()).toEqual(expected)
+  },
+)
+
+it.each([
+  { width: 760, isMobile: false },
+  { width: 390, isMobile: true },
+])(
+  'aligns what runs under a square band with its label at $width px',
+  async ({ width, isMobile }) => {
+    const { innerWidth, innerHeight } = window
+    onTestFinished(() => page.viewport(innerWidth, innerHeight))
+    await page.viewport(width, 844)
+    container.style.width = `${String(width)}px`
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationStatusBand
+          state={{ kind: 'later', detail: 'Waiting for the sample check' }}
+          elapsedSeconds={0}
+          activeTool={undefined}
+          backgroundTasks={runningWork}
+          isMobile={isMobile}
+          defaultExpanded
+        />,
+      )
+    })
+
+    const textLeft = (selector: string) => {
+      const element = container.querySelector(selector)
+      if (element === null) return null
+      return Math.round(
+        element.getBoundingClientRect().left +
+          Number.parseFloat(getComputedStyle(element).paddingLeft),
+      )
+    }
+    const labelLeft = textLeft('.conversation-status-band-label')
+    const snapshot = () => ({
+      list: textLeft('.conversation-status-band-running-work'),
+      countsBelow: textLeft('.conversation-status-band-counts-below'),
+    })
+    expect(snapshot()).toEqual({
+      list: labelLeft,
+      countsBelow: isMobile ? labelLeft : null,
+    })
   },
 )
