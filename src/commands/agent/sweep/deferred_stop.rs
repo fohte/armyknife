@@ -7,7 +7,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use super::super::{
     bg_tasks, parent_notification, store, types::Session, unreported_stop_notification,
 };
-use crate::shared::config::{AgentConfig, AgentStatusState};
+use crate::infra::process::is_process_alive;
+use crate::shared::config::AgentConfig;
 
 const QUIET_PERIOD: TimeDelta = TimeDelta::minutes(30);
 /// Longer, as work still running usually brings the delegate back by itself.
@@ -17,12 +18,21 @@ const BUSY_QUIET_PERIOD: TimeDelta = TimeDelta::hours(2);
 /// has just ended would be reported before the delegate gets to resume.
 pub(super) type Rechecks = HashMap<String, DateTime<Utc>>;
 
-/// `a agent bg run` tasks are not part of the stored record. An unreadable
-/// registry counts as busy.
+/// `a agent bg run` tasks are not part of the stored record. Their registry is
+/// read without its lock, which is taken before the store's elsewhere.
 fn has_work_running(session: &Session, tasks_root: &Path) -> bool {
     session.has_pending_bg_tasks()
-        || !bg_tasks::scan_pending_in(tasks_root, &session.session_id)
-            .is_ok_and(|scan| !scan.pending)
+        || match bg_tasks::marker_pids_in(tasks_root, &session.session_id) {
+            Ok(pids) => pids.is_some_and(|pids| pids.into_iter().any(is_process_alive)),
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.bg_run.registry_read_failed",
+                    session = %session.session_id,
+                    error = %format!("{error:#}"),
+                );
+                true
+            }
+        }
 }
 
 fn judge(
@@ -33,12 +43,10 @@ fn judge(
 ) -> store::DeferredStopVerdict {
     use store::DeferredStopOutcome::{Discard, Keep, Notify};
 
-    let owing = record.delegate.as_ref().filter(|session| {
-        session
-            .agent_status
-            .as_ref()
-            .is_none_or(|status| agent_config.status_state(&status.kind) != AgentStatusState::Done)
-    });
+    let owing = record
+        .delegate
+        .as_ref()
+        .filter(|session| !session.is_done(agent_config));
     let (outcome, quiet) = match owing {
         None => (Discard, QUIET_PERIOD),
         Some(session) if session.is_waiting_on_others() => (Keep, QUIET_PERIOD),
@@ -60,9 +68,22 @@ pub(super) fn next_due(
     agent_config: &AgentConfig,
     rechecks: &Rechecks,
 ) -> Result<Option<DateTime<Utc>>> {
-    let tasks_root = bg_tasks::tasks_dir()?;
+    next_due_at(
+        sessions_dir,
+        agent_config,
+        &bg_tasks::tasks_dir()?,
+        rechecks,
+    )
+}
+
+fn next_due_at(
+    sessions_dir: &Path,
+    agent_config: &AgentConfig,
+    tasks_root: &Path,
+    rechecks: &Rechecks,
+) -> Result<Option<DateTime<Utc>>> {
     store::next_deferred_stop_due(sessions_dir, |record| {
-        judge(record, agent_config, &tasks_root, rechecks)
+        judge(record, agent_config, tasks_root, rechecks)
     })
 }
 
@@ -139,7 +160,7 @@ mod tests {
     use crate::commands::agent::store::{record_deferred_stop, save_session_to};
     use crate::commands::agent::test_support::{deferred_stop_delegate, wait_status};
     use crate::commands::agent::types::{Engine, SessionStatus};
-    use crate::shared::config::AgentStatusConfig;
+    use crate::shared::config::{AgentStatusConfig, AgentStatusState};
 
     const TEMPLATE: &str = indoc! {"
         <delegation-update>
@@ -217,11 +238,12 @@ mod tests {
     }
 
     fn next_due_minute(sessions_dir: &TempDir, rechecks: &Rechecks) -> Option<i64> {
-        let config = agent_config();
-        let tasks_root = sessions_dir.path().join("bg-tasks");
-        store::next_deferred_stop_due(sessions_dir.path(), |record| {
-            judge(record, &config, &tasks_root, rechecks)
-        })
+        next_due_at(
+            sessions_dir.path(),
+            &agent_config(),
+            &sessions_dir.path().join("bg-tasks"),
+            rechecks,
+        )
         .unwrap()
         .map(|due| (due - at_minute(0)).num_minutes())
     }

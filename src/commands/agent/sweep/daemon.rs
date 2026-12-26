@@ -308,9 +308,11 @@ impl Daemon {
             self.check_codex(now);
             self.followups.pause_dead_sessions(now, &self.config);
             let start_times = self.pause_due(now);
+            // Before the followups check the waits, so that a wait they find
+            // over is not reported before the delegate gets to resume.
+            let deferred_due = self.notify_deferred_stops(now);
             self.followups.run_due(now, &exited, &self.config).await;
             self.watch_exits(now, &exited, &start_times);
-            let deferred_due = self.notify_deferred_stops(now);
             unused_panes::run_if_due(&mut self.next_pane_check, now, || {
                 let counts = unused_panes::run(&self.sessions_dir, self.dry_run);
                 tracing::info!(

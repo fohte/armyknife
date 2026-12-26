@@ -4,7 +4,7 @@ use anyhow::Result;
 
 use super::super::store;
 use super::super::types::{ChildLaunchPermission, HookEvent, HookInput, Session};
-use crate::shared::config::{AgentConfig, AgentStatusState};
+use crate::shared::config::AgentConfig;
 
 pub(super) fn can_check_stop(event: HookEvent, blocked_by_armyknife: bool) -> bool {
     event == HookEvent::Stop && !blocked_by_armyknife
@@ -17,11 +17,7 @@ pub(super) fn notify_if_unreported(
     agent_config: &AgentConfig,
     mut notify: impl FnMut(&str, &str),
 ) -> Result<()> {
-    if session
-        .agent_status
-        .as_ref()
-        .is_some_and(|status| agent_config.status_state(&status.kind) == AgentStatusState::Done)
-    {
+    if session.is_done(agent_config) {
         store::clear_deferred_stop(sessions_dir, &session.session_id)?;
         return Ok(());
     }
@@ -34,7 +30,8 @@ pub(super) fn notify_if_unreported(
         return Ok(());
     }
 
-    if has_pending_work(session, input) || session.is_waiting_on_others() {
+    let busy = has_pending_work(session, input);
+    if busy || session.is_waiting_on_others() {
         let has_reported = store::record_deferred_stop(
             sessions_dir,
             session,
@@ -42,6 +39,16 @@ pub(super) fn notify_if_unreported(
             session.updated_at,
         )?;
         if has_reported {
+            // A wait ends the reporting turn, so this report must not cover the
+            // Stop that follows it.
+            if !busy {
+                store::check_unreported_stop(
+                    sessions_dir,
+                    &session.session_id,
+                    parent_session_id,
+                    session.created_at,
+                )?;
+            }
             tracing::debug!(
                 event = "agent.hook.unreported_stop.deferred_skipped",
                 session = %session.session_id,
@@ -222,6 +229,38 @@ mod tests {
         .len();
 
         assert_eq!((sent, recorded), expected_sent_and_recorded);
+    }
+
+    #[rstest]
+    fn a_report_before_a_wait_does_not_cover_the_stop_after_it(sessions_dir: TempDir) {
+        let mut session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
+        insert_watch_web_peer_out_message_from(
+            sessions_dir.path(),
+            &session.session_id,
+            "fixture-parent",
+            "A report before the wait.",
+            at(12, 0),
+            false,
+        )
+        .unwrap();
+        session.crit_urls = vec!["http://localhost:1234".to_string()];
+
+        let mut sent = 0;
+        let mut stop = |session: &Session| {
+            notify_if_unreported(
+                session,
+                &stop_input(Engine::Claude),
+                sessions_dir.path(),
+                &config(Some(TEMPLATE)),
+                |_, _| sent += 1,
+            )
+            .unwrap();
+        };
+        stop(&session);
+        session.crit_urls.clear();
+        stop(&session);
+
+        assert_eq!(sent, 1);
     }
 
     #[rstest]

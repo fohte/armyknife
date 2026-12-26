@@ -214,6 +214,19 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         "dead-session pause failed",
         &mut |warning| eprintln!("{warning}"),
     );
+    // Runs before the wait checks, so that a delegate whose wait they find over
+    // is not reported before it gets to resume.
+    let deferred_stop_notifications = recover_sweep_pass(
+        deferred_stop::notify_ready(
+            &sessions_dir,
+            &config.agent,
+            &mut Default::default(),
+            args.dry_run,
+        ),
+        "agent.sweep.deferred_unreported_stop_failed",
+        "deferred unreported-stop notification failed",
+        &mut |warning| eprintln!("{warning}"),
+    );
     let pause_pass = || -> Result<SweepReport> {
         let stopped_timeout = if auto_pause_stopped {
             Some(parse_pause_timeout(timeout_str)?)
@@ -291,17 +304,6 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         bg_task_dir_cleanup::remove_empty_bg_task_dirs(args.dry_run),
         "agent.sweep.bg_task_dir_cleanup_failed",
         "background task directory cleanup failed",
-        &mut |warning| eprintln!("{warning}"),
-    );
-    let deferred_stop_notifications = recover_sweep_pass(
-        deferred_stop::notify_ready(
-            &sessions_dir,
-            &config.agent,
-            &mut Default::default(),
-            args.dry_run,
-        ),
-        "agent.sweep.deferred_unreported_stop_failed",
-        "deferred unreported-stop notification failed",
         &mut |warning| eprintln!("{warning}"),
     );
     tracing::info!(
