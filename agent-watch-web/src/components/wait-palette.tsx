@@ -167,10 +167,8 @@ export function WaitPalette({
   const keyboardCandidates = visibleGroups
     .flatMap(({ candidates: groupCandidates }) => groupCandidates)
     .filter((candidate) => candidate.disabled !== true)
-  // With an empty search, Space has to work before any arrow key is pressed. A
-  // click alone makes no row active, or Space would be taken from the search.
-  // The mobile layout, which also covers narrow desktop windows, has a row only
-  // once the arrows are used.
+  // Space toggles the active row, so until the arrows are used only the desktop
+  // layout with an empty search has one. Elsewhere Space types into the search.
   const shownActiveCandidateId = activeCandidateWasNavigated
     ? (keyboardCandidates.find(({ id }) => id === activeCandidateId)?.id ??
       null)

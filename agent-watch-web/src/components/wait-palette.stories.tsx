@@ -114,7 +114,6 @@ const meta = {
     recentCandidates: recent,
     selectedCandidates: [],
     query: '',
-    activeCandidateId: 'task-imaginary-system',
     onQueryChange: () => {},
     onActiveCandidateChange: () => {},
     onToggleCandidate: () => {},
