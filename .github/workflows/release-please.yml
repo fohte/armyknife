@@ -249,7 +249,7 @@ jobs:
 
           echo "No successful Test job was found for current default branch HEAD $CURRENT_HEAD_SHA"
 
-      - name: Verify tested commit is current default branch HEAD
+      - name: Record default branch HEAD before release-please
         id: base
         if: >-
           steps.test.outputs.test_workflow_succeeded == 'true' &&
@@ -259,16 +259,9 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
           TARGET_BRANCH: ${{ github.event.repository.default_branch }}
-          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           SHA=$(gh api "repos/${{ github.repository }}/commits/$TARGET_BRANCH" --jq .sha)
-          if [[ "$SHA" != "$TESTED_SHA" ]]; then
-            echo "tested_head_is_current=false" >> "$GITHUB_OUTPUT"
-            echo "The default branch advanced after Test succeeded; skipping release-please"
-            exit 0
-          fi
-
-          echo "tested_head_is_current=true" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$SHA" >> "$GITHUB_OUTPUT"
 
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
@@ -276,8 +269,7 @@ jobs:
           (steps.test.outputs.test_workflow_succeeded == 'true' &&
           steps.test.outputs.test_job_succeeded == 'true' &&
           (steps.release-commit.outputs.is_release_commit == 'true' ||
-          (steps.release-recovery.outputs.can_run_release_please == 'true' &&
-          steps.base.outputs.tested_head_is_current == 'true'))) ||
+          steps.release-recovery.outputs.can_run_release_please == 'true')) ||
           (steps.test.outputs.test_workflow_succeeded != 'true' &&
           steps.release-recovery.outputs.can_run_release_please == 'true' &&
           steps.current-head.outputs.verified_head_sha != '')
@@ -285,6 +277,10 @@ jobs:
           token: ${{ steps.octo-sts.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          # HEAD may contain a merged release PR whose own Test has not passed yet.
+          skip-github-release: >-
+            ${{ steps.test.outputs.test_workflow_succeeded != 'true' ||
+            steps.release-commit.outputs.is_release_commit != 'true' }}
           # Runs for later commits skip while a release is pending, so the release commit run
           # also opens the PR when HEAD has moved past that commit and passed Test.
           skip-github-pull-request: >-
@@ -299,22 +295,22 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
           PR_JSON: ${{ steps.release.outputs.pr }}
-          TESTED_SHA: ${{ steps.current-head.outputs.verified_head_sha || github.event.workflow_run.head_sha }}
+          BASE_SHA: ${{ steps.current-head.outputs.verified_head_sha || steps.base.outputs.head_sha }}
           TARGET_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           PR_NUMBER=$(echo "$PR_JSON" | jq -r '.number')
           CURRENT_BASE_SHA=$(gh api "repos/${{ github.repository }}/commits/$TARGET_BRANCH" --jq .sha)
 
-          if [[ "$CURRENT_BASE_SHA" == "$TESTED_SHA" ]]; then
+          if [[ "$CURRENT_BASE_SHA" == "$BASE_SHA" ]]; then
             echo "stale=false" >> "$GITHUB_OUTPUT"
-            echo "The default branch still matches the commit tested successfully"
+            echo "The default branch did not advance while release-please was running"
             exit 0
           fi
 
           echo "stale=true" >> "$GITHUB_OUTPUT"
-          gh pr comment "$PR_NUMBER" -R "${{ github.repository }}" --body "This release PR was created from an older view of $TARGET_BRANCH. The branch advanced after the successful Test run, so I am closing this PR for a release-please run triggered by a successful Test on the latest commit."
+          gh pr comment "$PR_NUMBER" -R "${{ github.repository }}" --body "This release PR was created from an older view of $TARGET_BRANCH. The branch advanced while release-please was running, so I am closing this PR for a later release-please run to create it again."
           gh pr close "$PR_NUMBER" -R "${{ github.repository }}"
-          echo "::warning::Closed stale release PR $PR_NUMBER because $TARGET_BRANCH advanced after its Test run succeeded"
+          echo "::warning::Closed stale release PR $PR_NUMBER because $TARGET_BRANCH advanced while release-please was running"
 
       # Auto-merge release PR to enable automatic releases on every merge to master
       - name: Auto-merge release PR
