@@ -8,9 +8,11 @@ import { formatSessionLocalTime } from '#components/format-session-time'
 export type PaneSnapshotData = {
   content: string
   capturedAt: string
+  location?: string
 }
 
 type PaneSnapshotProps = {
+  repo: string
   snapshot: PaneSnapshotData | null
   loading: boolean
   error: string | null
@@ -19,6 +21,7 @@ type PaneSnapshotProps = {
 }
 
 export function PaneSnapshot({
+  repo,
   snapshot,
   loading,
   error,
@@ -27,11 +30,16 @@ export function PaneSnapshot({
 }: PaneSnapshotProps) {
   const updatedTime = formatSessionLocalTime(snapshot?.capturedAt, true)
 
+  const target = [snapshot?.location, isMobile ? '' : repo]
+    .filter(Boolean)
+    .join(' · ')
+
   return (
     <section className="stuck-pane-snapshot" aria-label="Session pane">
       <header className="stuck-pane-snapshot-header">
         <SquareTerminal aria-hidden="true" />
         <span>Pane</span>
+        <span className="stuck-pane-snapshot-target">{target}</span>
         {updatedTime === null ? null : (
           <time
             className="stuck-pane-snapshot-updated"

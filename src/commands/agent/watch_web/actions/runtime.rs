@@ -48,6 +48,7 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
     fn restart_session_when_idle(&self, sessions_dir: &Path, session: &Session) -> Result<bool>;
     fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String>;
     fn capture_pane(&self, tmux_info: &TmuxInfo) -> Result<String>;
+    fn pane_location(&self, tmux_info: &TmuxInfo) -> Option<String>;
     fn send_claude_escape_if_agent_is_running(
         &self,
         tmux_info: &TmuxInfo,
@@ -261,6 +262,13 @@ impl ActionRuntime for LiveActionRuntime {
             &tmux_info.pane_id,
         )
         .map_err(anyhow::Error::from)
+    }
+
+    fn pane_location(&self, tmux_info: &TmuxInfo) -> Option<String> {
+        crate::infra::tmux::pane_location_for_socket(
+            tmux_info.socket_path.as_deref(),
+            &tmux_info.pane_id,
+        )
     }
 
     fn send_claude_escape_if_agent_is_running(

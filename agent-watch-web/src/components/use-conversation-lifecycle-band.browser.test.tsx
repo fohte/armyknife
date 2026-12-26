@@ -17,6 +17,7 @@ function LifecycleHarness({
 }) {
   const { lifecycleBand, onLifecycleAction } = useConversationLifecycleBand({
     sessionId: 'sample-session',
+    repo: 'example/service',
     sessionRefreshKey: 0,
     startup: 'stuck',
     startupAt: undefined,

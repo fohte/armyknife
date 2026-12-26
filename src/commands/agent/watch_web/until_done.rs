@@ -603,6 +603,10 @@ mod tests {
             Ok(String::new())
         }
 
+        fn pane_location(&self, _tmux_info: &TmuxInfo) -> Option<String> {
+            None
+        }
+
         fn send_claude_escape_if_agent_is_running(
             &self,
             _tmux_info: &TmuxInfo,

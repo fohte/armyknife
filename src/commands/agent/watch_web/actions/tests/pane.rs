@@ -60,6 +60,11 @@ async fn pane_endpoint_captures_the_pane_created_by_resuming_an_ended_session(
                         "paneId": "%18",
                         "socketPath": "/tmp/example-tmux.sock",
                     },
+                    {
+                        "kind": "pane-location",
+                        "paneId": "%18",
+                        "socketPath": "/tmp/example-tmux.sock",
+                    },
                 ],
             }),
         ),
@@ -67,11 +72,19 @@ async fn pane_endpoint_captures_the_pane_created_by_resuming_an_ended_session(
 }
 
 #[rstest]
+#[case::location_found(Some("sample:2.1"))]
+#[case::location_unavailable(None)]
 #[tokio::test]
-async fn pane_endpoint_returns_the_plain_capture_and_timestamp(action_context: ActionContext) {
+async fn pane_endpoint_returns_the_plain_capture_timestamp_and_location(
+    #[case] location: Option<&str>,
+    action_context: ActionContext,
+) {
     action_context.save_session(&session("fixture-session"));
     let snapshot = ["", "", "fixture output", ""].join("\n");
     action_context.set_pane_snapshot(&snapshot);
+    if let Some(location) = location {
+        action_context.set_pane_location(location);
+    }
 
     let response = action_context
         .router()
@@ -82,19 +95,30 @@ async fn pane_endpoint_returns_the_plain_capture_and_timestamp(action_context: A
     let mut actual = response_snapshot(response, &action_context).await;
     normalize_captured_at(&mut actual);
 
+    let mut body = json!({
+        "content": snapshot,
+        "capturedAt": "2000-01-02T03:04:05Z",
+    });
+    if let Some(location) = location {
+        body["location"] = json!(location);
+    }
     assert_eq!(
         actual,
         json!({
             "status": StatusCode::OK.as_u16(),
-            "body": {
-                "content": snapshot,
-                "capturedAt": "2000-01-02T03:04:05Z",
-            },
-            "calls": [{
-                "kind": "pane-snapshot",
-                "paneId": "%4",
-                "socketPath": "/tmp/example-tmux.sock",
-            }],
+            "body": body,
+            "calls": [
+                {
+                    "kind": "pane-snapshot",
+                    "paneId": "%4",
+                    "socketPath": "/tmp/example-tmux.sock",
+                },
+                {
+                    "kind": "pane-location",
+                    "paneId": "%4",
+                    "socketPath": "/tmp/example-tmux.sock",
+                },
+            ],
         }),
     );
 }
