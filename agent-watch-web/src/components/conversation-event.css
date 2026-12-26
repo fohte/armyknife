@@ -67,6 +67,24 @@
   color: var(--aw-text-disabled);
 }
 
+.chat-event[data-todo-answer='true'] {
+  display: block;
+  color: var(--aw-text-secondary);
+  font-size: 12px;
+  line-height: var(--aw-line-height-body);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.chat-event[data-todo-answer='true'] .chat-event-text {
+  white-space: normal;
+}
+
+.chat-event[data-todo-answer='true'] :is(.chat-event-time, time) {
+  color: inherit;
+  font-size: inherit;
+}
+
 .chat-event-target {
   color: var(--aw-text-body);
   text-decoration: underline;
@@ -102,7 +120,8 @@
 }
 
 @media (max-width: 700px) {
-  .chat-event[data-until-done='true'] {
+  .chat-event[data-until-done='true'],
+  .chat-event[data-todo-answer='true'] {
     font-size: 13px;
   }
 }

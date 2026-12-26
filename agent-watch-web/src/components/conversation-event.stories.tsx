@@ -79,3 +79,16 @@ export const SystemEvent: Story = {
     },
   },
 }
+
+export const OldTodoAnswer: Story = {
+  name: 'A to-do answer without its parts wraps in the middle with its whole text',
+  args: {
+    message: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'The user rejected the to-do: Remove the old queue. A job still reads from it, so remove it next month. List the jobs that use it first.',
+      failed: false,
+      timestamp: '2030-05-02T09:12:00.000Z',
+    },
+  },
+}

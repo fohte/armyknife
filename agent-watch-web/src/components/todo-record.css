@@ -1,0 +1,97 @@
+.chat-todo-record {
+  max-width: 80%;
+  align-self: flex-end;
+  color: var(--aw-text-primary);
+  font-size: var(--aw-font-size-body);
+  line-height: var(--aw-line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.chat-todo-record[data-mobile='true'] {
+  max-width: 92%;
+  font-size: var(--aw-font-size-mobile-body);
+}
+
+.chat-todo-record-strip {
+  display: flex;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--aw-bg-surface);
+  color: var(--aw-text-secondary);
+  font-size: 13px;
+}
+
+.chat-todo-record[data-mobile='true'] .chat-todo-record-strip {
+  font-size: 14px;
+}
+
+.chat-todo-record-strip > svg {
+  flex: none;
+  margin-top: 4px;
+}
+
+.chat-todo-record-strip > time {
+  flex: none;
+}
+
+.chat-todo-record-subject {
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-todo-record[data-resolution='completed']
+  :is(.chat-todo-record-strip > svg, .chat-todo-record-word) {
+  color: var(--aw-color-success);
+}
+
+.chat-todo-record[data-resolution='rejected']
+  :is(.chat-todo-record-strip > svg, .chat-todo-record-word) {
+  color: var(--aw-color-error);
+}
+
+.chat-todo-record-title,
+.chat-todo-record-title a.reference-link {
+  color: var(--aw-text-body);
+}
+
+.chat-todo-record-reference {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.chat-todo-record-body {
+  background: var(--aw-bg-popover);
+}
+
+/* The body takes over the bubble of the message inside it. */
+.chat-todo-record .folded-user-text .chat-user-message {
+  padding: 0;
+  background: transparent;
+}
+
+/* A length, not a percentage, so that it also limits the width of the record. */
+.chat-todo-record-images {
+  box-sizing: border-box;
+  max-width: 560px;
+  padding: 0 14px 14px;
+}
+
+.chat-todo-record-images:first-child {
+  padding-top: 14px;
+}
+
+/* A flex column drops the line breaks between the images. */
+.chat-todo-record-images p {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.chat-todo-record .chat-user-image {
+  display: block;
+  max-width: 100%;
+  max-height: 480px;
+  border-radius: var(--aw-radius);
+  object-fit: contain;
+}

@@ -11,6 +11,10 @@ import {
   untilDoneTargetReference,
 } from '#until-done-presentation'
 
+// The text of a to-do answer recorded without its parts.
+const TODO_ANSWER_TEXT =
+  /^The user (rejected the to-do|marked the to-do as done): /
+
 function targetLink(target: UntilDoneTarget, title: string, key?: string) {
   // Some saved waits and results carry a tq task's internal ID as its
   // reference, which says nothing to a reader.
@@ -92,6 +96,10 @@ export function ConversationEvent({
 }) {
   const { targets, untilDoneResult } = message
   const untilDone = targets !== undefined || untilDoneResult !== undefined
+  const todoAnswer =
+    message.kind === 'armyknife' && TODO_ANSWER_TEXT.test(message.text)
+  // A line that wraps shows the time after its text.
+  const wraps = untilDone || todoAnswer
   const time = formatMessageTime(message.timestamp, now)
   const timeElement = <time dateTime={message.timestamp}>{time}</time>
   return (
@@ -100,6 +108,7 @@ export function ConversationEvent({
       data-failed={message.failed ? 'true' : undefined}
       data-kind={message.kind}
       data-until-done={untilDone ? 'true' : undefined}
+      data-todo-answer={todoAnswer ? 'true' : undefined}
       // The text of a set line lacks what the line shows.
       title={targets === undefined ? message.text : undefined}
     >
@@ -110,11 +119,11 @@ export function ConversationEvent({
             ? untilDoneResultText(message.text, untilDoneResult)
             : message.text}
         {/* Inline, so that the time wraps together with a long line. */}
-        {untilDone && time !== null && (
+        {wraps && time !== null && (
           <span className="chat-event-time"> · {timeElement}</span>
         )}
       </span>
-      {!untilDone && time !== null && (
+      {!wraps && time !== null && (
         <>
           <span aria-hidden="true" className="chat-event-separator">
             ·

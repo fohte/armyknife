@@ -19,6 +19,18 @@ const messages: ChatItem[] = [
     resolution: null,
     comment: null,
   },
+  {
+    type: 'event',
+    kind: 'armyknife',
+    text: 'The user rejected the to-do: Review the draft.',
+    failed: false,
+    todo: {
+      seq: 1,
+      title: 'Review the draft',
+      resolution: 'rejected',
+      comment: `![](${localImagePath})`,
+    },
+  },
 ]
 
 const undeliveredMessages: ChatItem[] = [
@@ -45,6 +57,7 @@ function MessageImageSourceProbe({
     messages,
     messageImageSources: {
       '18': { [localImagePath]: servedImageSource },
+      '19': { [localImagePath]: servedImageSource },
     },
     start: 17,
     sessionCategory: 'in_progress',
@@ -148,9 +161,12 @@ it('routes a card image map from its absolute conversation index', () => {
     />,
   )
   expect(snapshot).toEqual({
-    indices: [17, 18],
+    indices: [17, 18, 19],
     imageSources: [
       null,
+      {
+        [localImagePath]: servedImageSource,
+      },
       {
         [localImagePath]: servedImageSource,
       },

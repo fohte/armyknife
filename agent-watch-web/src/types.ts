@@ -193,6 +193,13 @@ export type SessionLinkTarget = Pick<Session, 'id' | 'repo'> & {
   endedAt?: string | null | undefined
 }
 
+export type TodoResolutionRecord = {
+  seq: number
+  title: string
+  resolution: 'completed' | 'rejected'
+  comment: string | null
+}
+
 export type ChatItem =
   | {
       type: 'user'
@@ -250,6 +257,7 @@ export type ChatItem =
       untilDoneResult?: UntilDoneResult
       targets?: UntilDoneTarget[]
       setAt?: string
+      todo?: TodoResolutionRecord
     }
   | {
       type: 'file_attachment'
