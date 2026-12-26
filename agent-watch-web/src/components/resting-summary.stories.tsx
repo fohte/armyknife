@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { RestingSummary } from '#components/conversation-status-band-resting'
+import { clockAt } from '#components/resting-clock-fixtures.test'
 
 // Local times and a fixed clock, so that screenshots show the same labels.
 const meta = {
@@ -15,15 +16,6 @@ const meta = {
 
 export default meta
 type Story = StoryObj<typeof meta>
-
-// Not `spyOn`: Storybook reads `Date.now` to log a spy call, which recurses.
-const clockAt = (hours: number, minutes: number) => () => {
-  const { now } = Date
-  Date.now = () => new Date(2030, 4, 2, hours, minutes).getTime()
-  return () => {
-    Date.now = now
-  }
-}
 
 export const TheRestHasTimeLeft: Story = {
   name: 'A rest says when it resumes and how long is left',

@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { ConversationStatusBand } from '#components/conversation-status-band'
 import type { ConversationStatusBandState } from '#components/conversation-status-band-state'
+import { clockAt } from '#components/resting-clock-fixtures.test'
 
 const meta = {
   component: ConversationStatusBand,
@@ -91,14 +92,7 @@ const resting = {
       },
     },
   },
-  // Not `spyOn`: Storybook reads `Date.now` to log a spy call, which recurses.
-  beforeEach: () => {
-    const { now } = Date
-    Date.now = () => new Date(2030, 4, 2, 14, 14).getTime()
-    return () => {
-      Date.now = now
-    }
-  },
+  beforeEach: clockAt(14, 14),
 }
 
 export const TheSessionIsResting: Story = {

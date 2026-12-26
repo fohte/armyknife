@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { RestingDescription } from '#components/conversation-status-band-resting'
+import { clockAt } from '#components/resting-clock-fixtures.test'
 
 // Local times and a fixed clock, so that screenshots show the same labels.
 const meta = {
@@ -11,14 +12,7 @@ const meta = {
       until: new Date(2030, 4, 2, 14, 32).toISOString(),
     },
   },
-  // Not `spyOn`: Storybook reads `Date.now` to log a spy call, which recurses.
-  beforeEach: () => {
-    const { now } = Date
-    Date.now = () => new Date(2030, 4, 2, 14, 14).getTime()
-    return () => {
-      Date.now = now
-    }
-  },
+  beforeEach: clockAt(14, 14),
 } satisfies Meta<typeof RestingDescription>
 
 export default meta
