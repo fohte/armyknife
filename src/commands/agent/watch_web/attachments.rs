@@ -20,7 +20,7 @@ const STORAGE_FILE_OVERHEAD_BYTES: u64 = 64 * 1024;
 const ATTACHMENT_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const ATTACHMENT_PATHS_HEADING: &str = "Attached file(s):";
 static STORAGE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-// Image URLs are written into Markdown comments, where spaces and parentheses break the link.
+// Saved names keep characters that would break a URL or a Markdown link.
 const IMAGE_URL_ENCODED: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'.')
