@@ -2,9 +2,9 @@
   box-sizing: border-box;
   display: flex;
   flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
   padding: 10px 24px;
   border-top: 1px solid #2a2a2a;
   background: #0a0a0a;
@@ -43,13 +43,6 @@
   font-weight: 700;
 }
 
-.review-document-actions.review-document-direct-actions {
-  align-items: stretch;
-  flex-direction: column;
-  flex-wrap: nowrap;
-  gap: 10px;
-}
-
 .review-document-direct-button-row {
   display: flex;
   flex-wrap: wrap;
@@ -62,13 +55,13 @@
 }
 
 /* The row already dims, so its disabled buttons must not dim a second time. */
-.review-document-direct-actions
+.review-document-actions
   .review-document-direct-button-row[data-creating='true']
   button:disabled {
   opacity: 1;
 }
 
-.review-document-direct-actions .review-document-send-back {
+.review-document-actions .review-document-send-back {
   margin-left: auto;
 }
 
@@ -78,7 +71,7 @@
   font-size: 11.5px;
 }
 
-.review-document-direct-actions > .review-document-error {
+.review-document-actions > .review-document-error {
   flex: 0 0 auto;
 }
 

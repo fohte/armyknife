@@ -672,31 +672,34 @@ it.each([
     },
     expected: { row: [], help: null },
   },
-])('explains Finish below the buttons of $name', ({ props, expected }) => {
-  root = createRoot(container)
-  act(() =>
-    root?.render(
-      <ReviewDocumentPanel
-        {...props}
-        frontmatter={{}}
-        body="Example draft body"
-        unsavedChanges
-      />,
-    ),
-  )
+])(
+  'shows the expected buttons and Finish explanation for $name',
+  ({ props, expected }) => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          {...props}
+          frontmatter={{}}
+          body="Example draft body"
+          unsavedChanges
+        />,
+      ),
+    )
 
-  const snapshot = () => ({
-    row: Array.from(
-      container.querySelectorAll('.review-document-direct-button-row > *'),
-      (element) => element.textContent,
-    ),
-    help:
-      container.querySelector('.review-document-direct-help')?.textContent ??
-      null,
-  })
+    const snapshot = () => ({
+      row: Array.from(
+        container.querySelectorAll('.review-document-direct-button-row > *'),
+        (element) => element.textContent,
+      ),
+      help:
+        container.querySelector('.review-document-direct-help')?.textContent ??
+        null,
+    })
 
-  expect(snapshot()).toEqual(expected)
-})
+    expect(snapshot()).toEqual(expected)
+  },
+)
 
 it('shows a save conflict error in the desktop direct action footer', () => {
   root = createRoot(container)
@@ -728,7 +731,7 @@ it('shows a save conflict error in the desktop direct action footer', () => {
   )
 
   const saveConflict = container.querySelector(
-    '.review-document-direct-actions [role="alert"]',
+    '.review-document-actions [role="alert"]',
   )
   expect(saveConflict?.textContent ?? null).toEqual(
     'This draft changed since you opened it. Your edits are still here; copy them before reloading to see the latest version.',

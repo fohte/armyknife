@@ -188,7 +188,7 @@ export function ReviewDocumentActions({
   }
 
   return (
-    <footer className="review-document-actions review-document-direct-actions">
+    <footer className="review-document-actions">
       {newerVersionAvailable ? (
         <p className="review-document-newer-version" role="status">
           A newer draft version is available. Your edits are still here.
