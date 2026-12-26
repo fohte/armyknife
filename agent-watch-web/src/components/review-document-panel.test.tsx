@@ -624,6 +624,7 @@ it('posts an issue comment through its action button and preserves Send back', a
   })
   expect(snapshot()).toEqual({
     buttons: [
+      { label: 'Save', disabled: false, primary: false },
       { label: 'Send back', disabled: false, primary: false },
       { label: 'Post comment', disabled: false, primary: true },
     ],
@@ -653,14 +654,14 @@ it.each([
     name: 'a plain draft',
     props: { summary: plainDraft },
     expected: {
-      row: ['Unsaved changes', 'Save', 'Finish'],
+      row: ['Save', 'Unsaved changes', 'Finish'],
       help: 'Finish saves and closes the editor. The session reads the file again.',
     },
   },
   {
     name: 'a document of unknown kind',
     props: {},
-    expected: { row: ['Unsaved changes', 'Save', 'Finish'], help: null },
+    expected: { row: ['Save', 'Unsaved changes', 'Finish'], help: null },
   },
   {
     name: 'a plain draft in Compare',
@@ -701,39 +702,85 @@ it.each([
   },
 )
 
-it('aligns Finish with its explanation on a phone without a status', () => {
-  root = createRoot(container)
-  act(() =>
-    root?.render(
-      <div
-        className="session-review-panel"
-        data-size="phone"
-        style={{ width: '390px', height: '844px', display: 'flex' }}
-      >
-        <ReviewDocumentPanel
-          summary={plainDraft}
-          frontmatter={{}}
-          body="Example draft body"
-          isMobile
-        />
-      </div>,
-    ),
-  )
+const commentDraft: ReviewDocumentSummary = {
+  id: 'fixture-comment-draft',
+  kind: 'issue_comment',
+  target: { repository: 'sample-owner/sample-repository', issueNumber: 42 },
+  canSave: true,
+  canFinish: true,
+}
 
-  const offsets = () => {
-    const finish = container
-      .querySelector('.review-document-finish')
-      ?.getBoundingClientRect()
-    const help = container
-      .querySelector('.review-document-direct-help')
-      ?.getBoundingClientRect()
-    return finish === undefined || help === undefined
-      ? null
-      : { left: finish.left - help.left, right: finish.right - help.right }
-  }
+it.each([
+  { name: 'a plain draft on a phone', size: 'phone', summary: plainDraft },
+  { name: 'a comment draft on a phone', size: 'phone', summary: commentDraft },
+  { name: 'a plain draft on a PC', size: 'desktop', summary: plainDraft },
+  { name: 'a comment draft on a PC', size: 'desktop', summary: commentDraft },
+])(
+  'puts Save at the left edge and saves from it for $name',
+  async ({ size, summary }) => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <div
+          className="session-review-panel"
+          data-size={size}
+          style={{
+            width: size === 'phone' ? '390px' : '640px',
+            height: '844px',
+            display: 'flex',
+          }}
+        >
+          <ReviewDocumentPanel
+            summary={summary}
+            frontmatter={{}}
+            body="Example draft body"
+            isMobile={size === 'phone'}
+            onSave={() => directActions.push('save')}
+          />
+        </div>,
+      ),
+    )
 
-  expect(offsets()).toEqual({ left: 0, right: 0 })
-})
+    await act(async () => {
+      await page.getByRole('button', { name: 'Save' }).click()
+    })
+
+    const layout = () => {
+      const help = container
+        .querySelector('.review-document-direct-help')
+        ?.getBoundingClientRect()
+      const buttons = Array.from(
+        container.querySelectorAll('.review-document-direct-button-row button'),
+      )
+      const [save, next] = buttons.map((button) =>
+        button.getBoundingClientRect(),
+      )
+      const last = buttons.at(-1)?.getBoundingClientRect()
+      const saveButton = buttons[0]
+      return help === undefined ||
+        save === undefined ||
+        next === undefined ||
+        last === undefined ||
+        saveButton === undefined
+        ? null
+        : {
+            saveLeft: Math.round(save.left - help.left),
+            saveFlexGrow: getComputedStyle(saveButton).flexGrow,
+            lastRight: Math.round(help.right - last.right),
+            nextFollowsSave: Math.round(next.left - save.right) === 8,
+            actions: directActions,
+          }
+    }
+
+    expect(layout()).toEqual({
+      saveLeft: 0,
+      saveFlexGrow: '0',
+      lastRight: 0,
+      nextFollowsSave: size === 'phone',
+      actions: ['save'],
+    })
+  },
+)
 
 it('shows a save conflict error in the desktop direct action footer', () => {
   root = createRoot(container)
@@ -4337,6 +4384,7 @@ it('creates a new issue draft or sends it back through its action buttons', asyn
   })
   expect(snapshot()).toEqual({
     buttons: [
+      { label: 'Save', primary: false },
       { label: 'Send back', primary: false },
       { label: 'Create issue', primary: true },
     ],
@@ -4380,6 +4428,7 @@ it('dims the buttons and says it is creating while the issue is created', () => 
   expect(snapshot()).toEqual({
     opacity: '0.5',
     buttons: [
+      { label: 'Save', disabled: true, opacity: '1' },
       { label: 'Send back', disabled: true, opacity: '1' },
       { label: 'Creating issue…', disabled: true, opacity: '1' },
     ],

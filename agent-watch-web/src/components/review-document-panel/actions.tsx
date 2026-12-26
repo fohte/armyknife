@@ -23,7 +23,6 @@ function refusedActionPhrase(buttonLabel: string) {
 
 type ReviewDocumentActionsProps = {
   summary?: ReviewDocumentSummary | undefined
-  isMobile: boolean
   canSave: boolean
   canFinish: boolean
   frontmatter: JsonValue
@@ -44,7 +43,6 @@ type ReviewDocumentActionsProps = {
 
 export function ReviewDocumentActions({
   summary,
-  isMobile,
   canSave,
   canFinish,
   frontmatter,
@@ -198,6 +196,14 @@ export function ReviewDocumentActions({
         <>
           {editorRefusalAlert()}
           <div className="review-document-direct-button-row">
+            <button
+              className="review-document-save"
+              disabled={!canSave || busy}
+              type="button"
+              onClick={onSave}
+            >
+              Save
+            </button>
             <span aria-live="polite" className="review-document-status">
               {status === 'saving'
                 ? 'Saving…'
@@ -213,16 +219,6 @@ export function ReviewDocumentActions({
               <span className="review-document-error" role="alert">
                 {error}
               </span>
-            )}
-            {isMobile ? null : (
-              <button
-                className="review-document-save"
-                disabled={!canSave || busy}
-                type="button"
-                onClick={onSave}
-              >
-                Save
-              </button>
             )}
             <button
               className="review-document-finish"
@@ -286,16 +282,14 @@ export function ReviewDocumentActions({
             className="review-document-direct-button-row"
             data-creating={creatingIssue}
           >
-            {isMobile ? null : (
-              <button
-                className="review-document-save"
-                disabled={!canSave || busy}
-                type="button"
-                onClick={onSave}
-              >
-                Save
-              </button>
-            )}
+            <button
+              className="review-document-save"
+              disabled={!canSave || busy}
+              type="button"
+              onClick={onSave}
+            >
+              Save
+            </button>
             <button
               className="review-document-send-back"
               disabled={!canFinish || busy}

@@ -347,7 +347,6 @@ export function ReviewDocumentPanel({
       ) : (
         <ReviewDocumentActions
           summary={summary}
-          isMobile={isMobile}
           canSave={canSave}
           canFinish={canFinish}
           frontmatter={frontmatter}
