@@ -19,6 +19,7 @@ use super::{ActionContext, action_context, post, post_empty, session};
 use crate::commands::agent::codex_steer::DeliveryError;
 use crate::commands::agent::store::{self, WatchWebPromptHold, held_prompts};
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
+use crate::commands::agent::watch_web::actions::lost_prompts::LostPrompts;
 use crate::commands::agent::watch_web::messages;
 
 const RECEIVER_PID: u32 = 4242;
@@ -263,11 +264,19 @@ async fn send_now_succeeds_when_the_message_is_read_while_it_is_checked(
     assert_eq!((sent, calls(&action_context)), (ok(), Vec::new()));
 }
 
+/// What watch-web does on startup when no turn is running.
+fn settle_lost(context: &ActionContext) {
+    LostPrompts::find(&sessions_dir(context))
+        .unwrap()
+        .check(context.runtime.as_ref());
+}
+
 enum OtherRow {
     Queued,
     Held,
     TodoAnswer,
     NotDelivered,
+    SettledAfterRestart,
 }
 
 #[rstest]
@@ -282,6 +291,7 @@ enum OtherRow {
 #[case::held(OtherRow::Held, ok(), interrupted_calls())]
 #[case::todo_answer(OtherRow::TodoAnswer, ok(), interrupted_calls())]
 #[case::not_delivered(OtherRow::NotDelivered, ok(), interrupted_calls())]
+#[case::settled_after_a_restart(OtherRow::SettledAfterRestart, ok(), interrupted_calls())]
 #[tokio::test]
 async fn codex_send_now_needs_a_sender_for_every_message_it_drops(
     #[case] other: OtherRow,
@@ -289,7 +299,11 @@ async fn codex_send_now_needs_a_sender_for_every_message_it_drops(
     #[case] expected_calls: Vec<String>,
     action_context: ActionContext,
 ) {
-    action_context.save_session(&session_in(Engine::Codex, SessionStatus::Running));
+    let transcript = action_context.temp_dir.path().join("transcript.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    let mut session = session_in(Engine::Codex, SessionStatus::Running);
+    session.transcript_path = Some(transcript);
+    action_context.save_session(&session);
     match other {
         OtherRow::Queued => insert_queued(&action_context, 2, "second", None),
         OtherRow::Held => insert_held(&action_context, 2, "second"),
@@ -305,6 +319,10 @@ async fn codex_send_now_needs_a_sender_for_every_message_it_drops(
             let id = store::watch_web_queued_prompts_from(&dir, SESSION_ID).unwrap()[0].id;
             held_prompts::claim(&dir, SESSION_ID, id, Utc::now()).unwrap();
             held_prompts::finish(&dir, SESSION_ID, id, false).unwrap();
+        }
+        OtherRow::SettledAfterRestart => {
+            insert_queued(&action_context, 2, "second", None);
+            settle_lost(&action_context);
         }
     }
     let (started, release) = action_context.block_next_message();

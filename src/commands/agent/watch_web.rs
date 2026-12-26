@@ -344,6 +344,11 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
             command_runs.restore_running(path).await;
         }
     }
+    // Also before serving, while no message has a sender in this process. A development process
+    // would take those of the main one for lost.
+    if !is_agent_session {
+        actions::spawn_settle_lost_prompts(&sessions_dir);
+    }
     loop {
         let (restart_sender, restart_receiver) = watch::channel(false);
         let mut shutdown_receiver = restart_sender.subscribe();

@@ -36,6 +36,7 @@ mod interrupt_locks;
 mod keyed_mutex_registry;
 pub(super) mod later_until_done;
 mod launch_sessions;
+mod lost_prompts;
 mod merge_pull_request;
 mod messages;
 mod pane;
@@ -71,6 +72,7 @@ use keyed_mutex_registry::KeyedMutexRegistry;
 pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;
 #[cfg(test)]
 pub(super) use codex_rush::CodexDeliveries;
+pub(super) use lost_prompts::spawn_settle_lost_prompts;
 pub(super) use messages::lock_session_action;
 use permission_denied_locks::PermissionDeniedLocks;
 use proposal_answer_locks::ProposalAnswerLocks;
@@ -379,6 +381,9 @@ mod tests {
     #[path = "queued_delivery.rs"]
     mod queued_delivery;
 
+    #[path = "lost_prompts.rs"]
+    mod lost_prompts;
+
     #[path = "send_message.rs"]
     mod send_message;
 
@@ -446,6 +451,9 @@ mod tests {
         pub(super) restart_notifications: tokio::sync::Notify,
         message_error: Mutex<Option<String>>,
         codex_deliveries: CodexDeliveries,
+        // Consumed one per question; no turn is running once empty.
+        pub(super) codex_turns:
+            Mutex<std::collections::VecDeque<crate::commands::agent::codex_steer::RunningTurn>>,
         // Consumed one per message, before `message_error`.
         pub(super) codex_failures:
             Mutex<std::collections::VecDeque<crate::commands::agent::codex_steer::DeliveryError>>,
@@ -505,6 +513,7 @@ mod tests {
                 restart_notifications: tokio::sync::Notify::new(),
                 message_error: Mutex::new(None),
                 codex_deliveries: CodexDeliveries::default(),
+                codex_turns: Mutex::default(),
                 codex_failures: Mutex::default(),
                 codex_interrupt_error: Mutex::new(None),
                 restart_error: Mutex::new(None),
@@ -570,6 +579,17 @@ mod tests {
 
         fn codex_thread_is_idle(&self, _session_id: &str) -> bool {
             *self.codex_idle.lock().unwrap()
+        }
+
+        fn codex_running_turn(
+            &self,
+            _thread_id: &str,
+        ) -> crate::commands::agent::codex_steer::RunningTurn {
+            self.codex_turns
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(crate::commands::agent::codex_steer::RunningTurn::Idle)
         }
 
         fn resume_session(&self, session: &Session) -> Result<Option<String>> {

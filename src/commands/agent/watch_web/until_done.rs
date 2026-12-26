@@ -512,6 +512,13 @@ mod tests {
             true
         }
 
+        fn codex_running_turn(
+            &self,
+            _thread_id: &str,
+        ) -> crate::commands::agent::codex_steer::RunningTurn {
+            crate::commands::agent::codex_steer::RunningTurn::Idle
+        }
+
         fn resume_session(&self, session: &Session) -> anyhow::Result<Option<String>> {
             self.calls.lock().unwrap().push("resume");
             if self.resume_fails {
