@@ -12,7 +12,10 @@ import {
 import { page, userEvent } from 'vitest/browser'
 
 import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
-import { AsyncActionFeedbackProvider } from '#async-action-feedback'
+import {
+  AsyncActionFeedbackProvider,
+  useOptionalAsyncActionFeedback,
+} from '#async-action-feedback'
 import type { SavedWait } from '#components/wait-condition-text'
 import type { Session } from '#types'
 import { useSessionTaskSetup } from '#use-session-task-setup'
@@ -69,7 +72,13 @@ const kiteTask = {
 const onSubmit = vi.fn<(targets: readonly string[], saved: SavedWait) => void>()
 const noop = () => undefined
 
-function Harness({ isMobile }: { isMobile: boolean }) {
+function Harness({
+  isMobile,
+  listed,
+}: {
+  isMobile: boolean
+  listed: Session[]
+}) {
   const [openSessionId, setOpenSessionId] = useState<string | null>(session.id)
   const taskSetups = useSessionTaskSetup({
     openSessionId,
@@ -77,7 +86,7 @@ function Harness({ isMobile }: { isMobile: boolean }) {
   })
   const waitPalette = useWaitPalette({
     sessionId: openSessionId,
-    sessions,
+    sessions: listed,
     recentSessionIds,
     taskSetups,
   })
@@ -111,7 +120,7 @@ function Harness({ isMobile }: { isMobile: boolean }) {
     <AppWorkspaceLaterOverlays
       isMobile={isMobile}
       laterMutationPending={false}
-      laterSession={sessions.find(({ id }) => id === openSessionId)}
+      laterSession={listed.find(({ id }) => id === openSessionId)}
       laterSubmissionInFlight={laterSubmissionInFlight}
       laterTimes={null}
       laterTimesError={false}
@@ -128,6 +137,42 @@ function Harness({ isMobile }: { isMobile: boolean }) {
       waitPaletteOpen
       waitPaletteSubmissionError={null}
     />
+  )
+}
+
+function ShowActivity() {
+  const feedback = useOptionalAsyncActionFeedback()
+  return (
+    <button
+      className="show-activity"
+      type="button"
+      onClick={() => {
+        feedback?.openActivity()
+      }}
+    >
+      Show activity
+    </button>
+  )
+}
+
+function StartTwice() {
+  const { start } = useSessionTaskSetup({
+    openSessionId: null,
+    onChooseWait: noop,
+  })
+  const create = () => {
+    start(session.id, session.title, { type: 'create' })
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        create()
+        create()
+      }}
+    >
+      Start twice
+    </button>
   )
 }
 
@@ -245,15 +290,38 @@ async function waitForText(selector: string, text: string) {
   })
 }
 
-function render(isMobile = false) {
+function update(isMobile: boolean, listed: Session[]) {
   root.render(
     <AsyncActionFeedbackProvider>
-      <Harness isMobile={isMobile} />
+      <Harness isMobile={isMobile} listed={listed} />
+      <ShowActivity />
     </AsyncActionFeedbackProvider>,
   )
+}
+
+function render(isMobile = false, listed = sessions) {
+  update(isMobile, listed)
   return vi.waitFor(() => {
     find('.wait-palette-no-task')
   })
+}
+
+function activity() {
+  return Array.from(
+    document.querySelectorAll('.async-action-activity .async-action-item'),
+    (item) => ({
+      title: item.querySelector('strong')?.textContent,
+      buttons: Array.from(
+        item.querySelectorAll('button'),
+        (element) => element.textContent,
+      ),
+    }),
+  )
+}
+
+// The overlay and Activity may cover what is behind them.
+function press(selector: string) {
+  find(selector).click()
 }
 
 async function openList() {
@@ -295,6 +363,7 @@ beforeEach(() => {
 afterEach(() => {
   root.unmount()
   container.remove()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -630,8 +699,14 @@ it('goes back from the list with the button on a phone', async () => {
   await waitForText('.wait-palette-row-detail', 'tq task')
   const keys = texts('.wait-palette-row kbd')
   await userEvent.click(find('[aria-label="Back"]'))
+  const back = noTaskScreen().focused
+  await openList()
+  await userEvent.click(button('Cancel'))
 
-  const snapshot = () => ({ keys, focused: noTaskScreen().focused })
+  await vi.waitFor(() => {
+    find('.reopen')
+  })
+  const snapshot = () => ({ keys, focused: back })
   expect(snapshot()).toEqual({
     keys: [],
     focused: 'Link an existing task…',
@@ -721,4 +796,265 @@ it('does not carry picks over when a toast switches to another session', async (
       wait: { label: 'Wait⌘↵', disabled: true },
     },
   })
+})
+
+it('stays pending while the request is unanswered, then counts the listed sessions', async () => {
+  await render()
+  await openList()
+  await waitForText('.wait-palette-row-detail', 'tq task')
+  await userEvent.keyboard('{Enter}')
+  await pickPullRequest()
+  const task = {
+    id: plantTask.id,
+    number: plantTask.number,
+    title: plantTask.title,
+    priority: null,
+  }
+  update(false, [
+    { ...session, task },
+    { ...otherSession, task },
+  ])
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  await userEvent.keyboard('{Meta>}{Enter}{/Meta}')
+  const pending = chooseScreen()
+  const submittedWhilePending = onSubmit.mock.calls.length
+  await answer(200, { ok: true })
+  await waitForText(
+    '.wait-palette-summary > p',
+    'Saved on tq-64, so both of its sessions go to Later.',
+  )
+
+  const snapshot = () => ({
+    pending,
+    submittedWhilePending,
+    done: chooseScreen(),
+  })
+  expect(snapshot()).toEqual({
+    pending: {
+      pending: ['Linking tq-64 to this session…'],
+      saved: ['Will be saved on tq-64, so all of its sessions go to Later.'],
+      wait: { label: 'Wait for 1⌘↵', disabled: true },
+    },
+    submittedWhilePending: 0,
+    done: {
+      pending: [],
+      saved: ['Saved on tq-64, so both of its sessions go to Later.'],
+      wait: { label: 'Wait for 1⌘↵', disabled: false },
+    },
+  })
+})
+
+it('returns the focus to the link button when linking fails after ⌘K was reopened', async () => {
+  await render()
+  await openList()
+  await waitForText('.wait-palette-row-detail', 'tq task')
+  await userEvent.keyboard('{Enter}')
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(find('.reopen'))
+  await answer(500, { error: 'tq is busy' })
+  await waitForText('.wait-palette-task-failure > span', 'tq is busy')
+
+  expect(noTaskScreen().focused).toEqual('Link an existing task…')
+})
+
+it.each([
+  { name: 'success', status: 200, body: created },
+  { name: 'failure', status: 502, body: linkFailure },
+])(
+  'shows no toast on closing ⌘K after a $name seen in it',
+  async ({ status, body }) => {
+    await render()
+    await userEvent.click(button('Create a tq task for it'))
+    await answer(status, body)
+    await vi.waitFor(() => {
+      if (texts('.wait-palette-pending').length > 0) {
+        throw new Error('The task is still being created')
+      }
+    })
+    await userEvent.keyboard('{Escape}')
+    await vi.waitFor(() => {
+      find('.reopen')
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(toasts()).toEqual([])
+  },
+)
+
+it('sends one request when started again while running', async () => {
+  root.render(
+    <AsyncActionFeedbackProvider>
+      <StartTwice />
+    </AsyncActionFeedbackProvider>,
+  )
+  await vi.waitFor(() => {
+    button('Start twice')
+  })
+  await userEvent.click(button('Start twice'))
+  await answer(200, created)
+
+  expect(posted).toEqual([{ type: 'create', title: session.title }])
+})
+
+it('keeps the running action and its result in Activity', async () => {
+  await render()
+  await userEvent.click(button('Create a tq task for it'))
+  press('.show-activity')
+  await waitForText('.async-action-activity strong', 'Creating the tq task')
+  const whileOpen = activity()
+  press('.async-action-activity-close')
+  // Activity may have taken the focus, and Escape must reach ⌘K.
+  find('input[role="combobox"]').focus()
+  await userEvent.keyboard('{Escape}')
+  await vi.waitFor(() => {
+    find('.reopen')
+  })
+  press('.show-activity')
+  await waitForText('.async-action-activity strong', 'Creating the tq task')
+  const whileClosed = activity()
+  await answer(502, linkFailure)
+  await waitForText('.async-action-activity button', 'Retry')
+  const failed = activity()
+  press('.async-action-activity .async-action-controls button')
+  await answer(200, { ok: true })
+  press('.show-activity')
+  await waitForText('.async-action-activity strong', 'Linked tq-73')
+  const linked = activity()
+  press('.async-action-activity .async-action-controls button')
+  await vi.waitFor(() => {
+    find('.wait-palette-wait')
+  })
+
+  const snapshot = () => ({
+    whileOpen,
+    whileClosed,
+    failed,
+    linked,
+    afterChoosing: activity(),
+    posted,
+  })
+  const running = [{ title: 'Creating the tq task', buttons: [] }]
+  expect(snapshot()).toEqual({
+    whileOpen: running,
+    whileClosed: running,
+    failed: [
+      {
+        title: 'Created tq-73, but could not link it to this session',
+        buttons: ['Retry'],
+      },
+    ],
+    linked: [{ title: 'Linked tq-73', buttons: ['Choose what to wait for'] }],
+    afterChoosing: [],
+    posted: [
+      { type: 'create', title: 'Prepare an imaginary announcement' },
+      { type: 'link', taskId: 'task-imaginary-new' },
+    ],
+  })
+})
+
+it.each([
+  {
+    name: 'drops a success toast',
+    status: 200,
+    body: created,
+    before: ['Created tq-73'],
+    after: [],
+  },
+  {
+    name: 'keeps a failure toast',
+    status: 502,
+    body: linkFailure,
+    before: ['Created tq-73, but could not link it to this session'],
+    after: ['Created tq-73, but could not link it to this session'],
+  },
+])(
+  '$name five seconds after it finishes',
+  async ({ status, body, before, after }) => {
+    const titles = () => toasts().map(({ title }) => title)
+    await render()
+    await userEvent.click(button('Create a tq task for it'))
+    await userEvent.keyboard('{Escape}')
+    await waitForText('.async-action-item strong', 'Creating the tq task')
+    vi.useFakeTimers()
+    await answer(status, body)
+    await vi.waitFor(() => {
+      if (titles().includes('Creating the tq task')) {
+        throw new Error('The request has not finished')
+      }
+    })
+    await vi.advanceTimersByTimeAsync(4_000)
+    const beforeDeadline = titles()
+    await vi.advanceTimersByTimeAsync(1_000)
+    vi.useRealTimers()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    const snapshot = () => ({ before: beforeDeadline, after: titles() })
+    expect(snapshot()).toEqual({ before, after })
+  },
+)
+
+it.each([
+  {
+    name: 'creating a task',
+    start: () => userEvent.click(button('Create a tq task for it')),
+    running: 'Creating the tq task',
+    failed: 'Could not create the tq task',
+  },
+  {
+    name: 'linking a task',
+    start: async () => {
+      await openList()
+      await waitForText('.wait-palette-row-detail', 'tq task')
+      await userEvent.keyboard('{Enter}')
+    },
+    running: 'Linking tq-64',
+    failed: 'Could not link tq-64',
+  },
+])(
+  'toasts $name and its failure while ⌘K is closed',
+  async ({ start, running, failed }) => {
+    await render()
+    await start()
+    await userEvent.keyboard('{Escape}')
+    await waitForText('.async-action-item strong', running)
+    const before = toasts()
+    await answer(500, { error: 'tq is busy' })
+    await waitForText('.async-action-item strong', failed)
+
+    const snapshot = () => ({ before, after: toasts() })
+    expect(snapshot()).toEqual({
+      before: [{ title: running, reason: undefined, buttons: [] }],
+      after: [
+        { title: failed, reason: 'tq is busy', buttons: ['Retry', 'Details'] },
+      ],
+    })
+  },
+)
+
+it('retries the list and creates a task from an empty one', async () => {
+  const responses = [json({ error: 'tq is busy' }, 502)]
+  listTasks = () => Promise.resolve(responses.shift() ?? json({ tasks: [] }))
+  await render()
+  await openList()
+  await waitForText(
+    '.wait-palette-task-message > p',
+    'Could not load tq tasks.',
+  )
+  await userEvent.click(button('Retry'))
+  await waitForText('.wait-palette-task-message > p', 'No open tq tasks.')
+  await userEvent.click(button('Create a tq task for it'))
+  await waitForText(
+    '.wait-palette-pending',
+    'Creating the tq task for this session…',
+  )
+
+  expect(posted).toEqual([{ type: 'create', title: session.title }])
+})
+
+it('leaves the repo out of the note for a session without one', async () => {
+  await render(false, [{ ...session, repo: '' }, otherSession])
+
+  expect(noTaskScreen().note).toEqual([
+    'The new task is titled Prepare an imaginary announcement. Then you pick what to wait for.',
+  ])
 })
