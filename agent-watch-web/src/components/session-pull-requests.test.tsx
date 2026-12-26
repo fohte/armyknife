@@ -8,7 +8,7 @@ import {
 } from '#async-action-feedback'
 import { LaterMenu } from '#components/later-menu'
 import { SessionPullRequestRows } from '#components/session-pull-requests'
-import type { PullRequest } from '#types'
+import type { PullRequest, Session } from '#types'
 import { useInboxFilterShortcut } from '#use-inbox-filter-shortcut'
 
 const pullRequests: PullRequest[] = [
@@ -44,6 +44,23 @@ const pullRequests: PullRequest[] = [
     isCurrentBranch: false,
   },
 ]
+
+const laterMenuSession: Session = {
+  id: 'fixture-session',
+  category: 'needs_action',
+  isPaused: false,
+  kind: 'Question',
+  title: 'Fixture session',
+  preview: null,
+  elapsedSeconds: 8,
+  unread: false,
+  task: null,
+  repo: 'example-org/example-repo',
+  project: 'example-repo',
+  parent: null,
+  ancestorSessionIds: [],
+  pullRequest: null,
+}
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -82,8 +99,7 @@ function ToastDismissContents() {
       </button>
       {laterMenuOpen ? (
         <LaterMenu
-          sessionTitle="Fixture session"
-          isLater={false}
+          session={laterMenuSession}
           laterTimes={null}
           laterTimesError
           isSubmitting={false}
@@ -125,8 +141,7 @@ function LaterFilterShortcutHarness({
       ) : null}
       <LaterMenu
         isMobile
-        sessionTitle="Fixture session"
-        isLater={false}
+        session={laterMenuSession}
         laterTimes={null}
         laterTimesError
         isSubmitting={false}

@@ -4,16 +4,17 @@ import { Button } from '@fohte/ui/button'
 import { type RefObject, useRef } from 'react'
 
 import { MobileSheet } from '#components/mobile-sheet'
+import { SessionSheetStatus } from '#components/session-sheet-status'
 import { useDismissableLayer } from '#components/use-dismissable-layer'
 import {
   LATER_PRESET_OPTIONS,
   type LaterPreset,
   type LaterPresetTimes,
 } from '#session-navigation'
+import type { Session } from '#types'
 
 type LaterMenuProps = {
-  sessionTitle: string
-  isLater: boolean
+  session: Session
   laterTimes: LaterPresetTimes | null
   laterTimesError: boolean
   isSubmitting: boolean
@@ -26,8 +27,7 @@ type LaterMenuProps = {
 }
 
 export function LaterMenu({
-  sessionTitle,
-  isLater,
+  session,
   laterTimes,
   laterTimesError,
   isSubmitting,
@@ -39,6 +39,7 @@ export function LaterMenu({
   isMobile = false,
 }: LaterMenuProps) {
   const menuRef = useRef<HTMLElement>(null)
+  const isLater = session.category === 'later'
   useDismissableLayer(
     !isMobile,
     (open) => {
@@ -52,12 +53,20 @@ export function LaterMenu({
       {isMobile ? (
         <>
           <h2>Later</h2>
-          <p className="later-menu-mobile-session-title">{sessionTitle}</p>
+          <div className="later-menu-mobile-session">
+            <SessionSheetStatus session={session} />
+            <span
+              className="later-menu-mobile-session-title"
+              title={session.title}
+            >
+              {session.title}
+            </span>
+          </div>
         </>
       ) : (
         <p className="later-menu-title">
           Later:{' '}
-          <span className="later-menu-session-title">{sessionTitle}</span>
+          <span className="later-menu-session-title">{session.title}</span>
         </p>
       )}
       <div
@@ -129,7 +138,7 @@ export function LaterMenu({
           type="button"
           variant="plain"
           role="menuitem"
-          aria-label={`Back now: ${sessionTitle}`}
+          aria-label={`Back now: ${session.title}`}
           disabled={isSubmitting}
           className="later-menu-option later-menu-reset cursor-pointer"
           onClick={onBackNow}
@@ -172,7 +181,7 @@ export function LaterMenu({
   return (
     <div className="later-menu-overlay">
       <section
-        aria-label={`Later: ${sessionTitle}`}
+        aria-label={`Later: ${session.title}`}
         className="later-menu"
         role="menu"
         ref={menuRef}

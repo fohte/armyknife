@@ -116,7 +116,6 @@ export function AppWorkspaceLaterOverlays({
     />
   ) : (
     <LaterMenu
-      isLater={laterSession.category === 'later'}
       isMobile={isMobile}
       isSubmitting={laterMutationPending}
       laterTimes={laterTimes}
@@ -134,7 +133,7 @@ export function AppWorkspaceLaterOverlays({
       onSelect={(preset) => {
         onSelectLater(laterSession.id, preset)
       }}
-      sessionTitle={laterSession.title}
+      session={laterSession}
     />
   )
 }
