@@ -464,6 +464,7 @@ fn new_session_record(
         pending_bg_task_ids: BTreeSet::new(),
         pending_agent_task_ids: BTreeSet::new(),
         pending_permission_agent_ids: BTreeSet::new(),
+        status_after_permission: None,
         pending_permission_request_ids: Default::default(),
         read_at: None,
         sweep_signaled: false,
@@ -1072,17 +1073,6 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         session_lock.close_permission_request(request_id, ran_tool.as_ref())?;
     }
 
-    // At least one agent (main thread or subagent) is still blocked on a
-    // permission prompt: keep the session `WaitingInput` regardless of what
-    // this event's own status resolved to, so a sibling agent's unrelated
-    // event (e.g. another subagent's `PreToolUse`) can't paper over it.
-    if status.is_some()
-        && event != HookEvent::StopFailure
-        && session.has_pending_permission_requests()
-    {
-        status = Some(SessionStatus::WaitingInput);
-    }
-
     let has_pending_agent_requests =
         event == HookEvent::Stop && session_lock.has_pending_agent_requests()?;
     let stop_block_reason = (event == HookEvent::Stop)
@@ -1111,12 +1101,13 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     // of Paused so the TUI shows the session as active and `a agent sweep` can
     // re-arm its idle timeout. Excluding SessionStart here is what
     // distinguishes "sweep's own shutdown Stop" from "the user resumed".
-    let keep_paused = session.status == SessionStatus::Paused
+    let previous_status = session.status_behind_permission_wait();
+    let keep_paused = previous_status == SessionStatus::Paused
         && event != HookEvent::SessionStart
         && matches!(status, Some(SessionStatus::Stopped | SessionStatus::Ended));
     // Claude's idle_prompt notification can follow a failed API turn without
     // indicating that the user has resumed the session.
-    let keep_failed_after_idle_prompt = session.status == SessionStatus::Failed
+    let keep_failed_after_idle_prompt = previous_status == SessionStatus::Failed
         && event == HookEvent::Notification
         && input.notification_type.as_deref() == Some("idle_prompt");
     // `a agent close` can end a Codex session while its process keeps running,
@@ -1125,17 +1116,27 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         || (event == HookEvent::SessionStart
             && matches!(input.source.as_deref(), Some("resume" | "clear" | "fork")));
     let keep_ended = session.engine == Engine::Codex
-        && session.status == SessionStatus::Ended
+        && previous_status == SessionStatus::Ended
         && !explicitly_reactivated;
     if !keep_paused && !keep_failed_after_idle_prompt && !keep_ended {
-        if let Some(status) = status {
-            session.status = status;
-        } else if event != HookEvent::PermissionDenied
-            && was_waiting_for_input
-            && had_pending_permission_requests
-            && !session.has_pending_permission_requests()
-        {
-            session.status = SessionStatus::Running;
+        match status {
+            // A failed turn is reported even while a permission request is pending.
+            Some(SessionStatus::Failed) => session.status = SessionStatus::Failed,
+            Some(SessionStatus::WaitingInput) => {
+                // The main thread asks for permission only while its turn is running.
+                let main_thread_asks =
+                    event == HookEvent::PermissionRequest && input.agent_id.is_none();
+                session.wait_for_input(if main_thread_asks {
+                    SessionStatus::Running
+                } else {
+                    previous_status
+                });
+            }
+            Some(status) => session.set_turn_status(status),
+            None if event != HookEvent::PermissionDenied && had_pending_permission_requests => {
+                session.finish_permission_wait();
+            }
+            None => {}
         }
     }
 
@@ -4577,6 +4578,7 @@ mod tests {
             pending_bg_task_ids: BTreeSet::new(),
             pending_agent_task_ids: BTreeSet::new(),
             pending_permission_agent_ids: BTreeSet::new(),
+            status_after_permission: None,
             pending_permission_request_ids: Default::default(),
             read_at: None,
             sweep_signaled: false,
@@ -5236,6 +5238,7 @@ mod tests {
             pending_bg_task_ids: BTreeSet::new(),
             pending_agent_task_ids: BTreeSet::new(),
             pending_permission_agent_ids: BTreeSet::new(),
+            status_after_permission: None,
             pending_permission_request_ids: Default::default(),
             read_at: None,
             sweep_signaled,
@@ -6090,6 +6093,231 @@ mod tests {
         );
     }
 
+    #[derive(Clone, Copy)]
+    enum Step {
+        Hook(HookEvent, Option<&'static str>),
+        IdlePrompt,
+        /// A main thread `Stop` while the `agent-a` subagent is still running.
+        MainStop,
+        /// A status written outside the hooks, as `sweep` and `close` do.
+        Write(SessionStatus),
+        /// A record saved without the status to return to.
+        ForgetStatusAfterPermission,
+    }
+
+    #[derive(Clone, Copy)]
+    enum PermissionAnswer {
+        WatchWeb,
+        Timeout,
+        Terminal,
+    }
+
+    const ASK_A: Step = Step::Hook(HookEvent::PermissionRequest, Some("agent-a"));
+
+    #[rstest]
+    #[case::running(SessionStatus::Running, Some("agent-a"), &[ASK_A], SessionStatus::Running, false)]
+    #[case::main_thread_asks(
+        SessionStatus::Stopped,
+        None,
+        &[Step::Hook(HookEvent::PermissionRequest, None)],
+        SessionStatus::Running,
+        false
+    )]
+    #[case::stopped_before(SessionStatus::Stopped, Some("agent-a"), &[ASK_A], SessionStatus::Stopped, true)]
+    #[case::paused_before(SessionStatus::Paused, Some("agent-a"), &[ASK_A], SessionStatus::Stopped, true)]
+    #[case::failed_before(SessionStatus::Failed, Some("agent-a"), &[ASK_A], SessionStatus::Failed, false)]
+    #[case::idle_prompt_after_a_failure(
+        SessionStatus::Failed,
+        Some("agent-a"),
+        &[ASK_A, Step::IdlePrompt],
+        SessionStatus::Failed,
+        false
+    )]
+    #[case::main_stops_while_waiting(
+        SessionStatus::Running,
+        Some("agent-a"),
+        &[ASK_A, Step::MainStop],
+        SessionStatus::Stopped,
+        true
+    )]
+    #[case::idle_prompt_while_waiting(
+        SessionStatus::Running,
+        Some("agent-a"),
+        &[ASK_A, Step::IdlePrompt],
+        SessionStatus::Stopped,
+        true
+    )]
+    #[case::main_fails_while_waiting(
+        SessionStatus::Running,
+        Some("agent-a"),
+        &[ASK_A, Step::Hook(HookEvent::StopFailure, None)],
+        SessionStatus::Failed,
+        false
+    )]
+    #[case::new_turn_while_waiting(
+        SessionStatus::Stopped,
+        Some("agent-a"),
+        &[ASK_A, Step::Hook(HookEvent::UserPromptSubmit, None)],
+        SessionStatus::Running,
+        false
+    )]
+    #[case::paused_while_waiting(
+        SessionStatus::Running,
+        Some("agent-a"),
+        &[ASK_A, Step::Write(SessionStatus::Paused)],
+        SessionStatus::Paused,
+        false
+    )]
+    #[case::ended_while_waiting(
+        SessionStatus::Running,
+        Some("agent-a"),
+        &[ASK_A, Step::Write(SessionStatus::Ended)],
+        SessionStatus::Ended,
+        false
+    )]
+    #[case::another_agent_still_waiting(
+        SessionStatus::Running,
+        Some("agent-a"),
+        &[ASK_A, Step::Hook(HookEvent::PermissionRequest, Some("agent-b"))],
+        SessionStatus::WaitingInput,
+        false
+    )]
+    // Still unread from the first wait's return to `Stopped`.
+    #[case::earlier_wait_is_forgotten(
+        SessionStatus::Stopped,
+        Some("agent-a"),
+        &[
+            ASK_A,
+            Step::Hook(HookEvent::PostToolUse, Some("agent-a")),
+            Step::Hook(HookEvent::UserPromptSubmit, None),
+            ASK_A,
+        ],
+        SessionStatus::Running,
+        true
+    )]
+    #[case::record_without_the_status_to_return_to(
+        SessionStatus::Stopped,
+        Some("agent-a"),
+        &[ASK_A, Step::ForgetStatusAfterPermission],
+        SessionStatus::Running,
+        false
+    )]
+    fn resolving_a_permission_request_restores_the_status(
+        #[case] before: SessionStatus,
+        #[case] asker: Option<&str>,
+        #[case] steps: &[Step],
+        #[case] expected_status: SessionStatus,
+        #[case] expected_unread: bool,
+        #[values(
+            PermissionAnswer::WatchWeb,
+            PermissionAnswer::Timeout,
+            PermissionAnswer::Terminal
+        )]
+        answer: PermissionAnswer,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let sessions_dir = temp_dir.path();
+        let session_id = "permission-wait-sess";
+        save_test_session(sessions_dir, session_id, |session| {
+            session.status = before;
+            session.read_at = Some(Utc::now());
+        });
+        let run = |event: HookEvent, agent_id: Option<&str>, extra: serde_json::Value| {
+            let mut payload = serde_json::json!({
+                "session_id": session_id,
+                "cwd": "/tmp/test",
+                "agent_id": agent_id,
+                "tool_name": "Bash",
+                "tool_input": { "command": "echo fictional" },
+            });
+            payload
+                .as_object_mut()
+                .expect("payload is an object")
+                .extend(extra.as_object().expect("extra is an object").clone());
+            process_hook_event_without_instruction(
+                event,
+                serde_json::from_value(payload).expect("valid input"),
+                sessions_dir,
+                &SideEffects::none(),
+            )
+            .expect("hook should succeed");
+        };
+        let load = || {
+            store::load_session_from(sessions_dir, session_id)
+                .expect("load")
+                .expect("session exists")
+        };
+
+        for step in steps {
+            match *step {
+                Step::Hook(event, agent_id) => run(event, agent_id, serde_json::json!({})),
+                Step::IdlePrompt => run(
+                    HookEvent::Notification,
+                    None,
+                    serde_json::json!({ "notification_type": "idle_prompt" }),
+                ),
+                Step::MainStop => run(
+                    HookEvent::Stop,
+                    None,
+                    serde_json::json!({ "background_tasks": [
+                        { "id": "agent-a", "type": "subagent", "status": "running" },
+                    ] }),
+                ),
+                Step::Write(status) => {
+                    store::update_session_in(sessions_dir, session_id, |session| {
+                        session.status = status;
+                        true
+                    })
+                    .expect("status should be written");
+                }
+                Step::ForgetStatusAfterPermission => {
+                    store::update_session_in(sessions_dir, session_id, |session| {
+                        session.status_after_permission = None;
+                        true
+                    })
+                    .expect("record should be written");
+                }
+            }
+        }
+
+        let agent_key = asker.unwrap_or(MAIN_THREAD_AGENT_KEY);
+        let request_id = load()
+            .pending_permission_request_ids
+            .get(agent_key)
+            .expect("request should be pending")
+            .clone();
+        let mut waiter = store::PermissionRequestWaiter::open(sessions_dir).expect("waiter");
+        match answer {
+            PermissionAnswer::WatchWeb => {
+                store::resolve_permission_request(
+                    sessions_dir,
+                    session_id,
+                    agent_key,
+                    &request_id,
+                    &store::PermissionRequestDecision::Allow,
+                )
+                .expect("decision should be saved");
+                waiter
+                    .poll(session_id, agent_key, &request_id)
+                    .expect("poll should succeed");
+            }
+            PermissionAnswer::Timeout => {
+                waiter
+                    .expire_with_deny(session_id, agent_key, &request_id, "timeout fixture")
+                    .expect("expiration should succeed");
+            }
+            PermissionAnswer::Terminal => {
+                run(HookEvent::PostToolUse, asker, serde_json::json!({}));
+            }
+        }
+
+        let session = load();
+        assert_eq!(
+            (session.status, session.read_at.is_none()),
+            (expected_status, expected_unread),
+        );
+    }
+
     #[rstest]
     // agent-b is not the agent that's waiting, so the set stays non-empty
     // after this event and the notification group must not be cleared.
@@ -6246,6 +6474,7 @@ mod tests {
             pending_bg_task_ids: BTreeSet::new(),
             pending_agent_task_ids: BTreeSet::new(),
             pending_permission_agent_ids: BTreeSet::new(),
+            status_after_permission: None,
             pending_permission_request_ids: Default::default(),
             read_at: None,
             sweep_signaled: false,

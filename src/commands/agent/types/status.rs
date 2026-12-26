@@ -44,6 +44,50 @@ impl Session {
         !self.pending_permission_agent_ids.is_empty()
     }
 
+    /// The status apart from any permission wait.
+    pub(crate) fn status_behind_permission_wait(&self) -> SessionStatus {
+        if self.status == SessionStatus::WaitingInput {
+            self.status_after_permission
+                .unwrap_or(SessionStatus::Running)
+        } else {
+            self.status
+        }
+    }
+
+    /// Enters `WaitingInput`, to return to `status_after_permission` afterwards.
+    pub(crate) fn wait_for_input(&mut self, status_after_permission: SessionStatus) {
+        self.status = SessionStatus::WaitingInput;
+        self.status_after_permission = Some(status_after_permission);
+    }
+
+    /// Records the main turn's status. A pending permission request keeps the
+    /// session at `WaitingInput` until it is resolved.
+    pub(crate) fn set_turn_status(&mut self, status: SessionStatus) {
+        if self.has_pending_permission_requests() {
+            self.wait_for_input(status);
+        } else {
+            self.status = status;
+            self.status_after_permission = None;
+        }
+    }
+
+    /// Leaves `WaitingInput` once no permission request is pending. A status
+    /// written directly during the wait, such as `Ended`, is kept.
+    pub(crate) fn finish_permission_wait(&mut self) {
+        if self.status != SessionStatus::WaitingInput || self.has_pending_permission_requests() {
+            return;
+        }
+        self.status = match self.status_behind_permission_wait() {
+            // A process that asked for permission is no longer paused.
+            SessionStatus::Paused => SessionStatus::Stopped,
+            status => status,
+        };
+        self.status_after_permission = None;
+        if self.status == SessionStatus::Stopped {
+            self.read_at = None;
+        }
+    }
+
     /// Status implied by the latest Codex turn. Codex fires no `Stop` hook for
     /// a failed or interrupted turn, so the stored status stays `Running`.
     pub(crate) fn status_after_codex_turn(&self, turn_status: &str) -> Option<SessionStatus> {
@@ -203,6 +247,7 @@ mod tests {
             pending_bg_task_ids: BTreeSet::new(),
             pending_agent_task_ids: BTreeSet::new(),
             pending_permission_agent_ids: BTreeSet::new(),
+            status_after_permission: None,
             pending_permission_request_ids: Default::default(),
             read_at,
             sweep_signaled: false,

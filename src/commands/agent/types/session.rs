@@ -105,6 +105,10 @@ pub struct Session {
     pub tty: Option<String>,
     pub tmux_info: Option<TmuxInfo>,
     pub status: SessionStatus,
+    /// While `status` is `WaitingInput`, the status to return to once the last permission
+    /// request is resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_after_permission: Option<SessionStatus>,
     /// The reason this agent stopped for its next step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_status: Option<AgentStatus>,

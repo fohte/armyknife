@@ -42,6 +42,7 @@ pub(in crate::commands::agent::tui) fn create_test_session(id: &str) -> Session 
         pending_bg_task_ids: BTreeSet::new(),
         pending_agent_task_ids: BTreeSet::new(),
         pending_permission_agent_ids: BTreeSet::new(),
+        status_after_permission: None,
         pending_permission_request_ids: Default::default(),
         read_at: None,
         sweep_signaled: false,
