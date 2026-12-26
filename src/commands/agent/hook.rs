@@ -6097,6 +6097,8 @@ mod tests {
     enum Step {
         Hook(HookEvent, Option<&'static str>),
         IdlePrompt,
+        /// The notification that accompanies a permission request.
+        PermissionPrompt,
         /// A main thread `Stop` while the `agent-a` subagent is still running.
         MainStop,
         /// A status written outside the hooks, as `sweep` and `close` do.
@@ -6137,6 +6139,13 @@ mod tests {
         SessionStatus::Running,
         Some("agent-a"),
         &[ASK_A, Step::MainStop],
+        SessionStatus::Stopped,
+        true
+    )]
+    #[case::permission_prompt_while_waiting(
+        SessionStatus::Stopped,
+        Some("agent-a"),
+        &[ASK_A, Step::PermissionPrompt],
         SessionStatus::Stopped,
         true
     )]
@@ -6251,6 +6260,11 @@ mod tests {
         for step in steps {
             match *step {
                 Step::Hook(event, agent_id) => run(event, agent_id, serde_json::json!({})),
+                Step::PermissionPrompt => run(
+                    HookEvent::Notification,
+                    None,
+                    serde_json::json!({ "notification_type": "permission_prompt" }),
+                ),
                 Step::IdlePrompt => run(
                     HookEvent::Notification,
                     None,

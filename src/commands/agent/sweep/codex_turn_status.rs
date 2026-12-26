@@ -388,14 +388,13 @@ where
                         .clone()
                         .unwrap_or_else(|| "Codex turn failed".to_string()),
                 );
-            }
-            if !is_failed {
+            } else {
                 current.set_turn_status(SessionStatus::Stopped);
                 current.current_tool = None;
                 current.current_tool_name = None;
                 current.agent_status_clear_pending = current.agent_status.is_some();
                 current.sweep_signaled = false;
-                if next_status == SessionStatus::Stopped {
+                if current.status == SessionStatus::Stopped {
                     current.read_at = None;
                 }
             }
