@@ -14,6 +14,14 @@ pub fn codex_home_dir() -> Option<PathBuf> {
         .or_else(|| home_dir().map(|home| home.join(".codex")))
 }
 
+/// Returns Claude Code's configuration directory, from CLAUDE_CONFIG_DIR or ~/.claude.
+pub fn claude_config_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|home| home.join(".claude")))
+}
+
 /// Returns the XDG cache directory (~/.cache or $XDG_CACHE_HOME).
 /// Empty values are treated as unset per XDG Base Directory Specification.
 pub fn cache_dir() -> Option<PathBuf> {
