@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1288](https://github.com/fohte/armyknife/compare/v0.1.1287...v0.1.1288) (2026-12-26)
+
+
+### Bug Fixes
+
+* **agent:** close panes of sessions whose conversation is gone ([#3323](https://github.com/fohte/armyknife/issues/3323)) ([cbe1251](https://github.com/fohte/armyknife/commit/cbe12516c11babf4129e54990171094f533c94a4))
+* **watch-web:** name where vibe mode comes from ([#3304](https://github.com/fohte/armyknife/issues/3304)) ([5cbdeca](https://github.com/fohte/armyknife/commit/5cbdeca53e8a5a49287cdf4d4487fb733ffdf0ab))
+
 ## [0.1.1287](https://github.com/fohte/armyknife/compare/v0.1.1286...v0.1.1287) (2026-12-26)
 
 
