@@ -6,10 +6,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { ConversationPaneView } from '#components/conversation-pane-view'
+import { ownEntries } from '#components/own-message-list'
 import {
   sampleTodo,
   sessionWaitingForCritReview,
 } from '#components/pending-cards-fixtures.test'
+import type { OwnMessageSource } from '#components/use-own-message-move'
 import type { ChatItem, Session, SessionActions } from '#types'
 
 const PANE_HEIGHT = 600
@@ -500,28 +502,47 @@ function ownMessage(id: string): ChatItem {
   return { type: 'user', id: `${session.id}-${id}`, text: `Sample ${id}` }
 }
 
+// Without a source, the arrows of the band have no message of yours to go to.
+function ownSource(list: ChatItem[]): OwnMessageSource {
+  const latest = ownEntries(list, 0, 0)
+  return {
+    sessionId: session.id,
+    head: 0,
+    prefix: [],
+    latest,
+    complete: true,
+    gap: null,
+    read: () => ({ entries: latest, complete: true, gap: null }),
+    load: () => Promise.resolve(null),
+    open: () => undefined,
+    cancel: () => undefined,
+    opening: false,
+    linkOpening: false,
+    interruptions: { current: 0 },
+    setError: () => undefined,
+  }
+}
+
 it.each([
-  // Below both of your messages, hidden by the scroll, then up.
-  ['Previous', 'hidden', 100, 40],
+  // Below both of your messages, hidden by the scroll, then up to the first.
+  ['Previous', 'hidden', 100, 40, 'first'],
   // Between your messages, with too small a scroll to hide, then down.
-  ['Next', 'shown', -300, 5],
+  ['Next', 'shown', -300, 5, 'second'],
 ])(
   'the %s arrow of the band leaves the bars %s',
-  async (arrow, expected, fromSecond, step) => {
-    await render({
-      messages: [
-        ...sampleMessages(0, 10),
-        ownMessage('first'),
-        ...sampleMessages(10, 25),
-        ownMessage('second'),
-        ...sampleMessages(35, 40),
-      ],
-    })
+  async (arrow, expected, fromSecond, step, target) => {
+    const list = [
+      ...sampleMessages(0, 10),
+      ownMessage('first'),
+      ...sampleMessages(10, 25),
+      ownMessage('second'),
+      ...sampleMessages(35, 40),
+    ]
+    await render({ messages: list, ownMessageSource: ownSource(list) })
     await jumpTo(
       positionOf(`[data-message-id="${session.id}-second"]`) + fromSecond,
     )
     await userScroll(step)
-    const before = scrollElement().scrollTop
     await act(async () => {
       find(`[aria-label="${arrow} message of mine"]`).click()
       await Promise.resolve()
@@ -529,11 +550,14 @@ it.each([
     await settle()
 
     const result = () => ({
-      moved: scrollElement().scrollTop !== before,
+      movedTo: find('[data-own-message-highlighted]').dataset['messageId'],
       bars: bars(),
     })
 
-    expect(result()).toEqual({ moved: true, bars: expected })
+    expect(result()).toEqual({
+      movedTo: `${session.id}-${target}`,
+      bars: expected,
+    })
   },
 )
 
