@@ -9,6 +9,7 @@ import { getSessionPullRequests } from '#components/session-pull-request-utils'
 import type {
   BackgroundTask,
   ChatItem,
+  Rest,
   Session,
   ToolOperation,
   UntilDoneTarget,
@@ -21,6 +22,7 @@ export type ConversationStatusBandMark =
 export type ConversationStatusBandState = {
   kind:
     | 'working'
+    | 'resting'
     | 'compacting'
     | 'background-tasks'
     | 'crit-review'
@@ -42,6 +44,8 @@ export type ConversationStatusBandState = {
   mark?: ConversationStatusBandMark
   // Set when the waiting band is drawn from what the session waits for.
   targets?: readonly UntilDoneTarget[]
+  // Set on the resting band.
+  rest?: Rest
 }
 
 // What a session that stopped for the user is named after. Other kinds keep the
@@ -134,7 +138,7 @@ export function getConversationStatusBandState({
   session: Session
   messages: readonly ChatItem[]
   backgroundTasks: readonly BackgroundTask[]
-  activeTool?: ToolOperation
+  activeTool?: ToolOperation & { rest?: Rest }
   reviewDocumentSummaries?: ReviewDocumentSummariesState | null
 }): ConversationStatusBandState | null {
   const isCompacting = session.isCompacting === true
@@ -194,7 +198,12 @@ export function getConversationStatusBandState({
       detail: `${draftReviewDetail(draftCount, reviewDocumentSummaries)}${critDetail}`,
     }
   }
-  if (isWorking) return { kind: 'working', detail: null }
+  if (isWorking) {
+    const rest = activeTool?.rest
+    return rest === undefined
+      ? { kind: 'working', detail: null }
+      : { kind: 'resting', detail: null, rest }
+  }
   if (isWaitingForUser) {
     if (getPendingCritReviewUrl(session) !== null) {
       return {

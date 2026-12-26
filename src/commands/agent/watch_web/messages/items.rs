@@ -166,6 +166,13 @@ pub(super) enum ChatItem {
         target: Option<String>,
         items: Vec<ToolGroupItem>,
     },
+    #[serde(rename = "tool_in_progress")]
+    ToolInProgressResting {
+        tool: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        rest: Rest,
+    },
     Question {
         #[serde(rename = "requestId", skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
@@ -377,6 +384,13 @@ pub(super) enum UserContentPart {
     Text { text: String },
     Image { source: String, available: bool },
     File { name: String },
+}
+
+/// A timed wait the agent put itself into, which ends by itself at `until`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Rest {
+    pub(super) since: String,
+    pub(super) until: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
