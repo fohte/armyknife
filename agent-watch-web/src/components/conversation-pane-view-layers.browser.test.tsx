@@ -172,6 +172,7 @@ it('shows the background task list in front of the pending line', async () => {
 
 // Wide enough for a pinned column and for two panes side by side.
 async function useDesktopViewport() {
+  const { innerWidth, innerHeight } = window
   onTestFinished(() => page.viewport(innerWidth, innerHeight))
   await page.viewport(1280, 800)
   container.style.width = '1280px'
