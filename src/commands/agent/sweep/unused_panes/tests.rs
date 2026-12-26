@@ -325,6 +325,13 @@ fn host_with_config_dir(session_id: Option<&str>, config_dir: PathBuf) -> FakeHo
     vec![claude_record(CLAUDE_ID, SessionStatus::Paused)]
 )]
 #[case::session_with_no_record(Some(CLAUDE_ID), vec![])]
+#[case::paused_session_whose_recorded_transcript_is_gone(
+    Some(CLAUDE_ID),
+    vec![Session {
+        transcript_path: Some(PathBuf::from("/fixture/gone.jsonl")),
+        ..claude_record(CLAUDE_ID, SessionStatus::Paused)
+    }]
+)]
 fn closes_a_pane_whose_conversation_is_gone(
     store_dir: TempDir,
     #[case] session_id: Option<&str>,
@@ -415,6 +422,23 @@ fn keeps_a_pane_whose_conversation_may_exist(
     let host = host_with_config_dir(Some(CLAUDE_ID), config_dir);
 
     let result = check(&store_dir, &[session], &host, false);
+
+    assert_eq!(result, (vec![], vec![]));
+}
+
+#[rstest]
+fn keeps_a_pane_another_paused_session_can_be_resumed_in(store_dir: TempDir) {
+    let config_dir = claude_config_dir(&store_dir);
+    write_conversation(
+        &config_dir.join(format!("projects/-fixture-other/{OTHER_CLAUDE_ID}.jsonl")),
+    );
+    let records = [
+        claude_record(CLAUDE_ID, SessionStatus::Paused),
+        claude_record(OTHER_CLAUDE_ID, SessionStatus::Paused),
+    ];
+    let host = host_with_config_dir(Some(CLAUDE_ID), config_dir);
+
+    let result = check(&store_dir, &records, &host, false);
 
     assert_eq!(result, (vec![], vec![]));
 }
