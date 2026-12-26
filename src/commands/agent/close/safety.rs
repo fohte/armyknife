@@ -28,9 +28,10 @@ pub(super) fn ensure_session_is_idle(
     session: &Session,
     effective_status: SessionStatus,
 ) -> Result<()> {
+    // Not `is_idle`: a `Failed` session must be closable too.
     if session.has_active_work(effective_status) {
         match effective_status {
-            SessionStatus::Running | SessionStatus::WaitingInput => bail!(
+            status if status.is_mid_turn() => bail!(
                 "Agent session `{}` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command",
                 session.session_id
             ),

@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 
-use super::super::types::{Session, SessionStatus};
+use super::super::types::Session;
 use super::store;
 
 // Leave room for wall-clock corrections shortly after process startup.
@@ -58,10 +58,7 @@ pub(super) fn clear_if_stale(
     let mut updated_session = None;
     store::update_session_in(sessions_dir, &session.session_id, |current| {
         if current.status != expected_status
-            || !matches!(
-                current.status,
-                SessionStatus::Stopped | SessionStatus::Paused
-            )
+            || !current.has_turn_ended()
             || current.updated_at != expected_updated_at
             || current.pending_bg_task_ids != expected_pending_bg_task_ids
             || current.pending_agent_task_ids != expected_pending_agent_task_ids
@@ -88,6 +85,7 @@ mod tests {
 
     use super::*;
     use crate::commands::agent::store;
+    use crate::commands::agent::types::SessionStatus;
 
     #[fixture]
     fn sessions_dir() -> TempDir {

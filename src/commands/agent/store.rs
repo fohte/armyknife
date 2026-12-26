@@ -1904,6 +1904,49 @@ mod tests {
     }
 
     #[rstest]
+    #[case::running(SessionStatus::Running, true)]
+    #[case::waiting_input(SessionStatus::WaitingInput, true)]
+    #[case::failed(SessionStatus::Failed, true)]
+    #[case::stopped(SessionStatus::Stopped, false)]
+    #[case::paused(SessionStatus::Paused, false)]
+    #[case::ended(SessionStatus::Ended, false)]
+    fn load_forgets_permission_requests_of_a_session_that_stopped(
+        temp_session_dir: TempSessionDir,
+        #[case] status: SessionStatus,
+        #[case] kept: bool,
+    ) {
+        let mut session = create_test_session("permission-load");
+        session.status = status;
+        session.pending_permission_agent_ids = ["agent-a".to_string()].into();
+        session.pending_permission_request_ids =
+            [("agent-a".to_string(), "request-a".to_string())].into();
+        session.status_after_permission = Some(SessionStatus::Running);
+        save_session_to(&temp_session_dir.sessions_path, &session).expect("save");
+
+        let loaded = load_session_from(&temp_session_dir.sessions_path, "permission-load")
+            .expect("load")
+            .expect("session should exist");
+
+        let expected = if kept {
+            (
+                session.pending_permission_agent_ids,
+                session.pending_permission_request_ids,
+                session.status_after_permission,
+            )
+        } else {
+            Default::default()
+        };
+        assert_eq!(
+            (
+                loaded.pending_permission_agent_ids,
+                loaded.pending_permission_request_ids,
+                loaded.status_after_permission,
+            ),
+            expected
+        );
+    }
+
+    #[rstest]
     #[case::empty_id("", false)]
     #[case::parent_traversal("../etc/passwd", false)]
     #[case::nested_path("foo/bar", false)]

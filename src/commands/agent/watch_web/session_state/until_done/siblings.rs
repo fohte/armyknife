@@ -278,10 +278,7 @@ pub(super) async fn has_matching_stop_message(
 }
 
 pub(super) fn requires_fresh_stop_message(session_status: SessionStatus) -> bool {
-    matches!(
-        session_status,
-        SessionStatus::Running | SessionStatus::WaitingInput
-    )
+    session_status.is_mid_turn()
 }
 
 async fn lock_session(

@@ -156,11 +156,8 @@ pub(super) async fn session_views<S: SessionSource>(
                 .agent_status
                 .as_ref()
                 .map(|status| snapshot.agent_config.status_state(&status.kind));
-            let agent_is_waiting = matches!(
-                session.status,
-                SessionStatus::Stopped | SessionStatus::Paused
-            ) && agent_status_state
-                == Some(config::AgentStatusState::Waiting);
+            let agent_is_waiting = session.has_turn_ended()
+                && agent_status_state == Some(config::AgentStatusState::Waiting);
             let proposal_title = unanswered_proposal_titles.get(&session.session_id);
             let todo_title = unanswered_todo_titles.get(&session.session_id);
             let folded_todo_summary = snapshot.folded_todo_summaries.get(&session.session_id);

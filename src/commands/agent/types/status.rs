@@ -32,9 +32,29 @@ impl Session {
         matches!(self.status, SessionStatus::Stopped | SessionStatus::Paused)
     }
 
+    /// The turn has ended, leaving no work or permission request behind.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.has_turn_ended()
+            && !self.has_pending_bg_tasks()
+            && !self.has_pending_permission_requests()
+    }
+
     pub(crate) fn has_active_work(&self, status: SessionStatus) -> bool {
-        matches!(status, SessionStatus::Running | SessionStatus::WaitingInput)
-            || self.has_pending_bg_tasks()
+        status.is_mid_turn() || self.has_pending_bg_tasks()
+    }
+
+    /// Forgets permission requests nobody can answer any more. A process can
+    /// exit during the wait without any event resolving them.
+    pub(crate) fn drop_dead_permission_requests(&mut self) {
+        // A failed turn can still have a request waiting for an answer.
+        if matches!(
+            self.status,
+            SessionStatus::Stopped | SessionStatus::Paused | SessionStatus::Ended
+        ) {
+            self.pending_permission_agent_ids.clear();
+            self.pending_permission_request_ids.clear();
+            self.status_after_permission = None;
+        }
     }
 
     /// True if any agent (main thread or subagent) in this session is
@@ -156,6 +176,11 @@ impl Session {
 }
 
 impl SessionStatus {
+    /// The turn is in progress, whether working or blocked on the user.
+    pub(crate) fn is_mid_turn(self) -> bool {
+        matches!(self, Self::Running | Self::WaitingInput)
+    }
+
     pub(crate) fn initial_watch_web_launch(has_initial_prompt: Option<bool>) -> Self {
         if has_initial_prompt == Some(false) {
             Self::Stopped
@@ -215,7 +240,7 @@ impl DisplayStatus {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Engine;
+    use super::super::{AgentStatus, Engine};
     use super::*;
     use chrono::{DateTime, Utc};
     use rstest::rstest;
@@ -576,35 +601,85 @@ mod tests {
         assert_eq!(session.display_status(), expected);
     }
 
-    #[rstest]
-    #[case::neither(false, false, false)]
-    #[case::bg_only(true, false, true)]
-    #[case::agent_only(false, true, true)]
-    #[case::both(true, true, true)]
-    fn session_has_pending_bg_tasks_table(
-        #[case] bg_pending: bool,
-        #[case] agent_pending: bool,
-        #[case] expected: bool,
-    ) {
-        let mut s = session(SessionStatus::Stopped, None);
-        if bg_pending {
-            s.pending_bg_task_ids.insert("bg-1".to_string());
-        }
-        if agent_pending {
-            s.pending_agent_task_ids.insert("agent-1".to_string());
-        }
-        assert_eq!(s.has_pending_bg_tasks(), expected);
-    }
+    /// Pairs of (has a background task, has a subagent).
+    const NO_WORK: &[(bool, bool)] = &[(false, false)];
+    const PENDING_WORK: &[(bool, bool)] = &[(true, false), (false, true), (true, true)];
+
+    use SessionStatus::{Ended, Failed, Paused, Running, Stopped, WaitingInput};
 
     #[rstest]
-    #[case::empty(&[], false)]
-    #[case::non_empty(&["agent-1"], true)]
-    fn session_has_pending_permission_requests_table(
-        #[case] pending: &[&str],
-        #[case] expected: bool,
+    #[case::running(Running, NO_WORK, false, &["mid_turn", "turn_running", "active_work"], DisplayStatus::Running)]
+    #[case::running_permission(Running, NO_WORK, true, &["mid_turn", "turn_running", "permission", "active_work", "permission_kept"], DisplayStatus::Running)]
+    #[case::running_work(Running, PENDING_WORK, false, &["mid_turn", "turn_running", "bg_tasks", "active_work"], DisplayStatus::Running)]
+    #[case::running_work_permission(Running, PENDING_WORK, true, &["mid_turn", "turn_running", "bg_tasks", "permission", "active_work", "permission_kept"], DisplayStatus::Running)]
+    #[case::waiting(WaitingInput, NO_WORK, false, &["mid_turn", "active_work"], DisplayStatus::WaitingInput)]
+    #[case::waiting_permission(WaitingInput, NO_WORK, true, &["mid_turn", "permission", "active_work", "permission_kept"], DisplayStatus::WaitingInput)]
+    #[case::waiting_work(WaitingInput, PENDING_WORK, false, &["mid_turn", "bg_tasks", "active_work"], DisplayStatus::WaitingInput)]
+    #[case::waiting_work_permission(WaitingInput, PENDING_WORK, true, &["mid_turn", "bg_tasks", "permission", "active_work", "permission_kept"], DisplayStatus::WaitingInput)]
+    #[case::stopped(Stopped, NO_WORK, false, &["turn_ended", "idle"], DisplayStatus::UnreadStopped)]
+    #[case::stopped_permission(Stopped, NO_WORK, true, &["turn_ended", "permission"], DisplayStatus::UnreadStopped)]
+    #[case::stopped_work(Stopped, PENDING_WORK, false, &["turn_ended", "bg_tasks", "active_work"], DisplayStatus::Background)]
+    #[case::stopped_work_permission(Stopped, PENDING_WORK, true, &["turn_ended", "bg_tasks", "permission", "active_work"], DisplayStatus::Background)]
+    #[case::failed(Failed, NO_WORK, false, &[], DisplayStatus::Failed)]
+    #[case::failed_permission(Failed, NO_WORK, true, &["permission", "permission_kept"], DisplayStatus::Failed)]
+    #[case::failed_work(Failed, PENDING_WORK, false, &["bg_tasks", "active_work"], DisplayStatus::Failed)]
+    #[case::failed_work_permission(Failed, PENDING_WORK, true, &["bg_tasks", "permission", "active_work", "permission_kept"], DisplayStatus::Failed)]
+    #[case::paused(Paused, NO_WORK, false, &["turn_ended", "idle"], DisplayStatus::Paused)]
+    #[case::paused_permission(Paused, NO_WORK, true, &["turn_ended", "permission"], DisplayStatus::Paused)]
+    #[case::paused_work(Paused, PENDING_WORK, false, &["turn_ended", "bg_tasks", "active_work"], DisplayStatus::Paused)]
+    #[case::paused_work_permission(Paused, PENDING_WORK, true, &["turn_ended", "bg_tasks", "permission", "active_work"], DisplayStatus::Paused)]
+    #[case::ended(Ended, NO_WORK, false, &[], DisplayStatus::Ended)]
+    #[case::ended_permission(Ended, NO_WORK, true, &["permission"], DisplayStatus::Ended)]
+    #[case::ended_work(Ended, PENDING_WORK, false, &["bg_tasks", "active_work"], DisplayStatus::Ended)]
+    #[case::ended_work_permission(Ended, PENDING_WORK, true, &["bg_tasks", "permission", "active_work"], DisplayStatus::Ended)]
+    fn session_state_table(
+        #[case] status: SessionStatus,
+        #[case] work: &[(bool, bool)],
+        #[case] has_permission_request: bool,
+        #[case] holds: &[&str],
+        #[case] display_status: DisplayStatus,
+        #[values(false, true)] has_agent_status: bool,
     ) {
-        let mut s = session(SessionStatus::WaitingInput, None);
-        s.pending_permission_agent_ids = pending.iter().map(|id| (*id).to_string()).collect();
-        assert_eq!(s.has_pending_permission_requests(), expected);
+        let actual: Vec<_> = work
+            .iter()
+            .map(|&(has_bg_task, has_subagent)| {
+                let mut s = session(status, None);
+                if has_bg_task {
+                    s.pending_bg_task_ids.insert("bg-1".to_string());
+                }
+                if has_subagent {
+                    s.pending_agent_task_ids.insert("agent-1".to_string());
+                }
+                if has_permission_request {
+                    s.pending_permission_agent_ids.insert("agent-1".to_string());
+                }
+                if has_agent_status {
+                    s.agent_status = Some(AgentStatus {
+                        kind: "wait".to_string(),
+                        note: "fixture note".to_string(),
+                        set_at: None,
+                        wait: None,
+                    });
+                }
+                let mut decoded = s.clone();
+                decoded.drop_dead_permission_requests();
+                let names: Vec<_> = [
+                    ("mid_turn", s.status.is_mid_turn()),
+                    ("turn_running", s.is_turn_running()),
+                    ("turn_ended", s.has_turn_ended()),
+                    ("bg_tasks", s.has_pending_bg_tasks()),
+                    ("permission", s.has_pending_permission_requests()),
+                    ("active_work", s.has_active_work(s.status)),
+                    ("idle", s.is_idle()),
+                    ("permission_kept", decoded.has_pending_permission_requests()),
+                ]
+                .into_iter()
+                .filter_map(|(name, holds)| holds.then_some(name))
+                .collect();
+                (names, s.display_status())
+            })
+            .collect();
+
+        assert_eq!(actual, vec![(holds.to_vec(), display_status); work.len()]);
     }
 }

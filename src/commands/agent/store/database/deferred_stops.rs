@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, TransactionBehavior, params};
 
 use super::open_connection;
-use crate::commands::agent::types::{Session, SessionStatus};
+use crate::commands::agent::types::Session;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeferredStop {
@@ -175,11 +175,7 @@ pub(crate) fn take_mature_deferred_stops(
             .as_deref()
             .and_then(|data| super::decode_session(&session_id, data));
         let still_stopped_delegate = session.as_ref().is_some_and(|session| {
-            let still_stopped = matches!(
-                session.status,
-                SessionStatus::Stopped | SessionStatus::Paused
-            );
-            still_stopped
+            session.has_turn_ended()
                 && session.child_launch
                     == crate::commands::agent::types::ChildLaunchPermission::Deny
                 && session.ancestor_session_ids.last() == Some(&parent_session_id)
@@ -212,6 +208,7 @@ mod tests {
         check_unreported_stop, insert_watch_web_peer_out_message_from, save_session_to,
     };
     use crate::commands::agent::test_support::deferred_stop_delegate;
+    use crate::commands::agent::types::SessionStatus;
 
     #[fixture]
     fn sessions_dir() -> TempDir {
