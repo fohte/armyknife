@@ -325,7 +325,8 @@ fn judge(
 fn is_conversation_gone(config_dir: &Path, session_id: &str, record: Option<&Session>) -> bool {
     let projects = config_dir.join("projects");
     let file_name = format!("{session_id}.jsonl");
-    // Where the conversation usually is, which spares looking into every project.
+    // The recorded transcript can lie outside `projects/`, which the search below
+    // does not cover. The directory of `cwd` only spares that search.
     let usual_paths = record.into_iter().flat_map(|record| {
         let by_cwd = projects
             .join(encode_project_path(&record.cwd))
