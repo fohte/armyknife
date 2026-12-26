@@ -26,7 +26,7 @@ set -g pane-border-format '#{@armyknife-cc-pane-status}#{@armyknife-agent-status
 
 ## Unread stopped sessions
 
-A stopped session is shown as unread until its pane is focused; another Stop event makes it unread again. To clear the mark when focus changes through tmux key bindings or the mouse, add this hook to tmux configuration:
+A stopped session is unread until its pane is focused. It becomes unread again only when a main turn completes, or the session is resumed or rewound. An interrupted turn is marked as read; armyknife detects it from Claude Code's `idle_prompt` notification, or for Codex through [sweep](sweep.md). To clear the mark when focus changes through tmux key bindings or the mouse, add this hook to tmux configuration:
 
 ```tmux
 set-hook -g pane-focus-in 'run-shell -b "a agent tmux mark-read -t #{pane_id}"'

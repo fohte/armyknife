@@ -181,8 +181,7 @@ pub enum DisplayStatus {
     WaitingInput,
     Stopped,
     Failed,
-    /// `Stopped` session that hasn't been focused since its most recent
-    /// transition into `Stopped`. See `Session::is_unread_stopped`.
+    /// `Stopped` session with something unread. See `Session::read_at`.
     UnreadStopped,
     Paused,
     Ended,
