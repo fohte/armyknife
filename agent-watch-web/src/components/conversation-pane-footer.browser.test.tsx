@@ -295,10 +295,23 @@ it('advances the running time on the line each second', async () => {
   })
 })
 
-it('tells that the phone line is open by its mark and state', async () => {
-  render({})
+function waitingLine() {
   const line = document.querySelector<HTMLButtonElement>('.pending-cards-line')
   if (line === null) throw new Error('Missing the waiting line')
+  return line
+}
+
+it('names the phone line button with the running time', async () => {
+  render({})
+
+  await expect
+    .element(waitingLine())
+    .toHaveAccessibleName('To-do Sample to-do 1 Working 1m 12s')
+})
+
+it('tells that the phone line is open by its mark and state', async () => {
+  render({})
+  const line = waitingLine()
   await act(async () => {
     await userEvent.click(line)
   })

@@ -123,7 +123,11 @@ const phoneRunningArgs = {
     pendingDescendantCards: [sampleTodo(session, 1)],
   },
   statusBandState: { kind: 'working' as const, detail: null },
-  composerProps: { ...meta.args.composerProps, isMobile: true },
+  composerProps: {
+    ...meta.args.composerProps,
+    isMobile: true,
+    canInterrupt: true,
+  },
 }
 
 export const PhoneWaitingWhileRunning: Story = {
