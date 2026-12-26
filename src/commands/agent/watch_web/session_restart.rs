@@ -494,16 +494,20 @@ mod tests {
     }
 
     #[rstest]
+    #[case::subagent_outlives_the_turn(SessionStatus::Paused, &["fixture-subagent"], &[])]
+    #[case::permission_request(SessionStatus::WaitingInput, &[], &["fixture-agent"])]
     fn restart_waits_for_pending_background_and_permission_work(
         restart_fixture: (TempDir, Session),
+        #[case] status: SessionStatus,
+        #[case] subagents: &[&str],
+        #[case] permission_agents: &[&str],
     ) {
         let (directory, mut session) = restart_fixture;
         let sessions_dir = directory.path().join("sessions");
-        session.status = SessionStatus::WaitingInput;
-        session.pending_agent_task_ids =
-            std::collections::BTreeSet::from(["fixture-subagent".to_string()]);
+        session.status = status;
+        session.pending_agent_task_ids = subagents.iter().map(|id| id.to_string()).collect();
         session.pending_permission_agent_ids =
-            std::collections::BTreeSet::from(["fixture-agent".to_string()]);
+            permission_agents.iter().map(|id| id.to_string()).collect();
         store::save_session_to(&sessions_dir, &session).unwrap();
         let host = FakeHost {
             calls: Mutex::new(Vec::new()),
@@ -522,7 +526,7 @@ mod tests {
                     .unwrap()
                     .status,
             ),
-            (false, Vec::new(), SessionStatus::WaitingInput),
+            (false, Vec::new(), status),
         );
     }
 

@@ -1444,11 +1444,8 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     // Code has no built-in idle auto-compact, and the resume command it
     // spawns (`claude -r -p "/compact"`) is Claude-CLI-specific.
     //
-    // Skip while any background task or subagent launched in this session has
-    // not reported completion: the user is still mid-task even if Claude's
-    // main loop went idle (the post-launch Stop is synthetic). Claude Code
-    // task IDs are refreshed from `background_tasks`; armyknife's task marker
-    // is read from its separate registry for this Stop event.
+    // Skip while background tasks or subagents are pending: the user is still
+    // mid-task even though the main loop has stopped.
     if stop_block_reason.is_none() && side_effects.auto_compact && event == HookEvent::Stop {
         if session.engine != Engine::Claude {
             tracing::info!(
