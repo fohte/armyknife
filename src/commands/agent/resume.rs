@@ -39,7 +39,7 @@ pub struct ResumeArgs {
     pub ancestor_session_ids: Option<String>,
 
     /// Coding agent CLI to resume. Falls back to the stored session engine,
-    /// then to Claude when no session record exists.
+    /// then to the engine that issued the session ID, then to Claude.
     #[arg(long, value_enum)]
     pub engine: Option<Engine>,
 

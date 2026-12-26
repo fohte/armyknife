@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 60] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 61] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
