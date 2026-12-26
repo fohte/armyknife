@@ -182,7 +182,9 @@ export function SessionCloseConfirmation({
       {session.category !== 'in_progress' &&
       session.activityStatus === 'working' &&
       session.canOpenInTerminal !== false ? (
-        <p>It is still working too. Closing also stops the work in progress.</p>
+        <p className="session-close-confirmation-still-working">
+          It is still working too. Closing also stops the work in progress.
+        </p>
       ) : null}
       {runningWork === undefined ? null : (
         <>

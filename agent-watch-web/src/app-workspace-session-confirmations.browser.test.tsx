@@ -353,3 +353,25 @@ it.each([
     expect(dialog().paragraphs).toEqual(paragraphs)
   },
 )
+
+it('shows the session line under the title when the running turn is added', () => {
+  open({ ...idleSession, activityStatus: 'working' })
+
+  const fromTop = [
+    ...document.querySelectorAll(
+      '.session-close-confirmation > :is(h2, p, .session-close-confirmation-session)',
+    ),
+  ]
+    .sort(
+      (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
+    )
+    .map((element) => element.textContent)
+
+  expect(fromTop).toEqual([
+    'Close without answering?',
+    'QuestionSample question',
+    questionBody,
+    stillWorking,
+    shortcuts,
+  ])
+})
