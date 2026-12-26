@@ -10,9 +10,12 @@ use crate::commands::agent::tq_session_tasks::{
 use crate::infra::tq::TqClient;
 use crate::infra::tq::{TqTaskDetails, TqTaskStatus};
 
-pub(super) type TqOperation<T> = Pin<Box<dyn Future<Output = anyhow::Result<T>> + Send + 'static>>;
+pub(in crate::commands::agent::watch_web) type TqOperation<T> =
+    Pin<Box<dyn Future<Output = anyhow::Result<T>> + Send + 'static>>;
 
-pub(super) trait TqBlockerOperations: Send + Sync {
+pub(in crate::commands::agent::watch_web) trait TqBlockerOperations:
+    Send + Sync
+{
     fn find_task_for_session(
         &self,
         session_id: String,
@@ -27,19 +30,19 @@ pub(super) trait TqBlockerOperations: Send + Sync {
     fn remove_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()>;
 }
 
-pub(super) struct BlockerAddition {
+pub(in crate::commands::agent::watch_web) struct BlockerAddition {
     pub(super) targets: Vec<String>,
     pub(super) newly_added_targets: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct LinkedTqTask {
-    pub(super) id: String,
-    pub(super) number: u32,
+pub(in crate::commands::agent::watch_web) struct LinkedTqTask {
+    pub(in crate::commands::agent::watch_web) id: String,
+    pub(in crate::commands::agent::watch_web) number: u32,
 }
 
 #[derive(Clone)]
-pub(super) struct LiveTqBlockerOperations;
+pub(in crate::commands::agent::watch_web) struct LiveTqBlockerOperations;
 
 impl TqBlockerOperations for LiveTqBlockerOperations {
     fn find_task_for_session(

@@ -38,6 +38,37 @@ impl SessionEnrichmentCache {
         metadata
     }
 
+    /// Writes a link this server just made into the cache, so the next listing has it
+    /// without waiting for a tq event.
+    pub(in crate::commands::agent::watch_web) async fn refresh_session_links(
+        &self,
+        session_id: &str,
+    ) {
+        let session_ids = HashSet::from([session_id.to_owned()]);
+        // Also discards the result of a running refresh that asked tq before the link was made.
+        self.tq.invalidate_keys(&session_ids).await;
+        let refresh_plan = TqRefreshPlan {
+            refresh_session_links: true,
+            ..TqRefreshPlan::default()
+        };
+        let fetch = (self.task_fetcher)(
+            session_ids.clone(),
+            self.cached_task_metadata().await,
+            refresh_plan,
+        );
+        match tokio::time::timeout(FETCH_TIMEOUT, fetch).await {
+            Ok(Ok(fetched)) => merge_session_task_metadata(
+                &mut self.tq.state.lock().await.value,
+                fetched,
+                &session_ids,
+            ),
+            // The key stays invalidated, so the next listing retries in the background.
+            Ok(Err(error)) => tracing::warn!(%error, "failed to fetch tasks of a linked session"),
+            Err(_) => tracing::warn!("timed out fetching tasks of a linked session"),
+        }
+        self.tq.updates.notify();
+    }
+
     pub(in crate::commands::agent::watch_web) async fn task_metadata_for_wait(
         &self,
         sessions: &[Session],
