@@ -1540,12 +1540,22 @@ export const BarsHiddenWhileReadingOnPhone: Story = {
   args: {
     isMobile: true,
     messages: [
-      { type: 'user', text: 'Add retry handling to the request.' },
-      ...Array.from({ length: 12 }, (_, index): ChatItem => ({
+      {
+        type: 'user',
+        id: 'sample-reading-request',
+        text: 'Add retry handling to the request.',
+      },
+      ...Array.from({ length: 30 }, (_, index): ChatItem => ({
         type: 'assistant',
+        id: `sample-reading-step-${String(index + 1)}`,
         text: `Step ${String(index + 1)}: checked how the request is retried.`,
       })),
     ],
+    // Opens in the middle, below your message and above the latest.
+    linkedMessage: {
+      id: 'sample-reading-step-15',
+      onConsumed: () => undefined,
+    },
     defaultReading: true,
   },
   decorators: [iPhoneViewportDecorator],
