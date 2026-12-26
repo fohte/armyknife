@@ -50,6 +50,7 @@ mod permission_request;
 mod permission_retry;
 mod persistent_skill;
 mod process;
+mod prompt_id;
 mod prompt_skill;
 mod self_check;
 pub(crate) use self_check::process as process_self_check;
@@ -917,17 +918,8 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
             status.unwrap_or(SessionStatus::Running),
         )
     });
-    // The hooks of `Interrupt` and of the next prompt run side by side, so the
-    // next turn may have been recorded already.
-    if event == HookEvent::Interrupt
-        && let (Some(current), Some(interrupted)) = (&session.prompt_id, &input.prompt_id)
-        && current != interrupted
-    {
+    if !prompt_id::record(&mut session, event, &input) {
         return Ok(ProcessResult::Skipped);
-    }
-    // Not only `UserPromptSubmit`: not every turn that can be interrupted fires it.
-    if input.agent_id.is_none() && input.prompt_id.is_some() {
-        session.prompt_id.clone_from(&input.prompt_id);
     }
     session.restore_from_archive();
     let is_notification_turn = event == HookEvent::UserPromptSubmit
