@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { cardKey } from '#card-references'
 import { ConversationMessageRow } from '#components/conversation-message-row'
+import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
 import { TodoRecord } from '#components/todo-record'
@@ -59,25 +60,31 @@ function render(message: Partial<EventMessage>, { found = true } = {}) {
   act(() => {
     root?.render(
       <ReferencedItemsContext.Provider value={items}>
-        <ConversationMessageRow
-          actions={null}
-          actionsReady={true}
-          isMobile={false}
-          message={{
-            type: 'event',
-            kind: 'armyknife',
-            text: 'A fictional event.',
-            failed: false,
-            ...message,
-          }}
-          pendingAction={null}
-          openInTerminalStatus={null}
-          onAction={() => Promise.resolve(true)}
-          onOpenInTerminal={() => undefined}
-          onSelectSession={() => undefined}
-          sessionEngine="claude"
+        {/* The timeline offers commands to every message it holds. */}
+        <MarkdownCommandContextProvider
           sessionId="sample-session"
-        />
+          sessionTitle="Sample"
+        >
+          <ConversationMessageRow
+            actions={null}
+            actionsReady={true}
+            isMobile={false}
+            message={{
+              type: 'event',
+              kind: 'armyknife',
+              text: 'A fictional event.',
+              failed: false,
+              ...message,
+            }}
+            pendingAction={null}
+            openInTerminalStatus={null}
+            onAction={() => Promise.resolve(true)}
+            onOpenInTerminal={() => undefined}
+            onSelectSession={() => undefined}
+            sessionEngine="claude"
+            sessionId="sample-session"
+          />
+        </MarkdownCommandContextProvider>
       </ReferencedItemsContext.Provider>,
     )
   })
@@ -197,8 +204,21 @@ it.each([
   render({
     todo: todo({ seq, comment: `${numbered(count)}\n\n${image('a.png')}` }),
   })
+  const reference = `todo-${String(seq)}`
 
-  expect(view().button).toEqual(button)
+  expect(view()).toEqual({
+    ...bare,
+    strip: `Rejected ${reference} ${title}`,
+    links: [
+      {
+        href: `?session=sample-session&message=${reference}`,
+        text: `${reference} ${title}`,
+      },
+    ],
+    comment: numbered(count),
+    images: ['/api/images/sample~image~a.png'],
+    button,
+  })
 })
 
 it('keeps a comment open across unmounts and folds it in view', () => {

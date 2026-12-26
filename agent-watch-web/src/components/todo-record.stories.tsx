@@ -33,6 +33,20 @@ const withTodoCard: Decorator = (Story) => {
   )
 }
 
+const withoutTodoCard: Decorator = (Story) => {
+  const stores = createReferencedItemStores()
+  return (
+    <ReferencedItemsContext.Provider
+      value={{
+        ...stores,
+        cards: { ...stores.cards, get: () => ({ status: 'missing' }) },
+      }}
+    >
+      <Story />
+    </ReferencedItemsContext.Provider>
+  )
+}
+
 const todo = {
   seq: 3,
   title: 'Restart the server',
@@ -85,6 +99,11 @@ export const LongTitle: Story = {
       comment: 'It stopped after three tries.',
     },
   },
+}
+
+export const MissingRecord: Story = {
+  name: 'A to-do without a record keeps its title as plain text',
+  decorators: [withoutTodoCard],
 }
 
 export const LongComment: Story = {
