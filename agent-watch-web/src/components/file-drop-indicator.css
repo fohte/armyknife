@@ -16,7 +16,7 @@
 }
 
 .file-drop-indicator--conversation {
-  z-index: 15;
+  z-index: var(--layer-drop-target);
   display: flex;
   flex-direction: column;
   align-items: center;
