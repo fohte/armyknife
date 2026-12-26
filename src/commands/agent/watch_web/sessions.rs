@@ -1794,6 +1794,16 @@ mod tests {
             .insert(MAIN_THREAD_AGENT_KEY.to_string());
     }
 
+    /// What `Interrupt` leaves behind while a subagent still waits for a permission.
+    fn subagent_permission_wait(source: &mut TestSessionSource) {
+        let session = &mut source.sessions[0];
+        session.status = SessionStatus::WaitingInput;
+        session.status_after_permission = Some(SessionStatus::Stopped);
+        session
+            .pending_permission_agent_ids
+            .insert("fixture-agent".to_string());
+    }
+
     fn crit_review(source: &mut TestSessionSource) {
         source.sessions[0].status = SessionStatus::WaitingInput;
         source.sessions[0].crit_urls = vec!["http://127.0.0.1:6000".to_string()];
@@ -1934,7 +1944,7 @@ mod tests {
     #[case::nothing_new(|_: &mut TestSessionSource| {}, "later")]
     #[case::new_proposal(old_proposal, "needs_action")]
     #[case::new_todo(old_todo, "needs_action")]
-    #[case::new_permission_request(permission_wait, "needs_action")]
+    #[case::new_subagent_permission_request(subagent_permission_wait, "needs_action")]
     #[tokio::test]
     async fn interrupted_until_done_session_returns_to_later_unless_asked_since(
         mut source: TestSessionSource,
