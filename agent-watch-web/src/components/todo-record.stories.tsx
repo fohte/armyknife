@@ -33,14 +33,14 @@ const withTodoCard: Decorator = (Story) => {
   )
 }
 
+// The store hands this out as a snapshot, which has to stay the same object.
+const missingCard = { status: 'missing' as const }
+
 const withoutTodoCard: Decorator = (Story) => {
   const stores = createReferencedItemStores()
   return (
     <ReferencedItemsContext.Provider
-      value={{
-        ...stores,
-        cards: { ...stores.cards, get: () => ({ status: 'missing' }) },
-      }}
+      value={{ ...stores, cards: { ...stores.cards, get: () => missingCard } }}
     >
       <Story />
     </ReferencedItemsContext.Provider>
