@@ -62,6 +62,10 @@ fn find(context: &ActionContext) -> LostPrompts {
     LostPrompts::find(&sessions_dir(context)).unwrap()
 }
 
+fn revision(context: &ActionContext) -> i64 {
+    store::session_store_revision_from(&sessions_dir(context)).unwrap()
+}
+
 #[rstest]
 #[case::turn_still_running(vec![running("a"), running("a")], None, false)]
 #[case::turn_stopped(vec![running("a"), RunningTurn::Idle], UNDELIVERED, true)]
@@ -81,14 +85,19 @@ fn message_is_settled_once_the_turn_running_on_startup_ends(
     let mut lost = find(&action_context);
     let checks = turns.len();
     *action_context.runtime.codex_turns.lock().unwrap() = turns.into();
+    let before = revision(&action_context);
 
     for _ in 0..checks {
         lost.check(action_context.runtime.as_ref());
     }
 
     assert_eq!(
-        (holds(&action_context), lost.is_empty()),
-        (vec![held("first", hold)], done),
+        (
+            holds(&action_context),
+            lost.is_empty(),
+            revision(&action_context) != before,
+        ),
+        (vec![held("first", hold)], done, hold.is_some()),
     );
 }
 
@@ -132,10 +141,14 @@ fn message_that_may_not_be_lost_stays_as_it_is(
     }
     action_context.save_session(&session);
     insert(&action_context, &id, "first", event_kind);
+    let before = revision(&action_context);
 
     find(&action_context).check(action_context.runtime.as_ref());
 
-    assert_eq!(holds(&action_context), vec![held("first", None)]);
+    assert_eq!(
+        (holds(&action_context), revision(&action_context)),
+        (vec![held("first", None)], before),
+    );
 }
 
 #[rstest]
@@ -183,10 +196,15 @@ fn interrupted_resend_leaves_one_message(
     )
     .unwrap();
     insert(&action_context, &message_id(2), "again", None);
+    let before = revision(&action_context);
 
     find(&action_context).check(action_context.runtime.as_ref());
 
-    assert_eq!(holds(&action_context), vec![held("again", hold)]);
+    // The source message disappears either way.
+    assert_eq!(
+        (holds(&action_context), revision(&action_context) != before),
+        (vec![held("again", hold)], true),
+    );
 }
 
 #[rstest]

@@ -113,13 +113,20 @@ fn settle(sessions_dir: &Path, session: &Session, prompt: &UnreadPrompt) -> Resu
     if session.transcript_path.is_none() {
         return Ok(());
     }
-    if transcript_has_id_marker(session, &prompt.message_id)? {
+    let dropped = !transcript_has_id_marker(session, &prompt.message_id)?;
+    if dropped {
+        held_prompts::mark_undelivered(sessions_dir, &prompt.session_id, prompt.id)?;
+    } else {
         // Keeps the next startup from reading the transcript again.
         held_prompts::mark_read(sessions_dir, &prompt.session_id, &prompt.message_id)?;
-    } else {
-        held_prompts::mark_undelivered(sessions_dir, &prompt.session_id, prompt.id)?;
     }
-    held_prompts::delete_resend_source(sessions_dir, &prompt.session_id, &prompt.message_id)
+    let deleted =
+        held_prompts::delete_resend_source(sessions_dir, &prompt.session_id, &prompt.message_id)?;
+    // An open conversation is not fetched again for a change to these rows alone.
+    if dropped || deleted {
+        store::touch_session_in(sessions_dir, &prompt.session_id)?;
+    }
+    Ok(())
 }
 
 /// Finds the lost messages now, and settles them in the background.

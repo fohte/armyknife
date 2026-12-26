@@ -261,17 +261,18 @@ pub(crate) fn unread(sessions_dir: &Path) -> Result<Vec<UnreadPrompt>> {
 }
 
 /// Deletes the message that `message_id` was sending again, so that only one of the two is left.
+/// `false` when there was none.
 pub(crate) fn delete_resend_source(
     sessions_dir: &Path,
     session_id: &str,
     message_id: &str,
-) -> Result<()> {
-    connection(sessions_dir, session_id)?.execute(
+) -> Result<bool> {
+    let deleted = connection(sessions_dir, session_id)?.execute(
         "DELETE FROM watch_web_queued_prompt
          WHERE session_id = ?1 AND resend_message_id = ?2",
         params![session_id, message_id],
     )?;
-    Ok(())
+    Ok(deleted > 0)
 }
 
 /// Whether a delivered held message has not yet started a turn.
