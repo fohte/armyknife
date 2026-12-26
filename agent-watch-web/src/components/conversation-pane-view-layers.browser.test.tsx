@@ -26,6 +26,8 @@ beforeEach(() => {
     `layers-session-${String(sessionCount)}`,
     {
       category: 'in_progress',
+      // Skills are offered only for a known engine.
+      engine: 'claude',
       ancestorSessionIds: [],
       isWaitingForCritReview: false,
       pullRequest: {
