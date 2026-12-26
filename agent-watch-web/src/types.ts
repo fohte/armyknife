@@ -1,4 +1,10 @@
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
+import type {
+  ProposalAnswerRecord,
+  TodoResolutionRecord,
+} from '#types/answer-records'
+
+export type { ProposalAnswerRecord, TodoResolutionRecord }
 
 type SessionCategory =
   'needs_action' | 'later' | 'waiting' | 'in_progress' | 'done' | (string & {})
@@ -191,23 +197,6 @@ export type SessionLinkTarget = Pick<Session, 'id' | 'repo'> & {
   // Present only for a closed or finished session: its last update, or null if
   // that time is unknown.
   endedAt?: string | null | undefined
-}
-
-export type TodoResolutionRecord = {
-  seq: number
-  title: string
-  resolution: 'completed' | 'rejected'
-  comment: string | null
-}
-
-export type ProposalAnswerRecord = {
-  seq: number
-  title: string
-  // Null when none of the options fit.
-  choice: string | null
-  comment: string | null
-  // The attached files that are not images.
-  files?: string[]
 }
 
 export type ChatItem =
