@@ -45,16 +45,16 @@ pub(crate) use database::{
     PermissionRequestDecision, PermissionRequestResolution, PermissionRequestWait,
     PermissionRequestWaiter, RanTool, SessionLock, SessionStoreChanges, SettledPermissionRequest,
     WakeLock, WatchWebActionEventData, WatchWebActionEventKind, WatchWebPeerOutMessage,
-    WatchWebQueuedAttachment, WatchWebQueuedPrompt, WatchWebSessionState, WatchWebTargetCondition,
-    WatchWebWaitTarget, WatchWebWaitTargetKind, permission_request_data,
-    permission_request_data_for_agents, resolve_permission_request,
+    WatchWebPromptEventData, WatchWebQueuedAttachment, WatchWebQueuedPrompt, WatchWebSessionState,
+    WatchWebTargetCondition, WatchWebTodoEventData, WatchWebWaitTarget, WatchWebWaitTargetKind,
+    permission_request_data, permission_request_data_for_agents, resolve_permission_request,
     resolve_permission_request_with_answers, resolve_permission_requests_with_answers,
     serialize_session,
 };
 pub(crate) use database::{AgentTodo, TodoResolution};
 pub(crate) use database::{
-    DeferredStop, clear_deferred_stop, next_deferred_stop_due, record_deferred_stop,
-    take_mature_deferred_stops,
+    DeferredStop, DeferredStopOutcome, DeferredStopVerdict, PendingDeferredStop,
+    clear_deferred_stop, next_deferred_stop_due, record_deferred_stop, take_mature_deferred_stops,
 };
 pub(crate) use database::{WatchWebPromptHold, held_prompts};
 pub(crate) use database::{
@@ -75,8 +75,8 @@ pub(crate) use peer_out_messages::{
 pub(crate) use queued_prompts::{
     claim_watch_web_launch_prompt_from, delete_watch_web_queued_prompts_from,
     ensure_watch_web_user_marker_from, insert_watch_web_later_until_done_event_from,
-    insert_watch_web_queued_prompt_from, mark_watch_web_queued_prompts_resolved,
-    mark_watch_web_queued_prompts_resolved_from,
+    insert_watch_web_queued_prompt_from, insert_watch_web_todo_event_from,
+    mark_watch_web_queued_prompts_resolved, mark_watch_web_queued_prompts_resolved_from,
     record_watch_web_later_until_done_event_delivery_from,
     set_watch_web_queued_prompt_receiver_pid_from,
     set_watch_web_queued_prompt_resend_message_id_from, watch_web_later_until_done_events_from,

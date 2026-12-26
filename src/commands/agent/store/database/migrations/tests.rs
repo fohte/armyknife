@@ -2092,3 +2092,64 @@ fn removes_the_pane_release_exemption(
         .expect("schema");
     assert_eq!(remaining, Vec::<String>::new());
 }
+
+#[rstest]
+fn corrects_the_engine_of_misrecorded_codex_sessions(mut database_fixture: DatabaseFixture) {
+    let connection = &mut database_fixture.connection;
+    let applied = MIGRATION_ENTRIES
+        .iter()
+        .position(|migration| migration.name == "create_watch_web_passed_prompt")
+        .expect("last applied migration");
+    migrate_named_entries(connection, &MIGRATION_ENTRIES[..=applied]).expect("previous schema");
+    connection
+        .execute_batch(indoc! {r#"
+            INSERT INTO sessions (session_id, data, rev) VALUES
+                ('00000000-0000-7000-8000-000000000001', '{"engine":"claude"}', 0),
+                ('00000000-0000-7000-8000-000000000002', '{}', 0),
+                ('00000000-0000-7000-8000-000000000003', '{"engine":"codex"}', 0),
+                ('00000000-0000-7000-8000-000000000004', 'broken', 0),
+                ('00000000-0000-4000-8000-000000000005', '{"engine":"claude"}', 0),
+                ('session-id', '{"engine":"claude"}', 0);
+            UPDATE session_store_meta SET value = '5' WHERE key = 'revision';
+        "#})
+        .expect("sessions");
+
+    migrate_if_needed(connection).expect("migrate");
+
+    let rows = connection
+        .prepare("SELECT session_id, data, rev FROM sessions ORDER BY session_id")
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<rusqlite::Result<Vec<(String, String, i64)>>>()
+        })
+        .expect("sessions");
+    let row = |id: &str, data: &str, rev| (id.to_string(), data.to_string(), rev);
+    assert_eq!(
+        rows,
+        vec![
+            row(
+                "00000000-0000-4000-8000-000000000005",
+                r#"{"engine":"claude"}"#,
+                0
+            ),
+            row(
+                "00000000-0000-7000-8000-000000000001",
+                r#"{"engine":"codex"}"#,
+                6
+            ),
+            row(
+                "00000000-0000-7000-8000-000000000002",
+                r#"{"engine":"codex"}"#,
+                6
+            ),
+            row(
+                "00000000-0000-7000-8000-000000000003",
+                r#"{"engine":"codex"}"#,
+                0
+            ),
+            row("00000000-0000-7000-8000-000000000004", "broken", 0),
+            row("session-id", r#"{"engine":"claude"}"#, 0),
+        ],
+    );
+}

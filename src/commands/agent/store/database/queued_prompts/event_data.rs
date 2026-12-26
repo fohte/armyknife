@@ -1,8 +1,24 @@
-//! The notification an action leaves in the conversation, stored with its queued prompt.
-
-use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use super::super::TodoResolution;
+
+/// The `action_event_data` column; which shape it has follows the event kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum WatchWebPromptEventData {
+    LaterUntilDone(WatchWebActionEventData),
+    Todo(WatchWebTodoEventData),
+}
+
+/// The to-do a user resolved, also returned as is in the conversation API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct WatchWebTodoEventData {
+    pub(crate) seq: i64,
+    pub(crate) title: String,
+    pub(crate) resolution: TodoResolution,
+    pub(crate) comment: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,45 +75,4 @@ pub(crate) enum WatchWebWaitTargetKind {
     GithubIssue,
     #[serde(rename = "github_pull_request")]
     GithubPullRequest,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WatchWebActionEventKind {
-    VibeModeOn,
-    VibeModeOff,
-    TodoCompleted,
-    TodoRejected,
-    DecisionChange,
-    UntilDoneContinue,
-    LaterUntilDone,
-}
-
-impl WatchWebActionEventKind {
-    pub(super) fn as_db_value(self) -> &'static str {
-        match self {
-            Self::VibeModeOn => "vibe_mode_on",
-            Self::VibeModeOff => "vibe_mode_off",
-            Self::TodoCompleted => "todo_completed",
-            Self::TodoRejected => "todo_rejected",
-            Self::DecisionChange => "decision_change",
-            Self::UntilDoneContinue => "until_done_continue",
-            Self::LaterUntilDone => "later_until_done",
-        }
-    }
-
-    pub(super) fn from_db_value(value: Option<String>) -> Result<Option<Self>> {
-        let Some(value) = value else {
-            return Ok(None);
-        };
-        match value.as_str() {
-            "vibe_mode_on" => Ok(Some(Self::VibeModeOn)),
-            "vibe_mode_off" => Ok(Some(Self::VibeModeOff)),
-            "todo_completed" => Ok(Some(Self::TodoCompleted)),
-            "todo_rejected" => Ok(Some(Self::TodoRejected)),
-            "decision_change" => Ok(Some(Self::DecisionChange)),
-            "until_done_continue" => Ok(Some(Self::UntilDoneContinue)),
-            "later_until_done" => Ok(Some(Self::LaterUntilDone)),
-            _ => anyhow::bail!("unknown watch-web action event kind: {value}"),
-        }
-    }
 }

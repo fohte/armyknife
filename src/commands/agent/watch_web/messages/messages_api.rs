@@ -368,6 +368,7 @@ fn chat_item_timestamp(item: &super::ChatItem) -> Option<chrono::DateTime<chrono
         | super::ChatItem::Peer { timestamp, .. }
         | super::ChatItem::Event { timestamp, .. }
         | super::ChatItem::UntilDoneResultEvent { timestamp, .. }
+        | super::ChatItem::TodoResolutionEvent { timestamp, .. }
         | super::ChatItem::FileAttachment { timestamp, .. } => timestamp.as_deref(),
         _ => None,
     }?;

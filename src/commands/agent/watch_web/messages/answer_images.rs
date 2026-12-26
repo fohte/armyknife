@@ -132,6 +132,9 @@ fn markdown_image_texts(message: &super::ChatItem) -> Vec<&str> {
             .chain(comment.iter())
             .map(String::as_str)
             .collect(),
+        super::ChatItem::TodoResolutionEvent { todo, .. } => {
+            todo.comment.iter().map(String::as_str).collect()
+        }
         super::ChatItem::Proposal {
             summary,
             options,
@@ -157,6 +160,9 @@ fn image_key(session_id: &str, message: &super::ChatItem, path: &str) -> Option<
     match message {
         super::ChatItem::Assistant { text, .. } => Some(legacy_image_key(session_id, text, path)),
         super::ChatItem::Todo { seq, .. } => Some(card_image_key(session_id, b"todo", *seq, path)),
+        super::ChatItem::TodoResolutionEvent { todo, .. } => {
+            Some(card_image_key(session_id, b"todo", todo.seq, path))
+        }
         super::ChatItem::Proposal { seq, .. } => {
             Some(card_image_key(session_id, b"proposal", *seq, path))
         }
@@ -498,6 +504,7 @@ mod tests {
     use std::fs;
     use std::io::Write;
 
+    use indoc::indoc;
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
@@ -509,8 +516,9 @@ mod tests {
         markdown_image_paths,
     };
     use crate::commands::agent::file::{self, remove_session_storage};
+    use crate::commands::agent::store::{TodoResolution, WatchWebTodoEventData};
     use crate::commands::agent::watch_web::messages::pending_cards::PendingCard;
-    use crate::commands::agent::watch_web::messages::{ChatItem, ConversationResponse};
+    use crate::commands::agent::watch_web::messages::{ChatItem, ConversationResponse, EventKind};
 
     const PNG_HEADER: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10];
 
@@ -1018,6 +1026,62 @@ mod tests {
                 0,
                 BTreeMap::from([(
                     path.display().to_string(),
+                    Some(format!("/api/sessions/fixture-session/answer-images/{key}")),
+                )]),
+            )]),
+        );
+    }
+
+    #[rstest]
+    fn snapshots_todo_resolution_comment_images_under_the_todo_card_key(
+        image_directories: (TempDir, TempDir),
+    ) {
+        let (sources, storage) = image_directories;
+        let path = image_file(&sources, "image.png", 8);
+        let comment = format!(
+            indoc! {"
+                Looks broken.
+
+                ![](<{}>)"},
+            path.display()
+        );
+        let path = path.display().to_string();
+        let card = ChatItem::Todo {
+            seq: 1,
+            title: "Check the page".to_owned(),
+            detail: None,
+            folded: false,
+            added_folded: false,
+            completed: false,
+            resolution: None,
+            session_ended_at: None,
+            comment: None,
+        };
+        let mut conversation = ConversationResponse {
+            messages: vec![ChatItem::TodoResolutionEvent {
+                kind: EventKind::Armyknife,
+                text: "The user rejected the to-do: Check the page.".to_owned(),
+                failed: false,
+                timestamp: None,
+                todo: WatchWebTodoEventData {
+                    seq: 1,
+                    title: "Check the page".to_owned(),
+                    resolution: TodoResolution::Rejected,
+                    comment: Some(comment),
+                },
+            }],
+            ..ConversationResponse::default()
+        };
+
+        attach_with_storage_root("fixture-session", &mut conversation, storage.path());
+
+        let key = image_key("fixture-session", &card, &path).unwrap();
+        assert_eq!(
+            conversation.message_image_sources,
+            BTreeMap::from([(
+                0,
+                BTreeMap::from([(
+                    path,
                     Some(format!("/api/sessions/fixture-session/answer-images/{key}")),
                 )]),
             )]),

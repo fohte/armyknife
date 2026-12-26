@@ -44,8 +44,8 @@ pub(crate) use agent_files::AgentFile;
 pub(crate) use agent_files::agent_file;
 pub(crate) use agent_session_pane_binding::set_has_parent_agent_process;
 pub(crate) use deferred_stops::{
-    DeferredStop, clear_deferred_stop, next_deferred_stop_due, record_deferred_stop,
-    take_mature_deferred_stops,
+    DeferredStop, DeferredStopOutcome, DeferredStopVerdict, PendingDeferredStop,
+    clear_deferred_stop, next_deferred_stop_due, record_deferred_stop, take_mature_deferred_stops,
 };
 pub(crate) use event_subscriptions::{
     event_subscription_ids, forget_event_subscription, record_event_subscription,
@@ -83,6 +83,9 @@ pub(crate) use queued_prompts::{
     WatchWebQueuedPrompt, WatchWebTargetCondition, WatchWebWaitTarget, WatchWebWaitTargetKind,
     insert_watch_web_later_until_done_event, record_watch_web_later_until_done_event_delivery,
     watch_web_later_until_done_events,
+};
+pub(crate) use queued_prompts::{
+    WatchWebPromptEventData, WatchWebTodoEventData, insert_watch_web_todo_event,
 };
 pub(crate) use queued_prompts::{
     delete_watch_web_queued_prompts, insert_watch_web_queued_prompt,

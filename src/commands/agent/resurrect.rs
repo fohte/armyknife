@@ -91,19 +91,24 @@ fn run_save(_args: &SaveArgs) -> Result<()> {
     let pane_sessions: Vec<_> = panes
         .into_iter()
         .filter_map(|pane| {
-            pane.option_value.map(|session_id| {
-                let metadata =
-                    load_session_metadata(&sessions_dir, &session_id, &previous_sessions);
-                SavedPaneSession {
-                    session_name: pane.session_name,
-                    window_index: pane.window_index,
-                    pane_index: pane.pane_index,
-                    session_id,
-                    ancestor_session_ids: metadata.ancestor_session_ids,
-                    engine: metadata.engine.unwrap_or(Engine::Claude),
-                    launched_with_vibe: metadata.launched_with_vibe,
-                    work_type: metadata.work_type,
-                }
+            let session_id = pane.option_value?;
+            let metadata = load_session_metadata(&sessions_dir, &session_id, &previous_sessions);
+            let Some(engine) = metadata.engine else {
+                tracing::warn!(
+                    event = "agent.resurrect.save.unknown_engine",
+                    session = %session_id,
+                );
+                return None;
+            };
+            Some(SavedPaneSession {
+                session_name: pane.session_name,
+                window_index: pane.window_index,
+                pane_index: pane.pane_index,
+                session_id,
+                ancestor_session_ids: metadata.ancestor_session_ids,
+                engine,
+                launched_with_vibe: metadata.launched_with_vibe,
+                work_type: metadata.work_type,
             })
         })
         .collect();
@@ -152,32 +157,35 @@ fn session_metadata_from_load(
             launched_with_vibe: session.launched_with_vibe,
             work_type: session.work_type,
         },
-        Ok(None) => previous_sessions
-            .get(session_id)
-            .cloned()
-            .unwrap_or_else(|| default_session_metadata(session_id)),
+        Ok(None) => unrecorded_session_metadata(session_id, previous_sessions),
         Err(error) => {
             tracing::warn!(
                 event = "agent.resurrect.save.session_load_failed",
                 session = %session_id,
                 %error,
             );
-            previous_sessions
-                .get(session_id)
-                .cloned()
-                .unwrap_or_else(|| default_session_metadata(session_id))
+            unrecorded_session_metadata(session_id, previous_sessions)
         }
     }
 }
 
-fn default_session_metadata(session_id: &str) -> RestoredPaneSession {
-    RestoredPaneSession {
-        session_id: session_id.to_string(),
-        ancestor_session_ids: Vec::new(),
-        engine: Some(Engine::Claude),
-        launched_with_vibe: false,
-        work_type: None,
-    }
+fn unrecorded_session_metadata(
+    session_id: &str,
+    previous_sessions: &HashMap<String, RestoredPaneSession>,
+) -> RestoredPaneSession {
+    let mut metadata = previous_sessions
+        .get(session_id)
+        .cloned()
+        .unwrap_or_else(|| RestoredPaneSession {
+            session_id: session_id.to_string(),
+            ancestor_session_ids: Vec::new(),
+            engine: None,
+            launched_with_vibe: false,
+            work_type: None,
+        });
+    // The state file can carry a wrongly guessed engine, so the ID wins.
+    metadata.engine = Engine::from_session_id(session_id).or(metadata.engine);
+    metadata
 }
 
 #[cfg(test)]
@@ -314,17 +322,37 @@ mod tests {
         );
     }
 
-    #[test]
-    fn session_metadata_defaults_when_store_row_and_previous_state_are_missing() {
+    #[rstest]
+    #[case::codex_id("00000000-0000-7000-8000-000000000001", None, Some(Engine::Codex))]
+    #[case::claude_id("00000000-0000-4000-8000-000000000001", None, Some(Engine::Claude))]
+    #[case::unknown_id("session-id", None, None)]
+    #[case::other_uuid_version("00000000-0000-1000-8000-000000000001", None, None)]
+    #[case::codex_id_over_previous_state(
+        "00000000-0000-7000-8000-000000000001",
+        Some(Engine::Claude),
+        Some(Engine::Codex)
+    )]
+    #[case::previous_state_for_unknown_id("session-id", Some(Engine::Codex), Some(Engine::Codex))]
+    fn session_metadata_picks_the_engine_without_a_store_row(
+        #[case] session_id: &str,
+        #[case] previous_engine: Option<Engine>,
+        #[case] expected: Option<Engine>,
+    ) {
+        let metadata = |engine| RestoredPaneSession {
+            session_id: session_id.to_string(),
+            ancestor_session_ids: Vec::new(),
+            engine,
+            launched_with_vibe: false,
+            work_type: None,
+        };
+        let previous_sessions = previous_engine
+            .map(|engine| (session_id.to_string(), metadata(Some(engine))))
+            .into_iter()
+            .collect();
+
         assert_eq!(
-            session_metadata_from_load("session-id", Ok(None), &HashMap::new()),
-            RestoredPaneSession {
-                session_id: "session-id".to_string(),
-                ancestor_session_ids: Vec::new(),
-                engine: Some(Engine::Claude),
-                launched_with_vibe: false,
-                work_type: None,
-            },
+            session_metadata_from_load(session_id, Ok(None), &previous_sessions),
+            metadata(expected),
         );
     }
 

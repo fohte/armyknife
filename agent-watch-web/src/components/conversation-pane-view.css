@@ -182,7 +182,7 @@
 
 .conversation-restart-error {
   position: absolute;
-  z-index: 8;
+  z-index: var(--layer-dropdown);
   top: calc(100% + 4px);
   right: 0;
   width: max-content;

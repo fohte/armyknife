@@ -3,6 +3,7 @@
 @import 'shadcn/tailwind.css';
 @import '@fohte/ui/tokens.css';
 @import './design-tokens.css';
+@import './layers.css';
 @import '@fontsource-variable/jetbrains-mono';
 @import './components/mobile-layout.css';
 @import './components/mobile-input-zoom.css';

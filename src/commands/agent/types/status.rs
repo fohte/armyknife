@@ -1,4 +1,5 @@
-use super::{DisplayStatus, Engine, Session, SessionStatus, StatusColor};
+use super::{AgentStatus, DisplayStatus, Engine, Session, SessionStatus, StatusColor};
+use crate::shared::config::{AgentConfig, AgentStatusState};
 use crate::shared::human_in_the_loop::is_displayable_review_marker;
 use chrono::Utc;
 
@@ -14,6 +15,38 @@ impl Session {
     /// A `Stopped` session is unread while `read_at` is unset. Drives the `✱` glyph.
     pub fn is_unread_stopped(&self) -> bool {
         self.status == SessionStatus::Stopped && self.read_at.is_none()
+    }
+
+    /// Its status declares the work finished, so no report is owed.
+    pub(crate) fn is_done(&self, config: &AgentConfig) -> bool {
+        self.agent_status
+            .as_ref()
+            .is_some_and(|status| config.status_state(&status.kind) == AgentStatusState::Done)
+    }
+
+    /// A crit or Human-in-the-Loop review the user has yet to finish.
+    fn is_waiting_for_review(&self) -> bool {
+        self.is_waiting_for_crit_review()
+            || self
+                .pending_human_review_ids
+                .iter()
+                .any(|id| is_displayable_review_marker(id))
+    }
+
+    /// The status while it holds a wait the session has not been told is over,
+    /// whether or not it is stopped on it.
+    pub(crate) fn unnotified_wait(&self) -> Option<&AgentStatus> {
+        if !self.is_living() {
+            return None;
+        }
+        self.agent_status
+            .as_ref()
+            .filter(|status| status.wait.as_ref().is_some_and(|wait| !wait.notified))
+    }
+
+    /// Waiting for someone else in a way armyknife sees the end of.
+    pub(crate) fn is_waiting_on_others(&self) -> bool {
+        self.is_waiting_for_review() || self.unnotified_wait().is_some()
     }
 
     /// True if this session has pending background task or Task-tool subagent
@@ -143,12 +176,7 @@ impl Session {
         if self.status == SessionStatus::Stopped
             && (self.has_pending_bg_tasks() || self.engine == Engine::Codex)
         {
-            if self.is_waiting_for_crit_review()
-                || self
-                    .pending_human_review_ids
-                    .iter()
-                    .any(|id| is_displayable_review_marker(id))
-            {
+            if self.is_waiting_for_review() {
                 return DisplayStatus::WaitingInput;
             }
             if self.has_pending_bg_tasks() {

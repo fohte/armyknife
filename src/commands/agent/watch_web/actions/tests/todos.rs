@@ -98,6 +98,83 @@ async fn completing_a_todo_notifies_the_session_before_persisting(action_context
 
 #[rstest]
 #[tokio::test]
+async fn resolving_a_todo_records_its_title_and_comment_apart(action_context: ActionContext) {
+    action_context.save_session(&session("sample-session"));
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    store::add_agent_todo_in(
+        &sessions_dir,
+        "sample-session",
+        "Check the page。\nThen the footer",
+        None,
+        false,
+    )
+    .unwrap();
+
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/sessions/sample-session/todos/1/resolve",
+            json!({
+                "resolution": "rejected",
+                "comment": indoc! {"
+                    No longer needed。
+
+                    The page moved."},
+            }),
+        ))
+        .await
+        .unwrap();
+    let prompts = store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
+
+    assert_eq!(
+        (
+            response_snapshot(response, &action_context).await,
+            prompts
+                .into_iter()
+                .map(|prompt| (prompt.content, prompt.action_event_data))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "message",
+                    "sessionId": "sample-session",
+                    "content": indoc! {"
+                        <armyknife-todo-rejected>The user rejected the to-do: Check the page。
+                        Then the footer.
+
+                        No longer needed。
+
+                        The page moved.</armyknife-todo-rejected>
+                    "}.trim_end(),
+                }],
+            }),
+            vec![(
+                "The user rejected the to-do: Check the page。 Then the footer. No longer needed。 The page moved."
+                    .to_owned(),
+                Some(store::WatchWebPromptEventData::Todo(
+                    store::WatchWebTodoEventData {
+                        seq: 1,
+                        title: "Check the page。\nThen the footer".to_owned(),
+                        resolution: store::TodoResolution::Rejected,
+                        comment: Some(
+                            indoc! {"
+                                No longer needed。
+
+                                The page moved."}
+                            .to_owned()
+                        ),
+                    }
+                )),
+            )],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn todo_resolution_without_expected_content_is_accepted(action_context: ActionContext) {
     action_context.save_session(&session("sample-session"));
     let sessions_dir = action_context.temp_dir.path().join("sessions");
@@ -341,6 +418,18 @@ async fn resolving_a_todo_saves_and_forwards_image_attachments(action_context: A
         .as_deref()
         .unwrap_or_default()
         .replace(&image_source, "<attachment-source>");
+    let event_comment = store::watch_web_queued_prompts_from(
+        &action_context.temp_dir.path().join("sessions"),
+        "sample-session",
+    )
+    .unwrap()
+    .into_iter()
+    .filter_map(|prompt| match prompt.action_event_data {
+        Some(store::WatchWebPromptEventData::Todo(todo)) => todo.comment,
+        _ => None,
+    })
+    .map(|comment| comment.replace(&image_source, "<attachment-source>"))
+    .collect::<Vec<_>>();
     let mut response = response_snapshot(response, &action_context).await;
     response["calls"][0]["content"] = response["calls"][0]["content"]
         .as_str()
@@ -349,7 +438,12 @@ async fn resolving_a_todo_saves_and_forwards_image_attachments(action_context: A
         .into();
 
     assert_eq!(
-        (response, std::fs::read(path).unwrap(), stored_comment,),
+        (
+            response,
+            std::fs::read(path).unwrap(),
+            stored_comment,
+            event_comment,
+        ),
         (
             json!({
                 "status": StatusCode::OK.as_u16(),
@@ -375,6 +469,13 @@ async fn resolving_a_todo_saves_and_forwards_image_attachments(action_context: A
             "}
             .trim_end()
             .to_string(),
+            vec![
+                indoc! {"
+                    The header fits.
+
+                    ![screen.gif](<attachment-source>)"}
+                .to_string()
+            ],
         ),
     );
 }

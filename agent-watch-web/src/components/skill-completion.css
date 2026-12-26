@@ -1,6 +1,6 @@
 .composer-skill-suggestions {
   position: absolute;
-  z-index: 3;
+  z-index: var(--layer-dropdown);
   right: 0;
   bottom: calc(100% - 4px);
   left: 0;

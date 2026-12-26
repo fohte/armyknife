@@ -39,7 +39,7 @@
 /* Placed against the panel row, so the conversation keeps its width. */
 .session-info-overlay {
   position: absolute;
-  z-index: 6;
+  z-index: var(--layer-side-panel);
   top: 0;
   right: 0;
   bottom: 0;

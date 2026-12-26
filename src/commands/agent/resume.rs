@@ -39,7 +39,7 @@ pub struct ResumeArgs {
     pub ancestor_session_ids: Option<String>,
 
     /// Coding agent CLI to resume. Falls back to the stored session engine,
-    /// then to Claude when no session record exists.
+    /// then to the engine that issued the session ID, then to Claude.
     #[arg(long, value_enum)]
     pub engine: Option<Engine>,
 
@@ -64,7 +64,7 @@ pub fn run(args: &ResumeArgs) -> Result<()> {
         validate_session_working_directory(&session.cwd)?;
     }
     let stored_engine = stored_session.as_ref().map(|session| session.engine);
-    let engine = resolve_resume_engine(args.engine, stored_engine);
+    let engine = resolve_resume_engine(args.engine, stored_engine, &session_id);
 
     let effort = stored_session
         .as_ref()
@@ -120,8 +120,15 @@ pub fn run(args: &ResumeArgs) -> Result<()> {
 
 /// Resolves the resume engine without allowing a stale store record to
 /// override an explicit engine supplied by a restore state file or the user.
-fn resolve_resume_engine(explicit: Option<Engine>, stored: Option<Engine>) -> Engine {
-    explicit.or(stored).unwrap_or_default()
+fn resolve_resume_engine(
+    explicit: Option<Engine>,
+    stored: Option<Engine>,
+    session_id: &str,
+) -> Engine {
+    explicit
+        .or(stored)
+        .or_else(|| Engine::from_session_id(session_id))
+        .unwrap_or_default()
 }
 
 fn resolve_resume_session_id(sessions_dir: &Path, session_id: &str) -> Result<String> {
@@ -668,15 +675,35 @@ mod tests {
         use super::*;
 
         #[rstest]
-        #[case::explicit_engine_wins(Some(Engine::Codex), Some(Engine::Claude), Engine::Codex)]
-        #[case::stored_engine_is_used(None, Some(Engine::Codex), Engine::Codex)]
-        #[case::claude_is_default(None, None, Engine::Claude)]
+        #[case::explicit_engine_wins(
+            Some(Engine::Codex),
+            Some(Engine::Claude),
+            "session-id",
+            Engine::Codex
+        )]
+        #[case::stored_engine_wins_over_id(
+            None,
+            Some(Engine::Claude),
+            "00000000-0000-7000-8000-000000000001",
+            Engine::Claude
+        )]
+        #[case::id_is_used_without_a_record(
+            None,
+            None,
+            "00000000-0000-7000-8000-000000000001",
+            Engine::Codex
+        )]
+        #[case::claude_is_default(None, None, "session-id", Engine::Claude)]
         fn resolves_in_priority_order(
             #[case] explicit: Option<Engine>,
             #[case] stored: Option<Engine>,
+            #[case] session_id: &str,
             #[case] expected: Engine,
         ) {
-            assert_eq!(resolve_resume_engine(explicit, stored), expected);
+            assert_eq!(
+                resolve_resume_engine(explicit, stored, session_id),
+                expected
+            );
         }
     }
 

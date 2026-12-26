@@ -157,6 +157,25 @@ export const CommentIsPosting: Story = {
   },
 }
 
+const draft: ReviewDocumentSummary = {
+  id: 'fixture-draft',
+  kind: 'draft',
+  target: { path: 'docs/sample-notes.md' },
+  startedAt: Date.now() - 60_000,
+  canSave: true,
+  canFinish: true,
+}
+
+export const DraftCanBeFinished: Story = {
+  name: 'A plain draft explains what Finish does below the buttons',
+  args: { summary: draft, unsavedChanges: true },
+}
+
+export const PhoneDraftCanBeFinished: Story = {
+  name: 'On a phone the explanation of Finish sits below the full-width button',
+  args: { summary: draft, isMobile: true },
+}
+
 export const NewIssueCanBeCreated: Story = {
   name: 'A new issue draft can be sent back or created immediately',
   args: {

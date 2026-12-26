@@ -58,7 +58,7 @@ impl Followups {
                     let sessions = self.load(Pass::WaitCheck, one, now);
                     if sessions
                         .iter()
-                        .any(|session| settled_waits::unnotified_wait(session).is_some())
+                        .any(|session| session.unnotified_wait().is_some())
                     {
                         self.jobs
                             .run_at(Pass::WaitCheck, id, after(now, RETRY_AFTER));

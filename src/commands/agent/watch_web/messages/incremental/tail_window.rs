@@ -11,7 +11,7 @@ use super::super::parser::cards::filter_additional_cards_after_tail_window;
 use super::super::proposals::ProposalItem;
 use super::super::{ConversationResponse, Engine, TranscriptInput, open_seekable_transcript};
 use super::{TranscriptRangeContext, cached_tail_window_message_limit, render_claude_parser};
-use crate::commands::agent::store::AgentTodo;
+use crate::commands::agent::store::{AgentTodo, WatchWebPromptEventData};
 
 /// Whether the parser that refreshes reuse already reads back to `epoch`.
 pub(in crate::commands::agent::watch_web::messages) fn cached_parser_covers_epoch(
@@ -378,9 +378,11 @@ pub(super) fn render_tail_window_parser(
         .iter()
         .filter(|prompt| {
             !prior_resolved.contains(&prompt.id)
-                && prompt.action_event_data.as_ref().is_none_or(|event| {
-                    !event.recorded_without_delivery || event.set_at >= state.cutoff
-                })
+                && !matches!(
+                    &prompt.action_event_data,
+                    Some(WatchWebPromptEventData::LaterUntilDone(event))
+                        if event.recorded_without_delivery && event.set_at < state.cutoff
+                )
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -472,7 +474,7 @@ mod tests {
     use crate::commands::agent::proposal::{ProposalAnswer, ProposalOption};
     use crate::commands::agent::store::{
         AgentTodo, TodoResolution, WatchWebActionEventData, WatchWebActionEventKind,
-        WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
+        WatchWebPromptEventData, WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
     };
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::watch_web::messages::parser::claude::{
@@ -506,13 +508,15 @@ mod tests {
             message_id: Some(format!("armyknife-action:fixture-{id}")),
             content: "Later until Fixture task".to_owned(),
             action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
-            action_event_data: Some(WatchWebActionEventData {
-                targets: vec![target],
-                set_at,
-                attempted_question_request_ids: Vec::new(),
-                sent_question_request_ids: Vec::new(),
-                recorded_without_delivery: true,
-            }),
+            action_event_data: Some(WatchWebPromptEventData::LaterUntilDone(
+                WatchWebActionEventData {
+                    targets: vec![target],
+                    set_at,
+                    attempted_question_request_ids: Vec::new(),
+                    sent_question_request_ids: Vec::new(),
+                    recorded_without_delivery: true,
+                },
+            )),
             attachments: Vec::new(),
             resolved: true,
             receiver_pid: None,

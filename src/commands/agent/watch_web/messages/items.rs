@@ -106,6 +106,15 @@ pub(super) enum ChatItem {
         #[serde(rename = "setAt")]
         set_at: String,
     },
+    #[serde(rename = "event")]
+    TodoResolutionEvent {
+        kind: EventKind,
+        text: String,
+        failed: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp: Option<String>,
+        todo: crate::commands::agent::store::WatchWebTodoEventData,
+    },
     FileAttachment {
         files: Vec<super::super::file_attachments::ChatFile>,
         caption: Option<String>,
