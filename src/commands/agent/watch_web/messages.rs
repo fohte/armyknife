@@ -50,8 +50,8 @@ pub(super) use self::file_events::{sse_response, stop_on_shutdown};
 use self::items::FileAttachmentOrigin;
 pub(super) use self::items::{BackgroundTask, BackgroundTaskKind, SkillSuggestion};
 use self::items::{
-    ChatItem, ConversationResponse, EventKind, ParentSession, PeerDirection, Rest, ToolFailure,
-    ToolGroupItem, ToolOperation, UserContentPart,
+    ChatItem, ConversationResponse, EventKind, ParentSession, PeerDirection, Rest, RestPeriod,
+    ToolFailure, ToolGroupItem, ToolOperation, UserContentPart,
 };
 #[cfg(test)]
 #[cfg(test)]
@@ -5948,7 +5948,8 @@ mod tests {
                 "input": "cargo check",
             },
         }),
-        r#"{"type":"tool_in_progress","tool":"exec","target":"cargo check"}"#
+        r#"{"type":"tool_in_progress","tool":"exec","target":"cargo check"}"#,
+        1
     )]
     #[case::rest(
         json!({
@@ -5962,12 +5963,14 @@ mod tests {
                 "arguments": r#"{"duration_ms":1800000}"#,
             },
         }),
-        r#"{"type":"tool_in_progress","tool":"sleep","target":"{\"duration_ms\":1800000}","rest":{"since":"2026-01-02T03:00:00+00:00","until":"2026-01-02T03:30:00+00:00"}}"#
+        r#"{"type":"tool_summary","summary":"","operations":[],"items":[{"type":"rest","state":"resting","since":"2026-01-02T03:00:00+00:00","until":"2026-01-02T03:30:00+00:00"}],"timestamp":"2026-01-02T03:00:00+00:00"},{"type":"tool_in_progress","tool":"sleep","target":"{\"duration_ms\":1800000}","rest":{"since":"2026-01-02T03:00:00+00:00","until":"2026-01-02T03:30:00+00:00"}}"#,
+        2
     )]
     #[tokio::test]
     async fn active_tool_route_returns_the_frontend_tool_item_shape(
         #[case] record: serde_json::Value,
-        #[case] message: &str,
+        #[case] messages: &str,
+        #[case] total: usize,
     ) {
         let directory = tempfile::tempdir().unwrap();
         let transcript_path = directory.path().join("transcript.jsonl");
@@ -5998,7 +6001,7 @@ mod tests {
                 StatusCode::OK,
                 Some("application/json".to_string()),
                 format!(
-                    r#"{{"messages":[{message}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null}}"#
+                    r#"{{"messages":[{messages}],"backgroundTasks":[],"start":0,"total":{total},"hasUnansweredProposal":false,"activeQuestionIndex":null}}"#
                 ),
             )
         );

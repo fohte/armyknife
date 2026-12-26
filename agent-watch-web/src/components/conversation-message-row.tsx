@@ -16,6 +16,7 @@ function areConversationMessagePropsEqual(
     previous.message !== next.message ||
     previous.imageSources !== next.imageSources ||
     previous.isMobile !== next.isMobile ||
+    previous.isTurnRunning !== next.isTurnRunning ||
     previous.now !== next.now
   ) {
     return false

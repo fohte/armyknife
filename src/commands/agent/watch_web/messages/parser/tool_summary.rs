@@ -13,7 +13,7 @@ pub(super) use failure::{
     denial_title_from_output, denied_tool_result, failed_tool_result, last_script_error_body,
 };
 
-use super::super::{ChatItem, ToolFailure, ToolGroupItem, ToolOperation};
+use super::super::{ChatItem, RestPeriod, ToolFailure, ToolGroupItem, ToolOperation};
 
 #[derive(Clone, Default)]
 pub(in crate::commands::agent::watch_web::messages) struct ToolSummary {
@@ -95,6 +95,11 @@ impl ToolSummary {
         );
     }
 
+    /// A rest is not counted as an action.
+    pub(super) fn record_rest(&mut self, period: RestPeriod, since: Option<DateTime<Utc>>) {
+        self.push_group_item(ToolGroupItem::Rest(period), since);
+    }
+
     fn push_group_item(&mut self, item: ToolGroupItem, timestamp: Option<DateTime<Utc>>) {
         // Items arrive in result order, so a later one can carry an earlier call time.
         self.timestamp = self.timestamp.into_iter().chain(timestamp).min();
@@ -124,15 +129,24 @@ impl ToolSummary {
 
     pub(super) fn flush_into(&mut self, items: &mut Vec<ChatItem>) {
         let timestamp = self.timestamp.map(|timestamp| timestamp.to_rfc3339());
+        let has_rest = self
+            .group_items
+            .iter()
+            .any(|item| matches!(item, ToolGroupItem::Rest(_)));
         if self.actions == 0 {
             let group_items = std::mem::take(&mut self.group_items);
             let thought_count = group_items
                 .iter()
                 .filter(|item| matches!(item, ToolGroupItem::Thinking { .. }))
                 .count();
-            if thought_count > 0 {
+            if thought_count > 0 || has_rest {
                 items.push(ChatItem::ToolSummaryWithThinking {
-                    summary: format!("Thought ×{thought_count}"),
+                    // The client words the rest itself and puts it ahead of this.
+                    summary: if thought_count > 0 {
+                        format!("Thought ×{thought_count}")
+                    } else {
+                        String::new()
+                    },
                     operations: Vec::new(),
                     items: group_items,
                     timestamp,
@@ -188,7 +202,11 @@ impl ToolSummary {
             .iter()
             .filter(|operation| operation.failed)
             .count();
-        let separator = if thought_count > 0 { " · " } else { "  " };
+        let separator = if thought_count > 0 || has_rest {
+            " · "
+        } else {
+            "  "
+        };
         let summary = if failed_count == 0 {
             summary_parts.join(separator)
         } else {
@@ -196,11 +214,11 @@ impl ToolSummary {
         };
         let mut operations = std::mem::take(&mut self.operations);
         let group_items = std::mem::take(&mut self.group_items);
-        let has_thoughts = group_items
+        let needs_items = group_items
             .iter()
-            .any(|item| matches!(item, ToolGroupItem::Thinking { .. }));
-        if has_thoughts {
-            // The same calls are represented in both arrays for thought groups.
+            .any(|item| !matches!(item, ToolGroupItem::ToolUse { .. }));
+        if needs_items {
+            // The same calls are represented in both arrays for these groups.
             // Keep result text in the rendered items only.
             for operation in &mut operations {
                 operation.failure = None;

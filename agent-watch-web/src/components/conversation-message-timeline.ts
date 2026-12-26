@@ -7,7 +7,10 @@ function isVisibleConversationMessage(
 ): boolean {
   return (
     message.type !== 'tool_in_progress' ||
-    (sessionCategory !== 'in_progress' && !isCompacting)
+    // A rest is already a row of the tool calls before it.
+    (message.rest === undefined &&
+      sessionCategory !== 'in_progress' &&
+      !isCompacting)
   )
 }
 

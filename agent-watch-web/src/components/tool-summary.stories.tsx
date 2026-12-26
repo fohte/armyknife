@@ -1,6 +1,46 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
 import { ToolSummary } from '#components/tool-summary'
+import type { ToolGroupItem } from '#types'
+
+const at = (hours: number, minutes: number) =>
+  new Date(2030, 4, 2, hours, minutes).toISOString()
+
+// The day the rests are on, so their times are written without a date.
+const restDay = new Date(2030, 4, 2)
+
+const restedFor = (
+  state: 'completed' | 'interrupted',
+  since: string,
+  endedAt: string,
+): ToolGroupItem => ({ type: 'rest', state, since, endedAt })
+
+const restingNow: ToolGroupItem = {
+  type: 'rest',
+  state: 'resting',
+  since: at(14, 2),
+  until: at(14, 32),
+}
+
+const cutOffRest: ToolGroupItem = {
+  type: 'rest',
+  state: 'cut_off',
+  since: at(14, 2),
+}
+
+const editCall: ToolGroupItem = {
+  type: 'tool_use',
+  tool: 'Edit',
+  target: 'package.json',
+  failed: false,
+}
+
+const shellCall: ToolGroupItem = {
+  type: 'tool_use',
+  tool: 'Shell',
+  target: 'gh run view --json status',
+  failed: false,
+}
 
 const conversationWidthDecorator: Decorator = (Story) => (
   <div
@@ -539,4 +579,95 @@ export const ThoughtRowsUseTouchSizedTargetsOnIPhone: Story = {
       </div>
     ),
   ],
+}
+
+export const RestingAfterOtherTools: Story = {
+  name: 'the closed line leads with the planned end of a rest that is going on',
+  args: {
+    now: restDay,
+    summary: 'Edit package.json · Shell ×1',
+    operations: [],
+    items: [editCall, shellCall, restingNow],
+    isTurnRunning: true,
+  },
+}
+
+export const OpenedWhileResting: Story = {
+  name: 'the opened list marks the rest that is going on with a grey hourglass',
+  args: { ...RestingAfterOtherTools.args, open: true },
+}
+
+export const OpenedWhileRestingWithoutTools: Story = {
+  name: 'the heading of a rest without other tools has no count',
+  args: {
+    now: restDay,
+    summary: '',
+    operations: [],
+    items: [restingNow],
+    isTurnRunning: true,
+    open: true,
+  },
+}
+
+export const ResumedEarlyByAMessage: Story = {
+  name: 'a rest a message ended early shows how long it really rested',
+  args: {
+    now: restDay,
+    summary: 'Edit package.json · Shell ×1',
+    operations: [],
+    items: [restedFor('completed', at(14, 2), at(14, 14)), editCall, shellCall],
+    open: true,
+  },
+}
+
+export const RestedTwiceShowsTheTotal: Story = {
+  name: 'the closed line adds up the lengths of two rests',
+  args: {
+    now: restDay,
+    summary: 'Shell ×2',
+    operations: [],
+    items: [
+      restedFor('completed', at(13, 0), at(13, 30)),
+      shellCall,
+      restedFor('completed', at(13, 31), at(14, 16)),
+      shellCall,
+    ],
+  },
+}
+
+export const OpenedAfterTwoRests: Story = {
+  name: 'the opened list gives each of two rests its own row',
+  args: { ...RestedTwiceShowsTheTotal.args, open: true },
+}
+
+export const RestInterrupted: Story = {
+  name: 'an interrupted rest has a grey mark and its real length',
+  args: {
+    now: restDay,
+    summary: 'Shell ×1',
+    operations: [],
+    items: [shellCall, restedFor('interrupted', at(14, 2), at(14, 14))],
+    open: true,
+  },
+}
+
+export const RestCutOff: Story = {
+  name: 'the closed line says that a rest was cut off',
+  args: {
+    now: restDay,
+    summary: 'Shell ×1',
+    operations: [],
+    items: [shellCall, cutOffRest],
+  },
+}
+
+export const OpenedRestCutOff: Story = {
+  name: 'a cut off rest shows its start and an unknown end',
+  args: { ...RestCutOff.args, open: true },
+}
+
+export const RestOnPhone: Story = {
+  name: 'the phone shows the same rest rows',
+  args: OpenedAfterTwoRests.args ?? {},
+  decorators: [phoneWidthDecorator],
 }

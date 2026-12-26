@@ -71,6 +71,7 @@ export function useConversationPaneTimeline({
     onRefresh,
     questionKeyboardActive,
     sessionCategory: session.category,
+    isTurnRunning: session.activityStatus === 'working',
     isCompacting: session.isCompacting === true,
     sessionEngine: session.engine,
     actions: sessionActions,

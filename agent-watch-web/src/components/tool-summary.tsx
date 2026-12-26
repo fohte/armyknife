@@ -1,9 +1,20 @@
 import '#components/tool-summary.css'
 
+import { Hourglass } from 'lucide-react'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
-import type { ToolFailure, ToolGroupItem, ToolOperation } from '#types'
+import {
+  describeRestRow,
+  describeRests,
+  settleRest,
+} from '#components/tool-rest'
+import type {
+  RestPeriod,
+  ToolFailure,
+  ToolGroupItem,
+  ToolOperation,
+} from '#types'
 
 type ToolSummaryOperation = Omit<ToolOperation, 'target'> & {
   target?: string | null
@@ -41,6 +52,43 @@ type ToolSummaryProps = {
   showOperationStatus?: boolean
   showAllCommandLines?: boolean
   openOutput?: boolean
+  // Without it, a rest with no recorded end reads as cut off.
+  isTurnRunning?: boolean
+  // The day that the times of rests are written against.
+  now?: Date
+}
+
+function RestRow({ rest, now }: { rest: RestPeriod; now: Date }) {
+  return (
+    <li data-has-target="true" data-failed="false">
+      <span className="chat-tool-name">Rest</span>
+      <span className="chat-tool-target chat-tool-rest-period">
+        {describeRestRow(rest, now)}
+      </span>
+      {rest.state === 'resting' ? (
+        <Hourglass
+          aria-label="Resting"
+          className="chat-tool-operation-status chat-tool-rest-glass"
+          role="img"
+          size={13}
+        />
+      ) : (
+        <span
+          className="chat-tool-operation-status"
+          role="img"
+          aria-label={
+            rest.state === 'completed'
+              ? 'Succeeded'
+              : rest.state === 'interrupted'
+                ? 'Interrupted'
+                : 'Cut off'
+          }
+        >
+          {rest.state === 'completed' ? '✓' : '⊘'}
+        </span>
+      )}
+    </li>
+  )
 }
 
 type ToolOperationRowProps = {
@@ -281,6 +329,8 @@ export function ToolSummary({
   showOperationStatus = true,
   showAllCommandLines = false,
   openOutput = false,
+  isTurnRunning = false,
+  now = new Date(),
 }: ToolSummaryProps) {
   const [isOpen, setIsOpen] = useState(open)
   const failedSuffix = summary.match(/· \d+ failed$/)?.[0]
@@ -288,6 +338,16 @@ export function ToolSummary({
     failedSuffix === undefined
       ? summary
       : summary.slice(0, -failedSuffix.length).trimEnd()
+  const settledItems = items?.map((item) =>
+    item.type === 'rest'
+      ? { type: 'rest' as const, ...settleRest(item, isTurnRunning) }
+      : item,
+  )
+  const rests = settledItems?.filter((item) => item.type === 'rest') ?? []
+  const restText = describeRests(rests, now)
+  const line = [restText, summaryText]
+    .filter((part) => part !== undefined && part !== '')
+    .join(' · ')
   const hasGroupedItems = items !== undefined && items.length > 0
   const hasOperations = operations.length > 0 || hasGroupedItems
   const thoughtCount =
@@ -296,6 +356,7 @@ export function ToolSummary({
     items?.filter((item) => item.type === 'tool_use').length ?? 0
   const expandedSummary = hasGroupedItems
     ? [
+        ...(restText === undefined ? [] : [restText]),
         ...(thoughtCount > 0
           ? [`${String(thoughtCount)} thought${thoughtCount === 1 ? '' : 's'}`]
           : []),
@@ -323,14 +384,14 @@ export function ToolSummary({
             <span className="chat-tool-summary-collapse">‹ Collapse</span>
           </>
         ) : failedSuffix === undefined ? (
-          operations.length > 0 ? (
-            <span className="chat-tool-summary-text">{summary}</span>
+          operations.length > 0 || restText !== undefined ? (
+            <span className="chat-tool-summary-text">{line}</span>
           ) : (
-            summary
+            line
           )
         ) : (
           <>
-            <span className="chat-tool-summary-text">{summaryText}</span>
+            <span className="chat-tool-summary-text">{line}</span>
             <span className="chat-tool-summary-failed">{failedSuffix}</span>
           </>
         )}
@@ -338,8 +399,10 @@ export function ToolSummary({
       {children}
       {hasGroupedItems ? (
         <ul className="chat-tool-operations">
-          {items.map((item, index) =>
-            item.type === 'thinking' ? (
+          {settledItems?.map((item, index) =>
+            item.type === 'rest' ? (
+              <RestRow key={`rest-${String(index)}`} rest={item} now={now} />
+            ) : item.type === 'thinking' ? (
               <li
                 className="chat-tool-thought"
                 key={`thought-${String(index)}`}

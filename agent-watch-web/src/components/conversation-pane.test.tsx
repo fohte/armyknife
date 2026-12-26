@@ -24160,3 +24160,88 @@ it('does not ask again for the list of own messages on a refresh after it failed
     '/api/sessions/sample-session/own-messages?before=200',
   ])
 })
+
+it.each([
+  {
+    name: 'resting while the turn runs',
+    category: 'in_progress' as const,
+    activityStatus: 'working' as const,
+    rows: ['Resting until 14:32'],
+  },
+  {
+    name: 'cut off once the turn has stopped',
+    category: 'needs_action' as const,
+    activityStatus: 'stopped' as const,
+    rows: ['Rest cut off'],
+  },
+])('shows one row for a rest: $name', ({ category, activityStatus, rows }) => {
+  const today = (minutes: number) => {
+    const date = new Date()
+    date.setHours(14, minutes, 0, 0)
+    return date.toISOString()
+  }
+  const rest = { since: today(2), until: today(32) }
+
+  renderView(
+    vi.fn().mockResolvedValue(true),
+    { ...session, category, activityStatus },
+    undefined,
+    [
+      {
+        type: 'tool_summary',
+        summary: '',
+        items: [{ type: 'rest', state: 'resting', ...rest }],
+      },
+      { type: 'tool_in_progress', tool: 'sleep', rest },
+    ],
+  )
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.chat-tool-summary > summary'),
+      (summary) => summary.textContent,
+    ),
+  ).toEqual(rows)
+})
+
+it('redraws the row of a rest when the turn stops', () => {
+  const at = (hours: number, minutes: number) =>
+    new Date(2030, 8, 11, hours, minutes).toISOString()
+  const rowProps = {
+    actions,
+    actionsReady: true,
+    isMobile: false,
+    message: {
+      type: 'tool_summary' as const,
+      summary: '',
+      items: [
+        {
+          type: 'rest' as const,
+          state: 'resting' as const,
+          since: at(14, 2),
+          until: at(14, 32),
+        },
+      ],
+    },
+    now: new Date(2030, 8, 11),
+    pendingAction: null,
+    openInTerminalStatus: null,
+    sessionEngine: 'codex' as const,
+    onAction: () => Promise.resolve(true),
+    onOpenInTerminal: () => undefined,
+    onSelectSession: () => undefined,
+  }
+  const line = () =>
+    container.querySelector('.chat-tool-summary > summary')?.textContent
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(<ConversationMessageRow {...rowProps} isTurnRunning />)
+  })
+  expect(line()).toBe('Resting until 14:32')
+  act(() => {
+    root?.render(<ConversationMessageRow {...rowProps} isTurnRunning={false} />)
+  })
+
+  expect(line()).toBe('Rest cut off')
+})

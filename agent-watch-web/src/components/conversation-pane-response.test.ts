@@ -97,6 +97,42 @@ it.each([
   expect(isConversationResponse(response(message))).toEqual(expected)
 })
 
+it.each([
+  {
+    name: 'a resting one',
+    rest: { state: 'resting', ...times },
+    expected: true,
+  },
+  {
+    name: 'a finished one',
+    rest: { state: 'completed', since: times.since, endedAt: times.until },
+    expected: true,
+  },
+  {
+    name: 'a cut off one',
+    rest: { state: 'cut_off', since: times.since },
+    expected: true,
+  },
+  {
+    name: 'a stopped one without its end',
+    rest: { state: 'interrupted', since: times.since },
+    expected: false,
+  },
+  {
+    name: 'an unknown state',
+    rest: { state: 'done', ...times },
+    expected: false,
+  },
+])('validates a rest among the tool calls: $name', ({ rest, expected }) => {
+  const message = {
+    type: 'tool_summary',
+    summary: '',
+    items: [{ type: 'rest', ...rest }],
+  }
+
+  expect(isConversationResponse(response(message))).toEqual(expected)
+})
+
 const timedMessages = [
   { type: 'assistant', text: 'A fictional response.' },
   { type: 'narration', text: 'A fictional narration.' },

@@ -55,7 +55,7 @@ pub(super) fn codex_tool_failure(result: &Value) -> Option<ToolFailure> {
     })
 }
 
-fn codex_tool_output(result: &Value) -> Option<String> {
+pub(super) fn codex_tool_output(result: &Value) -> Option<String> {
     for candidate in [
         result.get("output"),
         result.get("aggregated_output"),

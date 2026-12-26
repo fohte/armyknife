@@ -398,6 +398,13 @@ export type Rest = {
   until: string
 }
 
+// A rest among the conversation's tool calls. `resting` has no recorded end, so
+// it is cut off once the session's turn is no longer running.
+export type RestPeriod =
+  | { state: 'resting'; since: string; until: string }
+  | { state: 'completed' | 'interrupted'; since: string; endedAt: string }
+  | { state: 'cut_off'; since: string }
+
 export type ToolOperation = {
   tool: string
   target?: string
@@ -410,6 +417,7 @@ export type ToolFailure =
   | { type: 'denied'; title: string; reason?: string }
 
 export type ToolGroupItem =
+  | ({ type: 'rest' } & RestPeriod)
   | { type: 'thinking'; text: string; thinkingDurationMs?: number }
   | {
       type: 'tool_use'
