@@ -362,13 +362,11 @@ async fn concurrent_answers_notify_the_agent_only_once(action_context: ActionCon
             .await
             .unwrap()
     });
-    let second_waited_for_first = tokio::time::timeout(std::time::Duration::from_secs(1), async {
-        while std::sync::Arc::strong_count(&answer_lock) < 3 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .is_ok();
+    // Without the lock the second request finishes, which ends the wait too.
+    while std::sync::Arc::strong_count(&answer_lock) < 3 && !second.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    let second_waited_for_first = !second.is_finished();
     let sent_before_first_completed = action_context.runtime.calls.lock().unwrap().len();
     let _ = release_message.send(());
 

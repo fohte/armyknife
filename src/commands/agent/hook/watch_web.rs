@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 
 use super::ProcessResult;
 use super::side_effects::PromptResender;
@@ -118,12 +118,16 @@ fn record_refusal(sessions_dir: &Path, input: &HookInput, message_id: &str) -> R
     let session_id = &input.session_id;
     let now = Utc::now();
     if held_prompts::last_passed_prompt_at(sessions_dir, session_id)?
-        .is_some_and(|at| now - at <= PASSED_WINDOW)
+        .is_some_and(|at| just_passed(at, now))
     {
         return Ok(());
     }
     let prompt_id = input.prompt_id.as_deref().unwrap_or_default();
     held_prompts::record_refusal(sessions_dir, session_id, message_id, prompt_id, now)
+}
+
+fn just_passed(passed_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    now - passed_at <= PASSED_WINDOW
 }
 
 /// Asks the agent to answer the prompts that reached it without a turn because a cancelled one
@@ -194,7 +198,7 @@ mod tests {
 
     use super::super::ProcessResult;
     use super::super::side_effects::SideEffects;
-    use super::refuse_prompt;
+    use super::{just_passed, refuse_prompt};
     use crate::commands::agent::peer_message::ANSWER_WAITING_MESSAGES;
     use crate::commands::agent::store::{self, held_prompts};
     use crate::commands::agent::types::{AgentStatus, HookEvent, HookInput};
@@ -634,6 +638,22 @@ mod tests {
                 requests(1),
             ),
         );
+    }
+
+    #[rstest]
+    #[case::at_once(TimeDelta::zero(), true)]
+    #[case::at_the_end_of_the_window(TimeDelta::seconds(1), true)]
+    #[case::just_after_the_window(TimeDelta::milliseconds(1001), false)]
+    fn prompt_counts_as_just_passed_within_the_window(
+        #[case] age: TimeDelta,
+        #[case] expected: bool,
+    ) {
+        let passed_at = Utc
+            .with_ymd_and_hms(2026, 1, 2, 3, 4, 5)
+            .single()
+            .expect("time should be valid");
+
+        assert_eq!(just_passed(passed_at, passed_at + age), expected);
     }
 
     #[rstest]

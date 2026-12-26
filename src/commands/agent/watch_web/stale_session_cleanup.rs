@@ -24,11 +24,13 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
     #[rstest::rstest]
     #[case::cleanup_succeeds(false)]
     #[case::cleanup_fails(true)]
-    #[tokio::test]
+    // The paused clock does not advance while the blocking cleanup runs.
+    #[tokio::test(start_paused = true)]
     async fn runs_cleanup_once_and_finishes(#[case] should_fail: bool) {
         let cleanup_calls = Arc::new(AtomicUsize::new(0));
         let cleanup_call_counter = Arc::clone(&cleanup_calls);
@@ -40,7 +42,9 @@ mod tests {
                 Ok(false)
             }
         });
-        let task_finished = manager.await.is_ok();
+        let task_finished = tokio::time::timeout(Duration::from_secs(1), manager)
+            .await
+            .is_ok_and(|result| result.is_ok());
 
         assert_eq!(
             (cleanup_calls.load(Ordering::SeqCst), task_finished),

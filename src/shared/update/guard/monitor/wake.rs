@@ -38,6 +38,7 @@ fn receive(receiver: &Receiver<GuardWake>, timeout: Duration) -> Result<Option<G
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
+    use std::thread;
     use std::time::{Duration, Instant};
 
     use rstest::rstest;
@@ -73,6 +74,31 @@ mod tests {
             (
                 vec![exited(1), GuardWake::WatchError("synthetic".to_owned())],
                 true,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn collects_notifications_that_arrive_during_the_interval() {
+        const GUARD: Duration = Duration::from_secs(5);
+        // With no buffer, a send succeeds only if the notification is received.
+        let (sender, receiver) = mpsc::sync_channel(0);
+        let later = thread::spawn(move || {
+            sender.send(exited(1)).expect("wake should be sent");
+            sender.send(exited(2)).is_ok()
+        });
+
+        // The sender goes away after the second send, which ends the interval early.
+        let result = receive_wakes(&receiver, GUARD, Instant::now() + GUARD)
+            .map_err(|error| error.to_string());
+        drop(receiver);
+        let second_received = later.join().expect("sender thread should finish");
+
+        assert_eq!(
+            (second_received, result),
+            (
+                true,
+                Err("update guard event channel disconnected".to_owned())
             ),
         );
     }
