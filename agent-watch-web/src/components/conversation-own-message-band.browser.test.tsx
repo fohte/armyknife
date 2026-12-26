@@ -858,11 +858,11 @@ const third = '[data-message-id="third"]'
 const thirdBand = ['You · Jan 2, 2020 11:30', 'Third request']
 
 it.each([
-  { name: 'on the desktop', isMobile: false, underBand: 50 },
-  { name: 'on the iPhone', isMobile: true, underBand: 58 },
+  { name: 'on the desktop', isMobile: false, underBand: 50, atStart: 57 },
+  { name: 'on the iPhone', isMobile: true, underBand: 58, atStart: 47 },
 ])(
   'steps back one by one through consecutive messages $name',
-  async ({ isMobile, underBand }) => {
+  async ({ isMobile, underBand, atStart }) => {
     await render({
       isMobile,
       messages: consecutive,
@@ -895,9 +895,40 @@ it.each([
       atThird: { top: underBand, band: secondBand, highlighted: ['third'] },
       atSecond: { top: underBand, band: firstBand, highlighted: ['second'] },
       focused: true,
-      atFirst: { top: 14, band: null, highlighted: ['first'] },
+      atFirst: { top: atStart, band: null, highlighted: ['first'] },
       handedOver: true,
     })
+  },
+)
+
+it.each([
+  {
+    name: 'a reply comes before it',
+    shown: [
+      { type: 'assistant' as const, text: 'Earlier reply' },
+      ...consecutive,
+    ],
+    start: 0,
+  },
+  {
+    name: 'the start of the session is not loaded',
+    shown: consecutive,
+    start: 100,
+  },
+])(
+  'keeps your first message at the top edge when $name',
+  async ({ shown, start }) => {
+    await render({
+      messages: shown,
+      start,
+      ownMessageSource: listSource(shown, []),
+    })
+    await press(go)
+    await press(previousArrow)
+    await press(previousArrow)
+
+    const actual = () => ({ top: topOf(first), highlighted: highlighted() })
+    expect(actual()).toEqual({ top: 14, highlighted: ['first'] })
   },
 )
 
@@ -1776,11 +1807,11 @@ function page(start: number, end: number) {
 }
 
 it.each([
-  { name: 'on the desktop', isMobile: false, underBand: 50 },
-  { name: 'on the iPhone', isMobile: true, underBand: 58 },
+  { name: 'on the desktop', isMobile: false, underBand: 50, atStart: 57 },
+  { name: 'on the iPhone', isMobile: true, underBand: 58, atStart: 47 },
 ])(
   'steps back through messages that are not loaded $name',
-  async ({ isMobile, underBand }) => {
+  async ({ isMobile, underBand, atStart }) => {
     vi.stubGlobal('IntersectionObserver', undefined)
     vi.stubGlobal(
       'fetch',
@@ -1872,7 +1903,7 @@ it.each([
       thirdMove: { top: underBand, band: 'Second request' },
       secondMove: { top: underBand, band: 'First request' },
       forth: { top: underBand, band: 'Second request' },
-      firstMove: { top: 14, band: undefined },
+      firstMove: { top: atStart, band: undefined },
     })
   },
 )
