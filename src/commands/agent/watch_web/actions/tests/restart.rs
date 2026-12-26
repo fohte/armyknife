@@ -280,10 +280,15 @@ async fn restart_when_idle_does_not_wait_for_a_detached_crit_review(action_conte
 }
 
 #[rstest]
+#[case::stopped(SessionStatus::Stopped)]
+#[case::failed(SessionStatus::Failed)]
 #[tokio::test(start_paused = true)]
-async fn restart_when_idle_waits_ten_seconds_after_a_claude_stop(action_context: ActionContext) {
+async fn restart_when_idle_waits_ten_seconds_after_a_claude_turn(
+    #[case] status: SessionStatus,
+    action_context: ActionContext,
+) {
     let mut session = session("fixture-session");
-    session.status = SessionStatus::Stopped;
+    session.status = status;
     session.updated_at = chrono::Utc::now();
     action_context.save_session(&session);
     set_pending_restart(&action_context, true);
@@ -463,6 +468,7 @@ async fn restart_when_idle_restarts_a_paused_session_immediately(action_context:
 })])]
 #[tokio::test]
 async fn restart_when_idle_waits_for_the_codex_thread_to_be_idle(
+    #[values(SessionStatus::Stopped, SessionStatus::Failed)] status: SessionStatus,
     #[case] codex_idle: bool,
     #[case] expected_pending: bool,
     #[case] expected_calls: Vec<serde_json::Value>,
@@ -470,7 +476,7 @@ async fn restart_when_idle_waits_for_the_codex_thread_to_be_idle(
 ) {
     let mut session = session("fixture-session");
     session.engine = Engine::Codex;
-    session.status = SessionStatus::Stopped;
+    session.status = status;
     action_context.save_session(&session);
     set_pending_restart(&action_context, true);
     *action_context.runtime.codex_idle.lock().unwrap() = codex_idle;

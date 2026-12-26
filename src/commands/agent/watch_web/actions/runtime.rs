@@ -113,22 +113,18 @@ impl ActionRuntime for LiveActionRuntime {
                 return false;
             }
         };
-        match thread
+        let status = thread
             .pointer("/thread/status/type")
-            .and_then(serde_json::Value::as_str)
-        {
-            Some("idle") => true,
-            Some("active") => false,
-            status => {
-                tracing::warn!(
-                    event = "agent.watch_web.restart_when_idle.codex_thread_status_unknown",
-                    session_id,
-                    ?status,
-                    "could not verify Codex thread status before deferred restart"
-                );
-                false
-            }
-        }
+            .and_then(serde_json::Value::as_str);
+        super::restart_when_idle::codex_thread_status_is_idle(status).unwrap_or_else(|| {
+            tracing::warn!(
+                event = "agent.watch_web.restart_when_idle.codex_thread_status_unknown",
+                session_id,
+                ?status,
+                "could not verify Codex thread status before deferred restart"
+            );
+            false
+        })
     }
 
     fn codex_running_turn(&self, thread_id: &str) -> RunningTurn {
@@ -233,7 +229,7 @@ impl ActionRuntime for LiveActionRuntime {
             session,
             &super::super::session_restart::LiveHost,
             |current_session| {
-                if current_session.status == super::super::super::types::SessionStatus::Stopped
+                if super::super::session_restart::may_be_starting_turn(current_session.status)
                     && current_session.updated_at != expected_updated_at
                 {
                     return false;

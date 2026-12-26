@@ -261,7 +261,10 @@ async fn process_pending_inner(
         }
         return Ok(false);
     }
-    if !super::accepts_held_message_except_codex(&session) {
+    // Restarting pauses the session, which would release a held message despite the failed turn.
+    let failed_restart =
+        restart_pending && unsent.is_empty() && session.status == SessionStatus::Failed;
+    if !failed_restart && !super::accepts_held_message_except_codex(&session) {
         return Ok(false);
     }
 
