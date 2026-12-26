@@ -9,9 +9,7 @@ use indoc::formatdoc;
 
 use super::super::bg;
 use super::super::store;
-use super::super::types::{
-    AgentStatus, AgentWait, ObservedTarget, Session, SessionStatus, WaitTarget,
-};
+use super::super::types::{AgentStatus, AgentWait, ObservedTarget, Session, WaitTarget};
 use super::super::wait::{LiveSource, Lookup, Progress, StateSource, is_over};
 
 /// What a check found out about one session.
@@ -24,21 +22,11 @@ pub(super) enum Checked {
     NotWaiting,
 }
 
-/// The status of `session` while it holds a wait it has not been told is over,
-/// whether or not it is stopped on it.
-pub(super) fn unnotified_wait(session: &Session) -> Option<&AgentStatus> {
-    if session.archived_at.is_some() || session.status == SessionStatus::Ended {
-        return None;
-    }
-    session
-        .agent_status
-        .as_ref()
-        .filter(|status| status.wait.as_ref().is_some_and(|wait| !wait.notified))
-}
-
 /// The status of `session` if it is stopped on a wait it has not been told is over.
 pub(super) fn waiting_status(session: &Session) -> Option<&AgentStatus> {
-    unnotified_wait(session).filter(|_| session.has_turn_ended())
+    session
+        .unnotified_wait()
+        .filter(|_| session.has_turn_ended())
 }
 
 /// Checks every session that waits, and returns how many were found done waiting.
@@ -228,6 +216,7 @@ mod tests {
         FakeSource, changes_requested_pull_request, merge_target, observed, pull_request, query,
     };
     use super::*;
+    use crate::commands::agent::types::SessionStatus;
     use crate::infra::github::IssueOrPrState;
 
     const URL_2: &str = "https://github.com/example-org/sample/pull/2";

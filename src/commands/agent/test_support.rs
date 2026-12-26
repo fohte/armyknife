@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use chrono::{TimeZone, Utc};
 use rstest::fixture;
 
-use super::types::{Engine, Session, SessionStatus};
+use super::store;
+use super::types::{AgentStatus, AgentWait, Engine, Session, SessionStatus, WaitTarget};
 use crate::infra::tmux::{CommandFailedError, TmuxError};
 
 pub(super) type AgentCardState = (
@@ -230,5 +231,33 @@ pub(super) fn deferred_stop_delegate() -> Session {
         model: None,
         effort: None,
         persistent_skill: None,
+    }
+}
+
+/// A judge that notifies for any stopped delegate after `minutes` of quiet.
+pub(super) fn notify_after(
+    minutes: i64,
+) -> impl FnMut(&store::PendingDeferredStop) -> store::DeferredStopVerdict {
+    move |record| store::DeferredStopVerdict {
+        due: record.last_activity + chrono::TimeDelta::minutes(minutes),
+        outcome: if record.delegate.is_some() {
+            store::DeferredStopOutcome::Notify
+        } else {
+            store::DeferredStopOutcome::Discard
+        },
+    }
+}
+
+/// A status with a registered wait when `notified` is given, without one otherwise.
+pub(super) fn wait_status(kind: &str, notified: Option<bool>) -> AgentStatus {
+    AgentStatus {
+        kind: kind.to_string(),
+        note: "A fictional note.".to_string(),
+        set_at: None,
+        wait: notified.map(|notified| AgentWait {
+            targets: vec![WaitTarget::TqTask { number: 1 }],
+            observed: Vec::new(),
+            notified,
+        }),
     }
 }

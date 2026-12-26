@@ -53,8 +53,8 @@ pub(crate) use database::{
 };
 pub(crate) use database::{AgentTodo, TodoResolution};
 pub(crate) use database::{
-    DeferredStop, clear_deferred_stop, next_deferred_stop_due, record_deferred_stop,
-    take_mature_deferred_stops,
+    DeferredStop, DeferredStopOutcome, DeferredStopVerdict, PendingDeferredStop,
+    clear_deferred_stop, next_deferred_stop_due, record_deferred_stop, take_mature_deferred_stops,
 };
 pub(crate) use database::{WatchWebPromptHold, held_prompts};
 pub(crate) use database::{

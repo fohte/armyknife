@@ -48,11 +48,11 @@ Use [status-and-requests.md](status-and-requests.md) for creating and resolving 
 
 The unreported-stop and failed-stop templates apply to delegated sessions as defined above. The merge template follows a separate worktree-cleanup condition. Each template is optional; an omitted template disables its notification. Notifications use the peer delivery path, so a paused recipient may be resumed.
 
-| Setting                        | When it is sent                                                                                                                                                                                                                                                                                                                                                                               | Template values                  |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| `merge_notification`           | After a successfully removed worktree is confirmed to have a merged PR and a child session was tracked in that worktree. The PR URL must still be resolvable. Delivery failures do not prevent worktree removal.                                                                                                                                                                              | `{branch}`, `{pr_url}`           |
-| `unreported_stop_notification` | When a delegated child stops without having sent its parent a peer message newer than both its previous completed Stop check and the latest delivered message from its direct parent. If the Stop hook blocks or background work is pending, the check is deferred. The notification is skipped and any deferred stop is cleared when the child's configured agent status resolves to `done`. | `{session_id}`, `{last_message}` |
-| `failed_stop_notification`     | When a delegated turn fails: Claude Code’s `StopFailure` event or a failed Codex turn detected by sweep.                                                                                                                                                                                                                                                                                      | `{session_id}`, `{error}`        |
+| Setting                        | When it is sent                                                                                                                                                                                                                                                        | Template values                  |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| `merge_notification`           | After a successfully removed worktree is confirmed to have a merged PR and a child session was tracked in that worktree. The PR URL must still be resolvable. Delivery failures do not prevent worktree removal.                                                       | `{branch}`, `{pr_url}`           |
+| `unreported_stop_notification` | When a delegated child stops without having sent its parent a peer message newer than both its previous completed Stop check and the latest delivered message from its direct parent. [When it is sent](#unreported-stop-timing) depends on what the child stopped on. | `{session_id}`, `{last_message}` |
+| `failed_stop_notification`     | When a delegated turn fails: Claude Code’s `StopFailure` event or a failed Codex turn detected by sweep.                                                                                                                                                               | `{session_id}`, `{error}`        |
 
 For example, these templates keep each event distinct in the parent’s conversation:
 
@@ -81,6 +81,20 @@ The merge notification is triggered by the worktree cleanup paths after they con
 See [background-tasks.md](background-tasks.md) for background task lifecycle and output.
 
 For complete configuration definitions, see [`config-schema.json`](../config-schema.json).
+
+### Unreported stop timing
+
+The first matching row applies. The last activity is the later of the Stop and the child's last message to its parent.
+
+| State of the stopped child                                                                              | Notification                          |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| Its agent status resolves to `done`                                                                     | None, and any deferred one is cleared |
+| A crit or draft review is open, or a [wait target](status-and-requests.md#wait-targets) has not settled | None while this lasts                 |
+| A background command, including `a agent bg run`, or a subagent is pending                              | 2 hours after the last activity       |
+| Only other background or scheduled work, such as a monitor or a session cron, is pending                | 30 minutes after the last activity    |
+| Anything else, including a status set without wait targets                                              | At the Stop                           |
+
+`a agent sweep` sends the delayed ones. The sweep daemon looks at a waiting child again every 30 minutes, so a child that stays stopped after its wait ends is reported at the next look. Once pending work is no longer on record, the child is due 30 minutes after the last activity. A Stop that the Stop hook blocks is not checked.
 
 ## Return Codex subagent results
 
