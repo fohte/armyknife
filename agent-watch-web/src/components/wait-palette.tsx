@@ -4,6 +4,7 @@ import '#components/wait-palette-mobile.css'
 import { Search } from 'lucide-react'
 import { type RefObject, useEffect, useRef, useState } from 'react'
 
+import { isImeKey } from '#components/compose-keys'
 import { useFocusTrap } from '#components/use-focus-trap'
 import {
   waitCandidateDomId,
@@ -23,6 +24,13 @@ import type {
 import type { PullRequestCondition } from '#types'
 
 export type { WaitPaletteError } from '#components/wait-palette-types'
+
+const SCOPES = [
+  ['all', 'All'],
+  ['sessions', 'Sessions'],
+  ['tasks', 'tq tasks #'],
+  ['issues-and-prs', 'Issues and PRs'],
+] as const
 
 type WaitPaletteProps = {
   sessionTitle: string
@@ -188,6 +196,14 @@ export function WaitPalette({
     : selectedCandidates.length === 0
       ? 'Wait'
       : `Wait for ${String(selectedCandidates.length)}`
+  const selectScope = (value: WaitPaletteScope) => {
+    setScope(value)
+    setActiveCandidateWasNavigated(false)
+    onActiveCandidateChange?.(null)
+    if (value !== 'tasks' && query.trimStart().startsWith('#')) {
+      onQueryChange?.(query.replace(/^\s*#\s*/, ''))
+    }
+  }
   return (
     <div
       className="wait-palette-overlay"
@@ -222,6 +238,30 @@ export function WaitPalette({
               event.preventDefault()
               condition.focus()
             }
+            return
+          }
+          if (
+            event.key === 'Tab' &&
+            !event.shiftKey &&
+            !isMobile &&
+            event.target === searchRef.current
+          ) {
+            event.preventDefault()
+            const index = SCOPES.findIndex(([value]) => value === activeScope)
+            selectScope(SCOPES[(index + 1) % SCOPES.length]?.[0] ?? 'all')
+            return
+          }
+          const lastSelected = selectedCandidates.at(-1)
+          if (
+            event.key === 'Backspace' &&
+            event.target === searchRef.current &&
+            query === '' &&
+            !isImeKey(event) &&
+            !isSubmitting &&
+            lastSelected !== undefined
+          ) {
+            event.preventDefault()
+            onRemoveCandidate?.(lastSelected)
             return
           }
           if (
@@ -340,16 +380,9 @@ export function WaitPalette({
               </button>
             ) : null}
           </div>
-          {noTask ? null : (
+          {noTask || isMobile ? null : (
             <div aria-label="Filter candidates" className="wait-palette-tabs">
-              {(
-                [
-                  ['all', 'All'],
-                  ['sessions', 'Sessions'],
-                  ['tasks', 'tq tasks #'],
-                  ['issues-and-prs', 'Issues and PRs'],
-                ] as const
-              ).map(([value, label]) => (
+              {SCOPES.map(([value, label]) => (
                 <button
                   aria-pressed={activeScope === value}
                   className="wait-palette-tab"
@@ -359,15 +392,7 @@ export function WaitPalette({
                     event.preventDefault()
                   }}
                   onClick={() => {
-                    setScope(value)
-                    setActiveCandidateWasNavigated(false)
-                    onActiveCandidateChange?.(null)
-                    if (
-                      value !== 'tasks' &&
-                      query.trimStart().startsWith('#')
-                    ) {
-                      onQueryChange?.(query.replace(/^\s*#\s*/, ''))
-                    }
+                    selectScope(value)
                   }}
                 >
                   {label}
@@ -440,15 +465,25 @@ export function WaitPalette({
         ) : null}
         {noTask ? null : (
           <footer className="wait-palette-footer">
-            <div className="wait-palette-hints">
-              <span>
-                <kbd>Space</kbd> Add
-              </span>
-            </div>
+            {isMobile ? null : (
+              <div className="wait-palette-hints">
+                <span>
+                  <kbd>Space</kbd> Add
+                </span>
+                <span>
+                  <kbd>⌫</kbd> Remove
+                </span>
+                <span>
+                  <kbd>Tab</kbd> Scope
+                </span>
+              </div>
+            )}
             <div className="wait-palette-actions">
-              <span>
-                <kbd className="wait-palette-filter-hint"># tq task</kbd>
-              </span>
+              {isMobile ? null : (
+                <span>
+                  <kbd className="wait-palette-filter-hint"># tq task</kbd>
+                </span>
+              )}
               <button
                 className="wait-palette-wait"
                 disabled={waitButtonDisabled}
@@ -456,9 +491,7 @@ export function WaitPalette({
                 onClick={onWait}
               >
                 {waitButtonLabel}
-                {!isMobile && selectedCandidates.length > 0 ? (
-                  <kbd>⌘ ↵</kbd>
-                ) : null}
+                {isMobile ? null : <kbd>⌘↵</kbd>}
               </button>
             </div>
           </footer>

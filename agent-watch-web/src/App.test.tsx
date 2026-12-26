@@ -9121,7 +9121,7 @@ it('keeps WaitPalette open and disables Wait while saving', async () => {
   expect(snapshot()).toEqual({
     paletteOpen: true,
     waitButtonDisabled: true,
-    waitButtonLabel: 'Saving…⌘ ↵',
+    waitButtonLabel: 'Saving…⌘↵',
   })
 
   await act(async () => {

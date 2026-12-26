@@ -425,7 +425,7 @@ it('shows Wait and the empty state when nothing is selected', () => {
       container.querySelector('.wait-palette-summary')?.textContent ?? null,
   })
   expect(snapshot()).toEqual({
-    label: 'Wait',
+    label: 'Wait⌘↵',
     disabled: true,
     status: ['No candidates found.'],
     summary: null,
@@ -450,7 +450,7 @@ it('shows the selected conditions and the tq task receiving the blockers', () =>
       'Waits until PR #821 is merged and tq-713 is closed',
       'Saved on tq-713, so both of its sessions go to Later.',
     ],
-    label: 'Wait for 2⌘ ↵',
+    label: 'Wait for 2⌘↵',
     disabled: false,
   })
 })
@@ -527,7 +527,7 @@ it('summarizes the same blocker reference only once', () => {
       'Waits until tq-713 is closed',
       'Saved on tq-713, so both of its sessions go to Later.',
     ],
-    waitLabel: 'Wait for 2⌘ ↵',
+    waitLabel: 'Wait for 2⌘↵',
   })
 })
 
@@ -590,7 +590,7 @@ it('moves with arrow keys and toggles the active candidate with Space', () => {
     toggledCandidates: [
       { id: 'task-imaginary-plan', title: 'Outline a fictional feature' },
     ],
-    keyboardHints: ['Space Add'],
+    keyboardHints: ['Space Add', '⌫ Remove', 'Tab Scope'],
     filterHint: '# tq task',
     defaultPrevented: [true, true, false],
   })
@@ -857,6 +857,138 @@ it('keeps load and submission errors with the same copy distinct', () => {
     { type: 'submission', text: 'Could not complete the action.' },
   ])
 })
+
+it.each([
+  {
+    name: 'removes the last selected item on an empty search',
+    props: {},
+    composing: false,
+    expected: { removed: [task.id], defaultPrevented: true },
+  },
+  {
+    name: 'keeps the items while the search has text',
+    props: { query: 'imaginary' },
+    composing: false,
+    expected: { removed: [], defaultPrevented: false },
+  },
+  {
+    name: 'keeps the items during an IME composition',
+    props: {},
+    composing: true,
+    expected: { removed: [], defaultPrevented: false },
+  },
+  {
+    name: 'keeps the items while saving',
+    props: { isSubmitting: true },
+    composing: false,
+    expected: { removed: [], defaultPrevented: false },
+  },
+  {
+    name: 'does nothing when no item is selected',
+    props: { selectedCandidates: [] },
+    composing: false,
+    expected: { removed: [], defaultPrevented: false },
+  },
+])('Backspace $name', ({ props, composing, expected }) => {
+  const onRemoveCandidate = vi.fn<(candidate: WaitCandidate) => void>()
+  renderPalette({
+    selectedCandidates: [pullRequest, task],
+    onRemoveCandidate,
+    ...props,
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+
+  let event: KeyboardEvent | undefined
+  act(() => {
+    event = pressKey(input, 'Backspace', composing)
+  })
+
+  const snapshot = () => ({
+    removed: onRemoveCandidate.mock.calls.map(([candidate]) => candidate.id),
+    defaultPrevented: event?.defaultPrevented,
+  })
+  expect(snapshot()).toEqual(expected)
+})
+
+it.each([
+  { presses: 1, query: '', selected: 'Sessions', finalQuery: '' },
+  { presses: 4, query: '', selected: 'All', finalQuery: '' },
+  {
+    presses: 1,
+    query: '#imaginary',
+    selected: 'Issues and PRs',
+    finalQuery: 'imaginary',
+  },
+])(
+  'Tab pressed $presses times with the search "$query" selects $selected',
+  async ({ presses, query, selected, finalQuery }) => {
+    function ScopePalette() {
+      const [currentQuery, setQuery] = useState(query)
+      return (
+        <WaitPalette
+          sessionTitle="Prepare an imaginary announcement"
+          sessionTask={task}
+          linkedSessionCount={2}
+          candidates={[task, pullRequest]}
+          query={currentQuery}
+          onQueryChange={setQuery}
+        />
+      )
+    }
+    root = createRoot(container)
+    act(() => {
+      root?.render(<ScopePalette />)
+    })
+
+    await act(async () => {
+      await userEvent.keyboard('{Tab}'.repeat(presses))
+    })
+
+    const input = container.querySelector<HTMLInputElement>(
+      '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+    )
+    const snapshot = () => ({
+      selected: container.querySelector(
+        '.wait-palette-tab[aria-pressed="true"]',
+      )?.textContent,
+      query: input?.value,
+      inputFocused: document.activeElement === input,
+    })
+    expect(snapshot()).toEqual({
+      selected,
+      query: finalQuery,
+      inputFocused: true,
+    })
+  },
+)
+
+it.each([
+  {
+    isMobile: false,
+    expected: {
+      tabs: ['All', 'Sessions', 'tq tasks #', 'Issues and PRs'],
+      footer: 'Space Add⌫ RemoveTab Scope# tq taskWait for 1⌘↵',
+    },
+  },
+  { isMobile: true, expected: { tabs: [], footer: 'Wait for 1' } },
+])(
+  'shows the scope tabs and key hints only off iPhone (mobile=$isMobile)',
+  ({ isMobile, expected }) => {
+    renderPalette({ isMobile, selectedCandidates: [task] })
+
+    const snapshot = () => ({
+      tabs: Array.from(
+        container.querySelectorAll('.wait-palette-tab'),
+        (tab) => tab.textContent,
+      ),
+      footer: container.querySelector('.wait-palette-footer')?.textContent,
+    })
+    expect(snapshot()).toEqual(expected)
+  },
+)
 
 it.each([false, true])(
   'shows the no-task message without search or footer on mobile=%s',

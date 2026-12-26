@@ -128,7 +128,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const DesktopShowsRelatedAndRecentCandidates: Story = {
-  name: 'The desktop palette groups related and recent work',
+  name: 'The desktop palette groups related and recent work above the key hints',
 }
 
 export const DesktopShowsSelectedChips: Story = {
@@ -183,7 +183,7 @@ export const DesktopExplainsWaitRequiresLinkedTask: Story = {
 }
 
 export const IPhoneShowsTheWaitPicker: Story = {
-  name: 'The iPhone picker shows its session chip and related work',
+  name: 'The iPhone picker shows related work and a full-width Wait button without scope tabs or key hints',
   args: { isMobile: true },
   parameters: { viewport: { defaultViewport: 'mobile1' } },
   decorators: [

@@ -142,6 +142,7 @@
   cursor: pointer;
   font: inherit;
   font-size: 12.5px;
+  white-space: nowrap;
 }
 
 .command-palette-scopes button.is-active {

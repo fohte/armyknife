@@ -48,9 +48,9 @@ type Picked = {
 const SCOPES: Array<{ key: PaletteScope; label: string }> = [
   { key: 'all', label: 'All' },
   { key: 'sessions', label: 'Sessions' },
-  { key: 'tasks', label: 'tq tasks' },
-  { key: 'projects', label: 'Projects' },
-  { key: 'commands', label: 'Commands' },
+  { key: 'tasks', label: 'tq tasks #' },
+  { key: 'projects', label: 'Projects @' },
+  { key: 'commands', label: 'Commands >' },
 ]
 
 export function CommandPalette({
