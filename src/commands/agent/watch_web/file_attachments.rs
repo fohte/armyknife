@@ -15,12 +15,13 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use base64::Engine as _;
+use percent_encoding::utf8_percent_encode;
 use serde::Serialize;
 
 use super::super::file::{self, storage_root};
 use super::super::file_attachment_support::{
-    FilePreviewType, MAX_AGENT_FILE_BYTES, file_preview_type, image_format_from_bytes,
-    preview_type_from_mime, sanitize_basename,
+    FILE_NAME_ENCODED, FilePreviewType, MAX_AGENT_FILE_BYTES, file_preview_type,
+    image_format_from_bytes, preview_type_from_mime, sanitize_filename,
 };
 use super::super::store::{self, AgentFile};
 use super::super::types::{Engine, Session};
@@ -169,13 +170,8 @@ pub(super) fn transcript_chat_file(
     index: usize,
     path: &str,
 ) -> ChatFile {
+    let name = sanitize_filename(path);
     let path = Path::new(path);
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(sanitize_basename)
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "download".to_owned());
     let (available, size, preview_type) = match inspect_transcript_file(path) {
         Ok(Some((size, preview_type))) => (true, size, preview_type),
         Ok(None) => (false, 0, FilePreviewType::Download),
@@ -301,15 +297,7 @@ async fn get_transcript_file(
         }
     };
     match file {
-        Some((path, bytes)) => {
-            let name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .map(sanitize_basename)
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| "download".to_owned());
-            file_response(&name, &bytes, headers.get(RANGE))
-        }
+        Some((path, bytes)) => file_response(&path.to_string_lossy(), &bytes, headers.get(RANGE)),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -451,10 +439,11 @@ fn file_response(name: &str, bytes: &[u8], range: Option<&HeaderValue>) -> Respo
         preview_type,
         FilePreviewType::Html | FilePreviewType::Download
     );
-    let safe_name = sanitize_basename(name);
+    let safe_name = sanitize_filename(name);
     let disposition = format!(
-        "{}; filename=\"{safe_name}\"",
-        if inline { "inline" } else { "attachment" }
+        "{}; filename*=UTF-8''{}",
+        if inline { "inline" } else { "attachment" },
+        utf8_percent_encode(&safe_name, FILE_NAME_ENCODED)
     );
     let is_seekable = matches!(
         preview_type,
@@ -776,7 +765,7 @@ mod tests {
             (
                 StatusCode::PARTIAL_CONTENT,
                 Some("video/mp4".parse().unwrap()),
-                Some("inline; filename=\"clip.mp4\"".parse().unwrap()),
+                Some("inline; filename*=UTF-8''clip.mp4".parse().unwrap()),
                 Some("bytes".parse().unwrap()),
                 Some("bytes 4-7/12".parse().unwrap()),
                 Some("4".parse().unwrap()),
@@ -810,7 +799,11 @@ mod tests {
             (
                 StatusCode::OK,
                 Some("application/octet-stream".parse().unwrap()),
-                Some("attachment; filename=\"document.html\"".parse().unwrap()),
+                Some(
+                    "attachment; filename*=UTF-8''document.html"
+                        .parse()
+                        .unwrap()
+                ),
                 Some("nosniff".parse().unwrap()),
             )
         );
@@ -1000,19 +993,19 @@ mod tests {
             (
                 StatusCode::OK,
                 Some("application/octet-stream".to_owned()),
-                Some("attachment; filename=\"sample-report.pdf\"".to_owned()),
+                Some("attachment; filename*=UTF-8''sample-report.pdf".to_owned()),
                 "fixture report".to_owned(),
                 StatusCode::NOT_FOUND
             )
         );
     }
 
-    #[tokio::test]
-    async fn serves_only_files_listed_by_the_session_send_user_file_tool_use() {
-        let directory = TempDir::new().unwrap();
-        let transcript_path = directory.path().join("conversation.jsonl");
-        let image_path = directory.path().join("sample.png");
-        std::fs::write(&image_path, [137, 80, 78, 71, 13, 10, 26, 10]).unwrap();
+    /// Routes for a session whose transcript sends `file_path` with `SendUserFile`.
+    fn send_user_file_app(
+        directory: &std::path::Path,
+        file_path: &std::path::Path,
+    ) -> axum::Router {
+        let transcript_path = directory.join("conversation.jsonl");
         std::fs::write(
             &transcript_path,
             serde_json::json!({
@@ -1022,7 +1015,7 @@ mod tests {
                         "type": "tool_use",
                         "id": "fixture-tool-use",
                         "name": "SendUserFile",
-                        "input": { "files": [image_path.to_string_lossy()] }
+                        "input": { "files": [file_path.to_string_lossy()] }
                     }]
                 }
             })
@@ -1038,13 +1031,146 @@ mod tests {
             "transcript_path": transcript_path
         }))
         .unwrap();
-        let app = routes_with(
+        routes_with(
             move |requested_session| {
                 Ok((requested_session == "fixture-session").then(|| session.clone()))
             },
             |_, _| Ok(None),
-            directory.path().to_path_buf(),
+            directory.to_path_buf(),
+        )
+    }
+
+    async fn get_file(app: axum::Router, uri: &str) -> (StatusCode, Option<String>, String) {
+        let response = app
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let content_disposition = response
+            .headers()
+            .get(axum::http::header::CONTENT_DISPOSITION)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let body = to_bytes(response.into_body(), MAX_FILE_BYTES as usize)
+            .await
+            .unwrap();
+        (
+            status,
+            content_disposition,
+            String::from_utf8(body.to_vec()).unwrap(),
+        )
+    }
+
+    #[rstest]
+    #[case::japanese_name(
+        "見本 (1).csv",
+        "見本 (1).csv",
+        FilePreviewType::Text,
+        "inline; filename*=UTF-8''%E8%A6%8B%E6%9C%AC%20%281%29.csv"
+    )]
+    #[case::japanese_html(
+        "見本.html",
+        "見本.html",
+        FilePreviewType::Html,
+        "attachment; filename*=UTF-8''%E8%A6%8B%E6%9C%AC.html"
+    )]
+    #[case::newline_and_quote(
+        "a\n\"b\".txt",
+        "a__b_.txt",
+        FilePreviewType::Text,
+        "inline; filename*=UTF-8''a__b_.txt"
+    )]
+    #[case::nothing_left_of_the_name(
+        "...",
+        "attachment",
+        FilePreviewType::Download,
+        "attachment; filename*=UTF-8''attachment"
+    )]
+    #[tokio::test]
+    async fn serves_a_sent_file_under_its_sanitized_name(
+        #[case] file_name: &str,
+        #[case] expected_name: &str,
+        #[case] expected_preview_type: FilePreviewType,
+        #[case] expected_disposition: &str,
+    ) {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join(file_name);
+        std::fs::write(&path, "sample content").unwrap();
+        let card = transcript_chat_file(
+            "fixture-session",
+            "fixture-tool-use",
+            0,
+            path.to_str().unwrap(),
         );
+        let app = send_user_file_app(directory.path(), &path);
+
+        let response = get_file(app, card.source.strip_prefix("/api").unwrap()).await;
+
+        assert_eq!(
+            (card, response),
+            (
+                ChatFile {
+                    name: expected_name.to_owned(),
+                    source: format!(
+                        "/api/sessions/fixture-session/transcript-files/{}/0",
+                        encode_tool_use_id("fixture-tool-use")
+                    ),
+                    size: "sample content".len(),
+                    is_image: false,
+                    preview_type: expected_preview_type,
+                    available: true,
+                },
+                (
+                    StatusCode::OK,
+                    Some(expected_disposition.to_owned()),
+                    "sample content".to_owned(),
+                ),
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn serves_the_stored_file_when_the_record_name_points_outside_storage() {
+        let storage = TempDir::new().unwrap();
+        let session_id = "fixture-session";
+        let file = AgentFile {
+            id: uuid::Uuid::new_v4().to_string(),
+            position: 0,
+            name: "../outside.txt".to_owned(),
+            caption: None,
+            mime_type: None,
+            size: b"stored content".len() as i64,
+            created_at: Utc::now(),
+        };
+        let session_storage =
+            crate::commands::agent::file::session_directory(storage.path(), session_id).unwrap();
+        std::fs::write(session_storage.join(&file.id), "stored content").unwrap();
+        std::fs::write(session_storage.join(&file.name), "outside content").unwrap();
+        let uri = format!("/sessions/{session_id}/files/{}", file.id);
+        let app = routes_with(
+            |_| Ok(None),
+            move |_, _| Ok(Some(file.clone())),
+            storage.path().to_path_buf(),
+        );
+
+        let actual = get_file(app, &uri).await;
+
+        assert_eq!(
+            actual,
+            (
+                StatusCode::OK,
+                Some("inline; filename*=UTF-8''outside.txt".to_owned()),
+                "stored content".to_owned(),
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn serves_only_files_listed_by_the_session_send_user_file_tool_use() {
+        let directory = TempDir::new().unwrap();
+        let image_path = directory.path().join("sample.png");
+        std::fs::write(&image_path, [137, 80, 78, 71, 13, 10, 26, 10]).unwrap();
+        let app = send_user_file_app(directory.path(), &image_path);
         let source = format!(
             "/sessions/fixture-session/transcript-files/{}/0",
             encode_tool_use_id("fixture-tool-use")

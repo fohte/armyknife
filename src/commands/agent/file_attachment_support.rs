@@ -3,6 +3,7 @@ use std::io::Read;
 use std::path::Path;
 
 use anyhow::Result;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC};
 
 pub(crate) const MAX_AGENT_FILE_BYTES: u64 = 10 * 1024 * 1024;
 pub(crate) const FILE_TYPE_PREFIX_BYTES: usize = 64 * 1024;
@@ -306,8 +307,15 @@ fn is_text_file_name(name: &str) -> bool {
 
 const MAX_UPLOADED_NAME_BYTES: usize = 180;
 
-/// The name a file uploaded from the browser is saved under. It returns its own results unchanged,
-/// which the image route relies on to recognize saved names.
+// Saved names keep characters that would break a URL, a Markdown link, or a header value.
+pub(crate) const FILE_NAME_ENCODED: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// The name of a file uploaded from the browser or sent by an agent. It returns its own results
+/// unchanged, which the image route relies on to recognize saved names.
 pub(crate) fn sanitize_filename(name: &str) -> String {
     let basename = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let replaced: String = basename.chars().map(uploaded_name_character).collect();
@@ -354,26 +362,6 @@ fn truncate_uploaded_name(name: &str) -> String {
         }
     }
     trim_uploaded_name(&name[..name.floor_char_boundary(MAX_UPLOADED_NAME_BYTES)]).to_owned()
-}
-
-pub(crate) fn sanitize_basename(name: &str) -> String {
-    let sanitized: String = name
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_') {
-                character
-            } else {
-                '_'
-            }
-        })
-        .take(180)
-        .collect();
-    let sanitized = sanitized.trim_matches('.');
-    if sanitized.is_empty() {
-        "attachment".to_owned()
-    } else {
-        sanitized.to_owned()
-    }
 }
 
 #[cfg(test)]
