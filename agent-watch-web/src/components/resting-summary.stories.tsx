@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { spyOn } from 'storybook/test'
 
 import { RestingSummary } from '#components/conversation-status-band-resting'
 
@@ -17,10 +16,13 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+// Not `spyOn`: Storybook reads `Date.now` to log a spy call, which recurses.
 const clockAt = (hours: number, minutes: number) => () => {
-  spyOn(Date, 'now').mockReturnValue(
-    new Date(2030, 4, 2, hours, minutes).getTime(),
-  )
+  const { now } = Date
+  Date.now = () => new Date(2030, 4, 2, hours, minutes).getTime()
+  return () => {
+    Date.now = now
+  }
 }
 
 export const TheRestHasTimeLeft: Story = {

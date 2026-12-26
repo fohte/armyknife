@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { spyOn } from 'storybook/test'
 
 import { RestingDescription } from '#components/conversation-status-band-resting'
 
@@ -12,8 +11,13 @@ const meta = {
       until: new Date(2030, 4, 2, 14, 32).toISOString(),
     },
   },
+  // Not `spyOn`: Storybook reads `Date.now` to log a spy call, which recurses.
   beforeEach: () => {
-    spyOn(Date, 'now').mockReturnValue(new Date(2030, 4, 2, 14, 14).getTime())
+    const { now } = Date
+    Date.now = () => new Date(2030, 4, 2, 14, 14).getTime()
+    return () => {
+      Date.now = now
+    }
   },
 } satisfies Meta<typeof RestingDescription>
 

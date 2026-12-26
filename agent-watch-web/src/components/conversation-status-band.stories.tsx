@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { spyOn } from 'storybook/test'
 
 import { ConversationStatusBand } from '#components/conversation-status-band'
 import type { ConversationStatusBandState } from '#components/conversation-status-band-state'
@@ -92,8 +91,13 @@ const resting = {
       },
     },
   },
+  // Not `spyOn`: Storybook reads `Date.now` to log a spy call, which recurses.
   beforeEach: () => {
-    spyOn(Date, 'now').mockReturnValue(new Date(2030, 4, 2, 14, 14).getTime())
+    const { now } = Date
+    Date.now = () => new Date(2030, 4, 2, 14, 14).getTime()
+    return () => {
+      Date.now = now
+    }
   },
 }
 
