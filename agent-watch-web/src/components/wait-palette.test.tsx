@@ -1100,29 +1100,63 @@ it('adds the next unselected row on each Space after opening', () => {
   expect(snapshot()).toEqual(['tq-713', 'Review an imaginary plan'])
 })
 
-it('shows no active row after tapping a row twice on iPhone', () => {
+it('selects with the arrows and Space in a narrow window', () => {
+  const onToggleCandidate = vi.fn<(candidate: WaitCandidate) => void>()
   root = createRoot(container)
   act(() => {
-    root?.render(<InteractivePalette isMobile onToggleCandidate={() => {}} />)
+    root?.render(
+      <InteractivePalette isMobile onToggleCandidate={onToggleCandidate} />,
+    )
   })
-  const row = container.querySelector<HTMLElement>(
-    `[role="option"][data-candidate-id="${task.id}"]`,
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
   )
-  if (row === null) throw new Error('Task candidate was not rendered')
+  if (input === null) throw new Error('WaitPalette search was not rendered')
 
   act(() => {
-    row.click()
+    pressKey(input, 'ArrowDown')
   })
   act(() => {
-    row.click()
+    pressKey(input, ' ')
   })
 
-  const snapshot = () => ({
-    active: container.querySelectorAll('[data-active="true"]').length,
-    hints: container.querySelectorAll('.wait-palette-row-space').length,
-  })
-  expect(snapshot()).toEqual({ active: 0, hints: 0 })
+  expect(
+    onToggleCandidate.mock.calls.map(([candidate]) => candidate.id),
+  ).toEqual([task.id])
 })
+
+it.each(['', 'imaginary'])(
+  'shows no active row after tapping a row twice on iPhone with the search "%s"',
+  (query) => {
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InteractivePalette
+          isMobile
+          query={query}
+          onToggleCandidate={() => {}}
+        />,
+      )
+    })
+    const row = container.querySelector<HTMLElement>(
+      `[role="option"][data-candidate-id="${task.id}"]`,
+    )
+    if (row === null) throw new Error('Task candidate was not rendered')
+
+    act(() => {
+      row.click()
+    })
+    act(() => {
+      row.click()
+    })
+
+    const snapshot = () => ({
+      active: container.querySelectorAll('[data-active="true"]').length,
+      hints: container.querySelectorAll('.wait-palette-row-space').length,
+    })
+    expect(snapshot()).toEqual({ active: 0, hints: 0 })
+  },
+)
 
 it.each(['.wait-palette-chip-remove', '.wait-condition-trigger'])(
   'leaves Tab and Backspace alone while %s is focused',

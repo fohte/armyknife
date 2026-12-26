@@ -168,14 +168,16 @@ export function WaitPalette({
     .flatMap(({ candidates: groupCandidates }) => groupCandidates)
     .filter((candidate) => candidate.disabled !== true)
   // With an empty search, Space has to work before any arrow key is pressed.
-  // iPhone shows no active row.
-  const shownActiveCandidateId = isMobile
-    ? null
-    : searching || activeCandidateWasNavigated
+  // The mobile layout also covers narrow desktop windows, so a row moved with
+  // the arrows still shows there, while a tapped one does not.
+  const shownActiveCandidateId =
+    activeCandidateWasNavigated || (searching && !isMobile)
       ? (keyboardCandidates.find(({ id }) => id === activeCandidateId)?.id ??
         null)
-      : (keyboardCandidates.find(({ id }) => !selectedIds.includes(id))?.id ??
-        null)
+      : isMobile
+        ? null
+        : (keyboardCandidates.find(({ id }) => !selectedIds.includes(id))?.id ??
+          null)
   useEffect(() => {
     if (shownActiveCandidateId === null) return
     const activeRow = dialogRef.current?.querySelector<HTMLElement>(

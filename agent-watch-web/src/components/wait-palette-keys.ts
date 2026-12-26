@@ -93,7 +93,6 @@ export function handleWaitPaletteKeyDown(
   if (
     inSearch &&
     (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
-    !isMobile &&
     !isSubmitting &&
     keyboardCandidates.length > 0
   ) {
