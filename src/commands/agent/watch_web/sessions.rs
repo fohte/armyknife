@@ -2287,18 +2287,28 @@ mod tests {
     }
 
     #[rstest]
-    #[case::explicit(true, false, true, "enabled", None)]
-    #[case::inherited(false, true, true, "inherited", Some("parent-session"))]
-    #[case::disabled(false, false, true, "disabled", None)]
-    #[case::repository_disabled(true, false, false, "repo_disabled", None)]
+    #[case::explicit(true, false, true, serde_json::json!({ "mode": "enabled" }))]
+    #[case::explicit_under_an_enabled_parent(
+        true,
+        true,
+        true,
+        serde_json::json!({ "mode": "enabled", "parentTitle": "Parent title" })
+    )]
+    #[case::inherited(
+        false,
+        true,
+        true,
+        serde_json::json!({ "mode": "inherited", "parentTitle": "Parent title" })
+    )]
+    #[case::disabled(false, false, true, serde_json::json!({ "mode": "disabled" }))]
+    #[case::repository_disabled(true, false, false, serde_json::json!({ "mode": "repo_disabled" }))]
     #[tokio::test]
     async fn sessions_feed_reports_vibe_state(
         mut source: TestSessionSource,
         #[case] explicit: bool,
         #[case] launched_with_vibe: bool,
         #[case] repo_vibe_allowed: bool,
-        #[case] expected_mode: &str,
-        #[case] expected_ancestor: Option<&str>,
+        #[case] vibe_mode: serde_json::Value,
     ) {
         source.vibe_config = Arc::new(if repo_vibe_allowed {
             serde_yaml::from_str(indoc::indoc! {"
@@ -2315,6 +2325,7 @@ mod tests {
         source.sessions[0].status = SessionStatus::Running;
         source.all_sessions[0] = source.sessions[0].clone();
         source.all_sessions[1].vibe_enabled = true;
+        source.all_sessions[1].label = Some("Parent title".to_string());
         source.web_states[0].later_until = None;
         let mut expected = expected_response(
             "in_progress",
@@ -2336,10 +2347,6 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        let mut vibe_mode = serde_json::json!({ "mode": expected_mode });
-        if let Some(ancestor_session_id) = expected_ancestor {
-            vibe_mode["ancestorSessionId"] = serde_json::json!(ancestor_session_id);
-        }
         expected["sessions"][0]["vibeMode"] = vibe_mode;
         expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
@@ -2415,6 +2422,7 @@ mod tests {
         source.all_sessions[0] = source.sessions[0].clone();
         let mut archived_ancestor = source.all_sessions.remove(1);
         archived_ancestor.vibe_enabled = true;
+        archived_ancestor.label = Some("Parent title".to_string());
         archived_ancestor.archived_at = Some(Utc.timestamp_opt(900, 0).unwrap());
         source
             .archived_ancestors
@@ -2443,7 +2451,7 @@ mod tests {
         );
         expected["sessions"][0]["vibeMode"] = serde_json::json!({
             "mode": "inherited",
-            "ancestorSessionId": "parent-session",
+            "parentTitle": "Parent title",
         });
         expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
@@ -3161,15 +3169,26 @@ mod tests {
     }
 
     #[rstest]
-    #[case::enabled(true, false, "enabled", None)]
-    #[case::inherited(false, true, "inherited", Some("parent-session"))]
+    #[case::enabled(true, false, false, serde_json::json!({ "mode": "enabled" }))]
+    #[case::enabled_under_an_enabled_parent(
+        true,
+        true,
+        true,
+        serde_json::json!({ "mode": "enabled", "parentTitle": "Parent title" })
+    )]
+    #[case::inherited(
+        false,
+        true,
+        true,
+        serde_json::json!({ "mode": "inherited", "parentTitle": "Parent title" })
+    )]
     #[tokio::test]
     async fn session_tree_route_reports_vibe_state(
         mut source: TestSessionSource,
         #[case] vibe_enabled: bool,
         #[case] launched_with_vibe: bool,
-        #[case] expected_mode: &str,
-        #[case] expected_ancestor: Option<&str>,
+        #[case] parent_vibe_enabled: bool,
+        #[case] expected_vibe_mode: serde_json::Value,
     ) {
         source.vibe_config = Arc::new(
             serde_yaml::from_str(indoc::indoc! {"
@@ -3182,13 +3201,10 @@ mod tests {
         source.sessions[0].vibe_enabled = vibe_enabled;
         source.sessions[0].launched_with_vibe = launched_with_vibe;
         source.all_sessions[0] = source.sessions[0].clone();
-        source.all_sessions[1].vibe_enabled = expected_ancestor.is_some();
+        source.all_sessions[1].vibe_enabled = parent_vibe_enabled;
+        source.all_sessions[1].label = Some("Parent title".to_string());
 
         let (status, tree) = session_tree_response(source, "child-session").await;
-        let mut expected_vibe_mode = serde_json::json!({ "mode": expected_mode });
-        if let Some(ancestor_session_id) = expected_ancestor {
-            expected_vibe_mode["ancestorSessionId"] = serde_json::json!(ancestor_session_id);
-        }
 
         assert_eq!(
             (status, tree),

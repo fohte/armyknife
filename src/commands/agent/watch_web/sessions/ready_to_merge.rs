@@ -47,7 +47,10 @@ pub(super) fn ready_to_merge_sessions<'a>(
                 session.created_at,
                 session.session_id.as_str(),
             );
-            let is_vibe = matches!(vibe_mode, VibeState::Enabled | VibeState::Inherited { .. });
+            let is_vibe = matches!(
+                vibe_mode,
+                VibeState::Enabled { .. } | VibeState::Inherited { .. }
+            );
             let best = chosen.entry(id).or_insert((rank, is_vibe));
             if rank < best.0 {
                 *best = (rank, is_vibe);
@@ -140,18 +143,18 @@ mod tests {
         None
     )]
     #[case::chosen_session_in_vibe(
-        vec![vibe(VibeState::Enabled, candidate("older", 1)), candidate("newer", 2)],
+        vec![vibe(VibeState::Enabled { parent_title: None }, candidate("older", 1)), candidate("newer", 2)],
         None
     )]
     #[case::chosen_session_inherits_vibe(
         vec![vibe(
-            VibeState::Inherited { ancestor_session_id: "parent".to_string() },
+            VibeState::Inherited { parent_title: "parent".to_string() },
             candidate("older", 1),
         )],
         None
     )]
     #[case::other_session_in_vibe(
-        vec![candidate("older", 1), vibe(VibeState::Enabled, candidate("newer", 2))],
+        vec![candidate("older", 1), vibe(VibeState::Enabled { parent_title: None }, candidate("newer", 2))],
         Some("older")
     )]
     #[case::repository_disables_vibe(

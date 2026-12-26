@@ -5974,18 +5974,30 @@ mod tests {
     }
 
     #[rstest]
-    #[case::explicit(true, false, false, true, "enabled", None)]
-    #[case::inherited(false, true, true, true, "inherited", Some("fixture-parent"))]
-    #[case::disabled(false, false, true, true, "disabled", None)]
-    #[case::repository_disabled(true, false, false, false, "repo_disabled", None)]
+    #[case::explicit(true, false, false, true, json!({ "mode": "enabled" }))]
+    #[case::explicit_under_an_enabled_parent(
+        true,
+        true,
+        true,
+        true,
+        json!({ "mode": "enabled", "parentTitle": "Parent title" })
+    )]
+    #[case::inherited(
+        false,
+        true,
+        true,
+        true,
+        json!({ "mode": "inherited", "parentTitle": "Parent title" })
+    )]
+    #[case::disabled(false, false, true, true, json!({ "mode": "disabled" }))]
+    #[case::repository_disabled(true, false, false, false, json!({ "mode": "repo_disabled" }))]
     #[tokio::test]
     async fn messages_route_includes_vibe_state(
         #[case] explicit: bool,
         #[case] launched_with_vibe: bool,
         #[case] has_parent: bool,
         #[case] repo_vibe_allowed: bool,
-        #[case] expected_mode: &str,
-        #[case] expected_ancestor: Option<&str>,
+        #[case] vibe_mode: serde_json::Value,
     ) {
         let mut session = stored_session();
         session.vibe_enabled = explicit;
@@ -5994,6 +6006,7 @@ mod tests {
             session.ancestor_session_ids = vec!["fixture-parent".to_string()];
             let mut parent = stored_session();
             parent.session_id = "fixture-parent".to_string();
+            parent.label = Some("Parent title".to_string());
             parent.vibe_enabled = true;
             Some(parent)
         } else {
@@ -6028,11 +6041,6 @@ mod tests {
             |_| Ok(None),
             loaders,
         );
-        let mut vibe_mode = json!({ "mode": expected_mode });
-        if let Some(ancestor_session_id) = expected_ancestor {
-            vibe_mode["ancestorSessionId"] = json!(ancestor_session_id);
-        }
-
         assert_eq!(
             message_response(&router).await,
             (

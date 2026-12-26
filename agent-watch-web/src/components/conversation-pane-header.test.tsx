@@ -1113,7 +1113,7 @@ it('opens the inherited vibe sheet from the first mobile menu item', async () =>
     vi.fn(() => Promise.resolve(true)),
     {
       ...session,
-      vibeMode: { mode: 'inherited', ancestorSessionId: 'fixture-parent' },
+      vibeMode: { mode: 'inherited', parentTitle: 'Fixture parent' },
     },
   )
   await act(async () => {
@@ -1139,7 +1139,7 @@ it('opens the inherited vibe sheet from the first mobile menu item', async () =>
   expect(snapshot()).toEqual({
     firstItem: 'Vibe modeOn · inherited',
     menuClosed: true,
-    sheetTitle: 'Vibe on · inherited',
+    sheetTitle: 'Vibe mode is on · inherited',
     preview: null,
   })
 })

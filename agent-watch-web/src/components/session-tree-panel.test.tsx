@@ -42,7 +42,7 @@ const sessions: SessionTreeNode[] = [
       priority: null,
     },
     repo: 'sample/other-repo',
-    vibeMode: { mode: 'inherited', ancestorSessionId: 'root' },
+    vibeMode: { mode: 'inherited', parentTitle: 'Root session' },
     pullRequest: null,
   },
   {

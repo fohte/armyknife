@@ -15,8 +15,14 @@ use crate::shared::env_var::EnvVars;
     rename_all_fields = "camelCase"
 )]
 pub(crate) enum VibeState {
-    Enabled,
-    Inherited { ancestor_session_id: String },
+    Enabled {
+        /// Set when an ancestor would keep vibe mode on after this session turns it off.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parent_title: Option<String>,
+    },
+    Inherited {
+        parent_title: String,
+    },
     Disabled,
     RepoDisabled,
 }
@@ -28,42 +34,27 @@ pub(crate) struct VibeSettingChange {
     revision: String,
 }
 
-pub(crate) fn state_for(
-    session: &Session,
-    repo_identity: Option<(&str, &str)>,
-    config: &Config,
-    ancestors: &[Session],
-) -> VibeState {
-    if !repo_vibe_allowed(repo_identity, config) {
-        return VibeState::RepoDisabled;
-    }
-    if session.vibe_enabled {
-        return VibeState::Enabled;
-    }
-    inherited_vibe_ancestor(session, ancestors)
-        .map(|ancestor_session_id| VibeState::Inherited {
-            ancestor_session_id: ancestor_session_id.to_string(),
-        })
-        .unwrap_or(VibeState::Disabled)
-}
-
 pub(crate) fn state_for_with_ancestor_loader(
     session: &Session,
     repo_identity: Option<(&str, &str)>,
     config: &Config,
     load_ancestor: impl FnMut(&str) -> Result<Option<Session>>,
+    ancestor_title: impl Fn(&Session) -> String,
 ) -> Result<VibeState> {
     if !repo_vibe_allowed(repo_identity, config) {
         return Ok(VibeState::RepoDisabled);
     }
+    let ancestor = inherited_vibe_ancestor_from(session, load_ancestor);
     if session.vibe_enabled {
-        return Ok(VibeState::Enabled);
+        // The session's own setting decides the mode, so an unreadable ancestor must not fail it.
+        let parent_title = ancestor.ok().flatten().as_ref().map(ancestor_title);
+        return Ok(VibeState::Enabled { parent_title });
     }
-    let Some(ancestor_session_id) = inherited_vibe_ancestor_from(session, load_ancestor)? else {
-        return Ok(VibeState::Disabled);
-    };
-    Ok(VibeState::Inherited {
-        ancestor_session_id,
+    Ok(match ancestor? {
+        Some(ancestor) => VibeState::Inherited {
+            parent_title: ancestor_title(&ancestor),
+        },
+        None => VibeState::Disabled,
     })
 }
 
@@ -71,30 +62,10 @@ fn repo_vibe_allowed(repo_identity: Option<(&str, &str)>, config: &Config) -> bo
     repo_identity.is_some_and(|(owner, repo)| config.is_vibe_allowed_for_repo(owner, repo))
 }
 
-pub(crate) fn inherited_vibe_ancestor<'a>(
-    session: &Session,
-    ancestors: &'a [Session],
-) -> Option<&'a str> {
-    if !session.launched_with_vibe {
-        return None;
-    }
-
-    session
-        .ancestor_session_ids
-        .iter()
-        .rev()
-        .find_map(|ancestor_id| {
-            ancestors
-                .iter()
-                .find(|ancestor| ancestor.session_id == *ancestor_id && ancestor.vibe_enabled)
-                .map(|ancestor| ancestor.session_id.as_str())
-        })
-}
-
 pub(crate) fn inherited_vibe_ancestor_from(
     session: &Session,
     mut load_ancestor: impl FnMut(&str) -> Result<Option<Session>>,
-) -> Result<Option<String>> {
+) -> Result<Option<Session>> {
     if !session.launched_with_vibe {
         return Ok(None);
     }
@@ -111,8 +82,11 @@ pub(crate) fn inherited_vibe_ancestor_from(
             }
             Err(error) => return Err(error),
         };
-        if ancestor.is_some_and(|ancestor| ancestor.vibe_enabled) {
-            return Ok(Some(ancestor_session_id.clone()));
+        if ancestor
+            .as_ref()
+            .is_some_and(|ancestor| ancestor.vibe_enabled)
+        {
+            return Ok(ancestor);
         }
     }
 
@@ -433,8 +407,10 @@ mod tests {
     }
 
     #[rstest]
-    #[case::explicit(true, false, false, true, true, VibeState::Enabled)]
-    #[case::inherited(false, true, true, true, true, VibeState::Inherited { ancestor_session_id: "fixture-parent".to_string() })]
+    #[case::explicit(true, false, false, true, true, VibeState::Enabled { parent_title: None })]
+    #[case::explicit_with_enabled_ancestor(true, true, true, true, true, VibeState::Enabled { parent_title: Some("title of fixture-parent".to_string()) })]
+    #[case::explicit_without_inheritance(true, false, true, true, true, VibeState::Enabled { parent_title: None })]
+    #[case::inherited(false, true, true, true, true, VibeState::Inherited { parent_title: "title of fixture-parent".to_string() })]
     #[case::disabled(false, false, true, true, true, VibeState::Disabled)]
     #[case::repository_unknown(true, false, false, false, true, VibeState::RepoDisabled)]
     #[case::repository_disallowed(true, false, false, true, false, VibeState::RepoDisabled)]
@@ -459,17 +435,20 @@ mod tests {
         };
         let mut current_session = session("fixture-session", &[], explicit);
         current_session.launched_with_vibe = launched_with_vibe;
-        let mut ancestors = Vec::new();
         if has_enabled_ancestor {
             current_session.ancestor_session_ids = vec!["fixture-parent".to_string()];
-            let mut parent = session("fixture-parent", &[], true);
-            parent.vibe_enabled = true;
-            ancestors.push(parent);
         }
         let repo_identity = repo_identity_available.then_some(("example-org", "example-repo"));
 
         assert_eq!(
-            state_for(&current_session, repo_identity, &config, &ancestors),
+            state_for_with_ancestor_loader(
+                &current_session,
+                repo_identity,
+                &config,
+                |id| Ok(Some(session(id, &[], true))),
+                |ancestor| format!("title of {}", ancestor.session_id),
+            )
+            .unwrap(),
             expected,
         );
     }

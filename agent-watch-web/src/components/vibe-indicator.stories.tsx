@@ -24,7 +24,7 @@ export const Enabled: Story = {
 
 export const Inherited: Story = {
   name: 'The inherited session shows an outlined lightning bolt',
-  args: { mode: { mode: 'inherited', ancestorSessionId: 'sample-parent' } },
+  args: { mode: { mode: 'inherited', parentTitle: 'Sample parent' } },
 }
 
 export const Disabled: Story = {

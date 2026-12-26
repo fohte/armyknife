@@ -84,13 +84,25 @@ async fn enabling_vibe_updates_session_and_sends_a_queued_prompt(action_context:
     true,
     WatchWebActionEventKind::VibeModeOn,
     "Vibe mode turned on",
-    "<armyknife-vibe-mode-on>watch-web からユーザーが vibe mode を on にしました。</armyknife-vibe-mode-on>"
+    "<armyknife-vibe-mode-on>watch-web からユーザーが vibe mode を on にしました。</armyknife-vibe-mode-on>",
+    false,
+    json!({ "mode": "enabled" })
+)]
+#[case::enabling_under_an_enabled_parent(
+    true,
+    WatchWebActionEventKind::VibeModeOn,
+    "Vibe mode turned on",
+    "<armyknife-vibe-mode-on>watch-web からユーザーが vibe mode を on にしました。</armyknife-vibe-mode-on>",
+    true,
+    json!({ "mode": "enabled", "parentTitle": "Parent title" })
 )]
 #[case::disabling(
     false,
     WatchWebActionEventKind::VibeModeOff,
     "Vibe mode turned off",
-    "<armyknife-vibe-mode-off>watch-web からユーザーが vibe mode を off にしました。祖先セッションから引き継いでいる場合、vibe mode は引き続き有効です。</armyknife-vibe-mode-off>"
+    "<armyknife-vibe-mode-off>watch-web からユーザーが vibe mode を off にしました。祖先セッションから引き継いでいる場合、vibe mode は引き続き有効です。</armyknife-vibe-mode-off>",
+    true,
+    json!({ "mode": "inherited", "parentTitle": "Parent title" })
 )]
 #[tokio::test]
 async fn codex_vibe_notifications_record_the_kind_and_normalized_event_text(
@@ -99,11 +111,14 @@ async fn codex_vibe_notifications_record_the_kind_and_normalized_event_text(
     #[case] action_event_kind: WatchWebActionEventKind,
     #[case] expected_event_text: &str,
     #[case] expected_wire_content: &str,
+    #[case] has_enabled_parent: bool,
+    #[case] expected_vibe_mode: serde_json::Value,
 ) {
     let mut target = session("fixture-session");
     target.engine = Engine::Codex;
-    if !enabled {
+    if has_enabled_parent {
         let mut parent = session("fixture-parent");
+        parent.label = Some("Parent title".to_string());
         parent.vibe_enabled = true;
         action_context.save_session(&parent);
         target.launched_with_vibe = true;
@@ -128,12 +143,6 @@ async fn codex_vibe_notifications_record_the_kind_and_normalized_event_text(
         prompt.message_id = Some("<prompt-id>".to_owned());
         prompt.sent_at = Utc.with_ymd_and_hms(2026, 3, 14, 9, 26, 53).unwrap();
     }
-    let expected_vibe_mode = if enabled {
-        json!({ "mode": "enabled" })
-    } else {
-        json!({ "mode": "inherited", "ancestorSessionId": "fixture-parent" })
-    };
-
     assert_eq!(
         (
             response_snapshot(response, &action_context).await,
@@ -507,6 +516,7 @@ async fn enabling_vibe_is_rejected_when_repository_cannot_be_identified(
 #[tokio::test]
 async fn disabling_vibe_reports_inherited_ancestor_state(action_context: ActionContext) {
     let mut parent = session("fixture-parent");
+    parent.label = Some("Parent title".to_string());
     parent.vibe_enabled = true;
     action_context.save_session(&parent);
     let mut child = session("fixture-session");
@@ -538,7 +548,7 @@ async fn disabling_vibe_reports_inherited_ancestor_state(action_context: ActionC
                     "queuedPromptId": "<message-id>",
                     "vibeMode": {
                         "mode": "inherited",
-                        "ancestorSessionId": "fixture-parent",
+                        "parentTitle": "Parent title",
                     },
                 },
                 "calls": [{

@@ -203,10 +203,6 @@
   flex: 0 0 16px;
 }
 
-.mobile-conversation-actions-menu-vibe svg {
-  color: var(--aw-color-warning);
-}
-
 .mobile-conversation-actions-menu-item
   + .mobile-conversation-actions-menu-item {
   border-top: 1px solid var(--aw-border);
@@ -219,6 +215,21 @@
 
 .mobile-conversation-actions-menu-item .mobile-conversation-actions-menu-star {
   color: var(--aw-color-warning);
+}
+
+.mobile-conversation-actions-menu-item.mobile-conversation-actions-menu-vibe
+  svg {
+  color: var(--aw-text-disabled);
+}
+
+.mobile-conversation-actions-menu-item.mobile-conversation-actions-menu-vibe
+  .vibe-indicator
+  svg {
+  color: var(--aw-text-primary);
+}
+
+.mobile-conversation-actions-menu-chevron {
+  color: var(--aw-text-disabled);
 }
 
 .mobile-conversation-actions-menu-item[data-highlighted] {

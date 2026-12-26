@@ -2,7 +2,7 @@ import '#components/vibe-panel.css'
 
 import { ConfirmDialog } from '#components/confirm-dialog'
 import type { VibeMode } from '#types'
-import { vibeModeChange, vibeModeLabel, vibeModeReason } from '#vibe-mode'
+import { vibeModeChange, vibeModeHeading, vibeModeReason } from '#vibe-mode'
 
 type VibePanelProps = {
   mode: VibeMode
@@ -29,7 +29,7 @@ export function VibePanel({
   return (
     <ConfirmDialog
       className={`vibe-panel${isMobile ? ' vibe-panel--mobile' : ''}`}
-      title={vibeModeLabel(mode)}
+      title={vibeModeHeading(mode)}
       titleClassName="vibe-panel-title"
       description={vibeModeReason(mode, repo)}
       confirmLabel={change.actionLabel}
@@ -37,8 +37,7 @@ export function VibePanel({
       pending={pending}
       confirmDisabled={unavailable}
       hideConfirm={unavailable}
-      cancelLabel="Close"
-      cancelButtonClassName="vibe-panel-close"
+      cancelLabel={unavailable ? 'Close' : 'Cancel'}
       confirmButtonClassName="vibe-panel-change"
       dialogRole="dialog"
       presentation="inline"

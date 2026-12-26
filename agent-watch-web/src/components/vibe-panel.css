@@ -1,26 +1,18 @@
-.vibe-panel {
-  display: flex;
-  width: min(360px, calc(100vw - 32px));
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--aw-border);
-  background: var(--aw-bg-surface);
+.confirm-dialog.vibe-panel {
+  width: min(400px, calc(100vw - 32px));
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--aw-border-control);
+  border-radius: 0;
+  background: var(--aw-bg-popover);
   color: var(--aw-text-body);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 28%);
-  font-size: 12px;
-  line-height: 1.5;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 24%);
+  font-size: 13px;
 }
 
 .vibe-panel-title {
   margin: 0;
   color: var(--aw-text-primary);
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.vibe-panel-reason {
-  margin: 0;
 }
 
 .vibe-panel-error {
@@ -28,29 +20,25 @@
   color: var(--aw-color-error);
 }
 
-.vibe-panel-actions {
-  display: flex;
-  min-height: 30px;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
+.vibe-panel .confirm-dialog-actions {
+  margin-top: 0;
 }
 
-.vibe-panel-change {
-  min-height: 30px;
+.vibe-panel .confirm-dialog-actions button {
+  min-height: 26px;
   padding: 0 10px;
-  border: 1px solid var(--aw-text-primary);
+  border-color: var(--aw-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--aw-text-body);
+  font-size: 12px;
+}
+
+.vibe-panel .confirm-dialog-actions .vibe-panel-change {
+  border-color: var(--aw-text-primary);
   background: var(--aw-text-primary);
   color: var(--aw-bg-app);
-  font-size: 11px;
   font-weight: 700;
-}
-
-.vibe-panel-close {
-  min-height: 30px;
-  padding: 0 8px;
-  color: var(--aw-text-muted);
-  font-size: 11px;
 }
 
 .vibe-panel-backdrop {
@@ -60,30 +48,37 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 16px;
   background: rgb(0 0 0 / 55%);
 }
 
-.vibe-panel--mobile {
+.confirm-dialog.vibe-panel.vibe-panel--mobile {
   width: min(520px, 100%);
-  padding: 20px 16px max(20px, env(safe-area-inset-bottom));
-  border-radius: 12px 12px 0 0;
-  font-size: 13px;
+  gap: 12px;
+  padding: 18px 16px max(30px, env(safe-area-inset-bottom));
+  border-width: 1px 0 0;
+  border-radius: 0;
+  box-shadow: 0 -12px 36px rgb(0 0 0 / 30%);
+  font-size: 14px;
 }
 
-.vibe-panel--mobile .vibe-panel-title {
+.vibe-panel--mobile h2.vibe-panel-title {
   font-size: 15px;
 }
 
-.vibe-panel--mobile .vibe-panel-actions {
-  min-height: 44px;
-  justify-content: space-between;
+.vibe-panel--mobile .confirm-dialog-actions {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  margin-top: 4px;
 }
 
-.vibe-panel--mobile .vibe-panel-change,
-.vibe-panel--mobile .vibe-panel-close {
+.vibe-panel--mobile .confirm-dialog-actions button {
   min-height: 44px;
-  font-size: 12px;
+}
+
+.vibe-panel--mobile .confirm-dialog-actions button:not(.vibe-panel-change) {
+  border-color: var(--aw-border-control);
+  color: var(--aw-text-primary);
 }
 
 .vibe-control {
@@ -97,13 +92,13 @@
 }
 
 .vibe-control-popover {
-  width: min(360px, calc(100vw - 32px));
+  width: min(400px, calc(100vw - 32px));
   max-width: var(--available-width);
   max-height: var(--available-height);
   overflow-y: auto;
 }
 
-.vibe-control-popover > .vibe-panel {
+.vibe-control-popover > .confirm-dialog.vibe-panel {
   width: 100%;
 }
 
@@ -111,22 +106,32 @@
   display: inline-flex;
   min-height: 24px;
   align-items: center;
-  gap: 5px;
-  padding: 0 7px;
+  gap: 6px;
+  padding: 0 8px;
   border: 1px solid var(--aw-border);
   background: transparent;
-  color: var(--aw-text-body);
+  color: var(--aw-text-muted);
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
+.vibe-control-trigger .vibe-indicator {
+  color: inherit;
+}
+
 .vibe-control-trigger.is-on {
-  border-color: color-mix(in srgb, var(--aw-color-warning) 50%, transparent);
-  color: var(--aw-color-warning);
+  border-color: var(--aw-text-disabled);
+  color: var(--aw-text-primary);
 }
 
 .vibe-control-trigger.is-open {
+  border-color: var(--aw-border-emphasis);
   background: var(--aw-bg-pressed);
+  color: var(--aw-text-primary);
+}
+
+.vibe-control-caret {
+  color: var(--aw-text-secondary);
 }

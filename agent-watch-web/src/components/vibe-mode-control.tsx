@@ -132,6 +132,9 @@ export function VibeModeControl({
           >
             <VibeIndicator mode={currentMode} size={12} />
             {vibeModeLabel(currentMode)}
+            <span className="vibe-control-caret" aria-hidden="true">
+              ▾
+            </span>
           </Popover.Trigger>
         ) : null}
       </span>

@@ -21,6 +21,7 @@ import { usePullRequestMerge } from '#components/use-pull-request-merge'
 import { useSessionTitleEditor } from '#components/use-session-title-editor'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { VibeModeControl } from '#components/vibe-mode-control'
+import { vibeModeTitleMarkLabel } from '#vibe-mode'
 
 export function ConversationPaneHeader({
   session,
@@ -216,7 +217,11 @@ export function ConversationPaneHeader({
             ) : null}
             {titleHeading}
             {vibeMode === undefined ? null : (
-              <VibeIndicator mode={vibeMode} size={13} />
+              <VibeIndicator
+                mode={vibeMode}
+                size={13}
+                label={vibeModeTitleMarkLabel(vibeMode)}
+              />
             )}
           </div>
           <div className="mobile-conversation-header-actions">

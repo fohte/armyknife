@@ -3,29 +3,30 @@ import '#components/vibe-indicator.css'
 import { Zap } from 'lucide-react'
 
 import type { VibeMode } from '#types'
-import { vibeModeIsOn, vibeModeLabel } from '#vibe-mode'
+import { vibeModeIsOn } from '#vibe-mode'
 
 type VibeIndicatorProps = {
   mode: VibeMode
   size?: number
+  // Omit where the surrounding control already names the state.
+  label?: string
 }
 
-export function VibeIndicator({ mode, size = 12 }: VibeIndicatorProps) {
+export function VibeIndicator({ mode, size = 12, label }: VibeIndicatorProps) {
   if (!vibeModeIsOn(mode)) return null
 
-  const inherited = mode.mode === 'inherited'
   return (
     <span
-      className={`vibe-indicator${inherited ? ' is-inherited' : ''}`}
-      role="img"
-      aria-label={vibeModeLabel(mode)}
-      title={vibeModeLabel(mode)}
+      className="vibe-indicator"
+      {...(label === undefined
+        ? { 'aria-hidden': true }
+        : { role: 'img', 'aria-label': label, title: label })}
     >
       <Zap
         aria-hidden="true"
         size={size}
-        fill={inherited ? 'none' : 'currentColor'}
-        strokeWidth={inherited ? 1.6 : 2.2}
+        fill={mode.mode === 'inherited' ? 'none' : 'currentColor'}
+        strokeWidth={2}
       />
     </span>
   )
