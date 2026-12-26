@@ -730,6 +730,16 @@ fn bump_session_revision(connection: &Connection, session_id: &str) -> Result<i6
     Ok(revision)
 }
 
+/// Like [`bump_session_revision`], but only advances the store revision when the session has no row.
+fn bump_session_revision_if_present(connection: &Connection, session_id: &str) -> Result<()> {
+    let revision = increment_revision(connection)?;
+    connection.execute(
+        "UPDATE sessions SET rev = ?1 WHERE session_id = ?2",
+        params![revision, session_id],
+    )?;
+    Ok(())
+}
+
 fn read_revision(connection: &Connection) -> Result<i64> {
     Ok(connection.query_row(
         "SELECT CAST(value AS INTEGER) FROM session_store_meta WHERE key = 'revision'",

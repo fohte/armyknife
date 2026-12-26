@@ -136,13 +136,8 @@ fn apply_cancel(sessions_dir: &Path, session_id: &str, id: i64, update: &str) ->
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let updated = transaction.execute(update, params![session_id, id])? == 1;
     if updated {
-        // Makes other screens refetch the conversation. Not `bump_session_revision`, which would
-        // fail the cancel when there is no session row.
-        let revision = super::increment_revision(&transaction)?;
-        transaction.execute(
-            "UPDATE sessions SET rev = ?1 WHERE session_id = ?2",
-            params![revision, session_id],
-        )?;
+        // Makes other screens refetch the conversation.
+        super::bump_session_revision_if_present(&transaction, session_id)?;
     }
     let cancelled = updated
         || transaction.query_row(
