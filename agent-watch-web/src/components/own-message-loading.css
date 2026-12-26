@@ -2,7 +2,7 @@
 .own-message-loading {
   position: absolute;
   /* Above the hover menu of a message. */
-  z-index: 5;
+  z-index: var(--layer-own-message);
   top: 0;
   right: 0;
   left: 0;

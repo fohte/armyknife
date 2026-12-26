@@ -82,7 +82,7 @@
 
 .review-draft-switcher-list {
   position: absolute;
-  z-index: 2;
+  z-index: var(--layer-dropdown);
   top: 45px;
   right: 0;
   left: 0;

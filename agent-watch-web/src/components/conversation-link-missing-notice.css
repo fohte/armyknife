@@ -1,6 +1,6 @@
 .conversation-link-missing-notice {
   position: absolute;
-  z-index: 1;
+  z-index: var(--layer-message-control);
   top: 12px;
   right: max(24px, calc((100% - 672px) / 2));
   left: max(24px, calc((100% - 672px) / 2));

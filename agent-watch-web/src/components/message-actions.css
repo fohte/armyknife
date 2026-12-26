@@ -35,7 +35,7 @@
 
 .message-actions-toolbar {
   position: absolute;
-  z-index: 3;
+  z-index: var(--layer-message-menu);
   top: -14px;
   right: 0;
   display: flex;
@@ -48,7 +48,7 @@
 
 .message-actions-feedback {
   position: absolute;
-  z-index: 4;
+  z-index: var(--layer-message-menu);
   top: -48px;
   right: 0;
   padding: 4px 8px;

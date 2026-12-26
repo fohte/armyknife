@@ -62,6 +62,15 @@ async function nextFrames() {
   })
 }
 
+const actions = {
+  message: true,
+  answerQuestion: true,
+  permission: { approve: true, reject: true },
+  interrupt: true,
+  openInTerminal: true,
+  rewind: false,
+}
+
 async function render(
   overrides: Partial<ComponentProps<typeof ConversationPaneView>> = {},
 ) {
@@ -72,14 +81,7 @@ async function render(
         session={session}
         sessions={[session]}
         messages={replies}
-        actions={{
-          message: true,
-          answerQuestion: true,
-          permission: { approve: true, reject: true },
-          interrupt: true,
-          openInTerminal: true,
-          rewind: false,
-        }}
+        actions={actions}
         loading={false}
         error={null}
         onAction={() => Promise.resolve(true)}
@@ -356,4 +358,38 @@ it('shows the tooltip when the keyboard focuses the button', async () => {
     tooltip: tooltip(),
   })
   expect(actual()).toEqual({ focused: true, tooltip: 'Back to latest⌘↓' })
+})
+
+it('lies behind an open rewind menu', async () => {
+  const own: ChatItem = {
+    type: 'user',
+    text: 'Sample message',
+    rewindId: 'sample-rewind',
+  }
+  await render({
+    actions: { ...actions, rewind: true },
+    messages: [...replies, own, ...replies],
+  })
+  await scrollUp(300)
+  // Puts the menu, which opens downward, over the button.
+  act(() => {
+    scroller().scrollTop +=
+      find('.chat-rewind-menu summary').getBoundingClientRect().bottom -
+      find('.conversation-back-to-latest').getBoundingClientRect().top
+  })
+  await nextFrames()
+  await act(async () => userEvent.click(find('.chat-rewind-menu summary')))
+
+  const target = find('.conversation-back-to-latest').getBoundingClientRect()
+  const x = target.left + target.width / 2
+  const y = target.top + target.height / 2
+  const menu = find('.chat-rewind-menu-options').getBoundingClientRect()
+  const actual = () => ({
+    overlapping:
+      x > menu.left && x < menu.right && y > menu.top && y < menu.bottom,
+    menuInFront: Boolean(
+      document.elementFromPoint(x, y)?.closest('.chat-rewind-menu-options'),
+    ),
+  })
+  expect(actual()).toEqual({ overlapping: true, menuInFront: true })
 })

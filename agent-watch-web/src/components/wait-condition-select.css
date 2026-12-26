@@ -30,7 +30,7 @@
 
 .wait-condition-menu {
   position: absolute;
-  z-index: 5;
+  z-index: var(--layer-dropdown);
   bottom: calc(100% + 4px);
   left: 0;
   display: flex;
