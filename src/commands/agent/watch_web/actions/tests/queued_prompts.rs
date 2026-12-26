@@ -445,7 +445,12 @@ async fn resend_preserves_the_resolved_todo_and_its_attachment(action_context: A
         ))
         .await
         .unwrap();
-    let status = response.status();
+    let mut response = response_snapshot(response, &action_context).await;
+    response["calls"][0]["content"] = response["calls"][0]["content"]
+        .as_str()
+        .unwrap()
+        .replace(&*attachment_path.to_string_lossy(), "<attachment-path>")
+        .into();
     let mut prompts =
         store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
     for prompt in &mut prompts {
@@ -455,9 +460,21 @@ async fn resend_preserves_the_resolved_todo_and_its_attachment(action_context: A
     }
 
     assert_eq!(
-        (status, prompts),
+        (response, prompts),
         (
-            StatusCode::OK,
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true, "queuedPromptId": "<message-id>" },
+                "calls": [{
+                    "kind": "message",
+                    "sessionId": "sample-session",
+                    "content": indoc! {"
+                        <armyknife-todo-rejected>The user rejected the to-do: Check the page. No longer needed.</armyknife-todo-rejected>
+
+                        Attached file(s):
+                        - <attachment-path>"},
+                }],
+            }),
             vec![store::WatchWebQueuedPrompt {
                 id: 0,
                 message_id: Some("<replacement-message>".to_owned()),
