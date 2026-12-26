@@ -16,11 +16,13 @@ use crate::infra::tmux;
 use crate::shared::command::{self, find_command_path};
 use crate::shared::env_var::EnvVars;
 
+mod codex_unarchive;
 mod latest_model;
 mod restarted_session;
 mod resume_command;
 mod session_metadata;
 
+use codex_unarchive::launch_after_unarchive;
 pub(crate) use restarted_session::respawn_restarted_session;
 use resume_command::{build_resume_command, build_resume_command_for_session};
 
@@ -173,23 +175,6 @@ fn resume_environment_variables(
         env_vars.push((EnvVars::session_vibe_launch_name(), "1"));
     }
     env_vars
-}
-
-/// `codex resume` refuses an archived thread. A failed unarchive still launches it so that
-/// Codex reports its own error.
-fn launch_after_unarchive(
-    session_id: &str,
-    unarchive: impl FnOnce(&str) -> Result<()>,
-    launch: impl FnOnce() -> Result<()>,
-) -> Result<()> {
-    if let Err(error) = unarchive(session_id) {
-        tracing::warn!(
-            event = "agent.resume.codex_unarchive_failed",
-            session = %session_id,
-            error = %format!("{error:#}"),
-        );
-    }
-    launch()
 }
 
 /// Runs Codex as a child so an unsuccessful resume can restore the original
@@ -913,33 +898,6 @@ mod tests {
                     ),
                 ),
                 (Some("resume failed".to_string()), expected)
-            );
-        }
-
-        #[rstest]
-        #[case::unarchived(None)]
-        #[case::unarchive_failed(Some("app-server is unavailable"))]
-        fn launches_codex_after_trying_to_unarchive(#[case] failure: Option<&str>) {
-            let calls = std::cell::RefCell::new(Vec::new());
-
-            let result = launch_after_unarchive(
-                "resume-target",
-                |session_id| {
-                    calls.borrow_mut().push(format!("unarchive {session_id}"));
-                    failure.map_or(Ok(()), |message| Err(anyhow::anyhow!("{message}")))
-                },
-                || {
-                    calls.borrow_mut().push("launch".to_string());
-                    Ok(())
-                },
-            );
-
-            assert_eq!(
-                (result.is_ok(), calls.into_inner()),
-                (
-                    true,
-                    vec!["unarchive resume-target".to_string(), "launch".to_string()],
-                ),
             );
         }
 
