@@ -731,7 +731,7 @@ it.each([
   },
 )
 
-it('keeps spaces available for search while a candidate is active', () => {
+it('types Space into a search before the arrows are used', () => {
   const onToggleCandidate = vi.fn<(candidate: WaitCandidate) => void>()
   renderPalette({
     activeCandidateId: task.id,
@@ -836,11 +836,11 @@ it('scrolls the active candidate row into view only when it changes', () => {
     'scrollIntoView',
   )
   scrollMethodStubbed = true
-  const scrolled: (string | null)[] = []
+  const scrolled: unknown[] = []
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
     configurable: true,
-    value(this: HTMLElement) {
-      scrolled.push(this.getAttribute('aria-label'))
+    value(this: HTMLElement, ...args: unknown[]) {
+      scrolled.push([this.getAttribute('aria-label'), ...args])
     },
   })
   root = createRoot(container)
@@ -861,8 +861,8 @@ it('scrolls the active candidate row into view only when it changes', () => {
   })
 
   expect(scrolled).toEqual([
-    'tq-713 Outline a fictional feature',
-    'Review an imaginary plan',
+    ['tq-713 Outline a fictional feature', { block: 'nearest' }],
+    ['Review an imaginary plan', { block: 'nearest' }],
   ])
 })
 

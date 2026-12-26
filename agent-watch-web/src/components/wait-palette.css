@@ -389,7 +389,7 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--aw-text-secondary);
+  color: var(--aw-text-muted);
   font-size: 11.5px;
 }
 
