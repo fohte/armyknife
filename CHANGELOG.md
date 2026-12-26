@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1284](https://github.com/fohte/armyknife/compare/v0.1.1283...v0.1.1284) (2026-12-26)
+
+
+### Features
+
+* **watch-web:** add picker keys and ⌘K prefixes ([#3313](https://github.com/fohte/armyknife/issues/3313)) ([4db9236](https://github.com/fohte/armyknife/commit/4db9236ef61a5839f8f8d9e0460bb7f0fbdf8058))
+
 ## [0.1.1283](https://github.com/fohte/armyknife/compare/v0.1.1282...v0.1.1283) (2026-12-26)
 
 
