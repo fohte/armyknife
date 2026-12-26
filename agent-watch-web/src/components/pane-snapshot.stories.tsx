@@ -20,10 +20,15 @@ const snapshot = {
   location: 'sample:2.1',
 }
 
+const longSnapshot = {
+  ...snapshot,
+  location:
+    'example-organization/a-service-with-a-very-long-repository-name:12.3',
+}
+
 const meta = {
   component: PaneSnapshot,
   args: {
-    repo: 'example/service',
     snapshot: null,
     loading: true,
     error: null,
@@ -45,19 +50,19 @@ export const LoadFailed: Story = {
   args: { loading: false, error: 'The session pane is unavailable.' },
 }
 
-export const LocationAndRepository: Story = {
-  name: 'The header shows the tmux location and the repository',
+export const Location: Story = {
+  name: 'The header shows the tmux location',
   args: { snapshot, loading: false },
 }
 
 export const PhoneLocation: Story = {
-  name: 'The phone header shows only the tmux location',
+  name: 'The phone header shows the tmux location',
   args: { snapshot, loading: false, isMobile: true },
   decorators: [phoneDecorator],
 }
 
 export const LocationUnavailable: Story = {
-  name: 'The header shows only the repository when the tmux location is unknown',
+  name: 'The header shows nothing beside Pane when the tmux location is unknown',
   args: {
     snapshot: {
       content: snapshot.content,
@@ -67,19 +72,13 @@ export const LocationUnavailable: Story = {
   },
 }
 
-export const NoRepository: Story = {
-  name: 'The header shows only the tmux location without a repository',
-  args: { snapshot, loading: false, repo: '' },
+export const LongLocation: Story = {
+  name: 'A long session name is cut off while the window and pane numbers stay',
+  args: { snapshot: longSnapshot, loading: false },
 }
 
-export const LongLocation: Story = {
-  name: 'A long tmux location is cut off before the time and Refresh',
-  args: {
-    snapshot: {
-      ...snapshot,
-      location: 'a-very-long-tmux-session-name-for-a-sample-workspace:12.3',
-    },
-    loading: false,
-    repo: 'example-organization/a-service-with-a-long-repository-name',
-  },
+export const PhoneLongLocation: Story = {
+  name: 'The phone header keeps the window and pane numbers after a long session name',
+  args: { snapshot: longSnapshot, loading: false, isMobile: true },
+  decorators: [phoneDecorator],
 }

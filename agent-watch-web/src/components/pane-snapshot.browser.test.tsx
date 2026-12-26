@@ -24,17 +24,14 @@ afterEach(() => {
 
 function render({
   location,
-  repo = 'example/service',
   isMobile = false,
 }: {
   location?: string
-  repo?: string
   isMobile?: boolean
 }) {
   act(() => {
     root?.render(
       <PaneSnapshot
-        repo={repo}
         snapshot={{
           content: 'Waiting for input…',
           capturedAt: '2026-01-01T05:32:00.000Z',
@@ -49,68 +46,69 @@ function render({
   })
 }
 
-function targetElement() {
-  const element = container.querySelector<HTMLElement>(
-    '.stuck-pane-snapshot-target',
-  )
-  if (element === null) throw new Error('Expected the pane location')
-  return element
+function element(selector: string) {
+  const found = container.querySelector<HTMLElement>(selector)
+  if (found === null) throw new Error(`Expected ${selector}`)
+  return found
 }
 
 it.each([
   {
     name: 'desktop',
     props: { location: 'sample:2.1' },
-    expected: 'sample:2.1 · example/service',
+    expected: 'sample:2.1',
   },
   {
     name: 'phone',
     props: { location: 'sample:2.1', isMobile: true },
     expected: 'sample:2.1',
   },
-  {
-    name: 'desktop without a location',
-    props: {},
-    expected: 'example/service',
-  },
+  { name: 'desktop without a location', props: {}, expected: '' },
   {
     name: 'phone without a location',
     props: { isMobile: true },
     expected: '',
   },
-  {
-    name: 'desktop without a repository',
-    props: { location: 'sample:2.1', repo: '' },
-    expected: 'sample:2.1',
-  },
 ])('shows the pane target on $name', ({ props, expected }) => {
   render(props)
 
-  expect(targetElement().textContent).toBe(expected)
+  expect(element('.stuck-pane-snapshot-target').textContent).toBe(expected)
 })
 
-it('cuts off a long location without shrinking the time or Refresh', () => {
-  const headerWidths = () =>
+it.each([
+  { name: 'desktop', isMobile: false },
+  { name: 'phone', isMobile: true },
+])('cuts off only a long session name on $name', ({ isMobile }) => {
+  const fixedWidths = () =>
     Array.from(
       container.querySelectorAll<HTMLElement>(
-        '.stuck-pane-snapshot-updated, .stuck-pane-snapshot-refresh',
+        '.stuck-pane-snapshot-window, .stuck-pane-snapshot-updated, .stuck-pane-snapshot-refresh',
       ),
-      (element) => element.getBoundingClientRect().width,
+      (found) => found.getBoundingClientRect().width,
     )
-  render({ location: 'a:1.0', repo: '' })
-  const shortWidths = headerWidths()
+  render({ location: 'a:12.3', isMobile })
+  const shortWidths = fixedWidths()
 
-  render({ location: `${'long-session-name-'.repeat(6)}:12.3` })
-  const target = targetElement()
+  render({ location: `${'long-session-name-'.repeat(6)}:12.3`, isMobile })
 
-  const layoutOutput = () => ({
-    truncated: target.scrollWidth > target.clientWidth,
-    textOverflow: getComputedStyle(target).textOverflow,
-    widths: headerWidths(),
-  })
+  const layoutOutput = () => {
+    const session = element('.stuck-pane-snapshot-session')
+    const paneNumber = element('.stuck-pane-snapshot-window')
+    return {
+      sessionTruncated: session.scrollWidth > session.clientWidth,
+      sessionTextOverflow: getComputedStyle(session).textOverflow,
+      paneNumber: paneNumber.textContent,
+      paneNumberInsideTarget:
+        paneNumber.getBoundingClientRect().right <=
+        element('.stuck-pane-snapshot-target').getBoundingClientRect().right,
+      widths: fixedWidths(),
+    }
+  }
   expect(layoutOutput()).toEqual({
-    truncated: true,
-    textOverflow: 'ellipsis',
+    sessionTruncated: true,
+    sessionTextOverflow: 'ellipsis',
+    paneNumber: ':12.3',
+    paneNumberInsideTarget: true,
     widths: shortWidths,
   })
 })

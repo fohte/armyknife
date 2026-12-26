@@ -5,7 +5,6 @@ import { StuckSessionBand } from '#components/stuck-session-band'
 
 const pane = (
   <PaneSnapshot
-    repo="example/service"
     snapshot={{
       content: 'Agent CLI 1.2.3\nWaiting for input…',
       capturedAt: '2026-01-01T05:32:00.000Z',
