@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.1280](https://github.com/fohte/armyknife/compare/v0.1.1279...v0.1.1280) (2026-12-26)
+
+
+### Features
+
+* **watch-web:** hide the iPhone bars while reading down ([#3277](https://github.com/fohte/armyknife/issues/3277)) ([25d3c2c](https://github.com/fohte/armyknife/commit/25d3c2cfa5d2b759836ae44494363871b1fbb534))
+
+
+### Bug Fixes
+
+* **agent:** drop stale permission requests ([#3284](https://github.com/fohte/armyknife/issues/3284)) ([a88c7ba](https://github.com/fohte/armyknife/commit/a88c7bae881e245c771da6df15076ed1ebad20d5))
+* **agent:** mark an interrupted Claude turn as stopped right away ([#3283](https://github.com/fohte/armyknife/issues/3283)) ([622e9cf](https://github.com/fohte/armyknife/commit/622e9cfc32c7c1668d26871c9ac423590658ed4a))
+* **watch-web:** clear cancelled messages on other screens ([#3279](https://github.com/fohte/armyknife/issues/3279)) ([cfc2f7f](https://github.com/fohte/armyknife/commit/cfc2f7f89d2f33d887be5c822cf8617b7ee17193))
+* **watch-web:** reply behind a cancelled message ([#3280](https://github.com/fohte/armyknife/issues/3280)) ([3f2f42f](https://github.com/fohte/armyknife/commit/3f2f42fc3bfdf788c13314a8dd2f3560f168bbd4))
+
+
+### Dependencies
+
+* update rust crate indoc to v2.0.9 ([#3271](https://github.com/fohte/armyknife/issues/3271)) ([a6095bf](https://github.com/fohte/armyknife/commit/a6095bfe2c5b151b92b6efb7ec536fc87950aa9b))
+* update rust crate memchr to v2.8.4 ([#3272](https://github.com/fohte/armyknife/issues/3272)) ([1ac0c15](https://github.com/fohte/armyknife/commit/1ac0c154c0a2a4a95a7ee04347d1e8d1e2769d84))
+
 ## [0.1.1279](https://github.com/fohte/armyknife/compare/v0.1.1278...v0.1.1279) (2026-12-26)
 
 
