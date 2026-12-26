@@ -174,11 +174,13 @@ export function useWaitPalette({
   const setup =
     sessionId === null ? undefined : taskSetups?.setups.get(sessionId)
   // A task linked here can be saved on before the session list has it.
-  const currentTask = session?.task ?? setup?.linked ?? null
+  const listedTask = session?.task ?? setup?.linked ?? null
+  // The list can also name it before the request has answered.
+  const currentTask = setup?.pending ? null : listedTask
   const currentTaskId = currentTask?.id ?? null
   // The session's own task, which it cannot wait for.
   const ownTaskId =
-    currentTaskId ??
+    listedTask?.id ??
     (setup?.pending?.type === 'link' ? setup.pending.task.id : null)
   const taskSetup = useWaitPaletteTask({
     sessionId,
