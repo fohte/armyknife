@@ -1,0 +1,12 @@
+id: no-layer-definition
+valid:
+  - '.a { z-index: var(--layer-band); }'
+  - '.a { top: calc(var(--layer-band) * 1px); }'
+  - '.a { --other: 9999; }'
+  - '@property --other { inherits: true; }'
+invalid:
+  - '.a { --layer-mine: 9999; z-index: var(--layer-mine); }'
+  - '.a { --layer-raised: 9999; z-index: var(--layer-raised); }'
+  - ':root { --layer-mine: 9999 }'
+  - '@media (width < 600px) { .a { --layer-raised: 5; } }'
+  - "@property --layer-mine { syntax: '<integer>'; inherits: true; initial-value: 9999; }"

@@ -1,0 +1,16 @@
+id: no-layer-definition
+language: css
+severity: error
+message: |
+  Define `--layer-*` only in agent-watch-web/src/layers.css. Use one of the
+  layers defined there.
+files:
+  - 'agent-watch-web/src/**/*.css'
+ignores:
+  - 'agent-watch-web/src/layers.css'
+rule:
+  any:
+    - kind: declaration
+      has: { kind: property_name, regex: '^--layer-' }
+    - kind: at_rule
+      regex: '^@property\s+--layer-'
