@@ -1,7 +1,7 @@
 use anyhow::Result;
 
-/// `codex resume` refuses an archived thread. A failed unarchive still launches it so that
-/// Codex reports its own error.
+/// `codex resume` stops at an unarchive confirmation for an archived thread. A failed unarchive
+/// still launches it so that Codex handles the thread itself.
 pub(super) fn launch_after_unarchive(
     session_id: &str,
     unarchive: impl FnOnce(&str) -> Result<()>,
