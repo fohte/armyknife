@@ -10,9 +10,12 @@ use crate::commands::agent::store::{self, held_prompts};
 use crate::commands::agent::types::{Engine, HookInput, Session};
 use crate::commands::agent::watch_web::{add_queued_prompt_marker, queued_prompt_id};
 
-/// Claude Code reads a batch of waiting prompts within a moment, so a refusal or a prompt older
-/// than this belongs to another batch. Generous, for hooks that run slowly.
-const BATCH_WINDOW: TimeDelta = TimeDelta::seconds(5);
+/// A prompt that passed longer than this before a refusal belongs to an earlier batch. Short, as a
+/// prompt read inside a running turn can be followed by a new batch within seconds.
+const PASSED_WINDOW: TimeDelta = TimeDelta::seconds(1);
+/// A prompt that passes longer than this after a refusal belongs to a later batch. Generous, for
+/// hooks that run slowly.
+const REFUSAL_WINDOW: TimeDelta = TimeDelta::seconds(5);
 
 /// Records that Claude Code is reading a watch-web message, unless the hook has to refuse it.
 ///
@@ -114,12 +117,8 @@ fn send_again(
 fn record_refusal(sessions_dir: &Path, input: &HookInput, message_id: &str) -> Result<()> {
     let session_id = &input.session_id;
     let now = Utc::now();
-    let last_prompted_at = store::load_session_from(sessions_dir, session_id)?
-        .and_then(|session| session.last_prompted_at);
-    if let Some(at) = last_prompted_at
-        && now - at <= BATCH_WINDOW
-        // The watch-web server also puts the time it sent a message there.
-        && !held_prompts::any_sent_at(sessions_dir, session_id, at)?
+    if held_prompts::last_passed_prompt_at(sessions_dir, session_id)?
+        .is_some_and(|at| now - at <= PASSED_WINDOW)
     {
         return Ok(());
     }
@@ -141,17 +140,18 @@ pub(super) fn answer_waiting_messages(
     }
     let send = || -> Result<()> {
         let session_id = &input.session_id;
-        let refusals = held_prompts::take_refusals(sessions_dir, session_id)?;
+        let now = Utc::now();
+        let refusals = held_prompts::record_passed_prompt(sessions_dir, session_id, now)?;
         let prompt = input.prompt.as_deref().unwrap_or_default();
         if is_answer_waiting_messages(prompt)
             || prompt.lines().any(|line| queued_prompt_id(line).is_some())
         {
             return Ok(());
         }
-        let now = Utc::now();
         // Under the same `prompt_id` the running turn reads on by itself.
         let left_without_turn = refusals.iter().any(|(at, refused_under)| {
-            now - *at <= BATCH_WINDOW && input.prompt_id.as_deref() != Some(refused_under.as_str())
+            now - *at <= REFUSAL_WINDOW
+                && input.prompt_id.as_deref() != Some(refused_under.as_str())
         });
         if left_without_turn {
             let resender = resender.context("no way to send the message")?;
@@ -495,6 +495,8 @@ mod tests {
         Cancelled(Option<&'static str>),
         /// A prompt without a marker, such as an answer to a proposal.
         Unmarked(Option<&'static str>),
+        /// A notification from another session.
+        Notified(Option<&'static str>),
         /// A watch-web message that still waits.
         Marked(Option<&'static str>),
         /// The request for replies itself.
@@ -514,6 +516,9 @@ mod tests {
                 Submitted::Unmarked(prompt_id) => {
                     batch.submit_prompt("Fixture answer.", prompt_id, delivers);
                 }
+                Submitted::Notified(prompt_id) => {
+                    batch.submit_prompt(NOTIFICATION, prompt_id, delivers);
+                }
                 Submitted::Marked(prompt_id) => {
                     let message_id = format!("fixture-waiting-{index}");
                     batch.send(&message_id, second);
@@ -530,11 +535,19 @@ mod tests {
         vec![("test-123".to_owned(), ANSWER_WAITING_MESSAGES.to_owned()); count]
     }
 
-    use Submitted::{Cancelled, Marked, Request, Unmarked};
+    use Submitted::{Cancelled, Marked, Notified, Request, Unmarked};
 
     const TURN_1: Option<&str> = Some("fixture-turn-1");
     const TURN_2: Option<&str> = Some("fixture-turn-2");
     const TURN_3: Option<&str> = Some("fixture-turn-3");
+
+    /// A notification from another session, which leaves `last_prompted_at` alone.
+    const NOTIFICATION: &str = indoc! {"
+        <peer-message>
+        - From session_id: fixture-peer
+
+        Fixture notice.
+        </peer-message>"};
 
     #[rstest]
     // A turn that ends or is interrupted hands over the whole batch, each under its own ID.
@@ -545,6 +558,10 @@ mod tests {
     #[case::cancelled_twice_in_a_row(&[Cancelled(TURN_1), Cancelled(TURN_2), Unmarked(TURN_3)], 1)]
     #[case::behind_a_prompt_that_passed(
         &[Unmarked(TURN_1), Cancelled(TURN_2), Unmarked(TURN_3)],
+        0
+    )]
+    #[case::behind_a_notification_that_passed(
+        &[Notified(TURN_1), Cancelled(TURN_2), Unmarked(TURN_3)],
         0
     )]
     #[case::a_marked_prompt_passes_first(
@@ -583,7 +600,7 @@ mod tests {
     }
 
     #[rstest]
-    #[case::recent(TimeDelta::seconds(4), 1)]
+    #[case::recent(TimeDelta::seconds(2), 1)]
     #[case::old(TimeDelta::seconds(6), 0)]
     fn only_a_recent_refusal_asks_for_replies(#[case] age: TimeDelta, #[case] expected: usize) {
         let batch = Batch::new();
@@ -601,47 +618,18 @@ mod tests {
         assert_eq!(batch.sends(), requests(expected));
     }
 
-    fn set_last_prompted_at(batch: &Batch, at: DateTime<Utc>) {
-        store::update_session_in(batch.sessions_dir.path(), "test-123", |session| {
-            session.last_prompted_at = Some(at);
-            true
-        })
-        .expect("session should be updated");
-    }
-
     #[rstest]
-    fn prompt_that_passed_long_ago_does_not_cover_a_refusal() {
+    fn prompt_that_passed_seconds_before_does_not_cover_a_refusal() {
         let batch = Batch::new();
         batch.submit_prompt("Fixture answer.", TURN_1, true);
-        set_last_prompted_at(&batch, Utc::now() - TimeDelta::seconds(6));
-
-        submit_all(&batch, &[Cancelled(TURN_2), Unmarked(TURN_3)], true);
-
-        assert_eq!(batch.sends(), requests(1));
-    }
-
-    #[rstest]
-    fn time_a_message_was_sent_does_not_count_as_a_passed_prompt() {
-        let batch = Batch::new();
-        batch.submit_prompt("Fixture answer.", None, true);
-        // Cancelled, answered and cancelled again: watch-web records when it sent the last one.
-        let sent_at = Utc::now();
-        let last = store::insert_watch_web_queued_prompt_from(
+        held_prompts::record_passed_prompt(
             batch.sessions_dir.path(),
             "test-123",
-            "fixture-last",
-            "Fixture request.",
-            &[],
-            None,
-            sent_at,
+            Utc::now() - TimeDelta::seconds(3),
         )
-        .expect("queued prompt should be inserted");
-        batch.cancel(last);
-        set_last_prompted_at(&batch, sent_at);
+        .expect("passed prompt should be recorded");
 
-        batch.submit("fixture-cancelled", TURN_1, true);
-        batch.submit_prompt("Fixture answer.", TURN_2, true);
-        batch.submit("fixture-last", TURN_3, true);
+        submit_all(&batch, &[Cancelled(TURN_2), Unmarked(TURN_3)], true);
 
         assert_eq!(batch.sends(), requests(1));
     }

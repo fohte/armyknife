@@ -42,7 +42,7 @@ impl ClaudeParserState {
                     .and_then(|attachment| attachment.get("prompt"))
                 {
                     let (text, images) = user_content(Some(prompt));
-                    // A hidden prompt must not split the tool group it arrives in.
+                    // The request for replies shows nothing, so it must not split the tool group.
                     if (!text.is_empty() || !images.is_empty())
                         && !is_answer_waiting_messages(&text)
                     {

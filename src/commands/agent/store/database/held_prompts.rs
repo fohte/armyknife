@@ -208,12 +208,19 @@ pub(crate) fn record_refusal(
     Ok(())
 }
 
-/// Takes every recorded refusal of the session: when, and under which `prompt_id`.
-pub(crate) fn take_refusals(
+/// Records that a prompt of the session passed the hook, and takes every refusal recorded before
+/// it: when, and under which `prompt_id`.
+pub(crate) fn record_passed_prompt(
     sessions_dir: &Path,
     session_id: &str,
+    passed_at: DateTime<Utc>,
 ) -> Result<Vec<(DateTime<Utc>, String)>> {
     let connection = connection(sessions_dir, session_id)?;
+    connection.execute(
+        "INSERT INTO watch_web_passed_prompt (session_id, passed_at) VALUES (?1, ?2)
+         ON CONFLICT (session_id) DO UPDATE SET passed_at = excluded.passed_at",
+        params![session_id, passed_at.to_rfc3339()],
+    )?;
     let refusals = connection
         .prepare(
             "SELECT refused_at, refused_prompt_id FROM watch_web_queued_prompt
@@ -239,18 +246,21 @@ pub(crate) fn take_refusals(
         .collect()
 }
 
-/// Whether any message of the session, cancelled or not, was sent at exactly `at`.
-pub(crate) fn any_sent_at(
+/// When a prompt of the session last passed the hook. Unlike `Session::last_prompted_at`, this
+/// counts notifications from other sessions too, and message delivery does not rewrite it.
+pub(crate) fn last_passed_prompt_at(
     sessions_dir: &Path,
     session_id: &str,
-    at: DateTime<Utc>,
-) -> Result<bool> {
-    Ok(connection(sessions_dir, session_id)?.query_row(
-        "SELECT EXISTS (SELECT 1 FROM watch_web_queued_prompt
-         WHERE session_id = ?1 AND sent_at = ?2)",
-        params![session_id, at.to_rfc3339()],
-        |row| row.get(0),
-    )?)
+) -> Result<Option<DateTime<Utc>>> {
+    connection(sessions_dir, session_id)?
+        .query_row(
+            "SELECT passed_at FROM watch_web_passed_prompt WHERE session_id = ?1",
+            [session_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .map(|at| Ok(DateTime::parse_from_rfc3339(&at)?.with_timezone(&Utc)))
+        .transpose()
 }
 
 /// Marks every held message undelivered, for a session that will not become idle again.

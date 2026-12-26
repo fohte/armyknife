@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 59] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 60] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -576,5 +576,12 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 59] = [
         "add_watch_web_queued_prompt_refusal",
         "ALTER TABLE watch_web_queued_prompt ADD COLUMN refused_at TEXT;
         ALTER TABLE watch_web_queued_prompt ADD COLUMN refused_prompt_id TEXT;",
+    ),
+    MigrationEntry::new(
+        "create_watch_web_passed_prompt",
+        "CREATE TABLE watch_web_passed_prompt (
+            session_id TEXT PRIMARY KEY NOT NULL,
+            passed_at TEXT NOT NULL
+        );",
     ),
 ];
