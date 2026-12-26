@@ -13,7 +13,7 @@ use crate::commands::agent::types::Session;
 
 const RESUME_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 
-/// The held message to deliver now that the turn has ended, unless the previous one has not started a turn.
+/// The held message to deliver now that the turn has ended, unless a turn has to run first.
 pub(super) async fn next(
     sessions_dir: &Path,
     session_id: &str,

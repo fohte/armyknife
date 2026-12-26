@@ -205,10 +205,9 @@ async fn process_pending_inner(
             let restart_pending = store::watch_web_restart_when_idle_from(&load_path, &load_id)?;
             let mut unsent = store::watch_web_queued_prompts_from(&load_path, &load_id)?;
             unsent.retain(|prompt| {
-                matches!(
-                    prompt.hold,
-                    Some(WatchWebPromptHold::Held | WatchWebPromptHold::Delivering)
-                )
+                prompt
+                    .hold
+                    .is_some_and(|hold| hold.is_held() || hold == WatchWebPromptHold::Delivering)
             });
             Ok::<_, anyhow::Error>((session, turn_ended_at, restart_pending, unsent))
         })
@@ -236,7 +235,7 @@ async fn process_pending_inner(
         held_prompts_actions::recover(worker_context.sessions_dir.clone(), session.clone())
             .await
             .map_err(|error| anyhow::anyhow!(error.message))?;
-        unsent.retain(|prompt| prompt.hold == Some(WatchWebPromptHold::Held));
+        unsent.retain(|prompt| prompt.hold.is_some_and(WatchWebPromptHold::is_held));
     }
     context.codex_retries = worker_context
         .retries
@@ -261,10 +260,9 @@ async fn process_pending_inner(
         }
         return Ok(false);
     }
-    // Restarting pauses the session, which would release a held message despite the failed turn.
-    let failed_restart =
-        restart_pending && unsent.is_empty() && session.status == SessionStatus::Failed;
-    if !failed_restart && !super::accepts_held_message_except_codex(&session) {
+    let accepts_held = super::accepts_held_message_except_codex(&session);
+    let failed_restart = restart_pending && session.status == SessionStatus::Failed;
+    if !failed_restart && !accepts_held {
         return Ok(false);
     }
 
@@ -279,7 +277,7 @@ async fn process_pending_inner(
     // A pending restart goes first. Held messages go out while background work keeps it waiting.
     let restart =
         restart_pending && super::should_restart_when_idle_except_codex(&session_with_pending);
-    let next_held = if restart {
+    let next_held = if restart || !accepts_held {
         None
     } else {
         held::next(&worker_context.sessions_dir, &session_id, unsent).await?

@@ -41,6 +41,9 @@ pub(super) enum ChatItem {
         /// Still with the server, which sends it once the turn has ended.
         #[serde(rename = "whenIdle", skip_serializing_if = "is_false")]
         when_idle: bool,
+        /// Kept back because the turn failed, until the next one finishes.
+        #[serde(rename = "turnFailed", skip_serializing_if = "is_false")]
+        turn_failed: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         timestamp: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]

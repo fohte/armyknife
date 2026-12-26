@@ -572,6 +572,27 @@ export const WaitingMessageButtonsAreDisabled: Story = {
   args: { message: waitingMessage, held: { ...held, busy: true } },
 }
 
+const unsentMessage = { ...waitingMessage, turnFailed: true }
+
+export const MessageIsNotSentAfterAFailedTurn: Story = {
+  name: 'A message kept after a failed turn says when it is sent',
+  args: { message: unsentMessage, held: { ...held, unsentCount: 1 } },
+}
+
+export const LastOfMessagesNotSentAfterAFailedTurn: Story = {
+  name: 'The last of two messages kept after a failed turn says both are sent',
+  args: { message: unsentMessage, held: { ...held, unsentCount: 2 } },
+}
+
+export const PhoneMessageIsNotSentAfterAFailedTurn: Story = {
+  name: 'An iPhone message kept after a failed turn says when it is sent',
+  args: {
+    message: unsentMessage,
+    held: { ...held, unsentCount: 1 },
+    isMobile: true,
+  },
+}
+
 export const PhoneMessageWaitsForIdle: Story = {
   name: 'An iPhone message waiting for idle has tall Send now and Cancel',
   args: { message: waitingMessage, held, isMobile: true },

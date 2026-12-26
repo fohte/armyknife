@@ -110,6 +110,25 @@
   font-size: 13px;
 }
 
+.chat-held-not-sent {
+  color: var(--aw-color-warning);
+}
+
+.chat-held-failed {
+  align-self: flex-end;
+  color: #d4d4d8;
+  font-size: 12.5px;
+  text-align: right;
+}
+
+.chat-held-failed-reason {
+  color: var(--aw-color-error);
+}
+
+.chat-user-group[data-mobile='true'] .chat-held-failed {
+  font-size: 13px;
+}
+
 .chat-rewind-menu {
   position: relative;
 }

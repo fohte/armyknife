@@ -23,6 +23,8 @@ export type HeldPromptProps = {
   // already cancelled, or the server does not have it yet.
   busy: boolean
   sendLabel?: string
+  // How many messages a failed turn left unsent. Set on the last of them.
+  unsentCount?: number
   // Left out on all but the last of several queued messages, which sends them all.
   onSendNow?: () => void
   // Left out where the engine cannot take the message back.
@@ -171,6 +173,11 @@ export function useHeldPromptActions({
   )
   const queuedCount = new Set(queuedIds).size
   const lastQueuedId = queuedIds.at(-1)
+  const unsentIds = messages.flatMap((message) =>
+    message.type === 'queued_user' && message.turnFailed === true
+      ? [message.queuedPromptId]
+      : [],
+  )
   const runningActions = actions.filter((action) =>
     isAsyncActionRunningStatus(action.status),
   )
@@ -199,6 +206,9 @@ export function useHeldPromptActions({
         runningActions.some((action) => action.queuedPromptId === id),
       ...(queued && queuedCount > 1
         ? { sendLabel: `Send all ${String(queuedCount)} now` }
+        : {}),
+      ...(message.turnFailed === true && id === unsentIds.at(-1)
+        ? { unsentCount: new Set(unsentIds).size }
         : {}),
       ...(sends
         ? {

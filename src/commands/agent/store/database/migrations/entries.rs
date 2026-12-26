@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 61] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 62] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -604,5 +604,43 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 61] = [
             WHERE session_id LIKE '________-____-7___-____-____________'
                 AND CASE WHEN json_valid(data)
                     THEN json_extract(data, '$.engine') IS NOT 'codex' END;",
+    ),
+    // `awaiting_turn` also keeps back the held messages of a failed turn, until a turn runs.
+    MigrationEntry::new(
+        "keep_watch_web_held_prompts_of_failed_turns",
+        "DROP TRIGGER watch_web_queued_prompt_turn_started;
+        CREATE TRIGGER watch_web_queued_prompt_turn_started
+            AFTER UPDATE OF data ON sessions
+            WHEN CASE WHEN json_valid(NEW.data)
+                THEN json_extract(NEW.data, '$.status') = 'running' END
+            BEGIN
+                UPDATE watch_web_queued_prompt SET awaiting_turn = 0
+                    WHERE session_id = NEW.session_id AND awaiting_turn = 1;
+            END;
+        CREATE TRIGGER watch_web_queued_prompt_turn_failed
+            AFTER UPDATE OF data ON sessions
+            WHEN CASE WHEN json_valid(NEW.data)
+                THEN json_extract(NEW.data, '$.status') = 'failed' END
+            BEGIN
+                UPDATE watch_web_queued_prompt SET awaiting_turn = 1
+                    WHERE session_id = NEW.session_id AND hold_state = 'held';
+            END;
+        DROP TRIGGER watch_web_queued_prompt_session_over;
+        CREATE TRIGGER watch_web_queued_prompt_session_over
+            AFTER UPDATE OF data ON sessions
+            WHEN CASE WHEN json_valid(NEW.data)
+                THEN json_extract(NEW.data, '$.status') = 'ended'
+                    OR json_extract(NEW.data, '$.archived_at') IS NOT NULL END
+            BEGIN
+                UPDATE watch_web_queued_prompt SET hold_state = 'undelivered'
+                    WHERE session_id = NEW.session_id AND hold_state = 'held';
+                UPDATE watch_web_queued_prompt SET awaiting_turn = 0
+                    WHERE session_id = NEW.session_id AND awaiting_turn = 1;
+            END;
+        UPDATE watch_web_queued_prompt SET awaiting_turn = 1
+            WHERE hold_state = 'held' AND session_id IN (
+                SELECT session_id FROM sessions
+                WHERE CASE WHEN json_valid(data)
+                    THEN json_extract(data, '$.status') = 'failed' END);",
     ),
 ];

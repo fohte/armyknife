@@ -209,6 +209,8 @@ export type ChatItem =
       queuedPromptId?: string
       // The server keeps the message until the turn ends.
       whenIdle?: boolean
+      // Kept because the turn failed, until the next one finishes.
+      turnFailed?: boolean
       // Set only on the stand-in shown until the server has the message.
       sending?: boolean
       undelivered?: boolean

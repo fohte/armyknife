@@ -26,7 +26,11 @@ pub(in crate::commands::agent::watch_web::actions) async fn cancel(
     let session_id = session.session_id;
     let prompt = find(sessions_dir.clone(), session_id.clone(), message_id.clone()).await?;
     let cancellable = match prompt.hold {
-        Some(WatchWebPromptHold::Held | WatchWebPromptHold::Cancelled) => true,
+        Some(
+            WatchWebPromptHold::Held
+            | WatchWebPromptHold::HeldAfterFailedTurn
+            | WatchWebPromptHold::Cancelled,
+        ) => true,
         // Only Claude Code can drop a message it has queued, through its prompt hook.
         None if session.engine == Engine::Claude && prompt.action_event_kind.is_none() => {
             is_queued(&state, sessions_dir.clone(), session_id.clone(), &message_id).await?
