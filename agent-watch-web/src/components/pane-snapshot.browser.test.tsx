@@ -96,6 +96,7 @@ it.each([
     const paneNumber = element('.stuck-pane-snapshot-window')
     return {
       sessionTruncated: session.scrollWidth > session.clientWidth,
+      sessionOverflow: getComputedStyle(session).overflow,
       sessionTextOverflow: getComputedStyle(session).textOverflow,
       paneNumber: paneNumber.textContent,
       paneNumberInsideTarget:
@@ -106,6 +107,7 @@ it.each([
   }
   expect(layoutOutput()).toEqual({
     sessionTruncated: true,
+    sessionOverflow: 'hidden',
     sessionTextOverflow: 'ellipsis',
     paneNumber: ':12.3',
     paneNumberInsideTarget: true,
