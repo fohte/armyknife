@@ -65,7 +65,6 @@ const statusMarks: Partial<
   waiting: 'waiting',
   proposal: 'needs-action',
   todo: 'needs-action',
-  plan: 'needs-action',
   'stopped-review': 'needs-action',
   stopped: 'needs-action',
   error: 'error',
@@ -77,7 +76,6 @@ const reasonKinds: ReadonlySet<ConversationStatusBandState['kind']> = new Set([
   'waiting',
   'proposal',
   'todo',
-  'plan',
   'stopped-review',
   'stopped',
   'error',
@@ -145,7 +143,10 @@ export function ConversationStatusBand({
   const isReview = state.kind === 'crit-review' || state.kind === 'draft-review'
   const isDraftReview = state.kind === 'draft-review'
   const isWarning =
-    isReview || state.kind === 'question' || state.kind === 'permission'
+    isReview ||
+    state.kind === 'question' ||
+    state.kind === 'permission' ||
+    state.kind === 'plan'
   const showsReason = reasonKinds.has(state.kind)
   const mark = state.mark ?? statusMarks[state.kind]
   const workByKind = groupRunningWork(backgroundTasks)
@@ -185,6 +186,7 @@ export function ConversationStatusBand({
   const hasLinks =
     showsReason ||
     state.kind === 'question' ||
+    state.kind === 'plan' ||
     state.kind === 'background-tasks'
   const linkReferences = (text: string) =>
     hasLinks ? <MarkdownMessage asTitle="link">{text}</MarkdownMessage> : text
@@ -218,7 +220,10 @@ export function ConversationStatusBand({
             ? state.detail
             : linkReferences(state.detail)
   const hasInlineDetail = detail != null && detail !== ''
-  const isCardReturn = state.kind === 'question' || state.kind === 'permission'
+  const isCardReturn =
+    state.kind === 'question' ||
+    state.kind === 'permission' ||
+    state.kind === 'plan'
 
   if (isReview) {
     return (

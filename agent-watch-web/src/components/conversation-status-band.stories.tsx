@@ -419,7 +419,7 @@ export const ATodoIsAwaitingAReply: Story = {
 }
 
 export const APlanIsAwaitingAReply: Story = {
-  name: 'A yellow square and label mark a session that stopped on a plan',
+  name: 'A yellow line and square mark a plan awaiting approval on its card',
   args: { state: state('plan', 'A sample plan to change retention in steps') },
 }
 
@@ -445,6 +445,14 @@ export const TheSessionInLaterStillRunsWork: Story = {
   args: {
     state: state('later', 'Waiting for the sample check'),
     backgroundTasks: runningWork,
+  },
+}
+
+export const TheSessionInLaterStoppedOnAnError: Story = {
+  name: 'A red square marks a Later session that stopped on an error',
+  args: {
+    ...TheSessionInLaterStillRunsWork.args,
+    state: { ...state('later', 'API Error: Connection reset'), mark: 'error' },
   },
 }
 

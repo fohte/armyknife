@@ -265,7 +265,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     ownMessageMove.announceMove()
     scrollToConversationStatusCard(
       conversationScrollRef.current,
-      statusBandState?.kind === 'permission',
+      statusBandState?.kind === 'permission' ||
+        statusBandState?.kind === 'plan',
     )
   }
   const displayedError =
@@ -451,7 +452,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
               {...(onReviewInCrit === undefined ? {} : { onReviewInCrit })}
               {...(onOpenDrafts === undefined ? {} : { onOpenDrafts })}
               {...(statusBandState?.kind === 'question' ||
-              statusBandState?.kind === 'permission'
+              statusBandState?.kind === 'permission' ||
+              statusBandState?.kind === 'plan'
                 ? { onReturnToCard: returnToRequestCard }
                 : {})}
             />

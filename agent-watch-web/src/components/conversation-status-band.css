@@ -101,7 +101,6 @@
 
 .conversation-status-band--proposal .conversation-status-band-label,
 .conversation-status-band--todo .conversation-status-band-label,
-.conversation-status-band--plan .conversation-status-band-label,
 .conversation-status-band--stopped-review .conversation-status-band-label,
 .conversation-status-band--stopped .conversation-status-band-label {
   color: var(--aw-color-warning);
@@ -159,10 +158,13 @@
 
 .conversation-status-band--question .conversation-status-band-row,
 .conversation-status-band--permission .conversation-status-band-row,
+.conversation-status-band--plan .conversation-status-band-row,
 .conversation-status-band--question .conversation-status-band-inline-detail,
 .conversation-status-band--permission .conversation-status-band-inline-detail,
+.conversation-status-band--plan .conversation-status-band-inline-detail,
 .conversation-status-band--question .conversation-status-band-chevron,
-.conversation-status-band--permission .conversation-status-band-chevron {
+.conversation-status-band--permission .conversation-status-band-chevron,
+.conversation-status-band--plan .conversation-status-band-chevron {
   color: var(--aw-color-warning);
 }
 

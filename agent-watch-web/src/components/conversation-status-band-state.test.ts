@@ -137,6 +137,7 @@ const statusCases: StatusCase[] = [
       { category: 'needs_action', kind: 'Question', mark: 'needs-action' },
       { category: 'needs_action', kind: 'Error', mark: 'error' },
       { category: 'later', kind: null, mark: 'later' },
+      { category: 'later', kind: 'Error', mark: 'error' },
       { category: 'done', kind: null, mark: 'done' },
     ] as const
   ).map(({ category, kind, mark }): StatusCase => ({
@@ -352,6 +353,7 @@ const statusCases: StatusCase[] = [
     [
       { kind: 'Question', band: 'question' },
       { kind: 'Approve', band: 'permission' },
+      { kind: 'Plan', band: 'plan' },
     ] as const
   ).map(({ kind, band }): StatusCase => ({
     name: `${kind} without its card, with a draft and a Crit review`,
@@ -368,6 +370,36 @@ const statusCases: StatusCase[] = [
     },
     expected: { kind: band, detail: 'Sample preview' },
   })),
+  ...[
+    { name: 'a permission card', messages: [permission] },
+    { name: 'a question card', messages: [question] },
+  ].map(({ name, messages }): StatusCase => ({
+    name: `Plan with ${name}`,
+    input: {
+      session: {
+        ...session,
+        category: 'needs_action',
+        kind: 'Plan',
+        preview: 'Sample preview',
+      },
+      messages,
+    },
+    expected: { kind: 'plan', detail: 'Sample preview' },
+  })),
+  {
+    name: 'Later after an error',
+    input: {
+      session: {
+        ...session,
+        category: 'later',
+        activityStatus: 'stopped',
+        kind: 'Error',
+        preview: 'Sample preview',
+      },
+      backgroundTasks,
+    },
+    expected: { kind: 'later', detail: 'Sample preview', mark: 'error' },
+  },
   {
     name: 'Later with nothing left running',
     input: {

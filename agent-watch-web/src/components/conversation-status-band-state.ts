@@ -37,7 +37,8 @@ export type ConversationStatusBandState = {
     | 'error'
     | 'later'
   detail: string | null
-  // Set on the compacting band, unless the session is running.
+  // Set on the compacting band, unless the session is running, and on the Later
+  // band of a session that stopped on an error.
   mark?: ConversationStatusBandMark
   // Set when the waiting band is drawn from what the session waits for.
   targets?: readonly UntilDoneTarget[]
@@ -50,7 +51,6 @@ const stoppedBandKinds: Partial<
 > = {
   Proposal: 'proposal',
   Todo: 'todo',
-  Plan: 'plan',
   Review: 'stopped-review',
   Stopped: 'stopped',
   Error: 'error',
@@ -64,7 +64,7 @@ function compactingMark({
     return kind === 'Error' ? 'error' : 'needs-action'
   }
   if (category === 'waiting') return 'waiting'
-  if (category === 'later') return 'later'
+  if (category === 'later') return kind === 'Error' ? 'error' : 'later'
   if (category === 'done') return 'done'
   return undefined
 }
@@ -155,6 +155,10 @@ export function getConversationStatusBandState({
     }
   }
   if (isWaitingForUser) {
+    // A plan awaits approval on a permission card, but is named after the plan.
+    if (session.kind === 'Plan') {
+      return { kind: 'plan', detail: session.preview }
+    }
     const question = pendingQuestion(messages)
     if (question?.type === 'question') {
       return {
@@ -205,7 +209,11 @@ export function getConversationStatusBandState({
   }
   if (session.category === 'later') {
     return isWaitingForBackgroundTasks || backgroundTasks.length > 0
-      ? { kind: 'later', detail: session.waitingReason ?? session.preview }
+      ? {
+          kind: 'later',
+          detail: session.waitingReason ?? session.preview,
+          ...(session.kind === 'Error' ? { mark: 'error' as const } : {}),
+        }
       : null
   }
 

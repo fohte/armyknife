@@ -1949,10 +1949,10 @@ it.each([
       ['Stopped', stoppedBand('Stopped', 'yellow square', 'yellow')],
       [null, stoppedBand('Stopped', 'yellow square', 'yellow')],
       ['Error', stoppedBand('Error', 'red square', 'red')],
-      ['Plan', stoppedBand('Plan', 'yellow square', 'yellow')],
       ['Review', stoppedBand('Review', 'yellow square', 'yellow')],
       ['Question', cardBand('Question')],
       ['Approve', cardBand('Permission')],
+      ['Plan', cardBand('Plan')],
     ] as const
   ).map(([kind, expected]) => ({
     category: 'needs_action' as const,
@@ -1961,15 +1961,17 @@ it.each([
     running: false,
     expected,
   })),
-  ...(['Plan', 'Review'] as const).map((kind) => ({
+  ...(
+    [
+      ['Plan', cardBand('Plan')],
+      ['Review', stoppedBand('Review', 'yellow square', 'yellow')],
+    ] as const
+  ).map(([kind, expected]) => ({
     category: 'needs_action' as const,
     kind,
     isCompacting: false,
     running: true,
-    expected: {
-      ...stoppedBand(kind, 'yellow square', 'yellow'),
-      counts: 'Background tasks (2)',
-    },
+    expected: { ...expected, counts: 'Background tasks (2)' },
   })),
   {
     category: 'later' as const,
@@ -1978,6 +1980,16 @@ it.each([
     running: true,
     expected: {
       ...stoppedBand('Later', 'gray square', 'white'),
+      counts: 'Background tasks (2)',
+    },
+  },
+  {
+    category: 'later' as const,
+    kind: 'Error',
+    isCompacting: false,
+    running: true,
+    expected: {
+      ...stoppedBand('Later', 'red square', 'white'),
       counts: 'Background tasks (2)',
     },
   },
@@ -2008,6 +2020,7 @@ it.each([
       ['needs_action', 'Question', 'yellow square'],
       ['needs_action', 'Error', 'red square'],
       ['later', null, 'gray square'],
+      ['later', 'Error', 'red square'],
       ['done', null, 'gray check'],
       ['in_progress', null, 'blue dot'],
     ] as const

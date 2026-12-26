@@ -12922,6 +12922,8 @@ it('shows the agent status reason while the stopped session is waiting', () => {
 it.each([
   {
     kind: 'question',
+    sessionKind: 'Question' as const,
+    label: 'Question',
     messages: [
       question,
       {
@@ -12940,18 +12942,27 @@ it.each([
   },
   {
     kind: 'permission',
+    sessionKind: 'Approve' as const,
+    label: 'Permission',
+    messages: [permission, permissionDenied],
+    selector: '.chat-permission-card:not(.chat-permission-denied-card)',
+  },
+  {
+    kind: 'plan',
+    sessionKind: 'Plan' as const,
+    label: 'Plan',
     messages: [permission, permissionDenied],
     selector: '.chat-permission-card:not(.chat-permission-denied-card)',
   },
 ])(
   'scrolls to the pending $kind card from its status row',
-  async ({ kind, messages, selector }) => {
+  async ({ sessionKind, label, messages, selector }) => {
     renderView(
       vi.fn().mockResolvedValue(true),
       {
         ...session,
         category: 'needs_action',
-        kind: kind === 'question' ? 'Question' : 'Approve',
+        kind: sessionKind,
       },
       undefined,
       messages,
@@ -12969,12 +12980,15 @@ it.each([
     await act(async () => userEvent.click(toggle))
 
     const snapshot = () => ({
+      label: container.querySelector('.conversation-status-band-label')
+        ?.textContent,
       scrollTargets: scrollIntoView.mock.contexts,
       scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
       arrow: container.querySelector('.conversation-status-band-chevron')
         ?.textContent,
     })
     expect(snapshot()).toEqual({
+      label,
       scrollTargets: [card],
       scrollOptions: [{ behavior: 'smooth', block: 'center' }],
       arrow: '↑',
