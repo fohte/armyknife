@@ -359,7 +359,7 @@ fn capture_pane_for_socket_result_with(
 
 /// Returns a pane's current `session:window.pane` position on its recorded server.
 pub(crate) fn pane_location_for_socket(socket_path: Option<&str>, pane_id: &str) -> Option<String> {
-    pane_location_for_socket_with(socket_path, pane_id, |args| super::run_tmux_output(args))
+    pane_location_for_socket_with(socket_path, pane_id, super::run_tmux_output)
 }
 
 fn pane_location_for_socket_with(

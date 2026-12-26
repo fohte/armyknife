@@ -3,10 +3,31 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
-import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
+import {
+  sessionLifecycleOptions,
+  useConversationLifecycleBand,
+} from '#components/use-conversation-lifecycle-band'
+import type { Session } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
+
+const session: Session = {
+  id: 'sample-session',
+  category: 'in_progress',
+  isPaused: false,
+  kind: null,
+  title: 'Implement the sample workflow',
+  preview: null,
+  elapsedSeconds: 42,
+  unread: false,
+  task: null,
+  repo: 'example/service',
+  project: 'service',
+  parent: null,
+  ancestorSessionIds: [],
+  pullRequest: null,
+}
 
 function LifecycleHarness({
   onAction = () => Promise.resolve(true),
@@ -16,18 +37,19 @@ function LifecycleHarness({
   restartWhenIdle?: boolean
 }) {
   const { lifecycleBand, onLifecycleAction } = useConversationLifecycleBand({
-    sessionId: 'sample-session',
-    repo: 'example/service',
+    ...sessionLifecycleOptions(
+      { ...session, restartWhenIdle },
+      {
+        message: true,
+        answerQuestion: false,
+        startup: 'stuck',
+        interrupt: false,
+        openInTerminal: false,
+        rewind: false,
+      },
+    ),
     sessionRefreshKey: 0,
-    startup: 'stuck',
-    startupAt: undefined,
-    isEnded: false,
-    restartWhenIdle,
     isResuming: false,
-    endedAt: undefined,
-    canResume: true,
-    resumeDisabledReason: undefined,
-    canOpenInTerminal: false,
     isMobile: false,
     retryPending: false,
     onAction,
@@ -87,6 +109,34 @@ afterEach(() => {
   root = null
   container.remove()
   vi.unstubAllGlobals()
+})
+
+it('shows the tmux location and the session repository in the pane header', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        content: 'Waiting for input…',
+        capturedAt: '2026-01-01T05:32:00.000Z',
+        location: 'sample:2.1',
+      }),
+    ),
+  )
+  act(() => {
+    root?.render(<LifecycleHarness />)
+  })
+  const showPaneButton = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('button'),
+  ).find((button) => button.textContent === 'Show pane')
+  if (showPaneButton === undefined) throw new Error('Expected Show pane button')
+  await userEvent.click(showPaneButton)
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+
+  expect(
+    container.querySelector('.stuck-pane-snapshot-target')?.textContent,
+  ).toBe('sample:2.1 · example/service')
 })
 
 it('labels a retry as a resumed startup after a message-started attempt', async () => {
