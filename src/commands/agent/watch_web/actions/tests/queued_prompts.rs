@@ -636,18 +636,12 @@ async fn resend_finishes_whether_or_not_the_request_is_dropped(
     )
     .await;
 
-    let rows = store::watch_web_queued_prompts_from(&sessions_dir, "sample-session")
-        .unwrap()
-        .into_iter()
-        .map(|prompt| {
-            (
-                prompt.message_id.unwrap(),
-                prompt.hold,
-                prompt.receiver_pid,
-                prompt.attachments.len(),
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut prompts =
+        store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
+    for prompt in &mut prompts {
+        prompt.id = 0;
+        prompt.sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+    }
     let (expected_status, message_id, hold, receiver_pid) = match outcome {
         ResendOutcome::Sent => (
             StatusCode::OK,
@@ -660,10 +654,24 @@ async fn resend_finishes_whether_or_not_the_request_is_dropped(
     };
 
     assert_eq!(
-        (status, rows, attachment_path.exists()),
+        (status, prompts, attachment_path.exists()),
         (
             (!dropped).then_some(expected_status),
-            vec![(message_id.to_owned(), hold, receiver_pid, 1)],
+            vec![store::WatchWebQueuedPrompt {
+                id: 0,
+                message_id: Some(message_id.to_owned()),
+                content: "Retry the fixture request.".to_owned(),
+                action_event_kind: None,
+                action_event_data: None,
+                attachments: vec![store::WatchWebQueuedAttachment::File {
+                    name: "fixture-file.txt".to_owned(),
+                    path: Some(attachment_path.to_string_lossy().into_owned()),
+                }],
+                resolved: false,
+                receiver_pid,
+                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                hold,
+            }],
             true,
         ),
     );
