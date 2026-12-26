@@ -2,6 +2,7 @@ import '#components/conversation-pane.css'
 import '#components/conversation-pane-view.css'
 import '#components/conversation-merge-band-slot.css'
 import '#components/conversation-keyboard.css'
+import '#components/conversation-reading.css'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -9,18 +10,15 @@ import {
   useHasFailedAsyncAction,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
-import { useAgentUsageContext } from '#components/agent-usage-context'
 import { ConversationBackToLatest } from '#components/conversation-back-to-latest'
 import { ConversationLinkMissingNotice } from '#components/conversation-link-missing-notice'
 import { ConversationOwnMessageOverlays } from '#components/conversation-own-message-overlays'
+import { ConversationPaneFooter } from '#components/conversation-pane-footer'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import { ConversationSelectionReply } from '#components/conversation-selection-reply'
-import { ConversationStatusBand } from '#components/conversation-status-band'
 import { ConversationTimeline } from '#components/conversation-timeline'
 import { FileDropIndicator } from '#components/file-drop-indicator'
-import { MessageComposer } from '#components/message-composer'
-import { PendingCards } from '#components/pending-cards'
 import { PinnableSessionInfoColumn } from '#components/pinnable-session-info-column'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
 import { SessionInfoSheet } from '#components/session-info-sheet'
@@ -28,7 +26,6 @@ import {
   SessionLinkElapsedSecondsContext,
   useSessionElapsedSecondsById,
 } from '#components/session-link-elapsed-seconds'
-import { SessionUsageRow } from '#components/session-usage-row'
 import { SessionViewPanelStack } from '#components/session-view-panel-stack'
 import { useBackToLatestKeyboard } from '#components/use-back-to-latest-keyboard'
 import {
@@ -41,6 +38,7 @@ import {
 } from '#components/use-conversation-lifecycle-band'
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
 import { useConversationPaneTimeline } from '#components/use-conversation-pane-timeline'
+import { useConversationReading } from '#components/use-conversation-reading'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
 import { useKeyboardDismiss } from '#components/use-keyboard-dismiss'
 import { MAX_LINKED_MESSAGE_PAGE_SIZE } from '#components/use-linked-message-window-pagination'
@@ -66,10 +64,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     epoch,
     olderCursor,
     loadingOlder = false,
-    backgroundTasks = [],
     skills = [],
     actions,
-    actionsReady = true,
     actionsSettled = true,
     isResuming = false,
     openInTerminalStatus = null,
@@ -84,9 +80,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     onRewind,
     onOpenInTerminal,
     onSelectSession,
-    onOpenSessionTab,
-    onReviewInCrit,
-    onOpenDrafts,
     isMobile = false,
     sessionInfoOpen = false,
     sessionInfo = null,
@@ -109,8 +102,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     onRestartSession,
     isToday = false,
     onToggleToday,
-    composerFocusRequestId = null,
-    onComposerFocusRequestHandled = () => undefined,
     onRetryStuckResume = () => Promise.resolve(false),
     retryPending = false,
     sessionRefreshKey = 0,
@@ -120,10 +111,10 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     workTypePending = false,
     onSelectWorkType,
     defaultTypingIn,
+    defaultReading = false,
   } = props
   const actionFeedback = useOptionalAsyncActionFeedback()
   const activityFailed = useHasFailedAsyncAction()
-  const { usage } = useAgentUsageContext()
   const [mergeBandTarget, setMergeBandTarget] = useState<HTMLDivElement | null>(
     null,
   )
@@ -133,8 +124,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     activeIndex: mobileMessageActionsIndex,
     toggle: toggleMobileMessageActions,
   } = useMobileMessageActions(isMobile)
-  const sessionUsage =
-    usage?.sessions.find((entry) => entry.sessionId === session.id) ?? null
   const isEnded = actions?.message === false
   const {
     lifecycleBand,
@@ -275,6 +264,19 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         : linkedMessageLookupFailed
           ? 'Could not open the linked message. Reopen the link to retry.'
           : null
+  const { subscribeHide } = useConversationReading({
+    paneRef,
+    scrollRef: conversationScrollRef,
+    isMobile,
+    pinned:
+      (displayedError !== null && displayedError !== '') ||
+      activeSessionTabId !== 'conversation' ||
+      (props.requestedCardKey ?? null) !== null,
+    keyboard,
+    sessionId: session.id,
+    subscribeMoves: ownMessageMove.subscribeMoves,
+    defaultReading,
+  })
 
   const conversationPane = (
     <section
@@ -414,85 +416,22 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           />
         </div>
 
-        <div
-          className="conversation-merge-band-slot"
-          ref={setMergeBandTarget}
-        />
-        {lifecycleBand}
-        <PendingCards
-          // Each conversation opens with the line closed.
-          key={session.id}
-          session={session}
-          sessions={sessions}
-          cards={props.pendingDescendantCards ?? []}
-          {...(props.pendingCardOperationKeys === undefined
-            ? {}
-            : { pendingCardOperationKeys: props.pendingCardOperationKeys })}
-          requestedKey={props.requestedCardKey ?? null}
-          {...(props.onRequestedCardKeyHandled === undefined
-            ? {}
-            : { onRequestedKeyHandled: props.onRequestedCardKeyHandled })}
-          isMobile={isMobile}
-          hiddenReviews={isEnded || actions?.startup === 'stuck'}
-          onOpenChange={setPendingCardsOpen}
-          actions={actions}
-          actionsReady={actionsReady}
-          onAction={onAction}
+        <ConversationPaneFooter
+          viewProps={props}
+          keyboard={keyboard}
+          mergeBandRef={setMergeBandTarget}
+          lifecycleBand={lifecycleBand}
+          subscribeHide={subscribeHide}
+          onPendingCardsOpenChange={setPendingCardsOpen}
           onSelectSession={selectLinkedSession}
-          {...(onOpenSessionTab === undefined ? {} : { onOpenSessionTab })}
-          defaultTypingIn={defaultTypingIn === 'card' ? 'card' : undefined}
-          {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
-          {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
-        />
-        {/* A pending restart shows a band too, but its session still runs. */}
-        {!isEnded && actions?.startup === undefined ? (
-          <>
-            <ConversationStatusBand
-              state={statusBandState}
-              elapsedSeconds={session.elapsedSeconds}
-              sessionId={session.id}
-              activeTool={activeTool}
-              backgroundTasks={backgroundTasks}
-              restartPending={session.restartWhenIdle === true}
-              isMobile={isMobile}
-              {...(onReviewInCrit === undefined ? {} : { onReviewInCrit })}
-              {...(onOpenDrafts === undefined ? {} : { onOpenDrafts })}
-              {...(statusBandState?.kind === 'question' ||
-              statusBandState?.kind === 'permission'
-                ? { onReturnToCard: returnToRequestCard }
-                : {})}
-            />
-
-            {!storageAvailable ? (
-              <p className="conversation-error" role="status">
-                Browser storage is unavailable. Drafts may not survive a page
-                reload.
-              </p>
-            ) : null}
-            <MessageComposer
-              {...composerProps}
-              keyboardClosed={keyboard !== 'reply'}
-              focusDraft={focusDraft}
-              focusRequestId={composerFocusRequestId}
-              onFocusRequestHandled={onComposerFocusRequestHandled}
-              placeholder={
-                session.pullRequest
-                  ? `Message PR ${String(session.pullRequest.number)}`
-                  : 'Message session'
-              }
-            />
-          </>
-        ) : null}
-        {displayedError != null && displayedError !== '' ? (
-          <p className="conversation-error" role="alert">
-            {displayedError}
-          </p>
-        ) : null}
-        <SessionUsageRow
-          isMobile={isMobile}
-          skillModifiedAt={skillModifiedAt}
-          usage={sessionUsage}
-          workTypeStatus={workTypeStatus}
+          isEnded={isEnded}
+          statusBandState={statusBandState}
+          activeTool={activeTool}
+          onReturnToCard={returnToRequestCard}
+          storageAvailable={storageAvailable}
+          composerProps={composerProps}
+          focusDraft={focusDraft}
+          displayedError={displayedError}
         />
         <ConversationSelectionReply
           position={selectionReplyPosition}

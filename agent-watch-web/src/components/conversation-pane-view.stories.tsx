@@ -1534,3 +1534,19 @@ export const PeerMessagesInARowOnIPhone: Story = {
   },
   decorators: [iPhoneViewportDecorator],
 }
+
+export const BarsHiddenWhileReadingOnPhone: Story = {
+  name: 'The iPhone gives the whole screen to a conversation scrolled down',
+  args: {
+    isMobile: true,
+    messages: [
+      { type: 'user', text: 'Add retry handling to the request.' },
+      ...Array.from({ length: 12 }, (_, index): ChatItem => ({
+        type: 'assistant',
+        text: `Step ${String(index + 1)}: checked how the request is retried.`,
+      })),
+    ],
+    defaultReading: true,
+  },
+  decorators: [iPhoneViewportDecorator],
+}

@@ -3,6 +3,7 @@ import '#components/pending-cards-phone.css'
 
 import { Button } from '@fohte/ui/button'
 import { useCallback, useEffect, useRef } from 'react'
+import { flushSync } from 'react-dom'
 
 import type {
   CommandOutputRefresh,
@@ -51,6 +52,8 @@ type PendingCardsProps = {
   // The item to open, until it has been shown.
   requestedKey?: string | null
   onRequestedKeyHandled?: () => void
+  // Calls `close` as the line is hidden from the screen.
+  subscribeHide?: (close: () => void) => () => void
   // Whether an item is opened on screen.
   onOpenChange: (open: boolean) => void
   actions: SessionActions | null
@@ -81,6 +84,7 @@ export function PendingCards({
   defaultTypingIn,
   requestedKey = null,
   onRequestedKeyHandled,
+  subscribeHide,
   onOpenChange,
   actions,
   actionsReady,
@@ -167,6 +171,15 @@ export function PendingCards({
       document.removeEventListener('keydown', onKeyDown, true)
     }
   }, [close, isMobile, sessionConversationKeyboardActive, shown])
+
+  useEffect(
+    () =>
+      subscribeHide?.(() => {
+        // The height below the conversation is measured right after.
+        flushSync(close)
+      }),
+    [close, subscribeHide],
+  )
 
   if (items.length === 0) return null
 

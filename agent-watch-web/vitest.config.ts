@@ -64,6 +64,7 @@ const appTestFiles = [
   'src/components/conversation-no-earlier-own-message.browser.test.tsx',
   'src/components/conversation-back-to-latest.browser.test.tsx',
   'src/components/conversation-pane-view-keyboard.browser.test.tsx',
+  'src/components/conversation-pane-view-reading.browser.test.tsx',
   'src/components/conversation-pane-view-reply-height.browser.test.tsx',
   'src/components/inbox-item-pane-view-keyboard.browser.test.tsx',
   'src/components/conversation-pane-view-pending-list.browser.test.tsx',

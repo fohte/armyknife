@@ -1,0 +1,431 @@
+import '#index.css'
+
+import { act, type ComponentProps } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
+
+import { ConversationPaneView } from '#components/conversation-pane-view'
+import {
+  sampleTodo,
+  sessionWaitingForCritReview,
+} from '#components/pending-cards-fixtures.test'
+import type { ChatItem, Session, SessionActions } from '#types'
+
+const PANE_HEIGHT = 600
+
+let container: HTMLDivElement
+let root: Root | null = null
+
+// Drafts stay in memory past a test, keyed by the session.
+let session: Session
+let sessionCount = 0
+
+function sampleSession(id: string): Session {
+  return sessionWaitingForCritReview(id, {
+    ancestorSessionIds: [],
+    isWaitingForCritReview: false,
+  })
+}
+
+const actions: SessionActions = {
+  message: true,
+  answerQuestion: true,
+  permission: { approve: true, reject: true },
+  interrupt: true,
+  openInTerminal: true,
+  rewind: false,
+}
+
+function sampleMessages(from: number, count: number): ChatItem[] {
+  return Array.from({ length: count }, (_, index): ChatItem => ({
+    type: 'assistant',
+    text: `Sample message ${String(from + index)}`,
+  }))
+}
+
+const messages = sampleMessages(30, 60)
+
+beforeEach(() => {
+  sessionCount += 1
+  session = sampleSession(`reading-session-${String(sessionCount)}`)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.resolve(new Response('{}'))),
+  )
+  container = document.createElement('div')
+  container.style.cssText = `display:flex;flex-direction:column;width:390px;height:${String(PANE_HEIGHT)}px`
+  document.body.append(container)
+})
+
+afterEach(() => {
+  act(() => root?.unmount())
+  root = null
+  container.remove()
+  window.getSelection()?.removeAllRanges()
+  window.localStorage.clear()
+  vi.unstubAllGlobals()
+})
+
+async function nextFrames() {
+  // A scroll or a change of size is heard in one frame and measured in the next.
+  for (let frame = 0; frame < 3; frame += 1) {
+    await act(async () => {
+      await new Promise((resolve) => window.requestAnimationFrame(resolve))
+    })
+  }
+}
+
+// Ends the motion of the bars.
+async function settle() {
+  for (let round = 0; round < 2; round += 1) {
+    await nextFrames()
+    act(() => {
+      for (const animation of document.getAnimations()) {
+        if (animation instanceof CSSTransition) animation.finish()
+      }
+    })
+  }
+  await nextFrames()
+}
+
+async function render(
+  overrides: Partial<ComponentProps<typeof ConversationPaneView>> = {},
+) {
+  root ??= createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPaneView
+        session={session}
+        sessions={[session]}
+        messages={messages}
+        actions={actions}
+        isMobile
+        loading={false}
+        error={null}
+        onAction={() => Promise.resolve(true)}
+        onSelectSession={() => undefined}
+        onBack={() => undefined}
+        {...overrides}
+      />,
+    )
+  })
+  await settle()
+}
+
+function find(selector: string): HTMLElement {
+  const element = container.querySelector<HTMLElement>(selector)
+  if (element === null) throw new Error(`Missing element: ${selector}`)
+  return element
+}
+
+const box = (selector: string) => find(selector).getBoundingClientRect()
+const scrollElement = () => find('.conversation-scroll')
+
+function maxScrollTop() {
+  const scroll = scrollElement()
+  return scroll.scrollHeight - scroll.clientHeight
+}
+
+// Whether the header and the reply box are on the screen.
+function bars() {
+  const pane = box('.conversation-pane')
+  const header = box('.conversation-header').bottom > pane.top + 1
+  const composer = box('.conversation-composer').top < pane.bottom - 1
+  if (header && composer) return 'shown'
+  return header || composer ? 'partly' : 'hidden'
+}
+
+// A move the page makes.
+async function jumpTo(scrollTop: number) {
+  act(() => {
+    scrollElement().scrollTop = scrollTop
+  })
+  await settle()
+}
+
+// A touch that moves the conversation by each step in turn, the later ones as
+// its momentum.
+async function userScroll(...steps: number[]) {
+  const scroll = scrollElement()
+  act(() => {
+    scroll.dispatchEvent(new TouchEvent('touchmove', { bubbles: true }))
+  })
+  for (const step of steps) {
+    act(() => {
+      scroll.scrollTop += step
+    })
+    await nextFrames()
+  }
+  await settle()
+}
+
+// Renders in the middle of the conversation, and scrolls down to hide the bars.
+async function renderHidden(
+  overrides: Partial<ComponentProps<typeof ConversationPaneView>> = {},
+) {
+  await render(overrides)
+  await jumpTo(500)
+  await userScroll(40)
+}
+
+it('gives the whole screen to the conversation, keeping its scroll position', async () => {
+  await render()
+  await jumpTo(500)
+  await userScroll(11)
+
+  const pane = box('.conversation-pane')
+  const result = () => ({
+    bars: bars(),
+    conversationHeight: scrollElement().clientHeight,
+    scrollTop: scrollElement().scrollTop,
+    latestButtonOnScreen:
+      box('.conversation-back-to-latest').bottom <= pane.bottom,
+    motion: getComputedStyle(find('.conversation-header')).transitionDuration,
+  })
+
+  expect(result()).toEqual({
+    bars: 'hidden',
+    conversationHeight: PANE_HEIGHT,
+    scrollTop: 511,
+    latestButtonOnScreen: true,
+    motion: '0.22s',
+  })
+})
+
+it.each([
+  ['10px down', [10], 'shown'],
+  ['more than 10px down', [11], 'hidden'],
+  ['small moves down', [6, 6], 'hidden'],
+  ['down from the highest place', [8, -100, 8], 'shown'],
+  ['23px up while hidden', [40, -23], 'hidden'],
+  ['24px up while hidden', [40, -24], 'shown'],
+  ['up from the lowest place', [40, -20, 100, -20], 'hidden'],
+])('after the user scrolls %s, the bars are %s', async (_, steps, expected) => {
+  await render()
+  await jumpTo(500)
+  await userScroll(...steps)
+
+  expect(bars()).toBe(expected)
+})
+
+it.each([
+  ['the start', () => 0],
+  ['the end', maxScrollTop],
+])('shows the bars on arriving at %s', async (_, position) => {
+  await renderHidden()
+  await jumpTo(position())
+
+  expect(bars()).toBe('shown')
+})
+
+it('shows the bars as the content shrinks to the end', async () => {
+  await renderHidden()
+  await render({ messages: messages.slice(0, 10) })
+
+  expect(bars()).toBe('shown')
+})
+
+it.each([
+  ['near the start', 0, 'shown'],
+  // What hiding gains is less than 300px, and more than 100px.
+  ['closer to the end than what hiding gains', -100, 'shown'],
+  ['further from the end than that', -300, 'hidden'],
+])('scrolling down %s leaves the bars %s', async (_, from, expected) => {
+  await render()
+  await jumpTo(from === 0 ? 0 : maxScrollTop() + from)
+  await userScroll(20)
+
+  expect(bars()).toBe(expected)
+})
+
+it.each([
+  ['down', 200],
+  ['up', -200],
+])('a move of the page %s leaves the bars shown', async (_, step) => {
+  await render()
+  await jumpTo(500)
+  await jumpTo(500 + step)
+
+  expect(bars()).toBe('shown')
+})
+
+it.each([
+  [
+    'a press',
+    () => {
+      scrollElement().click()
+      return Promise.resolve()
+    },
+  ],
+  [
+    'a link opening a message',
+    () =>
+      render({
+        linkedMessage: { id: 'sample-linked', onConsumed: () => undefined },
+      }),
+  ],
+])('after %s, a move of the page changes nothing', async (_, interrupt) => {
+  await renderHidden()
+  await act(interrupt)
+  await jumpTo(300)
+
+  expect(bars()).toBe('hidden')
+})
+
+it('does not count older messages added above as a scroll down', async () => {
+  const onLoadOlder = vi.fn()
+  await render({ start: 30, onLoadOlder })
+  await jumpTo(150)
+  await userScroll(-100)
+  await render({
+    start: 0,
+    messages: [...sampleMessages(0, 30), ...messages],
+    onLoadOlder,
+  })
+
+  const result = () => ({
+    loads: onLoadOlder.mock.calls.length,
+    restored: scrollElement().scrollTop > 500,
+    bars: bars(),
+  })
+
+  expect(result()).toEqual({ loads: 1, restored: true, bars: 'shown' })
+})
+
+it('returns to the latest from the button, with the bars', async () => {
+  await renderHidden()
+  await act(async () => {
+    await userEvent.click(find('.conversation-back-to-latest'))
+  })
+  await settle()
+
+  expect(bars()).toBe('shown')
+})
+
+it('closes the waiting list as it hides', async () => {
+  await render({
+    pendingDescendantCards: [1, 2, 3].map((seq) => sampleTodo(session, seq)),
+  })
+  await jumpTo(500)
+  await act(async () => {
+    await userEvent.click(find('.pending-cards-line'))
+  })
+  await userScroll(11)
+
+  const result = () => ({
+    bars: bars(),
+    list: container.querySelector('.pending-cards-panel'),
+  })
+
+  expect(result()).toEqual({ bars: 'hidden', list: null })
+})
+
+it.each([
+  ['the header', '.mobile-conversation-back'],
+  ['the waiting line', '.pending-cards-line'],
+])('shows the bars at once as the focus moves to %s', async (_, selector) => {
+  await renderHidden({ pendingDescendantCards: [sampleTodo(session, 1)] })
+  act(() => {
+    find(selector).focus()
+  })
+
+  expect(bars()).toBe('shown')
+})
+
+it('stays shown while the reply is typed, and counts anew after', async () => {
+  await renderHidden()
+  const state = () => ({
+    keyboard: find('.conversation-pane').dataset['keyboard'],
+    reading: find('.conversation-pane').dataset['reading'],
+  })
+
+  act(() => {
+    find('.conversation-composer textarea').focus()
+  })
+  await userScroll(40)
+  const typing = state()
+  act(() => {
+    find('.conversation-composer textarea').blur()
+  })
+  await settle()
+  const closed = state()
+  await userScroll(40)
+
+  const states = () => [typing, closed, state()]
+
+  expect(states()).toEqual([
+    { keyboard: 'reply', reading: undefined },
+    { keyboard: undefined, reading: undefined },
+    { keyboard: undefined, reading: 'true' },
+  ])
+})
+
+it('does not hide while a field of the header is focused', async () => {
+  await render()
+  await jumpTo(500)
+  const field = document.createElement('input')
+  act(() => {
+    find('.conversation-header').append(field)
+    field.focus()
+  })
+  await userScroll(40)
+  const shown = bars()
+  field.remove()
+
+  expect(shown).toBe('shown')
+})
+
+it('opens the reply to quote a selection made while hidden', async () => {
+  await renderHidden()
+  const message = Array.from(
+    container.querySelectorAll('.chat-assistant-message p'),
+  )[30]
+  if (message === undefined) throw new Error('Missing message')
+  await act(async () => {
+    window.getSelection()?.selectAllChildren(message)
+    await Promise.resolve()
+  })
+  await nextFrames()
+  await act(async () => {
+    await userEvent.click(find('.conversation-selection-reply button'))
+  })
+  await settle()
+
+  const result = () => ({
+    focused: document.activeElement === find('.conversation-composer textarea'),
+    reading: find('.conversation-pane').dataset['reading'],
+  })
+
+  expect(result()).toEqual({ focused: true, reading: undefined })
+})
+
+it.each([
+  ['an error', () => ({ error: 'Sample error' }), 'shown'],
+  ['another tab', () => ({ activeSessionTabId: 'sample-tab' }), 'shown'],
+  ['a waiting item asked for', () => ({ requestedCardKey: 'sample' }), 'shown'],
+  [
+    'another session',
+    () => ({ session: sampleSession(`${session.id}-other`) }),
+    'shown',
+  ],
+])('%s shows the bars', async (_, overrides, expected) => {
+  await renderHidden()
+  await render(overrides())
+
+  expect(bars()).toBe(expected)
+})
+
+it('keeps the bars on a wide screen', async () => {
+  await render({ isMobile: false })
+  await jumpTo(500)
+  await userScroll(40)
+
+  const result = () => ({
+    bars: bars(),
+    reading: find('.conversation-pane').dataset['reading'],
+  })
+
+  expect(result()).toEqual({ bars: 'shown', reading: undefined })
+})
