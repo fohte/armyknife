@@ -110,14 +110,21 @@ export function WaitPalette({
       : taskList !== null
         ? 'linkTask'
         : 'noTask'
-  // The button that was pressed, which takes the focus back.
-  const returnToLink = useRef(taskSetup.failure?.from === 'link')
+  const failedFrom = taskSetup.failure?.from
+  const previousView = useRef(view)
   // Declared after the focus trap, whose first focus this replaces.
   useEffect(() => {
+    const leftList = previousView.current === 'linkTask'
+    previousView.current = view
+    // The button that was pressed takes the focus back.
     const target =
-      view !== 'noTask' ? searchRef : returnToLink.current ? linkRef : createRef
+      view !== 'noTask'
+        ? searchRef
+        : leftList || failedFrom === 'link'
+          ? linkRef
+          : createRef
     target.current?.focus()
-  }, [view])
+  }, [view, failedFrom])
   const [activeTaskIndex, setActiveTaskIndex] = useState(0)
   const tasks = taskList?.status === 'ready' ? taskList.tasks : []
   const shownTaskIndex =
@@ -187,13 +194,8 @@ export function WaitPalette({
     }
   }
   const openList = () => {
-    returnToLink.current = true
     setActiveTaskIndex(0)
     taskSetup.onOpenList()
-  }
-  const createTask = () => {
-    returnToLink.current = false
-    taskSetup.onCreate()
   }
   return (
     <div
@@ -330,7 +332,7 @@ export function WaitPalette({
               unlinkedTaskNumber={taskSetup.unlinkedTaskNumber}
               createRef={createRef}
               linkRef={linkRef}
-              onCreate={createTask}
+              onCreate={taskSetup.onCreate}
               onOpenList={openList}
             />
           ) : view === 'linkTask' && taskList !== null ? (
@@ -340,7 +342,7 @@ export function WaitPalette({
               activeTaskId={activeTaskId}
               isMobile={isMobile}
               onLink={taskSetup.onLink}
-              onCreate={createTask}
+              onCreate={taskSetup.onCreate}
               onRetry={() => {
                 // The Retry button leaves with the failure.
                 searchRef.current?.focus()
