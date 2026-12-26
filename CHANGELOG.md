@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1275](https://github.com/fohte/armyknife/compare/v0.1.1274...v0.1.1275) (2026-12-26)
+
+
+### Features
+
+* **watch-web:** add Send now and Cancel to queued messages ([#3251](https://github.com/fohte/armyknife/issues/3251)) ([ef5e51b](https://github.com/fohte/armyknife/commit/ef5e51be8eb669e7ce070b86356d0b54fe483bb7))
+* **watch-web:** show task UUID URLs like bare references ([#3256](https://github.com/fohte/armyknife/issues/3256)) ([6ddc4f7](https://github.com/fohte/armyknife/commit/6ddc4f7769713dfc38afd14534715bf490e52591))
+* **watch-web:** show ticks for your own messages on iPhone ([#3255](https://github.com/fohte/armyknife/issues/3255)) ([cff71dd](https://github.com/fohte/armyknife/commit/cff71dd6457571f749ddf86e8619ff8ba8bc2863))
+
+
+### Bug Fixes
+
+* **agent:** restore status after a permission wait ([#3261](https://github.com/fohte/armyknife/issues/3261)) ([1861d80](https://github.com/fohte/armyknife/commit/1861d806b9662abeb078b24cce5bc1bbd87b4f39))
+
 ## [0.1.1274](https://github.com/fohte/armyknife/compare/v0.1.1273...v0.1.1274) (2026-12-26)
 
 
