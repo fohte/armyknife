@@ -16,11 +16,13 @@ use crate::infra::tmux;
 use crate::shared::command::{self, find_command_path};
 use crate::shared::env_var::EnvVars;
 
+mod codex_unarchive;
 mod latest_model;
 mod restarted_session;
 mod resume_command;
 mod session_metadata;
 
+use codex_unarchive::launch_after_unarchive;
 pub(crate) use restarted_session::respawn_restarted_session;
 use resume_command::{build_resume_command, build_resume_command_for_session};
 
@@ -100,7 +102,9 @@ pub fn run(args: &ResumeArgs) -> Result<()> {
             )?;
         }
         return run_codex_resume_with_status(&session_id, || {
-            run_codex_resume(&binary_path, &session_id, resume_args, ancestor_session_ids)
+            launch_after_unarchive(&session_id, super::codex_steer::unarchive_thread, || {
+                run_codex_resume(&binary_path, &session_id, resume_args, ancestor_session_ids)
+            })
         });
     }
 

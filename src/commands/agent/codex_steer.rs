@@ -19,6 +19,7 @@ const INITIALIZE_REQUEST_ID: u64 = 1;
 const TURN_STATUS_READ_REQUEST_ID_START: u64 = 100;
 const TURN_START_REQUEST_ID: u64 = 3;
 const THREAD_ARCHIVE_REQUEST_ID: u64 = 3;
+const THREAD_UNARCHIVE_REQUEST_ID: u64 = 3;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_THREAD_STARTED_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -37,7 +38,7 @@ use rpc::{
     send_request_response_until,
 };
 
-pub(crate) use archive::archive_thread;
+pub(crate) use archive::{archive_thread, unarchive_thread};
 pub(crate) use interrupt::interrupt_turn;
 pub use launch_lock::{acquire_launch_lock, acquire_launch_lock_with_timeout};
 

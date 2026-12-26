@@ -26,6 +26,35 @@ pub(super) fn is_unloaded_thread_rejection(error: &RequestError, thread_id: &str
     )
 }
 
+/// Resumes a thread that is not loaded, unarchiving it first if Codex refuses for that reason.
+pub(super) fn resume_unloaded_thread(
+    socket: &mut WebSocket<UnixStream>,
+    thread_id: &str,
+    request_id: u64,
+) -> std::result::Result<(), RequestError> {
+    match resume_thread_once(socket, thread_id, request_id) {
+        Err(error) if is_archived_thread_rejection(&error, thread_id) => {
+            super::super::archive::unarchive_thread_on(socket, thread_id)?;
+            resume_thread_once(socket, thread_id, request_id)
+        }
+        result => result,
+    }
+}
+
+fn is_archived_thread_rejection(error: &RequestError, thread_id: &str) -> bool {
+    let expected_prefix = format!("session {thread_id} is archived.");
+    matches!(
+        error,
+        RequestError::Rejected(rejection)
+            if rejection.method == "thread/resume"
+                && rejection.code == Some(-32600)
+                && rejection
+                    .message
+                    .as_deref()
+                    .is_some_and(|message| message.starts_with(&expected_prefix))
+    )
+}
+
 pub(super) fn resume_thread_with_retry(
     socket: &mut WebSocket<UnixStream>,
     thread_id: &str,

@@ -21,7 +21,7 @@ use history::{
 pub(crate) use orphan::{LatestTurnStatusRead, RunningTurn, running_turn};
 use resume::{
     ResumeRetryTiming, THREAD_RESUME_RETRY_INTERVAL, is_unloaded_thread_rejection,
-    resume_thread_with_retry,
+    resume_thread_with_retry, resume_unloaded_thread,
 };
 pub(super) use resume::{confirms_missing_rollout, resume_thread_once};
 use turn_status::latest_turn_details_raw;
@@ -241,14 +241,14 @@ fn start_turn_with_recovery(
     match super::send_request_response(socket, &initial_request) {
         Ok(response) => Ok((response, NEXT_THREAD_TURNS_LIST_REQUEST_ID)),
         Err(error) if is_unloaded_thread_rejection(&error, thread_id) => {
-            let recovery =
-                thread_resume_request_with_id(thread_id, RECOVERY_THREAD_RESUME_REQUEST_ID);
-            super::send_request_response(socket, &recovery).map_err(|error| {
-                DeliveryError::NotDelivered(
-                    super::request_error_to_anyhow(error)
-                        .context("could not resume Codex thread after it was not loaded"),
-                )
-            })?;
+            resume_unloaded_thread(socket, thread_id, RECOVERY_THREAD_RESUME_REQUEST_ID).map_err(
+                |error| {
+                    DeliveryError::NotDelivered(
+                        super::request_error_to_anyhow(error)
+                            .context("could not resume Codex thread after it was not loaded"),
+                    )
+                },
+            )?;
 
             let retry = super::turn_start_request_with_id(
                 RETRY_TURN_START_REQUEST_ID,
@@ -508,6 +508,7 @@ mod tests {
     use tungstenite::{Message, WebSocket, client};
 
     use super::super::RpcRejection;
+    use super::super::THREAD_UNARCHIVE_REQUEST_ID;
     use super::super::TURN_START_REQUEST_ID;
     use super::super::test_support::{accept_with_read_timeout, join_server};
     use super::*;
@@ -515,6 +516,16 @@ mod tests {
     const THREAD_ID: &str = "thread-a";
     const TURN_ID: &str = "turn-a";
     const CLIENT_USER_MESSAGE_ID: &str = "message-a";
+    const ARCHIVED_MESSAGE: &str =
+        "session thread-a is archived. Run `codex unarchive thread-a` to unarchive it first.";
+
+    fn unarchive_request_payload() -> Value {
+        json!({
+            "id": THREAD_UNARCHIVE_REQUEST_ID,
+            "method": "thread/unarchive",
+            "params": {"threadId": THREAD_ID},
+        })
+    }
 
     #[fixture]
     fn connected_sockets() -> anyhow::Result<(WebSocket<UnixStream>, WebSocket<UnixStream>)> {
@@ -1477,6 +1488,179 @@ mod tests {
                 (
                     "not_delivered",
                     "Codex app-server did not deliver the message: could not resume Codex thread after it was not loaded: Codex app-server `thread/resume` failed: resume rejected (code -32000)".to_string(),
+                ),
+                expected_requests,
+            ),
+        );
+        Ok(())
+    }
+
+    #[rstest]
+    fn unarchives_an_archived_thread_before_resuming_it_again(
+        connected_sockets: anyhow::Result<(WebSocket<UnixStream>, WebSocket<UnixStream>)>,
+    ) -> anyhow::Result<()> {
+        let (mut client_socket, server_socket) = connected_sockets?;
+        let server = std::thread::spawn(move || -> anyhow::Result<Vec<Value>> {
+            let mut socket = server_socket;
+            let snapshot_request = read_empty_snapshot(&mut socket)?;
+            let first_turn_request = read_request(&mut socket)?;
+            send_error(
+                &mut socket,
+                TURN_START_REQUEST_ID,
+                -32600,
+                "thread not found: thread-a",
+            )?;
+            let refused_resume_request = read_request(&mut socket)?;
+            send_error(
+                &mut socket,
+                RECOVERY_THREAD_RESUME_REQUEST_ID,
+                -32600,
+                ARCHIVED_MESSAGE,
+            )?;
+            let unarchive_request = read_request(&mut socket)?;
+            send_response(
+                &mut socket,
+                THREAD_UNARCHIVE_REQUEST_ID,
+                json!({"thread": {}}),
+            )?;
+            let recovery_request = read_request(&mut socket)?;
+            send_response(
+                &mut socket,
+                RECOVERY_THREAD_RESUME_REQUEST_ID,
+                resume_response(),
+            )?;
+            let retry_request = read_request(&mut socket)?;
+            send_response(
+                &mut socket,
+                RETRY_TURN_START_REQUEST_ID,
+                json!({"turn": {"id": TURN_ID, "status": "inProgress"}}),
+            )?;
+            let turn_resume_request = read_request(&mut socket)?;
+            send_response(&mut socket, THREAD_RESUME_REQUEST_ID, json!({"thread": {}}))?;
+            let turns_request = read_request(&mut socket)?;
+            send_response(
+                &mut socket,
+                THREAD_TURNS_LIST_REQUEST_ID,
+                thread_response(
+                    "inProgress",
+                    Some(CLIENT_USER_MESSAGE_ID),
+                    Some("hello there"),
+                ),
+            )?;
+            Ok(vec![
+                snapshot_request,
+                first_turn_request,
+                refused_resume_request,
+                unarchive_request,
+                recovery_request,
+                retry_request,
+                turn_resume_request,
+                turns_request,
+            ])
+        });
+
+        let result = result_text(send_and_confirm(
+            &mut client_socket,
+            THREAD_ID,
+            "hello there",
+            None,
+            CLIENT_USER_MESSAGE_ID,
+        ));
+        let requests = join_server(&client_socket, &result, server)?;
+        let recovery =
+            thread_resume_request_with_id(THREAD_ID, RECOVERY_THREAD_RESUME_REQUEST_ID).payload;
+        let expected_requests = vec![
+            thread_turns_list_request_payload(PRE_TURN_TURNS_LIST_REQUEST_ID),
+            super::super::turn_start_request(
+                THREAD_ID,
+                "hello there",
+                None,
+                CLIENT_USER_MESSAGE_ID,
+            )
+            .payload,
+            recovery.clone(),
+            unarchive_request_payload(),
+            recovery,
+            super::super::turn_start_request_with_id(
+                RETRY_TURN_START_REQUEST_ID,
+                THREAD_ID,
+                "hello there",
+                None,
+                CLIENT_USER_MESSAGE_ID,
+            )
+            .payload,
+            thread_resume_request(THREAD_ID).payload,
+            thread_turns_list_request_payload(THREAD_TURNS_LIST_REQUEST_ID),
+        ];
+
+        assert_eq!((result, requests), (Ok(()), expected_requests));
+        Ok(())
+    }
+
+    #[rstest]
+    fn reports_not_delivered_when_an_archived_thread_cannot_be_unarchived(
+        connected_sockets: anyhow::Result<(WebSocket<UnixStream>, WebSocket<UnixStream>)>,
+    ) -> anyhow::Result<()> {
+        let (mut client_socket, server_socket) = connected_sockets?;
+        let server = std::thread::spawn(move || -> anyhow::Result<Vec<Value>> {
+            let mut socket = server_socket;
+            let snapshot_request = read_empty_snapshot(&mut socket)?;
+            let turn_request = read_request(&mut socket)?;
+            send_error(
+                &mut socket,
+                TURN_START_REQUEST_ID,
+                -32600,
+                "thread not found: thread-a",
+            )?;
+            let recovery_request = read_request(&mut socket)?;
+            send_error(
+                &mut socket,
+                RECOVERY_THREAD_RESUME_REQUEST_ID,
+                -32600,
+                ARCHIVED_MESSAGE,
+            )?;
+            let unarchive_request = read_request(&mut socket)?;
+            send_error(
+                &mut socket,
+                THREAD_UNARCHIVE_REQUEST_ID,
+                -32000,
+                "unarchive rejected",
+            )?;
+            Ok(vec![
+                snapshot_request,
+                turn_request,
+                recovery_request,
+                unarchive_request,
+            ])
+        });
+
+        let result = result_classification(send_and_confirm(
+            &mut client_socket,
+            THREAD_ID,
+            "hello there",
+            None,
+            CLIENT_USER_MESSAGE_ID,
+        ));
+        let requests = join_server(&client_socket, &Err(result.1.clone()), server)?;
+        let expected_requests = vec![
+            thread_turns_list_request_payload(PRE_TURN_TURNS_LIST_REQUEST_ID),
+            super::super::turn_start_request(
+                THREAD_ID,
+                "hello there",
+                None,
+                CLIENT_USER_MESSAGE_ID,
+            )
+            .payload,
+            thread_resume_request_with_id(THREAD_ID, RECOVERY_THREAD_RESUME_REQUEST_ID).payload,
+            unarchive_request_payload(),
+        ];
+
+        assert_eq!(
+            (result, requests),
+            (
+                (
+                    "not_delivered",
+                    "Codex app-server did not deliver the message: could not resume Codex thread after it was not loaded: Codex app-server `thread/unarchive` failed: unarchive rejected (code -32000)".to_string(),
                 ),
                 expected_requests,
             ),
