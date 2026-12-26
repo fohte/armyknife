@@ -23,8 +23,11 @@ impl Followups {
             // worker's without changing the record.
             self.watch_task_processes(&session.session_id);
         }
-        let (started, unscanned) =
-            undelivered_redelivery::spawn_recent_among(sessions, self.dry_run);
+        let (started, unscanned) = undelivered_redelivery::spawn_recent_among(
+            sessions,
+            &self.dirs.undelivered,
+            self.dry_run,
+        );
         // A redelivery can fail with no event to follow. The look that finds no
         // recent message left starts nothing, which ends the retries.
         for id in started.iter().chain(&unscanned) {
@@ -108,27 +111,43 @@ mod tests {
         assert_eq!(scheduled(&mut followups), expected);
     }
 
+    enum Messages {
+        Saved { age: Duration },
+        Nothing,
+        Unreadable,
+    }
+
     #[rstest]
-    #[case::message_left(Some(Duration::ZERO), true)]
-    #[case::no_message(None, false)]
-    #[case::only_an_old_message(Some(Duration::from_secs(25 * 60 * 60)), false)]
-    fn redelivery_is_tried_again_while_a_recent_message_remains(
-        #[case] saved: Option<Duration>,
+    #[case::message_left(Messages::Saved { age: Duration::ZERO }, true)]
+    #[case::no_message(Messages::Nothing, false)]
+    #[case::only_an_old_message(Messages::Saved { age: Duration::from_secs(25 * 60 * 60) }, false)]
+    #[case::messages_unreadable(Messages::Unreadable, true)]
+    fn redelivery_is_tried_again_while_a_recent_message_may_remain(
+        #[case] messages: Messages,
         #[case] expected: bool,
     ) {
         let root = TempDir::new().expect("temp dir");
+        let undelivered = root.path().join("undelivered");
         // Keeps the retry from starting a process.
         let mut followups = followups_with_dry_run(root.path(), true);
         let now = Utc::now();
-        // The scan reads the default cache, which all tests share.
+        // Orphaned workers are still looked up in the default cache, which all tests share.
         let session = Session {
             session_id: format!("fixture-{}", Uuid::new_v4()),
             ..stopped()
         };
         store::save_session_to(&root.path().join("sessions"), &session).expect("save session");
-        if let Some(age) = saved {
-            let undelivered = bg::undelivered_dir().expect("undelivered dir");
-            save_message(&undelivered, &session.session_id, EARLIER_MESSAGE, age);
+        match messages {
+            Messages::Saved { age } => {
+                save_message(&undelivered, &session.session_id, EARLIER_MESSAGE, age);
+            }
+            Messages::Nothing => {}
+            // A file where the session's directory belongs fails the scan.
+            Messages::Unreadable => {
+                fs::create_dir_all(&undelivered).expect("create undelivered dir");
+                let name = crate::shared::hex::encode(session.session_id.as_bytes());
+                fs::write(undelivered.join(name), "").expect("write file");
+            }
         }
         followups
             .jobs

@@ -17,13 +17,18 @@ const MAX_MESSAGE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// nothing would ever retry its saved messages.
 pub(super) fn spawn_recent(sessions_dir: &Path, dry_run: bool) -> Result<usize> {
     let sessions = store::list_all_sessions_from(sessions_dir)?;
-    Ok(spawn_recent_among(sessions, dry_run).0.len())
+    Ok(
+        spawn_recent_among(sessions, &bg::undelivered_dir()?, dry_run)
+            .0
+            .len(),
+    )
 }
 
 /// `spawn_recent` for the given sessions only. Returns the IDs of those it
 /// started one for, and of those whose messages it could not look for.
 pub(super) fn spawn_recent_among(
     sessions: Vec<Session>,
+    undelivered_dir: &Path,
     dry_run: bool,
 ) -> (Vec<String>, Vec<String>) {
     let since = recent_message_cutoff();
@@ -32,7 +37,8 @@ pub(super) fn spawn_recent_among(
         dry_run,
         |session_id| {
             let orphaned = bg::recover_orphaned_workers(session_id, since, dry_run)?;
-            Ok(orphaned || bg::has_undelivered_since(session_id, since)?)
+            Ok(orphaned
+                || !bg::undelivered_ids_since(undelivered_dir, session_id, since)?.is_empty())
         },
         bg::spawn_redelivery,
     )
