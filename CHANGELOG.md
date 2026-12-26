@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.1279](https://github.com/fohte/armyknife/compare/v0.1.1278...v0.1.1279) (2026-12-26)
+
+
+### Features
+
+* **agent:** support Persistent mode at launch ([#3274](https://github.com/fohte/armyknife/issues/3274)) ([5f079cb](https://github.com/fohte/armyknife/commit/5f079cb655c7d341e21193a051021ceee987ef28))
+* **watch-web:** show inline code references like bare ones ([#3278](https://github.com/fohte/armyknife/issues/3278)) ([ecafe34](https://github.com/fohte/armyknife/commit/ecafe341d7a377d0167db5a70c055f4b2c1d14d5))
+
+
+### Bug Fixes
+
+* **agent:** keep interrupted or read sessions read ([#3276](https://github.com/fohte/armyknife/issues/3276)) ([f1aa38c](https://github.com/fohte/armyknife/commit/f1aa38c7b980a7c5d57aa9dc43814ad017839974))
+* **watch-web:** finish resends after a disconnect ([#3269](https://github.com/fohte/armyknife/issues/3269)) ([58dcab2](https://github.com/fohte/armyknife/commit/58dcab2e155e8999fa24efc6ab6a70691b56ef9d))
+* **watch-web:** keep Start of session in view ([#3281](https://github.com/fohte/armyknife/issues/3281)) ([a04b235](https://github.com/fohte/armyknife/commit/a04b235c8214a0deb631fe506d9136618382f01f))
+* **watch-web:** match band marks to the sidebar ([#3273](https://github.com/fohte/armyknife/issues/3273)) ([cf1bf54](https://github.com/fohte/armyknife/commit/cf1bf5460a2e1d3a0d4c9e651fdce918440bb1cb))
+* **watch-web:** unstick dropped Codex messages ([#3275](https://github.com/fohte/armyknife/issues/3275)) ([60ff15d](https://github.com/fohte/armyknife/commit/60ff15d4121de2d64d8cd0d8a17103c36b47c39c))
+
 ## [0.1.1278](https://github.com/fohte/armyknife/compare/v0.1.1277...v0.1.1278) (2026-12-26)
 
 
