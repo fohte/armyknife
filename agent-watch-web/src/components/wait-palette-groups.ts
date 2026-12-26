@@ -2,6 +2,16 @@ import type { WaitCandidate } from '#components/wait-palette-types'
 
 export type WaitPaletteScope = 'all' | 'sessions' | 'tasks' | 'issues-and-prs'
 
+export const WAIT_PALETTE_SCOPES: readonly (readonly [
+  WaitPaletteScope,
+  string,
+])[] = [
+  ['all', 'All'],
+  ['sessions', 'Sessions'],
+  ['tasks', 'tq tasks #'],
+  ['issues-and-prs', 'Issues and PRs'],
+]
+
 export function visibleCandidateGroups({
   searching,
   scope,

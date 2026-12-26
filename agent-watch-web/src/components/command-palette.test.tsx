@@ -1,7 +1,7 @@
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
 
 import {
   getCommandPaletteModifierLabel,
@@ -490,11 +490,11 @@ it('shows the five designed commands without subtitles', () => {
         subtitle: undefined,
       },
     ],
-    scopes: ['All', 'Sessions', 'tq tasks', 'Projects', 'Commands'],
+    scopes: ['All', 'Sessions', 'tq tasks #', 'Projects @', 'Commands >'],
   })
 })
 
-it('keeps Tab keyboard scope switching without showing scope markers', async () => {
+it('switches the scope with Tab and shows each scope prefix on its tab', async () => {
   renderPalette()
 
   await act(async () => {
@@ -509,9 +509,9 @@ it('keeps Tab keyboard scope switching without showing scope markers', async () 
   ).toEqual([
     { label: 'All', selected: 'false' },
     { label: 'Sessions', selected: 'false' },
-    { label: 'tq tasks', selected: 'true' },
-    { label: 'Projects', selected: 'false' },
-    { label: 'Commands', selected: 'false' },
+    { label: 'tq tasks #', selected: 'true' },
+    { label: 'Projects @', selected: 'false' },
+    { label: 'Commands >', selected: 'false' },
   ])
 })
 
@@ -1212,7 +1212,7 @@ const taskList = {
   placeholder: jumpLabel,
   value: '#notification',
   focused: true,
-  scope: 'tq tasks',
+  scope: 'tq tasks #',
   headings: ['TQ TASKS'],
   rows: ['> tq-42 Improve notifications', 'tq-57 Write the notification guide'],
   hints: [
@@ -1360,7 +1360,7 @@ it('drops the chip and moves to the scope of another tab', async () => {
   await typeQuery('#notification')
   await pressKeys('{Enter}')
 
-  await click('[role="tab"]', 'tq tasks')
+  await click('[role="tab"]', 'tq tasks #')
 
   expect(paletteSnapshot()).toEqual({
     ...taskList,
@@ -1481,7 +1481,7 @@ it.each([
   ['the × of the chip', () => click('.command-palette-chip button'), taskList],
   [
     'another scope tab',
-    () => click('[role="tab"]', 'tq tasks'),
+    () => click('[role="tab"]', 'tq tasks #'),
     { ...taskList, value: '' },
   ],
 ])(
@@ -1688,4 +1688,23 @@ it('keeps the row of the actions menu selected when the list changes', async () 
     value: '#notification',
     inputFocused: false,
   })
+})
+
+it('scrolls the scope tabs through to the last one on a narrow phone', async () => {
+  const { innerWidth, innerHeight } = window
+  onTestFinished(() => page.viewport(innerWidth, innerHeight))
+  await page.viewport(320, 640)
+  renderPalette({ mobile: true })
+  const scopes = container.querySelector<HTMLElement>('.command-palette-scopes')
+  if (scopes === null) throw new Error('Scope tabs were not rendered')
+
+  scopes.scrollLeft = scopes.scrollWidth
+
+  const snapshot = () => ({
+    overflowX: getComputedStyle(scopes).overflowX,
+    lastTabReached:
+      (scopes.lastElementChild?.getBoundingClientRect().right ?? Infinity) <=
+      scopes.getBoundingClientRect().right,
+  })
+  expect(snapshot()).toEqual({ overflowX: 'auto', lastTabReached: true })
 })

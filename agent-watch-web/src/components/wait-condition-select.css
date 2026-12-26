@@ -69,7 +69,7 @@
   background: var(--aw-bg-pressed);
 }
 
-@media (max-width: 600px) {
+@media (max-width: 760px) {
   .wait-palette-overlay[data-mobile='true'] .wait-condition-trigger,
   .wait-palette-overlay[data-mobile='true'] .wait-condition-option {
     min-height: 44px;
