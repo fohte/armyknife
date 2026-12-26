@@ -18,7 +18,6 @@ use super::super::{
 use super::jobs::{Jobs, Pass};
 use super::subscriptions::Subscriptions;
 use super::{Event, check_codex_turns};
-use crate::commands::agent::bg;
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::crit::daemon_registry::live_crit_pids_for_ports;
 use crate::commands::agent::store;
@@ -28,6 +27,7 @@ use crate::shared::config::Config;
 use crate::shared::human_in_the_loop::review_marker_holders;
 
 mod pull_requests;
+mod redelivery;
 mod wait_checks;
 
 /// Whatever ran a process can record how it ended only after it is gone.
@@ -365,31 +365,6 @@ impl Followups {
         self.jobs.run_at(Pass::LeftoverProcesses, session_id, at);
     }
 
-    fn redeliver(&mut self, now: DateTime<Utc>) {
-        let due = self.jobs.take_due(Pass::Redelivery, now);
-        if due.is_empty() {
-            return;
-        }
-        // Read now, as the passes above can have changed the records.
-        let sessions = self.load(Pass::Redelivery, &due, now);
-        for session in &sessions {
-            // `a agent bg run` replaces its own pid in the marker with the
-            // worker's without changing the record.
-            self.watch_task_processes(&session.session_id);
-        }
-        let started = undelivered_redelivery::spawn_recent_among(sessions, self.dry_run);
-        self.redeliver_again(&started, now);
-    }
-
-    /// A redelivery can fail with no event to follow. The look that finds no
-    /// recent message left starts nothing, which ends the retries.
-    fn redeliver_again(&mut self, started: &[String], now: DateTime<Utc>) {
-        for id in started {
-            self.jobs
-                .run_at(Pass::Redelivery, id, after(now, RETRY_AFTER));
-        }
-    }
-
     /// The records of `ids`. Those that cannot be read stay due on `pass`.
     fn load(&mut self, pass: Pass, ids: &[String], now: DateTime<Utc>) -> Vec<Session> {
         let mut sessions = Vec::new();
@@ -438,22 +413,6 @@ impl Followups {
                 .then(|| settled_waits::waiting_status(session).map(AgentStatus::without_observed))
                 .flatten(),
         }
-    }
-
-    fn recent_messages(&self, session_id: &str) -> BTreeSet<String> {
-        bg::undelivered_ids_since(
-            &self.dirs.undelivered,
-            session_id,
-            undelivered_redelivery::recent_message_cutoff(),
-        )
-        .unwrap_or_else(|error| {
-            tracing::warn!(
-                event = "agent.sweep.redelivery_scan_failed",
-                session = %session_id,
-                error = %format!("{error:#}"),
-            );
-            BTreeSet::new()
-        })
     }
 
     /// Returns the pending reviews that no process holds open.
@@ -542,7 +501,6 @@ fn retry_if_failed<T>(
 mod tests {
     use std::fs;
     use std::path::Path;
-    use std::time::SystemTime;
 
     use chrono::TimeZone;
     use rstest::rstest;
@@ -644,7 +602,7 @@ mod tests {
     }
 
     /// Takes the passes that are scheduled for any time.
-    fn scheduled(followups: &mut Followups) -> Vec<Pass> {
+    pub(super) fn scheduled(followups: &mut Followups) -> Vec<Pass> {
         let far_future = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
         [
             Pass::DeadSession,
@@ -759,60 +717,6 @@ mod tests {
         followups.observe(&session, true, now);
 
         assert_eq!(scheduled(&mut followups), expected);
-    }
-
-    /// Saves a message for `SESSION_ID` as of `age` ago.
-    fn save_message(root: &Path, task_id: &str, age: Duration) {
-        let dir = root
-            .join("undelivered")
-            .join(crate::shared::hex::encode(SESSION_ID.as_bytes()));
-        fs::create_dir_all(&dir).expect("create undelivered dir");
-        fs::File::create(dir.join(task_id))
-            .and_then(|file| file.set_modified(SystemTime::now() - age))
-            .expect("write message");
-    }
-
-    const EARLIER_MESSAGE: &str = "a1b2c3d4-e5f6-4789-8abc-def012345678";
-    const LATER_MESSAGE: &str = "b2c3d4e5-f607-489a-bcde-f0123456789a";
-
-    #[rstest]
-    #[case::saved(None, Some(Duration::ZERO), vec![Pass::Redelivery])]
-    #[case::saved_beside_another(Some(Duration::ZERO), Some(Duration::ZERO), vec![Pass::Redelivery])]
-    #[case::already_seen(Some(Duration::ZERO), None, vec![])]
-    #[case::too_old(None, Some(Duration::from_secs(25 * 60 * 60)), vec![])]
-    fn record_change_redelivers_only_for_a_new_recent_message(
-        #[case] seen_before: Option<Duration>,
-        #[case] saved_after: Option<Duration>,
-        #[case] expected: Vec<Pass>,
-    ) {
-        let root = TempDir::new().expect("temp dir");
-        let mut followups = followups(root.path());
-        let now = Utc::now();
-        if let Some(age) = seen_before {
-            save_message(root.path(), EARLIER_MESSAGE, age);
-        }
-        followups.observe(&stopped(), true, now);
-        scheduled(&mut followups);
-        // As after a check that found the process.
-        followups.jobs.watch(Pass::DeadSession, SESSION_ID, [4242]);
-        if let Some(age) = saved_after {
-            save_message(root.path(), LATER_MESSAGE, age);
-        }
-
-        followups.observe(&stopped(), true, now);
-
-        assert_eq!(scheduled(&mut followups), expected);
-    }
-
-    #[rstest]
-    fn started_redelivery_is_looked_at_again() {
-        let root = TempDir::new().expect("temp dir");
-        let mut followups = followups(root.path());
-        let now = Utc::now();
-
-        followups.redeliver_again(&[SESSION_ID.to_string()], now);
-
-        assert_eq!(followups.next_deadline(), after(now, RETRY_AFTER));
     }
 
     #[rstest]
