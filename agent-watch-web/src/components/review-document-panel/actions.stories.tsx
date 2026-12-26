@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import type { ComponentProps, ComponentType } from 'react'
+import type { ComponentType } from 'react'
 
 import { ReviewDocumentActions } from '#components/review-document-panel/actions'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
@@ -55,13 +55,13 @@ const newIssueDraft: ReviewDocumentSummary = {
 
 const viewport = (
   Story: ComponentType,
-  { args }: { args: Partial<ComponentProps<typeof ReviewDocumentActions>> },
+  { parameters }: { parameters: Record<string, unknown> },
 ) => (
   <div
     className="session-review-panel"
-    data-size={args.isMobile === true ? 'phone' : 'desktop'}
+    data-size={parameters['phone'] === true ? 'phone' : 'desktop'}
     style={{
-      width: args.isMobile === true ? '390px' : '640px',
+      width: parameters['phone'] === true ? '390px' : '640px',
       minHeight: '120px',
       display: 'flex',
       flexDirection: 'column',
@@ -71,11 +71,14 @@ const viewport = (
   </div>
 )
 
+const phone = {
+  parameters: { phone: true, viewport: { defaultViewport: 'mobile2' } },
+}
+
 const meta = {
   component: ReviewDocumentActions,
   args: {
     summary: issueComment,
-    isMobile: false,
     canSave: true,
     canFinish: true,
     frontmatter: { submit: false },
@@ -172,8 +175,9 @@ export const DraftCanBeFinished: Story = {
 }
 
 export const PhoneDraftCanBeFinished: Story = {
-  name: 'On a phone the explanation of Finish sits below the full-width button',
-  args: { summary: draft, isMobile: true },
+  name: 'On a phone Save sits left of a Finish button that takes the rest of the width',
+  ...phone,
+  args: { summary: draft },
 }
 
 export const NewIssueCanBeCreated: Story = {
@@ -226,10 +230,10 @@ export const UnresponsiveEditorOffersDiscard: Story = {
 }
 
 export const PhoneUnresponsiveEditorOffersDiscard: Story = {
+  ...phone,
   name: 'On a phone the discard button of the unresponsive editor alert spans the width',
   args: {
     summary: prDraft,
-    isMobile: true,
     refusedButtonLabel: 'Create PR',
     editorUnresponsive: true,
   },
@@ -241,4 +245,9 @@ export const CommentPostingFailed: Story = {
     status: 'error',
     error: 'Could not post the comment.',
   },
+}
+
+export const PhoneIssueCommentCanBePosted: Story = {
+  ...phone,
+  name: 'On a phone Save keeps its text width while Send back and Post comment share the rest',
 }

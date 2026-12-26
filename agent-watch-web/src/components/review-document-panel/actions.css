@@ -65,6 +65,11 @@
   margin-left: auto;
 }
 
+/* Keeps Finish at the right edge when the status or an error wraps the row. */
+.review-document-status ~ .review-document-finish {
+  margin-left: auto;
+}
+
 .review-document-direct-help {
   margin: 0;
   color: #8b8b94;
@@ -201,7 +206,7 @@
   .review-document-finish,
 .session-review-panel[data-size='phone']
   .review-document-direct-button-row
-  button,
+  button:not(.review-document-save),
 .session-review-panel[data-size='phone']
   .review-document-editor-unsaved
   button {
