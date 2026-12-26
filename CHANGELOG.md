@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1277](https://github.com/fohte/armyknife/compare/v0.1.1276...v0.1.1277) (2026-12-26)
+
+
+### Features
+
+* **watch-web:** one-line phone reply until tapped ([#3249](https://github.com/fohte/armyknife/issues/3249)) ([13687d5](https://github.com/fohte/armyknife/commit/13687d50bd5d1d19edac92dbd0baee2889732256))
+
+
+### Bug Fixes
+
+* **watch-web:** stay at the latest on ⌘↓ during a move ([#3265](https://github.com/fohte/armyknife/issues/3265)) ([d14ea89](https://github.com/fohte/armyknife/commit/d14ea89fa6e58b638a19f391aa1950df0c2e8f8b))
+
 ## [0.1.1276](https://github.com/fohte/armyknife/compare/v0.1.1275...v0.1.1276) (2026-12-26)
 
 
