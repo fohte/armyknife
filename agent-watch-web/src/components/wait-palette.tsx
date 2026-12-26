@@ -4,7 +4,6 @@ import '#components/wait-palette-mobile.css'
 import { Search } from 'lucide-react'
 import { type RefObject, useEffect, useRef, useState } from 'react'
 
-import { isImeKey } from '#components/compose-keys'
 import { useFocusTrap } from '#components/use-focus-trap'
 import {
   waitCandidateDomId,
@@ -17,6 +16,7 @@ import {
   WAIT_PALETTE_SCOPES,
   type WaitPaletteScope,
 } from '#components/wait-palette-groups'
+import { handleWaitPaletteKeyDown } from '#components/wait-palette-keys'
 import { WaitPaletteSummary } from '#components/wait-palette-summary'
 import type {
   WaitCandidate,
@@ -137,19 +137,6 @@ export function WaitPalette({
   const [scope, setScope] = useState<WaitPaletteScope>('all')
   const [activeCandidateWasNavigated, setActiveCandidateWasNavigated] =
     useState(false)
-  useEffect(() => {
-    if (activeCandidateId === null) return
-    const activeRow = dialogRef.current?.querySelector<HTMLElement>(
-      '.wait-palette-row[data-active="true"]',
-    )
-    activeRow?.scrollIntoView({ block: 'nearest' })
-  }, [
-    activeCandidateId,
-    candidates,
-    query,
-    recentCandidates,
-    relatedCandidates,
-  ])
   useFocusTrap({
     containerRef: dialogRef,
     initialFocusRef: searchRef,
@@ -164,7 +151,12 @@ export function WaitPalette({
       .map(({ id }) => id),
   )
   const searching = query.trim().length > 0
-  const activeScope = query.trim().startsWith('#') ? 'tasks' : scope
+  // iPhone has no scope tabs, so a scope picked at a wider width must not stick.
+  const activeScope = query.trim().startsWith('#')
+    ? 'tasks'
+    : isMobile
+      ? 'all'
+      : scope
   const visibleGroups = visibleCandidateGroups({
     searching,
     scope: activeScope,
@@ -175,11 +167,28 @@ export function WaitPalette({
   const keyboardCandidates = visibleGroups
     .flatMap(({ candidates: groupCandidates }) => groupCandidates)
     .filter((candidate) => candidate.disabled !== true)
-  const visibleActiveCandidateId = keyboardCandidates.some(
-    ({ id }) => id === activeCandidateId,
-  )
-    ? activeCandidateId
-    : null
+  // With an empty search, Space has to work before any arrow key is pressed.
+  // iPhone shows no active row.
+  const shownActiveCandidateId = isMobile
+    ? null
+    : searching || activeCandidateWasNavigated
+      ? (keyboardCandidates.find(({ id }) => id === activeCandidateId)?.id ??
+        null)
+      : (keyboardCandidates.find(({ id }) => !selectedIds.includes(id))?.id ??
+        null)
+  useEffect(() => {
+    if (shownActiveCandidateId === null) return
+    const activeRow = dialogRef.current?.querySelector<HTMLElement>(
+      '.wait-palette-row[data-active="true"]',
+    )
+    activeRow?.scrollIntoView({ block: 'nearest' })
+  }, [
+    shownActiveCandidateId,
+    candidates,
+    query,
+    recentCandidates,
+    relatedCandidates,
+  ])
   const controlledListIds = visibleGroups
     .map(({ title }) => waitCandidateGroupDomId(title))
     .join(' ')
@@ -212,115 +221,35 @@ export function WaitPalette({
         ref={dialogRef}
         tabIndex={-1}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return
-          if (event.key === 'Escape') {
-            event.preventDefault()
-            if (!isSubmitting) onCancel?.()
-            return
-          }
-          if (
-            event.key === 'Tab' &&
-            event.shiftKey &&
-            event.target === searchRef.current
-          ) {
-            // Shortcut to the summary: forward Tab does not lead there from
-            // here, and Shift+Tab would otherwise go to the chips.
-            const condition = dialogRef.current?.querySelector<HTMLElement>(
-              '.wait-condition-trigger',
-            )
-            if (condition) {
-              event.preventDefault()
-              condition.focus()
-            }
-            return
-          }
-          if (
-            event.key === 'Tab' &&
-            !event.shiftKey &&
-            !isMobile &&
-            event.target === searchRef.current
-          ) {
-            event.preventDefault()
-            const index = WAIT_PALETTE_SCOPES.findIndex(
-              ([value]) => value === activeScope,
-            )
-            const next =
-              WAIT_PALETTE_SCOPES[(index + 1) % WAIT_PALETTE_SCOPES.length]
-            selectScope(next?.[0] ?? 'all')
-            return
-          }
-          const lastSelected = selectedCandidates.at(-1)
-          if (
-            event.key === 'Backspace' &&
-            event.target === searchRef.current &&
-            query === '' &&
-            !isImeKey(event) &&
-            !isSubmitting &&
-            lastSelected !== undefined
-          ) {
-            event.preventDefault()
-            onRemoveCandidate?.(lastSelected)
-            return
-          }
-          if (
-            event.target === searchRef.current &&
-            (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
-            !isSubmitting &&
-            keyboardCandidates.length > 0
-          ) {
-            event.preventDefault()
-            const currentIndex = keyboardCandidates.findIndex(
-              (candidate) => candidate.id === activeCandidateId,
-            )
-            const step = event.key === 'ArrowDown' ? 1 : -1
-            const nextIndex =
-              currentIndex === -1
-                ? step === 1
-                  ? 0
-                  : keyboardCandidates.length - 1
-                : (currentIndex + step + keyboardCandidates.length) %
-                  keyboardCandidates.length
-            const nextCandidate = keyboardCandidates[nextIndex]
-            if (nextCandidate !== undefined) {
-              onActiveCandidateChange?.(nextCandidate.id)
+          handleWaitPaletteKeyDown(event, {
+            dialog: dialogRef.current,
+            search: searchRef.current,
+            isMobile,
+            isSubmitting,
+            noTask,
+            query,
+            activeScope,
+            activeCandidateId: shownActiveCandidateId,
+            activeCandidateWasNavigated,
+            keyboardCandidates,
+            selectedCandidates,
+            onCancel,
+            onSelectScope: selectScope,
+            onNavigate: (candidateId) => {
+              onActiveCandidateChange?.(candidateId)
               setActiveCandidateWasNavigated(true)
-            }
-            return
-          }
-          if (
-            event.key === ' ' &&
-            event.target === searchRef.current &&
-            !noTask &&
-            !isSubmitting &&
-            activeCandidateId !== null &&
-            (!searching || activeCandidateWasNavigated)
-          ) {
-            const activeCandidate = keyboardCandidates.find(
-              (candidate) => candidate.id === activeCandidateId,
-            )
-            if (activeCandidate !== undefined) {
-              event.preventDefault()
-              onToggleCandidate?.(activeCandidate)
-            }
-            return
-          }
-          if (
-            event.key === 'Enter' &&
-            (event.metaKey || event.ctrlKey) &&
-            !noTask &&
-            !isSubmitting &&
-            selectedCandidates.length > 0
-          ) {
-            event.preventDefault()
-            onWait?.()
-          }
+            },
+            onToggleCandidate,
+            onRemoveCandidate,
+            onWait,
+          })
         }}
       >
         <header className="wait-palette-header">
           {isMobile && !noTask ? (
             <div className="wait-palette-mobile-search-row">
               <SearchField
-                activeCandidateId={visibleActiveCandidateId}
+                activeCandidateId={shownActiveCandidateId}
                 controlledListIds={controlledListIds}
                 onQueryChange={onQueryChange}
                 onSearchChanged={() => {
@@ -348,13 +277,21 @@ export function WaitPalette({
             {selectedCandidates.length > 0 ? (
               <WaitPaletteSelectedChips
                 candidates={selectedCandidates}
-                onRemove={onRemoveCandidate}
+                onRemove={
+                  onRemoveCandidate &&
+                  ((candidate) => {
+                    onRemoveCandidate(candidate)
+                    // The hinted keys only work from the search field. Not on
+                    // iPhone, where focusing it opens the keyboard.
+                    if (!isMobile) searchRef.current?.focus()
+                  })
+                }
               />
             ) : null}
             {!isMobile && !noTask ? (
               <>
                 <SearchField
-                  activeCandidateId={visibleActiveCandidateId}
+                  activeCandidateId={shownActiveCandidateId}
                   controlledListIds={controlledListIds}
                   onQueryChange={onQueryChange}
                   onSearchChanged={() => {
@@ -433,7 +370,7 @@ export function WaitPalette({
               {visibleGroups.map((group) => (
                 <WaitPaletteCandidateGroup
                   key={group.title}
-                  activeCandidateId={activeCandidateId}
+                  activeCandidateId={shownActiveCandidateId}
                   candidates={group.candidates.map((candidate) =>
                     approvedIds.has(candidate.id)
                       ? { ...candidate, condition: 'approved' as const }

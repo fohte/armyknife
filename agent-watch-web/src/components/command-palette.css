@@ -127,11 +127,14 @@
   gap: 16px;
   padding: 0 16px;
   border-bottom: 1px solid var(--aw-border);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .command-palette-scopes button {
   position: relative;
   display: flex;
+  flex: none;
   align-items: center;
   gap: 0;
   padding: 0;

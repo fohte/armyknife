@@ -1,4 +1,4 @@
-@media (max-width: 600px) {
+@media (max-width: 760px) {
   .story-mobile-layout .wait-palette-overlay[data-mobile='true'] {
     position: absolute;
     inset: 0;

@@ -1,7 +1,7 @@
 import { act, type ComponentProps, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
 
 import { WaitPalette } from '#components/wait-palette'
 import type { WaitCandidate } from '#components/wait-palette-types'
@@ -83,15 +83,18 @@ function renderPalette(
 function InteractivePalette({
   onToggleCandidate,
   query = '',
+  isMobile = false,
 }: {
   onToggleCandidate: (candidate: WaitCandidate) => void
   query?: string
+  isMobile?: boolean
 }) {
   const [activeCandidateId, setActiveCandidateId] = useState<string | null>(
     null,
   )
   return (
     <WaitPalette
+      isMobile={isMobile}
       activeCandidateId={activeCandidateId}
       candidates={
         query.length === 0
@@ -151,12 +154,16 @@ function SelectablePalette() {
   )
 }
 
-function pressKey(target: HTMLElement, key: string, isComposing = false) {
+function pressKey(
+  target: HTMLElement,
+  key: string,
+  init: KeyboardEventInit = {},
+) {
   const event = new KeyboardEvent('keydown', {
     key,
     bubbles: true,
     cancelable: true,
-    isComposing,
+    ...init,
   })
   target.dispatchEvent(event)
   return event
@@ -584,11 +591,11 @@ it('moves with arrow keys and toggles the active candidate with Space', () => {
     ],
   })
   expect(snapshot()).toEqual({
-    activeCandidateNames: ['tq-713 Outline a fictional feature'],
+    activeCandidateNames: ['Review an imaginary plan'],
     inputRemainsFocused: true,
     inputActiveDescendant: activeRow.id,
     toggledCandidates: [
-      { id: 'task-imaginary-plan', title: 'Outline a fictional feature' },
+      { id: 'session-imaginary-review', title: 'Review an imaginary plan' },
     ],
     keyboardHints: ['Space Add', '⌫ Remove', 'Tab Scope'],
     filterHint: '# tq task',
@@ -797,9 +804,9 @@ it('ignores navigation and selection keys while an IME composition is active', (
   let spaceEvent: KeyboardEvent | undefined
   let enterEvent: KeyboardEvent | undefined
   act(() => {
-    arrowEvent = pressKey(input, 'ArrowDown', true)
-    spaceEvent = pressKey(input, ' ', true)
-    enterEvent = pressKey(input, 'Enter', true)
+    arrowEvent = pressKey(input, 'ArrowDown', { isComposing: true })
+    spaceEvent = pressKey(input, ' ', { isComposing: true })
+    enterEvent = pressKey(input, 'Enter', { isComposing: true })
   })
 
   const snapshot = () => ({
@@ -862,34 +869,40 @@ it.each([
   {
     name: 'removes the last selected item on an empty search',
     props: {},
-    composing: false,
+    init: {},
     expected: { removed: [task.id], defaultPrevented: true },
   },
   {
     name: 'keeps the items while the search has text',
     props: { query: 'imaginary' },
-    composing: false,
+    init: {},
     expected: { removed: [], defaultPrevented: false },
   },
   {
     name: 'keeps the items during an IME composition',
     props: {},
-    composing: true,
+    init: { isComposing: true },
+    expected: { removed: [], defaultPrevented: false },
+  },
+  {
+    name: 'keeps the items while the key is held down',
+    props: {},
+    init: { repeat: true },
     expected: { removed: [], defaultPrevented: false },
   },
   {
     name: 'keeps the items while saving',
     props: { isSubmitting: true },
-    composing: false,
+    init: {},
     expected: { removed: [], defaultPrevented: false },
   },
   {
     name: 'does nothing when no item is selected',
     props: { selectedCandidates: [] },
-    composing: false,
+    init: {},
     expected: { removed: [], defaultPrevented: false },
   },
-])('Backspace $name', ({ props, composing, expected }) => {
+])('Backspace $name', ({ props, init, expected }) => {
   const onRemoveCandidate = vi.fn<(candidate: WaitCandidate) => void>()
   renderPalette({
     selectedCandidates: [pullRequest, task],
@@ -903,7 +916,7 @@ it.each([
 
   let event: KeyboardEvent | undefined
   act(() => {
-    event = pressKey(input, 'Backspace', composing)
+    event = pressKey(input, 'Backspace', init)
   })
 
   const snapshot = () => ({
@@ -1034,6 +1047,179 @@ it.each([
     expect(snapshot()).toEqual(expected)
   },
 )
+
+it.each([
+  {
+    name: 'the first row on an empty search',
+    props: {},
+    expected: ['tq-713 Outline a fictional feature'],
+  },
+  {
+    name: 'the first row that is not selected',
+    props: { selectedCandidates: [task] },
+    expected: ['Review an imaginary plan'],
+  },
+  {
+    name: 'no row while the search has text',
+    props: { query: 'imaginary' },
+    expected: [],
+  },
+  { name: 'no row on iPhone', props: { isMobile: true }, expected: [] },
+])('shows Space on $name', ({ props, expected }) => {
+  renderPalette(props)
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('.wait-palette-row-space'), (hint) =>
+      hint.closest('[role="option"]')?.getAttribute('aria-label'),
+    )
+  expect(snapshot()).toEqual(expected)
+})
+
+it('adds the next unselected row on each Space after opening', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(<SelectablePalette />)
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+
+  act(() => {
+    pressKey(input, ' ')
+  })
+  act(() => {
+    pressKey(input, ' ')
+  })
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll('.wait-palette-chip-title'),
+      (title) => title.textContent,
+    )
+  expect(snapshot()).toEqual(['tq-713', 'Review an imaginary plan'])
+})
+
+it('shows no active row after tapping a row twice on iPhone', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(<InteractivePalette isMobile onToggleCandidate={() => {}} />)
+  })
+  const row = container.querySelector<HTMLElement>(
+    `[role="option"][data-candidate-id="${task.id}"]`,
+  )
+  if (row === null) throw new Error('Task candidate was not rendered')
+
+  act(() => {
+    row.click()
+  })
+  act(() => {
+    row.click()
+  })
+
+  const snapshot = () => ({
+    active: container.querySelectorAll('[data-active="true"]').length,
+    hints: container.querySelectorAll('.wait-palette-row-space').length,
+  })
+  expect(snapshot()).toEqual({ active: 0, hints: 0 })
+})
+
+it.each(['.wait-palette-chip-remove', '.wait-condition-trigger'])(
+  'leaves Tab and Backspace alone while %s is focused',
+  (selector) => {
+    const onRemoveCandidate = vi.fn<(candidate: WaitCandidate) => void>()
+    renderPalette({ selectedCandidates: [pullRequest], onRemoveCandidate })
+    const target = container.querySelector<HTMLElement>(selector)
+    if (target === null) throw new Error(`${selector} was not rendered`)
+    target.focus()
+
+    let tab: KeyboardEvent | undefined
+    let backspace: KeyboardEvent | undefined
+    act(() => {
+      tab = pressKey(target, 'Tab')
+      backspace = pressKey(target, 'Backspace')
+    })
+
+    const snapshot = () => ({
+      removed: onRemoveCandidate.mock.calls,
+      scope: container.querySelector('.wait-palette-tab[aria-pressed="true"]')
+        ?.textContent,
+      defaultPrevented: [tab?.defaultPrevented, backspace?.defaultPrevented],
+    })
+    expect(snapshot()).toEqual({
+      removed: [],
+      scope: 'All',
+      defaultPrevented: [false, false],
+    })
+  },
+)
+
+it.each([
+  { isMobile: false, searchFocused: true },
+  { isMobile: true, searchFocused: false },
+])(
+  'returns to the search field after removing a chip only off iPhone (mobile=$isMobile)',
+  async ({ isMobile, searchFocused }) => {
+    renderPalette({
+      isMobile,
+      selectedCandidates: [pullRequest],
+      onRemoveCandidate: () => {},
+    })
+    const remove = container.querySelector<HTMLButtonElement>(
+      '.wait-palette-chip-remove',
+    )
+    if (remove === null) throw new Error('Remove button was not rendered')
+
+    await userEvent.click(remove)
+
+    expect(
+      document.activeElement ===
+        container.querySelector('.wait-palette-search input'),
+    ).toBe(searchFocused)
+  },
+)
+
+it('lists every scope after a desktop scope pick narrows to iPhone width', () => {
+  renderPalette()
+  const sessionsTab = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('.wait-palette-tab'),
+  ).find((tab) => tab.textContent === 'Sessions')
+  if (sessionsTab === undefined)
+    throw new Error('Sessions tab was not rendered')
+  act(() => {
+    sessionsTab.click()
+  })
+
+  act(() => {
+    root?.render(
+      <WaitPalette
+        isMobile
+        sessionTitle="Prepare an imaginary announcement"
+        sessionTask={task}
+        linkedSessionCount={2}
+        candidates={[]}
+        relatedCandidates={[task, session]}
+      />,
+    )
+  })
+
+  expect(
+    Array.from(container.querySelectorAll('[role="option"]'), candidateName),
+  ).toEqual(['tq-713 Outline a fictional feature', 'Review an imaginary plan'])
+})
+
+it('stretches the Wait button at the widest width of the mobile layout', async () => {
+  const { innerWidth, innerHeight } = window
+  onTestFinished(() => page.viewport(innerWidth, innerHeight))
+  await page.viewport(760, 844)
+  renderPalette({ isMobile: true })
+
+  const footer = container.querySelector('.wait-palette-footer')
+  const button = container.querySelector('.wait-palette-wait')
+  expect(button?.getBoundingClientRect().width).toBe(
+    (footer?.clientWidth ?? 0) - 32,
+  )
+})
 
 it.each([false, true])(
   'shows the no-task message without search or footer on mobile=%s',

@@ -54,7 +54,7 @@
   grid-row: 2;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 760px) {
   .wait-palette-overlay[data-mobile='true'] .wait-palette-row--session {
     grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 5px;
