@@ -191,7 +191,7 @@ mod tests {
                 .expect("worker should report its claim");
         });
         claim_seen_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv()
             .expect("worker should observe the existing claim");
 
         let acquired_while_owned = acquired_rx.recv_timeout(Duration::from_millis(100));

@@ -5603,6 +5603,7 @@ mod tests {
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
         );
+        let started = std::time::Instant::now();
         let first = message_response(&router).await.2;
         let mut normalized_first = first.clone();
         normalized_first["backgroundTasks"][0]["elapsedSeconds"] = json!(0);
@@ -5638,15 +5639,20 @@ mod tests {
 
         tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
         let second = message_response(&router).await.2;
-        let mut expected_second = first.clone();
-        expected_second["backgroundTasks"][0]["elapsedSeconds"] = json!(
-            first["backgroundTasks"][0]["elapsedSeconds"]
+        let elapsed = |response: &serde_json::Value| {
+            response["backgroundTasks"][0]["elapsedSeconds"]
                 .as_u64()
                 .unwrap()
-                + 1
-        );
+        };
+        let mut expected_second = first.clone();
+        expected_second["backgroundTasks"][0]["elapsedSeconds"] = json!(elapsed(&second));
 
-        assert_eq!(second, expected_second);
+        // The cached response adds the whole seconds since the first one, so never more than this.
+        let added = elapsed(&second) - elapsed(&first);
+        assert_eq!(
+            ((1..=started.elapsed().as_secs()).contains(&added), second),
+            (true, expected_second),
+        );
     }
 
     #[tokio::test]

@@ -29,7 +29,8 @@ mod tests {
     #[rstest::rstest]
     #[case::cleanup_succeeds(false)]
     #[case::cleanup_fails(true)]
-    #[tokio::test]
+    // The paused clock does not advance while the blocking cleanup runs.
+    #[tokio::test(start_paused = true)]
     async fn runs_cleanup_once_and_finishes(#[case] should_fail: bool) {
         let cleanup_calls = Arc::new(AtomicUsize::new(0));
         let cleanup_call_counter = Arc::clone(&cleanup_calls);

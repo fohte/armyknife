@@ -83,13 +83,14 @@ pub(in crate::commands::agent::codex_steer) fn latest_turn_details_until(
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use rstest::rstest;
     use serde_json::{Value, json};
     use tungstenite::Message;
 
     use super::*;
+    use crate::commands::agent::codex_steer::RESPONSE_TIMEOUT;
     use crate::commands::agent::codex_steer::test_support::{
         connected_client_and_server, join_server,
     };
@@ -123,7 +124,7 @@ mod tests {
             Ok(request)
         });
         let result = client
-            .latest_turn_details_until("thread-a", Instant::now() + Duration::from_secs(1))
+            .latest_turn_details_until("thread-a", Instant::now() + RESPONSE_TIMEOUT)
             .map_err(|error| error.to_string());
         let client_status = result.as_ref().map(|_| ()).map_err(Clone::clone);
         let request = join_server(&client.socket, &client_status, server)?;
@@ -155,7 +156,7 @@ mod tests {
             send_response(&mut socket, json!({"thread": {}}))
         });
         let result = client
-            .latest_turn_details_until("thread-a", Instant::now() + Duration::from_secs(1))
+            .latest_turn_details_until("thread-a", Instant::now() + RESPONSE_TIMEOUT)
             .map(|_| ())
             .map_err(|error| format!("{error:#}"));
         server

@@ -1067,10 +1067,11 @@ mod tests {
 
     #[test]
     fn start_turn_uses_a_fresh_response_timeout() -> anyhow::Result<()> {
-        let (mut client, server_socket) = connected_client_and_server()?;
+        let (mut client, mut server_socket) = connected_client_and_server()?;
+        // Sent before spawning the server, so its scheduling delay does not count against the wait.
+        server_socket.send(thread_started_message())?;
         let server = std::thread::spawn(move || -> anyhow::Result<(Value, Value, Value, Value)> {
             let mut socket = server_socket;
-            socket.send(thread_started_message())?;
             let Message::Text(request) = socket.read()? else {
                 return Err(anyhow!("Codex app-server received a non-text request"));
             };

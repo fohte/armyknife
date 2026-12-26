@@ -359,7 +359,7 @@ enum TakenBy {
     TakenBy::FailedDelivery,
     failed(StatusCode::CONFLICT, "queued prompt is not held")
 )]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn send_now_stops_nothing_when_a_held_message_is_taken_while_it_waits(
     #[case] taken_by: TakenBy,
     #[case] response: Value,
@@ -376,7 +376,8 @@ async fn send_now_stops_nothing_when_a_held_message_is_taken_while_it_waits(
     .await;
     let pressed = send_now(&action_context, true);
     tokio::pin!(pressed);
-    // Lets the request read the message as held and then wait for the lock.
+    // Lets the request read the message as held and then wait for the lock. The paused clock
+    // does not advance while its blocking reads run.
     let waited = tokio::time::timeout(Duration::from_millis(200), &mut pressed)
         .await
         .is_err();

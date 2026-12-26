@@ -239,11 +239,11 @@ fn wait_in_with_options(
                 transcript_snapshot = None;
             }
         }
-        if Instant::now() >= deadline {
-            return finish_wait(&directory);
-        }
         if let Some(before_wait) = before_wait.take() {
             before_wait();
+        }
+        if Instant::now() >= deadline {
+            return finish_wait(&directory);
         }
         match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Ok(event)) => {

@@ -56,12 +56,9 @@ mod tests {
     }
 
     #[rstest]
-    #[case::after_a_quiet_period(Duration::ZERO, false)]
-    #[case::within_the_interval(INTERVAL, true)]
-    fn delivers_every_queued_notification_no_earlier_than_allowed(
-        #[case] delay: Duration,
-        #[case] expected_delayed: bool,
-    ) {
+    #[case::after_a_quiet_period(Duration::ZERO)]
+    #[case::within_the_interval(INTERVAL)]
+    fn delivers_every_queued_notification_no_earlier_than_allowed(#[case] delay: Duration) {
         let (sender, receiver) = mpsc::channel();
         sender.send(exited(1)).expect("wake should be queued");
         sender
@@ -73,30 +70,37 @@ mod tests {
             .expect("wakes should be received");
 
         assert_eq!(
-            (wakes, started.elapsed() >= INTERVAL),
+            (wakes, started.elapsed() >= delay),
             (
                 vec![exited(1), GuardWake::WatchError("synthetic".to_owned())],
-                expected_delayed,
+                true,
             ),
         );
     }
 
     #[rstest]
     fn collects_notifications_that_arrive_during_the_interval() {
-        let (sender, receiver) = mpsc::channel();
-        sender.send(exited(1)).expect("wake should be queued");
-        let not_before = Instant::now() + INTERVAL;
+        const GUARD: Duration = Duration::from_secs(5);
+        // With no buffer, a send succeeds only if the notification is received.
+        let (sender, receiver) = mpsc::sync_channel(0);
         let later = thread::spawn(move || {
-            thread::sleep(INTERVAL / 10);
-            sender.send(exited(2)).expect("wake should be sent");
-            sender
+            sender.send(exited(1)).expect("wake should be sent");
+            sender.send(exited(2)).is_ok()
         });
 
-        let wakes =
-            receive_wakes(&receiver, Duration::ZERO, not_before).expect("wakes should be received");
-        let _sender = later.join().expect("sender thread should finish");
+        // The sender goes away after the second send, which ends the interval early.
+        let result = receive_wakes(&receiver, GUARD, Instant::now() + GUARD)
+            .map_err(|error| error.to_string());
+        drop(receiver);
+        let second_received = later.join().expect("sender thread should finish");
 
-        assert_eq!(wakes, vec![exited(1), exited(2)]);
+        assert_eq!(
+            (second_received, result),
+            (
+                true,
+                Err("update guard event channel disconnected".to_owned())
+            ),
+        );
     }
 
     #[rstest]

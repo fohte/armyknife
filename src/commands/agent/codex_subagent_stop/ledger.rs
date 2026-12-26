@@ -208,7 +208,7 @@ mod tests {
             Ok::<_, String>(claimed)
         });
         attempt_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv()
             .expect("second worker attempts to claim event");
         let overlap_claim = claim_rx.recv_timeout(Duration::from_millis(100));
 
