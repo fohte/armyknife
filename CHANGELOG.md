@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1289](https://github.com/fohte/armyknife/compare/v0.1.1288...v0.1.1289) (2026-12-26)
+
+
+### Bug Fixes
+
+* **watch-web:** limit the Activity count to running and failed actions ([#3325](https://github.com/fohte/armyknife/issues/3325)) ([834f740](https://github.com/fohte/armyknife/commit/834f740e133eda086b07934819a9646f77926400))
+
 ## [0.1.1288](https://github.com/fohte/armyknife/compare/v0.1.1287...v0.1.1288) (2026-12-26)
 
 
