@@ -463,6 +463,7 @@ mod tests {
         calls: Mutex<Vec<Value>>,
         codex_fork: Mutex<Option<ForkedCodexThread>>,
         agent_process_running: bool,
+        move_fails: bool,
     }
 
     impl FakeHost {
@@ -471,6 +472,7 @@ mod tests {
                 calls: Mutex::new(Vec::new()),
                 codex_fork: Mutex::new(None),
                 agent_process_running: true,
+                move_fails: false,
             }
         }
 
@@ -479,7 +481,13 @@ mod tests {
                 calls: Mutex::new(Vec::new()),
                 codex_fork: Mutex::new(Some(fork)),
                 agent_process_running: true,
+                move_fails: false,
             }
+        }
+
+        fn with_failing_move(mut self) -> Self {
+            self.move_fails = true;
+            self
         }
 
         fn without_agent_process(mut self) -> Self {
@@ -527,6 +535,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(serde_json::json!({"moveUndelivered": [from, to]}));
+            ensure!(!self.move_fails, "fixture move failure");
             Ok(())
         }
 
@@ -760,11 +769,13 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::stopped(SessionStatus::Stopped, true)]
-    #[case::paused_without_agent_process(SessionStatus::Paused, false)]
+    #[case::stopped(SessionStatus::Stopped, true, false)]
+    #[case::paused_without_agent_process(SessionStatus::Paused, false, false)]
+    #[case::moving_saved_messages_fails(SessionStatus::Stopped, true, true)]
     fn codex_rewinds_before_the_selected_turn_and_respawns_the_fork(
         #[case] status: SessionStatus,
         #[case] agent_process_running: bool,
+        #[case] move_fails: bool,
     ) {
         let directory = TempDir::new().unwrap();
         let mut session = test_session();
@@ -778,6 +789,10 @@ mod tests {
         });
         if !agent_process_running {
             host = host.without_agent_process();
+        }
+
+        if move_fails {
+            host = host.with_failing_move();
         }
 
         let forked = rewind_session(
