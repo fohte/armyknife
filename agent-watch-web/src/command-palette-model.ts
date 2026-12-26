@@ -35,6 +35,8 @@ type PaletteCommandItem = {
   id: string
   label: string
   description: string
+  // Set on the command that closes this session.
+  closeSessionId?: string
 }
 
 export type PaletteItem =
@@ -159,8 +161,6 @@ function projectItems(sessions: readonly Session[]): PaletteProjectItem[] {
   )
 }
 
-const CLOSE_SESSION_COMMAND_ID = 'close-session'
-
 function closeSessionCommands(
   sessions: readonly Session[],
   openSessionId: string | undefined,
@@ -173,7 +173,8 @@ function closeSessionCommands(
   return [
     {
       type: 'command',
-      id: CLOSE_SESSION_COMMAND_ID,
+      id: 'close-session',
+      closeSessionId: session.id,
       label: 'Close this session',
       description: `${session.title} · ${getSessionCloseState(session)}${asks}`,
     },
@@ -254,7 +255,7 @@ function itemMatches(query: string, item: PaletteItem) {
       return matches(
         query,
         item.label,
-        item.id === CLOSE_SESSION_COMMAND_ID ? null : item.description,
+        item.closeSessionId === undefined ? item.description : null,
       )
   }
 }

@@ -168,8 +168,8 @@ export function CommandPalette({
   }, [activeIndex, picked])
 
   function runCommand(command: Extract<PaletteItem, { type: 'command' }>) {
-    if (command.id === 'close-session' && openSessionId !== undefined) {
-      onCloseSession(openSessionId)
+    if (command.closeSessionId !== undefined) {
+      onCloseSession(command.closeSessionId)
       return
     }
     onRunCommand(command)

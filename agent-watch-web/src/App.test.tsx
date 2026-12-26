@@ -8094,10 +8094,12 @@ it('shows and runs Close in a Done conversation header', async () => {
 
 it.each([
   {
+    outcome: 'asks before closing',
     category: 'needs_action' as const,
     expected: { confirmationOpen: true, closeUrls: [] },
   },
   {
+    outcome: 'closes without asking',
     category: 'done' as const,
     expected: {
       confirmationOpen: false,
@@ -8105,7 +8107,7 @@ it.each([
     },
   },
 ])(
-  'closes the open $category conversation from the command palette',
+  '$outcome a $category conversation shown beside the list from the command palette',
   async ({ category, expected }) => {
     const fetchMock = vi
       .fn<typeof fetch>()
