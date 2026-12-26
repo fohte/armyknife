@@ -668,6 +668,13 @@ it.each([
     returnCalls: [[]],
   },
   {
+    name: 'plan',
+    state: { kind: 'plan', detail: 'Check https://example.com/a' } as const,
+    backgroundTasks: [],
+    expanded: { before: null, after: null },
+    returnCalls: [[]],
+  },
+  {
     name: 'background tasks',
     state: { kind: 'background-tasks', detail: null } as const,
     backgroundTasks: [

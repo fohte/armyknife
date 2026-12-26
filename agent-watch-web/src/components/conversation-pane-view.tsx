@@ -451,11 +451,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
               isMobile={isMobile}
               {...(onReviewInCrit === undefined ? {} : { onReviewInCrit })}
               {...(onOpenDrafts === undefined ? {} : { onOpenDrafts })}
-              {...(statusBandState?.kind === 'question' ||
-              statusBandState?.kind === 'permission' ||
-              statusBandState?.kind === 'plan'
-                ? { onReturnToCard: returnToRequestCard }
-                : {})}
+              onReturnToCard={returnToRequestCard}
             />
 
             {!storageAvailable ? (

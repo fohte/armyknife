@@ -142,11 +142,12 @@ export function ConversationStatusBand({
 
   const isReview = state.kind === 'crit-review' || state.kind === 'draft-review'
   const isDraftReview = state.kind === 'draft-review'
-  const isWarning =
-    isReview ||
+  // Pressing these returns to their card in the conversation.
+  const isCardReturn =
     state.kind === 'question' ||
     state.kind === 'permission' ||
     state.kind === 'plan'
+  const isWarning = isReview || isCardReturn
   const showsReason = reasonKinds.has(state.kind)
   const mark = state.mark ?? statusMarks[state.kind]
   const workByKind = groupRunningWork(backgroundTasks)
@@ -220,10 +221,6 @@ export function ConversationStatusBand({
             ? state.detail
             : linkReferences(state.detail)
   const hasInlineDetail = detail != null && detail !== ''
-  const isCardReturn =
-    state.kind === 'question' ||
-    state.kind === 'permission' ||
-    state.kind === 'plan'
 
   if (isReview) {
     return (
