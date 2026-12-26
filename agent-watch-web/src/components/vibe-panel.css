@@ -55,7 +55,7 @@
 
 .vibe-panel-backdrop {
   position: fixed;
-  z-index: 80;
+  z-index: var(--layer-full-screen);
   inset: 0;
   display: flex;
   align-items: flex-end;
@@ -93,7 +93,7 @@
 }
 
 .vibe-control-positioner {
-  z-index: 30;
+  z-index: var(--layer-popover);
 }
 
 .vibe-control-popover {

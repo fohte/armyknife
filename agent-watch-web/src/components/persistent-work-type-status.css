@@ -193,3 +193,7 @@
 .persistent-work-type-mobile-sheet .persistent-work-type-card-content {
   padding: 16px 16px 30px;
 }
+
+.persistent-work-type-positioner {
+  z-index: var(--layer-popover);
+}

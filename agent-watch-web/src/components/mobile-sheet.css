@@ -1,6 +1,6 @@
 .mobile-sheet-overlay {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--layer-dialog);
   top: var(--mobile-viewport-top, 0px);
   right: 0;
   bottom: auto;

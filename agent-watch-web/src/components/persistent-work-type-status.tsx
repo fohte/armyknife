@@ -275,7 +275,12 @@ export function PersistentWorkTypeStatus({
         />
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner side="top" align="start" sideOffset={8}>
+        <Popover.Positioner
+          className="persistent-work-type-positioner"
+          side="top"
+          align="start"
+          sideOffset={8}
+        >
           <Popover.Popup className="persistent-work-type-card">
             <WorkTypeStatusCard
               status={status}

@@ -97,7 +97,7 @@
 .web-ui-pane[data-full-screen] {
   position: fixed;
   /* Above everything within the screen, below the command palette and dialogs. */
-  z-index: 90;
+  z-index: var(--layer-full-screen);
   top: var(--mobile-viewport-top, 0px);
   right: 0;
   left: 0;
