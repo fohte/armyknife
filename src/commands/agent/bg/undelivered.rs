@@ -180,15 +180,22 @@ pub(super) fn pending_ids_since_in(
     for entry in entries {
         let entry =
             entry.with_context(|| format!("failed to read an entry in {}", dir.display()))?;
-        if entry.file_type()?.is_file()
-            && let Ok(name) = entry.file_name().into_string()
-            && Uuid::parse_str(&name).is_ok()
-            && entry
-                .metadata()?
-                .modified()
-                .unwrap_or(SystemTime::UNIX_EPOCH)
-                >= since
-        {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if Uuid::parse_str(&name).is_err() {
+            continue;
+        }
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            // A redelivery can remove a message during the scan.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("failed to stat {}", entry.path().display()));
+            }
+        };
+        if metadata.is_file() && metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) >= since {
             ids.insert(name);
         }
     }
