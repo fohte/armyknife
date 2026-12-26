@@ -14,6 +14,10 @@ import type {
   UntilDoneTarget,
 } from '#types'
 
+// What the band shows in place of the dot of a running turn.
+export type ConversationStatusBandMark =
+  'waiting' | 'needs-action' | 'error' | 'later' | 'done'
+
 export type ConversationStatusBandState = {
   kind:
     | 'working'
@@ -24,9 +28,45 @@ export type ConversationStatusBandState = {
     | 'question'
     | 'permission'
     | 'waiting'
+    | 'proposal'
+    | 'todo'
+    | 'plan'
+    // Not `review`, whose class name the crit and draft bands use.
+    | 'stopped-review'
+    | 'stopped'
+    | 'error'
+    | 'later'
   detail: string | null
+  // Set on the compacting band, unless the session is running, and on the Later
+  // band of a session that stopped on an error.
+  mark?: ConversationStatusBandMark
   // Set when the waiting band is drawn from what the session waits for.
   targets?: readonly UntilDoneTarget[]
+}
+
+// What a session that stopped for the user is named after. Other kinds keep the
+// waiting band.
+const stoppedBandKinds: Partial<
+  Record<string, ConversationStatusBandState['kind']>
+> = {
+  Proposal: 'proposal',
+  Todo: 'todo',
+  Review: 'stopped-review',
+  Stopped: 'stopped',
+  Error: 'error',
+}
+
+function compactingMark({
+  category,
+  kind,
+}: Session): ConversationStatusBandMark | undefined {
+  if (category === 'needs_action') {
+    return kind === 'Error' ? 'error' : 'needs-action'
+  }
+  if (category === 'waiting') return 'waiting'
+  if (category === 'later') return kind === 'Error' ? 'error' : 'later'
+  if (category === 'done') return 'done'
+  return undefined
 }
 
 function pendingQuestion(messages: readonly ChatItem[]) {
@@ -107,9 +147,18 @@ export function getConversationStatusBandState({
     (session.activityStatus === 'working' || session.activityStatus == null)
 
   if (isCompacting && !(isWorking && activeTool !== undefined)) {
-    return { kind: 'compacting', detail: null }
+    const mark = compactingMark(session)
+    return {
+      kind: 'compacting',
+      detail: null,
+      ...(mark === undefined ? {} : { mark }),
+    }
   }
   if (isWaitingForUser) {
+    // A plan awaits approval on a permission card, but is named after the plan.
+    if (session.kind === 'Plan') {
+      return { kind: 'plan', detail: session.preview }
+    }
     const question = pendingQuestion(messages)
     if (question?.type === 'question') {
       return {
@@ -125,6 +174,13 @@ export function getConversationStatusBandState({
         kind: 'permission',
         detail: `${permission.tool.toLowerCase() === 'exec' ? 'Bash' : permission.tool}  ${permission.command ?? permission.description}`,
       }
+    }
+    // The card is missing while the conversation is still loading.
+    if (session.kind === 'Question') {
+      return { kind: 'question', detail: session.preview }
+    }
+    if (session.kind === 'Approve') {
+      return { kind: 'permission', detail: session.preview }
     }
   }
   const draftCount = session.reviewDocumentIds?.length ?? 0
@@ -147,9 +203,18 @@ export function getConversationStatusBandState({
       }
     }
     return {
-      kind: 'waiting',
+      kind: stoppedBandKinds[session.kind ?? 'Stopped'] ?? 'waiting',
       detail: session.waitingReason ?? session.preview,
     }
+  }
+  if (session.category === 'later') {
+    return isWaitingForBackgroundTasks || backgroundTasks.length > 0
+      ? {
+          kind: 'later',
+          detail: session.waitingReason ?? session.preview,
+          ...(session.kind === 'Error' ? { mark: 'error' as const } : {}),
+        }
+      : null
   }
 
   const targets = session.agentWait?.targets ?? []

@@ -18,12 +18,13 @@ use history::{
     has_user_message_notification, is_terminal_turn_status, matching_user_message_snapshot,
     turn_status,
 };
-pub(crate) use orphan::LatestTurnStatusRead;
+pub(crate) use orphan::{LatestTurnStatusRead, RunningTurn, running_turn};
 use resume::{
     ResumeRetryTiming, THREAD_RESUME_RETRY_INTERVAL, is_unloaded_thread_rejection,
     resume_thread_with_retry,
 };
 pub(super) use resume::{confirms_missing_rollout, resume_thread_once};
+use turn_status::latest_turn_details_raw;
 pub(super) use turn_status::{
     latest_turn_details, latest_turn_details_until, latest_turn_status,
     latest_turn_status_and_error_message, latest_turn_status_and_error_message_raw,

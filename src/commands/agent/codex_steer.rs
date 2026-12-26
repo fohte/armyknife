@@ -30,7 +30,7 @@ mod launch_lock;
 mod rpc;
 mod subagent;
 
-pub(crate) use delivery::LatestTurnStatusRead;
+pub(crate) use delivery::{LatestTurnStatusRead, RunningTurn, running_turn};
 use rpc::{
     ignore_interrupted_read, send_request, send_request_and_collect_notifications,
     send_request_and_collect_notifications_until, send_request_response,

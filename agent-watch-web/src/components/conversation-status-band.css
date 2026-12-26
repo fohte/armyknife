@@ -81,11 +81,37 @@
   background: var(--aw-color-warning);
 }
 
-.conversation-status-band--waiting .conversation-status-band-dot {
+.conversation-status-band-dot--needs-action,
+.conversation-status-band-dot--error,
+.conversation-status-band-dot--later {
+  border-radius: 0;
+}
+
+.conversation-status-band-dot--needs-action {
+  background: var(--aw-color-warning);
+}
+
+.conversation-status-band-dot--error {
+  background: var(--aw-color-error);
+}
+
+.conversation-status-band-dot--later {
   background: var(--aw-color-neutral);
 }
 
-.conversation-status-band-hourglass {
+.conversation-status-band--proposal .conversation-status-band-label,
+.conversation-status-band--todo .conversation-status-band-label,
+.conversation-status-band--stopped-review .conversation-status-band-label,
+.conversation-status-band--stopped .conversation-status-band-label {
+  color: var(--aw-color-warning);
+}
+
+.conversation-status-band--error .conversation-status-band-label {
+  color: var(--aw-color-error);
+}
+
+.conversation-status-band-hourglass,
+.conversation-status-band-check {
   flex: 0 0 auto;
   color: var(--aw-color-neutral);
 }
@@ -132,10 +158,13 @@
 
 .conversation-status-band--question .conversation-status-band-row,
 .conversation-status-band--permission .conversation-status-band-row,
+.conversation-status-band--plan .conversation-status-band-row,
 .conversation-status-band--question .conversation-status-band-inline-detail,
 .conversation-status-band--permission .conversation-status-band-inline-detail,
+.conversation-status-band--plan .conversation-status-band-inline-detail,
 .conversation-status-band--question .conversation-status-band-chevron,
-.conversation-status-band--permission .conversation-status-band-chevron {
+.conversation-status-band--permission .conversation-status-band-chevron,
+.conversation-status-band--plan .conversation-status-band-chevron {
   color: var(--aw-color-warning);
 }
 
@@ -158,18 +187,18 @@
   margin: 0;
 }
 
-/* Aligned with the label, which follows the hourglass. */
-.conversation-status-band.has-hourglass .conversation-status-band-expanded {
+/* Aligned with the label, which follows the icon. */
+.conversation-status-band.has-icon .conversation-status-band-expanded {
   --conversation-status-band-indent: 22px;
 }
 
-.conversation-status-band--waiting .conversation-status-band-expanded,
+.conversation-status-band--reason .conversation-status-band-expanded,
 .conversation-status-band--background-tasks .conversation-status-band-expanded {
   line-height: 1.4;
 }
 
 /* Leaves room between the underlines of wrapped links. */
-.conversation-status-band--waiting .conversation-status-band-expanded:has(a),
+.conversation-status-band--reason .conversation-status-band-expanded:has(a),
 .conversation-status-band--background-tasks
   .conversation-status-band-expanded:has(a) {
   line-height: 1.8;
@@ -384,10 +413,9 @@
   padding: 0 12px 10px calc(12px + var(--conversation-status-band-indent));
 }
 
-.conversation-status-band.has-hourglass.is-mobile
-  .conversation-status-band-expanded,
+.conversation-status-band.has-icon.is-mobile .conversation-status-band-expanded,
 .conversation-pane[data-mobile='true']
-  .conversation-status-band.has-hourglass
+  .conversation-status-band.has-icon
   .conversation-status-band-expanded {
   --conversation-status-band-indent: 24px;
 }
@@ -468,7 +496,7 @@
     padding: 0 12px 10px calc(12px + var(--conversation-status-band-indent));
   }
 
-  .conversation-status-band.has-hourglass .conversation-status-band-expanded {
+  .conversation-status-band.has-icon .conversation-status-band-expanded {
     --conversation-status-band-indent: 24px;
   }
 }

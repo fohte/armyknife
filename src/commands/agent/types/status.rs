@@ -1,5 +1,6 @@
 use super::{DisplayStatus, Engine, Session, SessionStatus, StatusColor};
 use crate::shared::human_in_the_loop::is_displayable_review_marker;
+use chrono::Utc;
 
 impl Session {
     pub(crate) fn is_living(&self) -> bool {
@@ -10,8 +11,7 @@ impl Session {
         self.ancestor_session_ids.last().map(String::as_str) == Some(parent_id)
     }
 
-    /// A `Stopped` session is unread when it has never been focused since its
-    /// most recent transition into `Stopped`. Drives the `✱` glyph.
+    /// A `Stopped` session is unread while `read_at` is unset. Drives the `✱` glyph.
     pub fn is_unread_stopped(&self) -> bool {
         self.status == SessionStatus::Stopped && self.read_at.is_none()
     }
@@ -83,9 +83,18 @@ impl Session {
         }
         self.status = self.status_behind_permission_wait();
         self.status_after_permission = None;
-        if self.status == SessionStatus::Stopped {
-            self.read_at = None;
-        }
+    }
+
+    /// The main turn ran to its end, leaving a result to read.
+    pub(crate) fn complete_turn(&mut self) {
+        self.set_turn_status(SessionStatus::Stopped);
+        self.read_at = None;
+    }
+
+    /// The main turn was cut off, leaving nothing new to read.
+    pub(crate) fn interrupt_turn(&mut self) {
+        self.set_turn_status(SessionStatus::Stopped);
+        self.read_at.get_or_insert_with(Utc::now);
     }
 
     /// Status implied by the latest Codex turn. Codex fires no `Stop` hook for

@@ -253,7 +253,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     ownMessageMove.announceMove()
     scrollToConversationStatusCard(
       conversationScrollRef.current,
-      statusBandState?.kind === 'permission',
+      statusBandState?.kind === 'permission' ||
+        statusBandState?.kind === 'plan',
     )
   }
   const displayedError =

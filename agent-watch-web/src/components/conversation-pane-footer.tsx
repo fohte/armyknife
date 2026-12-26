@@ -113,10 +113,7 @@ export function ConversationPaneFooter({
             isMobile={isMobile}
             {...(onReviewInCrit === undefined ? {} : { onReviewInCrit })}
             {...(onOpenDrafts === undefined ? {} : { onOpenDrafts })}
-            {...(statusBandState?.kind === 'question' ||
-            statusBandState?.kind === 'permission'
-              ? { onReturnToCard }
-              : {})}
+            onReturnToCard={onReturnToCard}
           />
 
           {!storageAvailable ? (

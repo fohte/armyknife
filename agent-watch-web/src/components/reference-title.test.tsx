@@ -22,6 +22,18 @@ it('shows a URL to a card of the titled session without the session ID', () => {
   )
 })
 
+it('shows inline code that is one reference as its ID', () => {
+  const html = renderToStaticMarkup(
+    <ReferenceTitle writerId={sessionId}>
+      {`\`tq-2048\`, \`${sessionId}\`, \`proposal-4\` and \`todo-2\``}
+    </ReferenceTitle>,
+  )
+
+  expect(html).toBe(
+    '<span class="markdown-message markdown-title">tq-2048, 33333333, proposal-4 and todo-2</span>',
+  )
+})
+
 it.each([
   {
     name: 'inline code and a file path',

@@ -131,17 +131,31 @@ const statusCases: StatusCase[] = [
     },
     expected: { kind: 'compacting', detail: null },
   },
-  {
-    name: 'idle compacting',
+  ...(
+    [
+      { category: 'waiting', kind: null, mark: 'waiting' },
+      { category: 'needs_action', kind: 'Question', mark: 'needs-action' },
+      { category: 'needs_action', kind: 'Error', mark: 'error' },
+      { category: 'later', kind: null, mark: 'later' },
+      { category: 'later', kind: 'Error', mark: 'error' },
+      { category: 'done', kind: null, mark: 'done' },
+    ] as const
+  ).map(({ category, kind, mark }): StatusCase => ({
+    name: `compacting while ${category} ${kind ?? ''}`,
     input: {
       session: {
         ...session,
+        category,
+        kind,
         isCompacting: true,
         activityStatus: 'stopped' as const,
+        waitingForBackgroundTasks: true,
       },
+      messages: [question],
+      backgroundTasks,
     },
-    expected: { kind: 'compacting', detail: null },
-  },
+    expected: { kind: 'compacting', detail: null, mark },
+  })),
   {
     name: 'background tasks',
     input: {
@@ -308,7 +322,116 @@ const statusCases: StatusCase[] = [
         critUrl: 'https://crit.example.test/review/fixture',
       },
     },
-    expected: { kind: 'waiting', detail: 'Check the sample page' },
+    expected: { kind: 'todo', detail: 'Check the sample page' },
+  },
+  ...(
+    [
+      { kind: 'Proposal', band: 'proposal' },
+      { kind: 'Todo', band: 'todo' },
+      { kind: 'Stopped', band: 'stopped' },
+      { kind: null, band: 'stopped' },
+      { kind: 'Error', band: 'error' },
+      { kind: 'Plan', band: 'plan' },
+      { kind: 'Review', band: 'stopped-review' },
+      { kind: 'Question', band: 'question' },
+      { kind: 'Approve', band: 'permission' },
+    ] as const
+  ).map(({ kind, band }): StatusCase => ({
+    name: `${kind ?? 'no'} kind waiting for the user`,
+    input: {
+      session: {
+        ...session,
+        category: 'needs_action',
+        activityStatus: 'stopped',
+        kind,
+        preview: 'Sample preview',
+      },
+    },
+    expected: { kind: band, detail: 'Sample preview' },
+  })),
+  ...(
+    [
+      { kind: 'Question', band: 'question' },
+      { kind: 'Approve', band: 'permission' },
+      { kind: 'Plan', band: 'plan' },
+    ] as const
+  ).map(({ kind, band }): StatusCase => ({
+    name: `${kind} without its card, with a draft and a Crit review`,
+    input: {
+      session: {
+        ...session,
+        category: 'needs_action',
+        kind,
+        preview: 'Sample preview',
+        isWaitingForCritReview: true,
+        reviewDocumentIds: [issueComment.id],
+        critUrl: 'https://crit.example.test/review/fixture',
+      },
+    },
+    expected: { kind: band, detail: 'Sample preview' },
+  })),
+  ...[
+    { name: 'a permission card', messages: [permission] },
+    { name: 'a question card', messages: [question] },
+  ].map(({ name, messages }): StatusCase => ({
+    name: `Plan with ${name}`,
+    input: {
+      session: {
+        ...session,
+        category: 'needs_action',
+        kind: 'Plan',
+        preview: 'Sample preview',
+      },
+      messages,
+    },
+    expected: { kind: 'plan', detail: 'Sample preview' },
+  })),
+  {
+    name: 'Later after an error',
+    input: {
+      session: {
+        ...session,
+        category: 'later',
+        activityStatus: 'stopped',
+        kind: 'Error',
+        preview: 'Sample preview',
+      },
+      backgroundTasks,
+    },
+    expected: { kind: 'later', detail: 'Sample preview', mark: 'error' },
+  },
+  {
+    name: 'Later with nothing left running',
+    input: {
+      session: { ...session, category: 'later', activityStatus: 'stopped' },
+    },
+    expected: null,
+  },
+  {
+    name: 'Later waiting on background work before the tasks are listed',
+    input: {
+      session: {
+        ...session,
+        category: 'later',
+        activityStatus: 'stopped',
+        waitingForBackgroundTasks: true,
+        preview: 'Sample preview',
+      },
+    },
+    expected: { kind: 'later', detail: 'Sample preview' },
+  },
+  {
+    name: 'Later with a task left and no background wait',
+    input: {
+      session: {
+        ...session,
+        category: 'later',
+        activityStatus: 'stopped',
+        preview: 'Sample preview',
+      },
+      backgroundTasks,
+    },
+    expected: { kind: 'later', detail: 'Sample preview' },
   },
   {
     name: 'empty Crit URL',
@@ -321,7 +444,7 @@ const statusCases: StatusCase[] = [
         critUrl: '',
       },
     },
-    expected: { kind: 'waiting', detail: null },
+    expected: { kind: 'stopped-review', detail: null },
   },
   {
     name: 'question',
@@ -678,13 +801,13 @@ it.each([
     name: 'targets on a Later session',
     category: 'later' as const,
     targets: [waitTarget],
-    expected: { kind: 'background-tasks', detail: 'Check the sample build' },
+    expected: { kind: 'later', detail: 'Waiting for a sample check' },
   },
   {
     name: 'no target on a Later session',
     category: 'later' as const,
     targets: [],
-    expected: { kind: 'background-tasks', detail: 'Check the sample build' },
+    expected: { kind: 'later', detail: 'Waiting for a sample check' },
   },
 ])(
   'maps a wait with $name and running background tasks to its band',

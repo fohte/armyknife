@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::{ActionContext, action_context, post, post_empty, response_snapshot, session};
-use crate::commands::agent::store;
+use crate::commands::agent::store::{self, WatchWebPromptHold, held_prompts};
+use crate::commands::agent::types::Engine;
 
 const LATER_UNTIL_DONE_STOP_MESSAGE: &str =
     "Stop working now and wait until you receive another message.";
@@ -550,6 +551,128 @@ async fn resend_preserves_the_original_prompt_and_attachment_when_delivery_fails
             }],
             true,
             1,
+        ),
+    );
+}
+
+enum ResendOutcome {
+    Sent,
+    Failed,
+    FailedButReceived,
+}
+
+#[rstest]
+#[case::sent(ResendOutcome::Sent)]
+#[case::failed(ResendOutcome::Failed)]
+#[case::failed_but_received(ResendOutcome::FailedButReceived)]
+#[tokio::test]
+async fn resend_finishes_whether_or_not_the_request_is_dropped(
+    #[case] outcome: ResendOutcome,
+    #[values(Engine::Claude, Engine::Codex)] engine: Engine,
+    #[values(false, true)] dropped: bool,
+    action_context: ActionContext,
+) {
+    const SOURCE_ID: &str = "11111111-1111-4111-8111-111111111111";
+    const RESENT_ID: &str = "22222222-2222-4222-8222-222222222222";
+
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    let transcript = action_context.temp_dir.path().join("transcript.jsonl");
+    let line = match outcome {
+        ResendOutcome::FailedButReceived => {
+            format!(r#"{{"content":"<!-- armyknife-queued-prompt-id:{RESENT_ID} -->"}}"#)
+        }
+        ResendOutcome::Sent | ResendOutcome::Failed => "{}".to_owned(),
+    };
+    std::fs::write(&transcript, line).unwrap();
+    let mut session = session("sample-session");
+    session.engine = engine;
+    session.transcript_path = Some(transcript);
+    action_context.save_session(&session);
+    let attachment_path = action_context.temp_dir.path().join("fixture-file.txt");
+    std::fs::write(&attachment_path, "fixture content").unwrap();
+    let source_prompt_id = insert_undelivered_prompt(
+        &action_context,
+        &[store::WatchWebQueuedAttachment::File {
+            name: "fixture-file.txt".to_owned(),
+            path: Some(attachment_path.to_string_lossy().into_owned()),
+        }],
+    );
+    // A Codex message can be resent only when it is marked as undelivered.
+    let source_hold = (engine == Engine::Codex).then_some(WatchWebPromptHold::Undelivered);
+    if source_hold.is_some() {
+        held_prompts::mark_undelivered(&sessions_dir, "sample-session", source_prompt_id).unwrap();
+    }
+    store::set_watch_web_queued_prompt_resend_message_id_from(
+        &sessions_dir,
+        "sample-session",
+        source_prompt_id,
+        RESENT_ID,
+    )
+    .unwrap();
+    if !matches!(outcome, ResendOutcome::Sent) {
+        action_context.set_message_error("fixture delivery failure");
+    }
+    let request = post(
+        &format!("/sessions/sample-session/queued-prompts/{SOURCE_ID}/resend"),
+        json!({}),
+    );
+
+    let status = if dropped {
+        let (started, release) = action_context.block_next_message();
+        let sender = tokio::spawn(action_context.router().oneshot(request));
+        started.await.unwrap();
+        sender.abort();
+        assert!(sender.await.is_err_and(|error| error.is_cancelled()));
+        release.send(()).unwrap();
+        None
+    } else {
+        let response = action_context.router().oneshot(request).await.unwrap();
+        Some(response.status())
+    };
+    // The resend holds the lock until it has finished.
+    let _guard = super::super::messages::lock_session_action(
+        &action_context.session_action_locks,
+        "sample-session",
+    )
+    .await;
+
+    let mut prompts =
+        store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
+    for prompt in &mut prompts {
+        prompt.id = 0;
+        prompt.sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+    }
+    let (expected_status, message_id, hold, receiver_pid) = match outcome {
+        ResendOutcome::Sent => (
+            StatusCode::OK,
+            RESENT_ID,
+            None,
+            (engine == Engine::Claude).then_some(4242),
+        ),
+        ResendOutcome::Failed => (StatusCode::BAD_GATEWAY, SOURCE_ID, source_hold, Some(4242)),
+        ResendOutcome::FailedButReceived => (StatusCode::OK, RESENT_ID, None, None),
+    };
+
+    assert_eq!(
+        (status, prompts, attachment_path.exists()),
+        (
+            (!dropped).then_some(expected_status),
+            vec![store::WatchWebQueuedPrompt {
+                id: 0,
+                message_id: Some(message_id.to_owned()),
+                content: "Retry the fixture request.".to_owned(),
+                action_event_kind: None,
+                action_event_data: None,
+                attachments: vec![store::WatchWebQueuedAttachment::File {
+                    name: "fixture-file.txt".to_owned(),
+                    path: Some(attachment_path.to_string_lossy().into_owned()),
+                }],
+                resolved: false,
+                receiver_pid,
+                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                hold,
+            }],
+            true,
         ),
     );
 }

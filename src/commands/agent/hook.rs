@@ -466,7 +466,7 @@ fn new_session_record(
         pending_permission_agent_ids: BTreeSet::new(),
         status_after_permission: None,
         pending_permission_request_ids: Default::default(),
-        read_at: None,
+        read_at: (status == SessionStatus::Stopped).then_some(now),
         sweep_signaled: false,
         stop_blocked_by_armyknife: false,
         agent_status: None,
@@ -1132,16 +1132,20 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
                     previous_status
                 });
             }
+            // `Stop`, or a resume, which surfaces the session as unread again.
+            Some(SessionStatus::Stopped) if event != HookEvent::Notification => {
+                session.complete_turn();
+            }
+            // `idle_prompt` for a turn that never reached `Stop`.
+            Some(SessionStatus::Stopped) if previous_status != SessionStatus::Stopped => {
+                session.interrupt_turn();
+            }
             Some(status) => session.set_turn_status(status),
             None if event != HookEvent::PermissionDenied && had_pending_permission_requests => {
                 session.finish_permission_wait();
             }
             None => {}
         }
-    }
-
-    if session.status == SessionStatus::Stopped {
-        session.read_at = None;
     }
 
     // Update tmux info if available
@@ -3164,6 +3168,7 @@ mod tests {
             socket_path: Some("test-socket".to_string()),
         });
         expected.status = expected_status;
+        expected.read_at = (expected_status == SessionStatus::Stopped).then_some(Utc::now());
         let mut expected = serde_json::to_value(expected).expect("session should serialize");
         normalize_session_timestamps(&mut actual);
         normalize_session_timestamps(&mut expected);
@@ -6147,6 +6152,8 @@ mod tests {
         Write(SessionStatus),
         /// A record saved without the status to return to.
         ForgetStatusAfterPermission,
+        /// A session the user has not read.
+        ForgetReadAt,
     }
 
     #[derive(Clone, Copy)]
@@ -6167,8 +6174,8 @@ mod tests {
         SessionStatus::Running,
         false
     )]
-    #[case::stopped_before(SessionStatus::Stopped, Some("agent-a"), &[ASK_A], SessionStatus::Stopped, true)]
-    #[case::paused_before(SessionStatus::Paused, Some("agent-a"), &[ASK_A], SessionStatus::Stopped, true)]
+    #[case::stopped_before(SessionStatus::Stopped, Some("agent-a"), &[ASK_A], SessionStatus::Stopped, false)]
+    #[case::paused_before(SessionStatus::Paused, Some("agent-a"), &[ASK_A], SessionStatus::Stopped, false)]
     #[case::failed_before(SessionStatus::Failed, Some("agent-a"), &[ASK_A], SessionStatus::Failed, false)]
     #[case::idle_prompt_after_a_failure(
         SessionStatus::Failed,
@@ -6189,12 +6196,26 @@ mod tests {
         Some("agent-a"),
         &[ASK_A, Step::PermissionPrompt],
         SessionStatus::Stopped,
-        true
+        false
     )]
     #[case::idle_prompt_while_waiting(
         SessionStatus::Running,
         Some("agent-a"),
         &[ASK_A, Step::IdlePrompt],
+        SessionStatus::Stopped,
+        false
+    )]
+    #[case::idle_prompt_while_waiting_and_unread(
+        SessionStatus::Running,
+        Some("agent-a"),
+        &[Step::ForgetReadAt, ASK_A, Step::IdlePrompt],
+        SessionStatus::Stopped,
+        false
+    )]
+    #[case::idle_prompt_after_the_main_stopped_while_waiting(
+        SessionStatus::Running,
+        Some("agent-a"),
+        &[ASK_A, Step::MainStop, Step::IdlePrompt],
         SessionStatus::Stopped,
         true
     )]
@@ -6233,7 +6254,6 @@ mod tests {
         SessionStatus::WaitingInput,
         false
     )]
-    // Still unread from the first wait's return to `Stopped`.
     #[case::earlier_wait_is_forgotten(
         SessionStatus::Stopped,
         Some("agent-a"),
@@ -6244,7 +6264,7 @@ mod tests {
             ASK_A,
         ],
         SessionStatus::Running,
-        true
+        false
     )]
     #[case::record_without_the_status_to_return_to(
         SessionStatus::Stopped,
@@ -6329,6 +6349,13 @@ mod tests {
                 Step::ForgetStatusAfterPermission => {
                     store::update_session_in(sessions_dir, session_id, |session| {
                         session.status_after_permission = None;
+                        true
+                    })
+                    .expect("record should be written");
+                }
+                Step::ForgetReadAt => {
+                    store::update_session_in(sessions_dir, session_id, |session| {
+                        session.read_at = None;
                         true
                     })
                     .expect("record should be written");
@@ -6433,69 +6460,128 @@ mod tests {
         assert_eq!(recorded, expected_removed);
     }
 
+    #[derive(Debug, PartialEq)]
+    enum ReadAt {
+        Unread,
+        /// The value the record already had.
+        Kept,
+        Marked,
+    }
+
     #[rstest]
-    #[case::stop_resets_existing_read(
+    #[case::stop(
+        Some(SessionStatus::Running),
+        true,
         HookEvent::Stop,
-        None,
-        SessionStatus::Stopped,
-        Some(Utc::now()),
-        None
+        "{}",
+        ReadAt::Unread
     )]
-    #[case::running_keeps_read(
-        HookEvent::PreToolUse,
-        None,
-        SessionStatus::Stopped,
-        Some(Utc::now()),
-        Some(()),
+    #[case::resume(
+        Some(SessionStatus::Paused),
+        true,
+        HookEvent::SessionStart,
+        r#"{"source":"resume"}"#,
+        ReadAt::Unread
     )]
-    #[case::idle_prompt_resets_read(
+    #[case::idle_prompt_after_an_interrupt(
+        Some(SessionStatus::Running),
+        false,
         HookEvent::Notification,
-        Some("idle_prompt"),
-        SessionStatus::Stopped,
-        Some(Utc::now()),
-        None
+        r#"{"notification_type":"idle_prompt"}"#,
+        ReadAt::Marked
     )]
-    fn read_at_reset_on_stopped_transition(
+    #[case::idle_prompt_after_an_interrupt_of_a_read_session(
+        Some(SessionStatus::Running),
+        true,
+        HookEvent::Notification,
+        r#"{"notification_type":"idle_prompt"}"#,
+        ReadAt::Kept
+    )]
+    #[case::idle_prompt_before_the_first_turn(
+        Some(SessionStatus::Ended),
+        false,
+        HookEvent::Notification,
+        r#"{"notification_type":"idle_prompt"}"#,
+        ReadAt::Marked
+    )]
+    #[case::idle_prompt_without_a_record(
+        None,
+        false,
+        HookEvent::Notification,
+        r#"{"notification_type":"idle_prompt"}"#,
+        ReadAt::Marked
+    )]
+    #[case::idle_prompt_while_stopped_and_read(
+        Some(SessionStatus::Stopped),
+        true,
+        HookEvent::Notification,
+        r#"{"notification_type":"idle_prompt"}"#,
+        ReadAt::Kept
+    )]
+    #[case::idle_prompt_while_stopped_and_unread(
+        Some(SessionStatus::Stopped),
+        false,
+        HookEvent::Notification,
+        r#"{"notification_type":"idle_prompt"}"#,
+        ReadAt::Unread
+    )]
+    #[case::subagent_hook(
+        Some(SessionStatus::Stopped),
+        true,
+        HookEvent::PreToolUse,
+        r#"{"agent_id":"agent-a"}"#,
+        ReadAt::Kept
+    )]
+    #[case::pre_compact(
+        Some(SessionStatus::Stopped),
+        true,
+        HookEvent::PreCompact,
+        "{}",
+        ReadAt::Kept
+    )]
+    #[case::post_model_switch(
+        Some(SessionStatus::Stopped),
+        true,
+        HookEvent::PostModelSwitch,
+        "{}",
+        ReadAt::Kept
+    )]
+    fn read_at_changes_only_on_completion_interruption_or_resume(
+        #[case] initial_status: Option<SessionStatus>,
+        #[case] initially_read: bool,
         #[case] event: HookEvent,
-        #[case] notification_type: Option<&str>,
-        #[case] initial_status: SessionStatus,
-        #[case] initial_read_at: Option<chrono::DateTime<Utc>>,
-        #[case] expected_read_marker: Option<()>,
+        #[case] extra: &str,
+        #[case] expected: ReadAt,
     ) {
         let temp_dir = tempfile::TempDir::new().expect("temp dir");
         let sessions_dir = temp_dir.path();
-
-        let mut existing = create_test_session(None);
-        existing.session_id = "read-sess".to_string();
-        existing.status = initial_status;
-        existing.read_at = initial_read_at;
-        if event == HookEvent::Stop {
-            existing.agent_status = Some(super::super::types::AgentStatus {
-                kind: "work_finished".to_string(),
-                note: "task complete".to_string(),
-                set_at: None,
-                wait: None,
+        let earlier = initially_read.then(|| Utc::now() - chrono::TimeDelta::hours(1));
+        if let Some(status) = initial_status {
+            save_test_session(sessions_dir, "read-sess", |session| {
+                session.status = status;
+                session.read_at = earlier;
             });
         }
-        store::save_session_to(sessions_dir, &existing).expect("save");
 
-        let payload = if let Some(nt) = notification_type {
-            format!(
-                r#"{{"session_id":"read-sess","cwd":"/tmp/test","notification_type":"{}"}}"#,
-                nt
-            )
-        } else {
-            r#"{"session_id":"read-sess","cwd":"/tmp/test"}"#.to_string()
-        };
-        let input: HookInput = serde_json::from_str(&payload).expect("valid JSON");
+        let mut payload: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(extra).expect("valid JSON");
+        payload.insert("session_id".to_string(), "read-sess".into());
+        payload.insert("cwd".to_string(), "/tmp/test".into());
+        let input: HookInput = serde_json::from_value(payload.into()).expect("valid input");
 
-        process_hook_event_impl(event, input, sessions_dir, &SideEffects::none())
+        process_hook_event_without_instruction(event, input, sessions_dir, &SideEffects::none())
             .expect("hook should succeed");
 
-        let reloaded = store::load_session_from(sessions_dir, "read-sess")
+        let read_at = store::load_session_from(sessions_dir, "read-sess")
             .expect("load")
-            .expect("session exists");
-        assert_eq!(reloaded.read_at.is_some(), expected_read_marker.is_some());
+            .expect("session exists")
+            .read_at;
+        let actual = match read_at {
+            None => ReadAt::Unread,
+            read_at if read_at == earlier => ReadAt::Kept,
+            Some(_) => ReadAt::Marked,
+        };
+        assert_eq!(actual, expected);
     }
 
     fn create_test_session(tmux_info: Option<TmuxInfo>) -> Session {
@@ -6547,8 +6633,10 @@ mod tests {
     fn normalize_session_timestamps(snapshot: &mut serde_json::Value) {
         snapshot["created_at"] = serde_json::json!("<timestamp>");
         snapshot["updated_at"] = serde_json::json!("<timestamp>");
-        if !snapshot["last_prompted_at"].is_null() {
-            snapshot["last_prompted_at"] = serde_json::json!("<timestamp>");
+        for field in ["last_prompted_at", "read_at"] {
+            if !snapshot[field].is_null() {
+                snapshot[field] = serde_json::json!("<timestamp>");
+            }
         }
     }
 

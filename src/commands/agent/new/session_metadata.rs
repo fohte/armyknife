@@ -146,7 +146,7 @@ fn record_in(
         pending_permission_agent_ids: BTreeSet::new(),
         status_after_permission: None,
         pending_permission_request_ids: Default::default(),
-        read_at: None,
+        read_at: (initial_status == SessionStatus::Stopped).then_some(now),
         sweep_signaled: false,
         stop_blocked_by_armyknife: false,
         agent_status: None,
@@ -273,8 +273,8 @@ mod tests {
 
     fn normalized_session_json(sessions_dir: &Path) -> Value {
         let mut session = session_json(sessions_dir);
-        for field in ["created_at", "updated_at", "last_prompted_at"] {
-            if session.get(field).is_some() {
+        for field in ["created_at", "updated_at", "last_prompted_at", "read_at"] {
+            if session.get(field).is_some_and(|value| !value.is_null()) {
                 session[field] = json!("<timestamp>");
             }
         }
@@ -331,6 +331,8 @@ mod tests {
         });
         if has_initial_prompt == "1" {
             expected["last_prompted_at"] = json!("<timestamp>");
+        } else {
+            expected["read_at"] = json!("<timestamp>");
         }
         assert_eq!(actual, expected,);
     }

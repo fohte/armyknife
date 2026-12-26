@@ -309,6 +309,10 @@ pub(super) fn codex_session_end_hook_in(
             SweepPauseOutcome::NotRequested => {}
         }
 
+        // A turn cut off by the shutdown leaves nothing new to read.
+        if session.status_behind_permission_wait() == SessionStatus::Running {
+            session.read_at.get_or_insert_with(Utc::now);
+        }
         session.status = SessionStatus::Stopped;
         session.updated_at = Utc::now();
         session.restore_from_archive();
@@ -600,6 +604,42 @@ mod tests {
                 )],
                 expected_session_end_card_state(true),
             ),
+        );
+    }
+
+    #[rstest]
+    #[case::running(SessionStatus::Running, None, false)]
+    #[case::running_behind_a_permission_wait(
+        SessionStatus::WaitingInput,
+        Some(SessionStatus::Running),
+        false
+    )]
+    #[case::stopped(SessionStatus::Stopped, None, true)]
+    #[case::stopped_behind_a_permission_wait(
+        SessionStatus::WaitingInput,
+        Some(SessionStatus::Stopped),
+        true
+    )]
+    #[case::failed(SessionStatus::Failed, None, true)]
+    fn codex_session_end_marks_a_cut_off_turn_read(
+        #[case] status: SessionStatus,
+        #[case] status_after_permission: Option<SessionStatus>,
+        #[case] expected_unread: bool,
+    ) {
+        let temp_dir = TempDir::new().expect("temp dir");
+        let mut existing = session(Engine::Codex, status, false);
+        existing.status_after_permission = status_after_permission;
+        store::save_session_to(temp_dir.path(), &existing).expect("save session");
+
+        codex_session_end_hook_in("thread-one", temp_dir.path(), &SideEffects::none())
+            .expect("Codex SessionEnd should be recorded");
+
+        let updated = store::load_session_from(temp_dir.path(), "thread-one")
+            .expect("load session")
+            .expect("session exists");
+        assert_eq!(
+            (updated.status, updated.read_at.is_none()),
+            (SessionStatus::Stopped, expected_unread),
         );
     }
 

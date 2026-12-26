@@ -12,6 +12,7 @@ use super::bang_commands::CommandControl;
 use super::codex_rush::CodexDeliveries;
 use super::resume::{RetryResumeError, RetryResumeOutcome};
 use crate::commands::agent::claude_registry::TurnStatus;
+use crate::commands::agent::codex_steer::RunningTurn;
 use crate::shared::config::Config;
 
 pub(in crate::commands::agent::watch_web) trait ActionRuntime:
@@ -20,6 +21,7 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
     fn include_pending_status(&self, session: &mut Session);
     fn include_restart_blocking_status(&self, session: &mut Session);
     fn codex_thread_is_idle(&self, session_id: &str) -> bool;
+    fn codex_running_turn(&self, thread_id: &str) -> RunningTurn;
     fn resume_session(&self, session: &Session) -> Result<Option<String>>;
     fn retry_resume(
         &self,
@@ -126,6 +128,10 @@ impl ActionRuntime for LiveActionRuntime {
                 false
             }
         }
+    }
+
+    fn codex_running_turn(&self, thread_id: &str) -> RunningTurn {
+        crate::commands::agent::codex_steer::running_turn(thread_id)
     }
 
     fn resume_session(&self, session: &Session) -> Result<Option<String>> {

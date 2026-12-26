@@ -162,7 +162,8 @@ export function useOwnMessageMove(
   )
 
   // Puts an own message at the top of the conversation, clear of the band,
-  // which the first of yours has no use for.
+  // which the first of yours has no use for. With only Start of session above
+  // it, the conversation goes to its very top to keep that in sight.
   const place = useCallback((message: HTMLElement) => {
     const list = sourceRef.current?.read()
     const first = list?.complete === true ? list.entries[0] : undefined
@@ -173,6 +174,13 @@ export function useOwnMessageMove(
         : `calc(var(--own-message-band-height, 0px) + ${space})`
     message.scrollIntoView({ block: 'start', behavior: 'instant' })
     message.style.scrollMarginTop = ''
+    const above = message.previousElementSibling
+    if (
+      message.parentElement !== null &&
+      above?.matches('.conversation-session-start') === true
+    ) {
+      message.parentElement.scrollTop = 0
+    }
   }, [])
 
   // For what takes the conversation from outside, so no move is waited for.

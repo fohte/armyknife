@@ -1,7 +1,7 @@
 import '#components/conversation-status-band.css'
 
 import { Button } from '@fohte/ui/button'
-import { Hourglass } from 'lucide-react'
+import { Check, Hourglass } from 'lucide-react'
 import { type ReactNode, useId, useState } from 'react'
 
 import {
@@ -10,6 +10,7 @@ import {
   RunningWorkDetails,
 } from '#components/conversation-status-band-running-work'
 import {
+  type ConversationStatusBandMark,
   type ConversationStatusBandState,
   groupRunningWork,
   namedRunningWork,
@@ -46,7 +47,40 @@ const statusLabels: Record<ConversationStatusBandState['kind'], string> = {
   question: 'Question',
   permission: 'Permission',
   waiting: 'Waiting',
+  proposal: 'Proposal',
+  todo: 'To-do',
+  plan: 'Plan',
+  'stopped-review': 'Review',
+  stopped: 'Stopped',
+  error: 'Error',
+  later: 'Later',
 }
+
+// A band absent here has the dot of a running turn, which `is-warning` turns
+// into a yellow square.
+const statusMarks: Partial<
+  Record<ConversationStatusBandState['kind'], ConversationStatusBandMark>
+> = {
+  'background-tasks': 'waiting',
+  waiting: 'waiting',
+  proposal: 'needs-action',
+  todo: 'needs-action',
+  'stopped-review': 'needs-action',
+  stopped: 'needs-action',
+  error: 'error',
+  later: 'later',
+}
+
+// The bands whose detail is what the agent wrote when it stopped.
+const reasonKinds: ReadonlySet<ConversationStatusBandState['kind']> = new Set([
+  'waiting',
+  'proposal',
+  'todo',
+  'stopped-review',
+  'stopped',
+  'error',
+  'later',
+])
 
 function WorkingTitle({
   elapsedSeconds,
@@ -108,18 +142,23 @@ export function ConversationStatusBand({
 
   const isReview = state.kind === 'crit-review' || state.kind === 'draft-review'
   const isDraftReview = state.kind === 'draft-review'
-  const isWarning =
-    isReview || state.kind === 'question' || state.kind === 'permission'
+  // Pressing these returns to their card in the conversation.
+  const isCardReturn =
+    state.kind === 'question' ||
+    state.kind === 'permission' ||
+    state.kind === 'plan'
+  const isWarning = isReview || isCardReturn
+  const showsReason = reasonKinds.has(state.kind)
+  const mark = state.mark ?? statusMarks[state.kind]
   const workByKind = groupRunningWork(backgroundTasks)
   // A turn shows its running work only while a pending restart waits for it.
   const runningWork =
-    state.kind === 'waiting' ||
+    showsReason ||
     state.kind === 'background-tasks' ||
     (state.kind === 'working' && restartPending)
       ? workByKind
       : []
-  const hasReason =
-    state.kind === 'waiting' && state.detail !== null && state.detail !== ''
+  const hasReason = showsReason && state.detail !== null && state.detail !== ''
   // Whether the counts stand where the detail usually does. Between turns, a
   // single kind keeps the usual line, which names the task.
   const countsAsDetail =
@@ -146,8 +185,9 @@ export function ConversationStatusBand({
   // Only these bands show prose whose references should be links. A command
   // parsed as Markdown would lose characters such as `**`.
   const hasLinks =
-    state.kind === 'waiting' ||
+    showsReason ||
     state.kind === 'question' ||
+    state.kind === 'plan' ||
     state.kind === 'background-tasks'
   const linkReferences = (text: string) =>
     hasLinks ? <MarkdownMessage asTitle="link">{text}</MarkdownMessage> : text
@@ -181,9 +221,6 @@ export function ConversationStatusBand({
             ? state.detail
             : linkReferences(state.detail)
   const hasInlineDetail = detail != null && detail !== ''
-  const isCardReturn = state.kind === 'question' || state.kind === 'permission'
-  const hasHourglass =
-    state.kind === 'waiting' || state.kind === 'background-tasks'
 
   if (isReview) {
     return (
@@ -252,15 +289,7 @@ export function ConversationStatusBand({
               }
         }
       />
-      {hasHourglass ? (
-        <Hourglass
-          className="conversation-status-band-hourglass"
-          aria-hidden="true"
-          size={isMobile ? 16 : 14}
-        />
-      ) : (
-        <span className="conversation-status-band-dot" aria-hidden="true" />
-      )}
+      <StatusMark mark={mark} size={isMobile ? 16 : 14} />
       <strong className="conversation-status-band-label" id={labelId}>
         {title}
       </strong>
@@ -307,7 +336,7 @@ export function ConversationStatusBand({
   return (
     <ReferenceWriter.Provider value={sessionId ?? null}>
       <section
-        className={`conversation-status-band conversation-status-band--compact conversation-status-band--${state.kind}${hasHourglass ? ' has-hourglass' : ''}${isWarning ? ' is-warning' : ''}${isMobile ? ' is-mobile' : ''}`}
+        className={`conversation-status-band conversation-status-band--compact conversation-status-band--${state.kind}${showsReason ? ' conversation-status-band--reason' : ''}${mark === 'waiting' || mark === 'done' ? ' has-icon' : ''}${isWarning ? ' is-warning' : ''}${isMobile ? ' is-mobile' : ''}`}
         aria-label="Conversation status"
         role="status"
       >
@@ -347,6 +376,35 @@ export function ConversationStatusBand({
         ) : null}
       </section>
     </ReferenceWriter.Provider>
+  )
+}
+
+function StatusMark({
+  mark,
+  size,
+}: {
+  mark: ConversationStatusBandMark | undefined
+  size: number
+}) {
+  if (mark === 'waiting' || mark === 'done') {
+    const Icon = mark === 'waiting' ? Hourglass : Check
+    return (
+      <Icon
+        className={
+          mark === 'waiting'
+            ? 'conversation-status-band-hourglass'
+            : 'conversation-status-band-check'
+        }
+        aria-hidden="true"
+        size={size}
+      />
+    )
+  }
+  return (
+    <span
+      className={`conversation-status-band-dot${mark === undefined ? '' : ` conversation-status-band-dot--${mark}`}`}
+      aria-hidden="true"
+    />
   )
 }
 

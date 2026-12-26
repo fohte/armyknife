@@ -362,13 +362,11 @@ export function remarkLinkReferences(scope: ReferenceScope) {
       ]
     }
 
-    // For inline code that is a GitHub reference and nothing else.
+    // For inline code that is one reference and nothing else.
     const replaceCode = ({ value = '' }: MarkdownNode) => {
       if (scope.asWritten === true) return null
       const reference = wholeReference(value, scope)
-      return reference?.kind === 'github'
-        ? [referenceLink(reference, value)]
-        : null
+      return reference === null ? null : [referenceLink(reference, value)]
     }
 
     function visit(node: MarkdownNode) {

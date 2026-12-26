@@ -408,6 +408,93 @@ const phoneDecorators: Story['decorators'] = [
   ),
 ]
 
+export const AProposalIsAwaitingAReply: Story = {
+  name: 'A yellow square and label mark a session that stopped on a proposal',
+  args: { state: state('proposal', 'Three sample retention plans are ready') },
+}
+
+export const ATodoIsAwaitingAReply: Story = {
+  name: 'A yellow square and label mark a session that stopped on a to-do',
+  args: { state: state('todo', 'Check the sample page on a real device') },
+}
+
+export const APlanIsAwaitingAReply: Story = {
+  name: 'A yellow line and square mark a plan awaiting approval on its card',
+  args: { state: state('plan', 'A sample plan to change retention in steps') },
+}
+
+export const AReviewIsStillAwaited: Story = {
+  name: 'A yellow square and label mark a session stopped on a review without crit or drafts',
+  args: {
+    state: state('stopped-review', 'Opened the sample retention pull request'),
+  },
+}
+
+export const TheSessionStoppedWithoutSayingWhy: Story = {
+  name: 'A yellow square marks a session that stopped without saying why',
+  args: { state: state('stopped', 'Fixed two sentences of the sample text') },
+}
+
+export const TheSessionStoppedOnAnError: Story = {
+  name: 'A red square and label mark a session that stopped on an error',
+  args: { state: state('error', 'API Error: Connection reset') },
+}
+
+export const TheSessionInLaterStillRunsWork: Story = {
+  name: 'A gray square marks a Later session with running work',
+  args: {
+    state: state('later', 'Waiting for the sample check'),
+    backgroundTasks: runningWork,
+  },
+}
+
+export const TheSessionInLaterStoppedOnAnError: Story = {
+  name: 'A red square marks a Later session that stopped on an error',
+  args: {
+    ...TheSessionInLaterStillRunsWork.args,
+    state: { ...state('later', 'API Error: Connection reset'), mark: 'error' },
+  },
+}
+
+export const ThePhoneListsWhatRunsInLater: Story = {
+  name: 'The opened phone Later band lists what runs under the reason',
+  args: {
+    ...TheSessionInLaterStillRunsWork.args,
+    isMobile: true,
+    defaultExpanded: true,
+  },
+  decorators: phoneDecorators,
+}
+
+const compactingAs = (
+  mark: NonNullable<ConversationStatusBandState['mark']>,
+): ConversationStatusBandState => ({ kind: 'compacting', detail: null, mark })
+
+export const AWaitingSessionIsBeingSummarized: Story = {
+  name: 'A waiting session keeps its gray hourglass while summarized',
+  args: { state: compactingAs('waiting') },
+}
+
+export const ASessionNeedingActionIsBeingSummarized: Story = {
+  name: 'A session needing action keeps its yellow square while summarized',
+  args: { state: compactingAs('needs-action') },
+}
+
+export const AFailedSessionIsBeingSummarized: Story = {
+  name: 'A failed session keeps its red square while summarized',
+  args: { state: compactingAs('error') },
+}
+
+export const ALaterSessionIsBeingSummarized: Story = {
+  name: 'A Later session keeps its gray square while summarized',
+  args: { state: compactingAs('later') },
+}
+
+export const ADoneSessionIsBeingSummarized: Story = {
+  name: 'A done session keeps its gray check while summarized',
+  args: { state: compactingAs('done') },
+}
+
 const longReason =
   'Waiting for an answer to the sample retention proposal before writing it to the settings file and updating the pull request'
 
