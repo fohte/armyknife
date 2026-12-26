@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -18,7 +19,7 @@ pub(super) struct UndeliveredNotification {
     pub peer_out_message_id: Option<i64>,
 }
 
-fn root_dir() -> Result<PathBuf> {
+pub(super) fn root_dir() -> Result<PathBuf> {
     let base_dir = cache::base_dir().context("Unable to determine cache directory")?;
     Ok(base_dir.join("agent-bg").join("undelivered"))
 }
@@ -40,22 +41,7 @@ pub(super) fn save(session_id: &str, task_id: &str, message: &str) -> Result<()>
     save_in(&root_dir()?, session_id, task_id, message)
 }
 
-pub(super) fn save_with_peer_out_message_id(
-    session_id: &str,
-    task_id: &str,
-    message: &str,
-    peer_out_message_id: i64,
-) -> Result<()> {
-    save_with_peer_out_message_id_in(
-        &root_dir()?,
-        session_id,
-        task_id,
-        message,
-        peer_out_message_id,
-    )
-}
-
-fn save_with_peer_out_message_id_in(
+pub(super) fn save_with_peer_out_message_id_in(
     root: &Path,
     session_id: &str,
     task_id: &str,
@@ -70,7 +56,7 @@ fn save_with_peer_out_message_id_in(
     })
 }
 
-fn save_in(root: &Path, session_id: &str, task_id: &str, message: &str) -> Result<()> {
+pub(super) fn save_in(root: &Path, session_id: &str, task_id: &str, message: &str) -> Result<()> {
     let path = message_path(root, session_id, task_id)?;
     let dir = path
         .parent()
@@ -137,42 +123,42 @@ fn has_task_in(root: &Path, session_id: &str, task_id: &str) -> Result<bool> {
     }
 }
 
-pub(super) fn has_pending_since(session_id: &str, since: SystemTime) -> Result<bool> {
-    has_pending_since_in(&root_dir()?, session_id, since)
-}
-
 fn has_pending_in(root: &Path, session_id: &str) -> Result<bool> {
-    has_pending_since_in(root, session_id, SystemTime::UNIX_EPOCH)
+    Ok(!pending_ids_since_in(root, session_id, SystemTime::UNIX_EPOCH)?.is_empty())
 }
 
-fn has_pending_since_in(root: &Path, session_id: &str, since: SystemTime) -> Result<bool> {
+/// The task IDs of the messages saved at or after `since`.
+pub(super) fn pending_ids_since_in(
+    root: &Path,
+    session_id: &str,
+    since: SystemTime,
+) -> Result<BTreeSet<String>> {
     let dir = session_dir(root, session_id);
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
         Err(error) => {
             return Err(error).with_context(|| format!("failed to read {}", dir.display()));
         }
     };
 
+    let mut ids = BTreeSet::new();
     for entry in entries {
         let entry =
             entry.with_context(|| format!("failed to read an entry in {}", dir.display()))?;
         if entry.file_type()?.is_file()
-            && entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| Uuid::parse_str(name).is_ok())
+            && let Ok(name) = entry.file_name().into_string()
+            && Uuid::parse_str(&name).is_ok()
             && entry
                 .metadata()?
                 .modified()
                 .unwrap_or(SystemTime::UNIX_EPOCH)
                 >= since
         {
-            return Ok(true);
+            ids.insert(name);
         }
     }
-    Ok(false)
+    Ok(ids)
 }
 
 pub(super) fn load_all(session_id: &str) -> Result<Vec<UndeliveredNotification>> {
@@ -318,8 +304,13 @@ mod tests {
             )
             .expect("timestamp should be set");
 
+        let expected = if expected {
+            BTreeSet::from([TASK_ID.to_string()])
+        } else {
+            BTreeSet::new()
+        };
         assert_eq!(
-            has_pending_since_in(
+            pending_ids_since_in(
                 &root,
                 SESSION_ID,
                 SystemTime::UNIX_EPOCH + Duration::from_secs(100),

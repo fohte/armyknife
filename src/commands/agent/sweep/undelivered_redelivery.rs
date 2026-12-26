@@ -17,11 +17,12 @@ const MAX_MESSAGE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// nothing would ever retry its saved messages.
 pub(super) fn spawn_recent(sessions_dir: &Path, dry_run: bool) -> Result<usize> {
     let sessions = store::list_all_sessions_from(sessions_dir)?;
-    Ok(spawn_recent_among(sessions, dry_run))
+    Ok(spawn_recent_among(sessions, dry_run).len())
 }
 
-/// `spawn_recent` for the given sessions only.
-pub(super) fn spawn_recent_among(sessions: Vec<Session>, dry_run: bool) -> usize {
+/// `spawn_recent` for the given sessions only. Returns the IDs of those it
+/// started one for.
+pub(super) fn spawn_recent_among(sessions: Vec<Session>, dry_run: bool) -> Vec<String> {
     let since = recent_message_cutoff();
     spawn_recent_with(
         sessions,
@@ -39,8 +40,8 @@ fn spawn_recent_with(
     dry_run: bool,
     mut has_recent: impl FnMut(&str) -> Result<bool>,
     mut spawn: impl FnMut(&str),
-) -> usize {
-    let mut started = 0;
+) -> Vec<String> {
+    let mut started = Vec::new();
     for session in sessions {
         if !can_receive_redelivery(&session) {
             continue;
@@ -55,7 +56,7 @@ fn spawn_recent_with(
                 if !dry_run {
                     spawn(&session.session_id);
                 }
-                started += 1;
+                started.push(session.session_id);
             }
             Ok(false) => {}
             Err(error) => tracing::warn!(
@@ -72,7 +73,7 @@ pub(super) fn has_recent_message(session_id: &str) -> Result<bool> {
     bg::has_undelivered_since(session_id, recent_message_cutoff())
 }
 
-fn recent_message_cutoff() -> SystemTime {
+pub(super) fn recent_message_cutoff() -> SystemTime {
     SystemTime::now()
         .checked_sub(MAX_MESSAGE_AGE)
         .unwrap_or(SystemTime::UNIX_EPOCH)
@@ -155,7 +156,7 @@ mod tests {
         sessions: &[Session],
         dry_run: bool,
         has_recent: impl FnMut(&str) -> Result<bool>,
-    ) -> (usize, Vec<String>) {
+    ) -> (Vec<String>, Vec<String>) {
         let dir = sessions_dir(sessions);
         let listed = store::list_all_sessions_from(dir.path()).expect("sessions should be listed");
         let mut spawned = Vec::new();
@@ -185,9 +186,9 @@ mod tests {
         let actual = run(&[session], false, |_| Ok(true));
 
         let expected = if expected {
-            (1, vec!["fixture".to_string()])
+            (vec!["fixture".to_string()], vec!["fixture".to_string()])
         } else {
-            (0, Vec::new())
+            (Vec::new(), Vec::new())
         };
         assert_eq!(actual, expected);
     }
@@ -200,18 +201,18 @@ mod tests {
             |_| Ok(false),
         );
 
-        assert_eq!(actual, (0, Vec::new()));
+        assert_eq!(actual, (Vec::new(), Vec::new()));
     }
 
     #[test]
-    fn dry_run_counts_sessions_without_starting_redelivery() {
+    fn dry_run_reports_sessions_without_starting_redelivery() {
         let actual = run(
             &[make_session("fixture", SessionStatus::Paused)],
             true,
             |_| Ok(true),
         );
 
-        assert_eq!(actual, (1, Vec::new()));
+        assert_eq!(actual, (vec!["fixture".to_string()], Vec::new()));
     }
 
     #[test]
@@ -230,6 +231,12 @@ mod tests {
             },
         );
 
-        assert_eq!(actual, (1, vec!["fixture-readable".to_string()]));
+        assert_eq!(
+            actual,
+            (
+                vec!["fixture-readable".to_string()],
+                vec!["fixture-readable".to_string()]
+            )
+        );
     }
 }

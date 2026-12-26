@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tracing::Instrument;
 
+use super::super::bg;
 use super::super::bg_tasks;
 use super::super::crit::daemon_registry::crit_sessions_dir;
 use super::super::session_store_event::SessionStoreFileWatcher;
@@ -105,6 +106,7 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         sessions: sessions_dir.clone(),
         bg_tasks: bg_tasks::tasks_dir()?,
         crit_sessions: crit_sessions_dir()?,
+        undelivered: bg::undelivered_dir()?,
         tmp: PathBuf::from("/tmp"),
     };
 

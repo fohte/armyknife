@@ -26,6 +26,7 @@ pub(super) fn daemon(sessions_dir: &Path) -> (Daemon, mpsc::UnboundedReceiver<Ev
         sessions: sessions_dir.to_path_buf(),
         bg_tasks: sessions_dir.join("bg-tasks"),
         crit_sessions: sessions_dir.join("crit-sessions"),
+        undelivered: sessions_dir.join("undelivered"),
         tmp: sessions_dir.join("tmp"),
     };
     let daemon = Daemon {
