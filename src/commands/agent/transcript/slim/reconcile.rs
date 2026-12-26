@@ -41,7 +41,7 @@ where
         return Err(error);
     }
 
-    // shortcut: past the deadline this still repeats while rows land during each merge; bound it if a writer ever appends that often.
+    // shortcut: past the deadline this repeats only while a writer appends and closes during every merge (one still open fails the deadline check); bound it if a writer ever appends that often.
     loop {
         if staged_appends.as_file().metadata()?.len() == 0 {
             return Ok(());
