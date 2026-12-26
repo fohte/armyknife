@@ -59,6 +59,24 @@
   font-size: 0.92em;
 }
 
+.chat-todo-record-choice {
+  margin-top: 2px;
+  color: var(--aw-text-primary);
+  font-weight: 700;
+}
+
+/* The message around a proposal's record already limits its width. */
+.message-actions > .chat-todo-record {
+  max-width: 100%;
+}
+
+/* A record keeps the spacing of a to-do's, not the one of a message. */
+.chat-user-group
+  > .message-actions:not([data-mobile='true']):has(> .chat-todo-record) {
+  margin-top: 0;
+  padding: 0;
+}
+
 .chat-todo-record-body {
   background: var(--aw-bg-popover);
 }

@@ -200,11 +200,23 @@ export type TodoResolutionRecord = {
   comment: string | null
 }
 
+export type ProposalAnswerRecord = {
+  seq: number
+  title: string
+  // Null when none of the options fit.
+  choice: string | null
+  comment: string | null
+  // The attached files that are not images.
+  files?: string[]
+}
+
 export type ChatItem =
   | {
       type: 'user'
       id?: string
       text: string
+      // Set when the message answers a proposal.
+      proposalAnswer?: ProposalAnswerRecord
       rewindId?: string
       queuedPromptId?: string
       from?: string
