@@ -633,6 +633,108 @@ it('posts an issue comment through its action button and preserves Send back', a
   })
 })
 
+const comparedDocument = {
+  id: 'fixture-compared-draft',
+  revision: 'fixture-revision',
+  body: 'Example draft body',
+  frontmatter: {},
+}
+
+const plainDraft: ReviewDocumentSummary = {
+  id: 'fixture-plain-draft',
+  kind: 'draft',
+  target: { path: 'docs/sample-notes.md' },
+  canSave: true,
+  canFinish: true,
+}
+
+it.each([
+  {
+    name: 'a plain draft',
+    props: { summary: plainDraft },
+    expected: {
+      row: ['Unsaved changes', 'Save', 'Finish'],
+      help: 'Finish saves and closes the editor. The session reads the file again.',
+    },
+  },
+  {
+    name: 'a document of unknown kind',
+    props: {},
+    expected: { row: ['Unsaved changes', 'Save', 'Finish'], help: null },
+  },
+  {
+    name: 'a plain draft in Compare',
+    props: {
+      summary: plainDraft,
+      conflict: 'compare' as const,
+      baseDocument: comparedDocument,
+      latestDocument: comparedDocument,
+    },
+    expected: { row: [], help: null },
+  },
+])(
+  'shows the expected buttons and Finish explanation for $name',
+  ({ props, expected }) => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          {...props}
+          frontmatter={{}}
+          body="Example draft body"
+          unsavedChanges
+        />,
+      ),
+    )
+
+    const snapshot = () => ({
+      row: Array.from(
+        container.querySelectorAll('.review-document-direct-button-row > *'),
+        (element) => element.textContent,
+      ),
+      help:
+        container.querySelector('.review-document-direct-help')?.textContent ??
+        null,
+    })
+
+    expect(snapshot()).toEqual(expected)
+  },
+)
+
+it('aligns Finish with its explanation on a phone without a status', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <div
+        className="session-review-panel"
+        data-size="phone"
+        style={{ width: '390px', height: '844px', display: 'flex' }}
+      >
+        <ReviewDocumentPanel
+          summary={plainDraft}
+          frontmatter={{}}
+          body="Example draft body"
+          isMobile
+        />
+      </div>,
+    ),
+  )
+
+  const offsets = () => {
+    const finish = container
+      .querySelector('.review-document-finish')
+      ?.getBoundingClientRect()
+    const help = container
+      .querySelector('.review-document-direct-help')
+      ?.getBoundingClientRect()
+    return finish === undefined || help === undefined
+      ? null
+      : { left: finish.left - help.left, right: finish.right - help.right }
+  }
+
+  expect(offsets()).toEqual({ left: 0, right: 0 })
+})
+
 it('shows a save conflict error in the desktop direct action footer', () => {
   root = createRoot(container)
   act(() =>
@@ -663,7 +765,7 @@ it('shows a save conflict error in the desktop direct action footer', () => {
   )
 
   const saveConflict = container.querySelector(
-    '.review-document-direct-actions [role="alert"]',
+    '.review-document-actions [role="alert"]',
   )
   expect(saveConflict?.textContent ?? null).toEqual(
     'This draft changed since you opened it. Your edits are still here; copy them before reloading to see the latest version.',
