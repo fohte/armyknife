@@ -1342,14 +1342,15 @@
       ]
     },
     "ReasoningEffort": {
-      "description": "Effort levels accepted by both `claude --effort` and Codex `turn/start`.\nA closed set so a typo is rejected\nat parse time instead of reaching the CLI, which would silently fall back to\nits default effort.",
+      "description": "Effort levels for `claude --effort` and Codex `turn/start`.\n`persistent` is Codex-only.\nA closed set so a typo is rejected\nat parse time instead of reaching the CLI, which would silently fall back to\nits default effort.",
       "type": "string",
       "enum": [
         "low",
         "medium",
         "high",
         "xhigh",
-        "max"
+        "max",
+        "persistent"
       ]
     },
     "RepoAgentConfig": {

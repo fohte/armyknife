@@ -283,7 +283,9 @@ fn parse_reasoning_effort(value: &str) -> Result<ReasoningEffort, String> {
         .iter()
         .copied()
         .find(|effort| effort.as_str() == value)
-        .ok_or_else(|| "reasoningEffort must be low, medium, high, xhigh, or max".to_string())
+        .ok_or_else(|| {
+            "reasoningEffort must be low, medium, high, xhigh, max, or persistent".to_string()
+        })
 }
 
 fn branch_name_for_time(now: chrono::DateTime<Utc>, launch_id: &str) -> String {

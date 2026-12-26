@@ -879,6 +879,23 @@ mod tests {
             },
         })
     )]
+    #[case::persistent_effort(
+        Some(ReasoningEffort::Persistent),
+        json!({
+            "id": TURN_START_REQUEST_ID,
+            "method": "turn/start",
+            "params": {
+                "threadId": "thread-a",
+                "clientUserMessageId": "message-a",
+                "input": [{
+                    "type": "text",
+                    "text": "hello there",
+                    "textElements": [],
+                }],
+                "effort": "persistent",
+            },
+        })
+    )]
     fn builds_turn_start_request(#[case] effort: Option<ReasoningEffort>, #[case] expected: Value) {
         assert_eq!(
             turn_start_request("thread-a", "hello there", effort, "message-a").payload,

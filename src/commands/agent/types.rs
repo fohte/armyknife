@@ -40,7 +40,8 @@ impl Engine {
     }
 }
 
-/// Effort levels accepted by both `claude --effort` and Codex `turn/start`.
+/// Effort levels for `claude --effort` and Codex `turn/start`.
+/// `persistent` is Codex-only.
 /// A closed set so a typo is rejected
 /// at parse time instead of reaching the CLI, which would silently fall back to
 /// its default effort.
@@ -55,10 +56,16 @@ pub enum ReasoningEffort {
     #[value(name = "xhigh")]
     XHigh,
     Max,
+    Persistent,
 }
 
 impl ReasoningEffort {
-    /// The wire value accepted by both Claude and Codex.
+    /// Persistent mode is Codex's; `claude --effort` has no such level.
+    pub fn is_supported_by(self, engine: Engine) -> bool {
+        self != Self::Persistent || engine == Engine::Codex
+    }
+
+    /// The wire value passed to the engine.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Low => "low",
@@ -66,6 +73,7 @@ impl ReasoningEffort {
             Self::High => "high",
             Self::XHigh => "xhigh",
             Self::Max => "max",
+            Self::Persistent => "persistent",
         }
     }
 }
@@ -451,6 +459,7 @@ mod tests {
     #[case::high(ReasoningEffort::High, "high")]
     #[case::xhigh(ReasoningEffort::XHigh, "xhigh")]
     #[case::max(ReasoningEffort::Max, "max")]
+    #[case::persistent(ReasoningEffort::Persistent, "persistent")]
     fn reasoning_effort_spelling_is_consistent(
         #[case] effort: ReasoningEffort,
         #[case] expected: &str,
