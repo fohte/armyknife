@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 
+use super::proposals::ProposalItem;
 use crate::commands::agent::file::{self, storage_root};
 use crate::commands::agent::file_attachment_support::{
     MAX_AGENT_FILE_BYTES, inspect_bounded_image, read_bounded_image,
@@ -12,13 +13,25 @@ use crate::commands::agent::file_attachment_support::{
 use crate::commands::agent::watch_web::image_attachments::MAX_IMAGES_PER_MESSAGE;
 
 mod descendant_cards;
+mod proposal_answers;
 
 use descendant_cards::attach_pending_cards_with_storage_root;
+use proposal_answers::attach_to_proposal_answers;
 
 const MAX_MESSAGE_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 
-pub(super) fn attach(session_id: &str, conversation: &mut super::ConversationResponse) {
+pub(super) fn attach(
+    session_id: &str,
+    conversation: &mut super::ConversationResponse,
+    proposals: &[ProposalItem],
+) {
     attach_with_storage_root_result(session_id, conversation, storage_root());
+    attach_to_proposal_answers(
+        session_id,
+        conversation,
+        proposals,
+        storage_root().ok().as_deref(),
+    );
 }
 
 fn attach_with_storage_root_result(

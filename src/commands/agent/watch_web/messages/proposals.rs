@@ -1,8 +1,9 @@
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
+use serde::Serialize;
 
-use super::ChatItem;
 use super::items::is_pending_card;
+use super::{ChatItem, UserContentPart};
 use crate::commands::agent::proposal::{ProposalAnswer, ProposalBody, ProposalOption};
 use crate::commands::agent::store::AgentProposal;
 
@@ -42,6 +43,79 @@ pub(super) fn proposal_chat_item(proposal: &AgentProposal) -> Result<ProposalIte
     })
 }
 
+/// The first line of the message that answers a proposal.
+pub(in crate::commands::agent::watch_web) fn proposal_answer_heading(
+    seq: i64,
+    title: &str,
+    choice_label: Option<&str>,
+) -> String {
+    match choice_label {
+        Some(label) => format!("proposal-{seq} {title} chose {label}"),
+        None => format!("proposal-{seq} {title}: none of the options fit. Propose another option."),
+    }
+}
+
+/// The parts of a message that answers a proposal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct SentProposalAnswer {
+    pub(super) seq: i64,
+    pub(super) title: String,
+    pub(super) choice: Option<String>,
+    pub(super) comment: Option<String>,
+}
+
+/// The sent message carries no ID of the answer, so it is recognized by its first line.
+pub(super) fn sent_proposal_answer(
+    message: &ChatItem,
+    proposals: &[ProposalItem],
+) -> Option<SentProposalAnswer> {
+    let text = match message {
+        ChatItem::User {
+            text, from: None, ..
+        } => text,
+        ChatItem::QueuedUser {
+            content,
+            from: None,
+            ..
+        } => match content.as_slice() {
+            [UserContentPart::Text { text }] => text,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    if !text.starts_with("proposal-") {
+        return None;
+    }
+    proposals.iter().find_map(|proposal| {
+        let ChatItem::Proposal {
+            seq,
+            title,
+            options,
+            answer: Some(answer),
+            ..
+        } = &proposal.item
+        else {
+            return None;
+        };
+        let choice = match answer.choice {
+            Some(choice) => Some(options.get(choice)?.label.as_str()),
+            None => None,
+        };
+        let rest = text
+            .strip_prefix(&proposal_answer_heading(*seq, title, choice))?
+            .trim_end();
+        matches!(rest.as_bytes(), [] | [b'\n', b'\n', ..]).then(|| SentProposalAnswer {
+            seq: *seq,
+            title: title.clone(),
+            choice: choice.map(str::to_owned),
+            comment: answer
+                .comment
+                .clone()
+                .filter(|comment| !comment.trim().is_empty()),
+        })
+    })
+}
+
 /// What a reference to a proposal shows.
 pub(in crate::commands::agent::watch_web) struct ProposalSummary {
     pub(in crate::commands::agent::watch_web) title: String,
@@ -71,6 +145,9 @@ pub(in crate::commands::agent::watch_web) fn proposal_summary(
         waiting,
     })
 }
+
+#[cfg(test)]
+mod answer_tests;
 
 #[cfg(test)]
 mod tests {
