@@ -144,6 +144,7 @@ function renderMessageContent({
       <UserWithContent
         message={message}
         isMobile={isMobile}
+        imageSources={imageSources}
         {...(sessionId === undefined ? {} : { sessionId })}
         canRewind={actions?.rewind === true}
         sessionEngine={sessionEngine}

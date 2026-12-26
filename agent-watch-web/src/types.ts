@@ -1,4 +1,10 @@
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
+import type {
+  ProposalAnswerRecord,
+  TodoResolutionRecord,
+} from '#types/answer-records'
+
+export type { ProposalAnswerRecord, TodoResolutionRecord }
 
 type SessionCategory =
   'needs_action' | 'later' | 'waiting' | 'in_progress' | 'done' | (string & {})
@@ -193,18 +199,13 @@ export type SessionLinkTarget = Pick<Session, 'id' | 'repo'> & {
   endedAt?: string | null | undefined
 }
 
-export type TodoResolutionRecord = {
-  seq: number
-  title: string
-  resolution: 'completed' | 'rejected'
-  comment: string | null
-}
-
 export type ChatItem =
   | {
       type: 'user'
       id?: string
       text: string
+      // Set when the message answers a proposal.
+      proposalAnswer?: ProposalAnswerRecord
       rewindId?: string
       queuedPromptId?: string
       from?: string

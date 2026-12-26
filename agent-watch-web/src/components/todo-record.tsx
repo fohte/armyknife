@@ -10,37 +10,96 @@ import { useMarkdownSessionLinks } from '#components/markdown-session-links'
 import { formatMessageTime } from '#components/message-time'
 import { ReferenceTitle } from '#components/reference-title'
 import { splitCommentImages } from '#components/todo-record-comment'
-import type { TodoResolutionRecord } from '#types'
+import type { ProposalAnswerRecord, TodoResolutionRecord } from '#types'
 
 const RESOLUTIONS = {
   completed: { Icon: Check, word: 'Done' },
   rejected: { Icon: X, word: 'Rejected' },
 }
 
+type RecordContext = {
+  timestamp?: string | undefined
+  sessionId?: string | undefined
+  imageSources?: Readonly<Record<string, string | null>> | undefined
+  isMobile?: boolean | undefined
+  now?: Date | undefined
+}
+
 /** The user's answer to a to-do, at the time of the action. */
 export function TodoRecord({
   todo: { seq, title, resolution, comment },
+  ...props
+}: RecordContext & {
+  todo: TodoResolutionRecord
+  files?: readonly string[] | undefined
+}) {
+  return (
+    <AnswerRecord
+      {...props}
+      {...RESOLUTIONS[resolution]}
+      type="todo"
+      seq={seq}
+      title={title}
+      resolution={resolution}
+      comment={comment}
+    />
+  )
+}
+
+/** The user's answer to a proposal, in place of the message that sent it. */
+export function ProposalRecord({
+  answer: { seq, title, choice, comment, files },
+  ...props
+}: RecordContext & { answer: ProposalAnswerRecord }) {
+  // A chosen option looks like a finished to-do, and none like a rejected one.
+  const resolution = choice === null ? 'rejected' : 'completed'
+  return (
+    <AnswerRecord
+      {...props}
+      {...RESOLUTIONS[resolution]}
+      word={choice === null ? 'None fit' : 'Chose'}
+      type="proposal"
+      seq={seq}
+      title={title}
+      resolution={resolution}
+      choice={choice}
+      comment={comment}
+      files={files}
+    />
+  )
+}
+
+function AnswerRecord({
+  type,
+  seq,
+  title,
+  resolution,
+  Icon,
+  word,
+  choice = null,
+  comment,
   files = [],
   timestamp,
   sessionId,
   imageSources,
   isMobile = false,
   now,
-}: {
-  todo: TodoResolutionRecord
+}: RecordContext & {
+  type: 'todo' | 'proposal'
+  seq: number
+  title: string
+  resolution: keyof typeof RESOLUTIONS
+  Icon: typeof Check
+  word: string
+  choice?: string | null
+  comment: string | null
   files?: readonly string[] | undefined
-  timestamp?: string | undefined
-  sessionId?: string | undefined
-  imageSources?: Readonly<Record<string, string | null>> | undefined
-  isMobile?: boolean
-  now?: Date | undefined
 }) {
-  const { Icon, word } = RESOLUTIONS[resolution]
-  const reference = `todo-${String(seq)}`
+  const reference = `${type}-${String(seq)}`
   const time = formatMessageTime(timestamp, now)
   const { text, images } = splitCommentImages(comment ?? '')
   const sources = imageSources === undefined ? {} : { imageSources }
-  // The strip is not Markdown, so nothing else looks the to-do up.
+  // The strip is not Markdown, so nothing else looks the item up.
   const { requestItems } = useMarkdownSessionLinks()
   useEffect(() => {
     requestItems?.(reference, sessionId ?? null)
@@ -71,7 +130,7 @@ export function TodoRecord({
                   kind: 'card',
                   text: reference,
                   sessionId,
-                  type: 'todo',
+                  type,
                   seq,
                 }}
                 display="written"
@@ -81,6 +140,9 @@ export function TodoRecord({
               </ItemLink>
             )}
           </span>
+          {choice === null ? null : (
+            <div className="chat-todo-record-choice">{choice}</div>
+          )}
         </div>
         {time === null ? null : <time dateTime={timestamp}>{time}</time>}
       </div>
@@ -88,7 +150,7 @@ export function TodoRecord({
         <div className="chat-todo-record-body">
           {text === '' ? null : (
             <FoldedUserText
-              storageKey={JSON.stringify([sessionId, 'todo-record', seq])}
+              storageKey={JSON.stringify([sessionId, `${type}-record`, seq])}
             >
               <MarkdownMessage className="chat-user-message" {...sources}>
                 {text}

@@ -195,6 +195,28 @@ it.each([
   expect(band()).toEqual(expected)
 })
 
+it('shows the time of a message shown as the record of an answer', async () => {
+  await render({
+    messages: [
+      {
+        type: 'user',
+        id: 'first',
+        text: 'First request',
+        timestamp,
+        proposalAnswer: {
+          seq: 4,
+          title: 'Pick a format',
+          choice: 'Format A',
+          comment: null,
+        },
+      },
+      ...replies,
+    ],
+  })
+
+  expect(band()).toEqual(firstBand)
+})
+
 it('follows the messages that arrive while you read', async () => {
   await render({ messages: [ownMessage('first', 'First request')] })
   const before = band()

@@ -56,7 +56,9 @@ function fromElement(element: HTMLElement): BandMessage {
   return {
     ...ownMessageKeyOf(element),
     time:
-      element.querySelector(':scope > .chat-from > time')?.textContent ?? null,
+      element.querySelector(
+        ':scope > .chat-from > time, .chat-todo-record-strip > time',
+      )?.textContent ?? null,
     text: element.dataset['ownMessageFirstLine'] ?? '',
   }
 }

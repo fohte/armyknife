@@ -1,3 +1,4 @@
+import { hasValidOptionalProposalAnswer } from '#components/conversation-pane-response/proposal-answer'
 import { hasValidOptionalSettledPermissions } from '#components/conversation-pane-response/settled-permissions'
 import {
   hasValidOptionalFileNames,
@@ -199,6 +200,7 @@ function isChatItem(value: unknown): value is ChatItem {
           typeof value['rewindId'] === 'string') &&
         (value['queuedPromptId'] === undefined ||
           typeof value['queuedPromptId'] === 'string') &&
+        hasValidOptionalProposalAnswer(value) &&
         hasValidOptionalTimestamp(value)
       )
     case 'queued_user':

@@ -6,6 +6,7 @@ use super::items::is_pending_card;
 use super::{ChatItem, UserContentPart};
 use crate::commands::agent::proposal::{ProposalAnswer, ProposalBody, ProposalOption};
 use crate::commands::agent::store::AgentProposal;
+use crate::commands::agent::watch_web::attachments::attached_file_names;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ProposalItem {
@@ -62,6 +63,9 @@ pub(super) struct SentProposalAnswer {
     pub(super) title: String,
     pub(super) choice: Option<String>,
     pub(super) comment: Option<String>,
+    /// The names of the attached files that are not images.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) files: Vec<String>,
 }
 
 /// The sent message carries no ID of the answer, so it is recognized by its first line.
@@ -112,6 +116,7 @@ pub(super) fn sent_proposal_answer(
                 .comment
                 .clone()
                 .filter(|comment| !comment.trim().is_empty()),
+            files: attached_file_names(rest, answer.comment.as_deref()),
         })
     })
 }

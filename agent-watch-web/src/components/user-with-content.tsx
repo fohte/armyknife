@@ -16,6 +16,7 @@ import {
   type UserMessage,
 } from '#components/own-message'
 import { ownMessageFirstLine } from '#components/own-message-first-line'
+import { ProposalRecord } from '#components/todo-record'
 import type { HeldPromptProps } from '#components/use-held-prompt-actions'
 import type { RewindMode, Session, UserContentPart } from '#types'
 
@@ -92,6 +93,7 @@ export function UserWithContent({
   undelivered,
   isMobile = false,
   held,
+  imageSources,
 }: {
   message: UserMessage
   sessionId?: string | undefined
@@ -114,6 +116,7 @@ export function UserWithContent({
   undelivered?: UndeliveredMessageProps
   isMobile?: boolean
   held?: HeldPromptProps
+  imageSources?: Readonly<Record<string, string | null>> | undefined
 }) {
   const undeliveredState = undelivered?.state ?? 'no'
   const undeliveredCount = undelivered?.count ?? 1
@@ -159,6 +162,9 @@ export function UserWithContent({
   ) : (
     'You'
   )
+  // A read answer to a proposal shows as a record instead of the sent text.
+  const proposalAnswer =
+    message.type === 'user' ? message.proposalAnswer : undefined
   const messageId = 'id' in message ? message.id : undefined
   // The id of a queued prompt stays when the message is delivered.
   const textId = message.queuedPromptId ?? messageId
@@ -206,7 +212,7 @@ export function UserWithContent({
             : 'Command result, not delivered'
       }
     >
-      {commandResult === null ? (
+      {commandResult === null && proposalAnswer === undefined ? (
         <div className="chat-from" data-unread={unread ? 'true' : undefined}>
           {label}
           {unread && held !== undefined ? (
@@ -317,7 +323,16 @@ export function UserWithContent({
         messageActionsIndex={messageActionsIndex}
         {...(onMobileMessageTap === undefined ? {} : { onMobileMessageTap })}
       >
-        {commandResult === null ? (
+        {proposalAnswer !== undefined ? (
+          <ProposalRecord
+            answer={proposalAnswer}
+            timestamp={message.timestamp}
+            sessionId={sessionId}
+            imageSources={imageSources}
+            isMobile={isMobile}
+            now={now}
+          />
+        ) : commandResult === null ? (
           <UserParts framed={unread}>
             {content.map((part, partIndex) =>
               part.type === 'text' ? (
