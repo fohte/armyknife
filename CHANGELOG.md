@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1281](https://github.com/fohte/armyknife/compare/v0.1.1280...v0.1.1281) (2026-12-26)
+
+
+### Dependencies
+
+* update rust crate serde to v1.0.230 ([#3287](https://github.com/fohte/armyknife/issues/3287)) ([206567d](https://github.com/fohte/armyknife/commit/206567d64b92357448f9b2d00619c1ec8ea543c0))
+
 ## [0.1.1280](https://github.com/fohte/armyknife/compare/v0.1.1279...v0.1.1280) (2026-12-26)
 
 
