@@ -98,7 +98,6 @@ export function ConversationEvent({
   const untilDone = targets !== undefined || untilDoneResult !== undefined
   const todoAnswer =
     message.kind === 'armyknife' && TODO_ANSWER_TEXT.test(message.text)
-  // A line that wraps shows the time after its text.
   const wraps = untilDone || todoAnswer
   const time = formatMessageTime(message.timestamp, now)
   const timeElement = <time dateTime={message.timestamp}>{time}</time>

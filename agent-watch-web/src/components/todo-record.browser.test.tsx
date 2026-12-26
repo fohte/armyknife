@@ -4,7 +4,11 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { cardKey } from '#card-references'
 import { ConversationMessageRow } from '#components/conversation-message-row'
+import { MarkdownSessionLinksProvider } from '#components/markdown-message'
+import { formatMessageTime } from '#components/message-time'
+import { TodoRecord } from '#components/todo-record'
 import {
   createReferencedItemStores,
   type ReferencedCard,
@@ -233,9 +237,28 @@ function eventLine() {
   const line = requireElement(container.querySelector('.chat-event'))
   return {
     wraps: line.getAttribute('data-todo-answer'),
-    text: line.textContent,
+    text: line.querySelector('.chat-event-text')?.textContent,
   }
 }
+
+it('looks up the to-do that the strip names', () => {
+  const items = createReferencedItemStores()
+  const request = vi.fn()
+  act(() => {
+    root = createRoot(container)
+    root.render(
+      <ReferencedItemsContext.Provider
+        value={{ ...items, cards: { ...items.cards, request } }}
+      >
+        <MarkdownSessionLinksProvider sessions={[]} isMobile={false}>
+          <TodoRecord todo={todo()} sessionId="sample-session" />
+        </MarkdownSessionLinksProvider>
+      </ReferencedItemsContext.Provider>,
+    )
+  })
+
+  expect(request.mock.calls).toEqual([[[cardKey('sample-session', 'todo', 3)]]])
+})
 
 it.each([
   {
@@ -254,7 +277,11 @@ it.each([
     expected: null,
   },
 ])('wraps the whole record of $name', ({ text, expected }) => {
-  render({ text })
+  const timestamp = '2030-05-02T10:00:00.000Z'
+  render({ text, timestamp })
+  // A line that wraps has its time inside the text.
+  const time =
+    expected === null ? '' : ` · ${String(formatMessageTime(timestamp))}`
 
-  expect(eventLine()).toEqual({ wraps: expected, text })
+  expect(eventLine()).toEqual({ wraps: expected, text: `${text}${time}` })
 })
