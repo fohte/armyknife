@@ -346,7 +346,7 @@ it.each([
     paragraphs: [questionBody, shortcuts],
   },
 ])(
-  'says that closing also stops a running turn for $name',
+  'adds the running turn sentence only where closing stops it unsaid: $name',
   ({ closing, paragraphs }) => {
     open(closing)
 

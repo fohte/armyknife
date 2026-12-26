@@ -310,7 +310,6 @@ it('offers only an immediate send once the turn has ended', async () => {
       posted.push(requestBody)
       return jsonResponse({ ok: true, queuedPromptId: 'sent-prompt' })
     },
-    // Only a background task is left after the turn.
     {
       ...session,
       activityStatus: 'stopped',
