@@ -91,6 +91,37 @@
   height: 9px;
 }
 
+/* Rows of different lengths, as real titles are. */
+.wait-palette-task-skeleton:nth-of-type(2)
+  > span:last-child
+  > span:first-child {
+  width: 38%;
+}
+
+.wait-palette-task-skeleton:nth-of-type(2) > span:last-child > span:last-child {
+  width: 28%;
+}
+
+.wait-palette-task-skeleton:nth-of-type(3)
+  > span:last-child
+  > span:first-child {
+  width: 30%;
+}
+
+.wait-palette-task-skeleton:nth-of-type(3) > span:last-child > span:last-child {
+  width: 34%;
+}
+
+.wait-palette-task-skeleton:nth-of-type(4)
+  > span:last-child
+  > span:first-child {
+  width: 42%;
+}
+
+.wait-palette-task-skeleton:nth-of-type(4) > span:last-child > span:last-child {
+  width: 24%;
+}
+
 .wait-palette-pending {
   flex: 0 0 auto;
   margin: 0;
