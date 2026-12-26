@@ -358,11 +358,22 @@ mod tests {
             prompt_id: Option<&str>,
             delivers: bool,
         ) -> ProcessResult {
+            self.submit_from(None, prompt, prompt_id, delivers)
+        }
+
+        fn submit_from(
+            &self,
+            agent_id: Option<&str>,
+            prompt: &str,
+            prompt_id: Option<&str>,
+            delivers: bool,
+        ) -> ProcessResult {
             let input: HookInput = serde_json::from_value(serde_json::json!({
                 "session_id": "test-123",
                 "cwd": "/fixture/project",
                 "prompt": prompt,
                 "prompt_id": prompt_id,
+                "agent_id": agent_id,
             }))
             .expect("prompt input should be valid");
             let sends = self.sends.clone();
@@ -495,6 +506,8 @@ mod tests {
         Cancelled(Option<&'static str>),
         /// A prompt without a marker, such as an answer to a proposal.
         Unmarked(Option<&'static str>),
+        /// A prompt of a subagent.
+        Subagent(Option<&'static str>),
         /// A notification from another session.
         Notified(Option<&'static str>),
         /// A watch-web message that still waits.
@@ -516,6 +529,10 @@ mod tests {
                 Submitted::Unmarked(prompt_id) => {
                     batch.submit_prompt("Fixture answer.", prompt_id, delivers);
                 }
+                Submitted::Subagent(prompt_id) => {
+                    let agent_id = Some("fixture-subagent");
+                    batch.submit_from(agent_id, "Fixture task.", prompt_id, delivers);
+                }
                 Submitted::Notified(prompt_id) => {
                     batch.submit_prompt(NOTIFICATION, prompt_id, delivers);
                 }
@@ -535,7 +552,7 @@ mod tests {
         vec![("test-123".to_owned(), ANSWER_WAITING_MESSAGES.to_owned()); count]
     }
 
-    use Submitted::{Cancelled, Marked, Notified, Request, Unmarked};
+    use Submitted::{Cancelled, Marked, Notified, Request, Subagent, Unmarked};
 
     const TURN_1: Option<&str> = Some("fixture-turn-1");
     const TURN_2: Option<&str> = Some("fixture-turn-2");
@@ -563,6 +580,10 @@ mod tests {
     #[case::behind_a_notification_that_passed(
         &[Notified(TURN_1), Cancelled(TURN_2), Unmarked(TURN_3)],
         0
+    )]
+    #[case::behind_a_prompt_of_a_subagent(
+        &[Subagent(TURN_1), Cancelled(TURN_2), Unmarked(TURN_3)],
+        1
     )]
     #[case::a_marked_prompt_passes_first(
         &[Cancelled(TURN_1), Marked(TURN_1), Unmarked(TURN_2)],
@@ -632,6 +653,24 @@ mod tests {
         submit_all(&batch, &[Cancelled(TURN_2), Unmarked(TURN_3)], true);
 
         assert_eq!(batch.sends(), requests(1));
+    }
+
+    #[rstest]
+    fn deleting_a_session_forgets_when_its_prompt_passed() {
+        let batch = Batch::new();
+        batch.submit_prompt("Fixture answer.", TURN_1, true);
+        let dir = batch.sessions_dir.path();
+        let passed = || {
+            held_prompts::last_passed_prompt_at(dir, "test-123")
+                .expect("passed prompt should load")
+                .is_some()
+        };
+        let before = passed();
+
+        store::delete_session_from_with_storage(dir, "test-123", None)
+            .expect("session should be deleted");
+
+        assert_eq!((before, passed()), (true, false));
     }
 
     #[rstest]

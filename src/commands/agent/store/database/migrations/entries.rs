@@ -582,6 +582,11 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 60] = [
         "CREATE TABLE watch_web_passed_prompt (
             session_id TEXT PRIMARY KEY NOT NULL,
             passed_at TEXT NOT NULL
-        );",
+        );
+        CREATE TRIGGER watch_web_passed_prompt_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_passed_prompt WHERE session_id = OLD.session_id;
+            END;",
     ),
 ];
