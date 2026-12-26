@@ -1,6 +1,6 @@
 .confirm-dialog-backdrop {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--layer-dialog);
   inset: 0;
   display: grid;
   place-items: center;

@@ -92,11 +92,11 @@
   pointer-events: none;
 }
 
-/* Above the palette dialog (z-index 110), the backdrop included, so that a press
+/* Above the palette dialog, the backdrop included, so that a press
    outside the list closes only the list. */
 [data-base-ui-portal]:has(.new-session-popup) {
   position: relative;
-  z-index: 120;
+  z-index: var(--layer-palette-popover);
 }
 
 .new-session-popup.new-session-popup {

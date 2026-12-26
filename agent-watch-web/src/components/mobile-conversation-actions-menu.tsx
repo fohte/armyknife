@@ -111,7 +111,12 @@ export function MobileConversationActionsMenu({
           <Ellipsis aria-hidden="true" size={20} />
         </Menu.Trigger>
         <Menu.Portal>
-          <Menu.Positioner side="bottom" align="end" sideOffset={10}>
+          <Menu.Positioner
+            className="conversation-actions-positioner"
+            side="bottom"
+            align="end"
+            sideOffset={10}
+          >
             <Menu.Popup
               className="mobile-conversation-actions-menu"
               aria-label="Session actions"

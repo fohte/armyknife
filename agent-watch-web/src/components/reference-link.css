@@ -29,7 +29,7 @@ a.reference-link:focus-visible {
 }
 
 .reference-popover {
-  z-index: 50;
+  z-index: var(--layer-popover);
 }
 
 .mobile-sheet.reference-sheet {

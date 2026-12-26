@@ -67,7 +67,12 @@ export function DesktopConversationActionsMenu({
         <Ellipsis aria-hidden="true" size={17} />
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Positioner side="bottom" align="end" sideOffset={6}>
+        <Menu.Positioner
+          className="conversation-actions-positioner"
+          side="bottom"
+          align="end"
+          sideOffset={6}
+        >
           <Menu.Popup
             className="conversation-actions-menu"
             finalFocus={suppressFocusRestore ? false : undefined}
@@ -84,7 +89,12 @@ export function DesktopConversationActionsMenu({
                   />
                 </Menu.SubmenuTrigger>
                 <Menu.Portal>
-                  <Menu.Positioner side="right" align="start" sideOffset={4}>
+                  <Menu.Positioner
+                    className="conversation-actions-positioner"
+                    side="right"
+                    align="start"
+                    sideOffset={4}
+                  >
                     <Menu.Popup className="conversation-actions-menu conversation-work-type-menu">
                       <PersistentWorkTypeStatus
                         cardHeading="Work type"
