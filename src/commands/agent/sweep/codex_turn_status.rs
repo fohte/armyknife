@@ -381,20 +381,20 @@ where
                 return false;
             }
 
-            current.status = next_status;
             if is_failed {
+                current.status = next_status;
                 current.last_message = Some(
                     error_message
                         .clone()
                         .unwrap_or_else(|| "Codex turn failed".to_string()),
                 );
-            }
-            if !is_failed {
+            } else {
+                current.set_turn_status(SessionStatus::Stopped);
                 current.current_tool = None;
                 current.current_tool_name = None;
                 current.agent_status_clear_pending = current.agent_status.is_some();
                 current.sweep_signaled = false;
-                if next_status == SessionStatus::Stopped {
+                if current.status == SessionStatus::Stopped {
                     current.read_at = None;
                 }
             }
@@ -623,6 +623,7 @@ mod tests {
             pending_bg_task_ids: BTreeSet::new(),
             pending_agent_task_ids: BTreeSet::new(),
             pending_permission_agent_ids: BTreeSet::new(),
+            status_after_permission: None,
             pending_permission_request_ids: Default::default(),
             read_at: None,
             sweep_signaled: false,
@@ -747,6 +748,7 @@ mod tests {
             updates,
             (
                 reloaded.status,
+                reloaded.status_after_permission,
                 reloaded.current_tool,
                 reloaded.current_tool_name,
                 reloaded.read_at,
@@ -779,6 +781,8 @@ mod tests {
                 expected_updates,
                 (
                     expected_status,
+                    (expected_status == SessionStatus::WaitingInput)
+                        .then_some(SessionStatus::Stopped),
                     expected_current_tool,
                     expected_current_tool_name,
                     expected_read_at,

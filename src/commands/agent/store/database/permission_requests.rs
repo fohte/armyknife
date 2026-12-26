@@ -403,9 +403,7 @@ fn finalize_permission_request_from(
 
     session.pending_permission_agent_ids.remove(agent_key);
     session.pending_permission_request_ids.remove(agent_key);
-    if !session.has_pending_permission_requests() {
-        session.status = SessionStatus::Running;
-    }
+    session.finish_permission_wait();
     // A denied tool never runs, so no `PostToolUse` arrives to clear it. A subagent's denial leaves
     // it because it may name a main thread tool.
     if agent_key == MAIN_THREAD_AGENT_KEY
@@ -493,6 +491,7 @@ mod tests {
             pending_bg_task_ids: BTreeSet::new(),
             pending_agent_task_ids: BTreeSet::new(),
             pending_permission_agent_ids: BTreeSet::from([MAIN_THREAD_AGENT_KEY.to_string()]),
+            status_after_permission: None,
             pending_permission_request_ids: BTreeMap::from([(
                 MAIN_THREAD_AGENT_KEY.to_string(),
                 "request-cobalt".to_string(),

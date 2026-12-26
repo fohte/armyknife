@@ -246,6 +246,7 @@ pub(super) fn session(session_id: &str, pr_context: Option<SessionPrContext>) ->
         pending_bg_task_ids: Default::default(),
         pending_agent_task_ids: Default::default(),
         pending_permission_agent_ids: Default::default(),
+        status_after_permission: None,
         pending_permission_request_ids: Default::default(),
         read_at: None,
         sweep_signaled: false,
