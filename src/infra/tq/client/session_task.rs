@@ -85,6 +85,14 @@ mod tests {
     }
 
     #[rstest]
+    fn a_task_id_starting_with_a_dash_is_not_an_option() {
+        assert_eq!(
+            build_link_args("-sample-task-id"),
+            ["link", "--", "-sample-task-id"],
+        );
+    }
+
+    #[rstest]
     #[case::claude(TqSessionProvider::ClaudeCode, "TQ_SESSION_ID", "CODEX_SESSION_ID")]
     #[case::codex(TqSessionProvider::Codex, "CODEX_SESSION_ID", "TQ_SESSION_ID")]
     fn link_names_the_session_only_through_its_providers_variable(

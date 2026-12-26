@@ -21,6 +21,8 @@ use crate::infra::tq::TqSessionProvider;
 struct FakeSessionTasks {
     existing: Option<LinkedTqTask>,
     link_fails: bool,
+    // Fails the cache's refetch after a link, not a tq call of this fake.
+    refresh_fails: bool,
     calls: Mutex<Vec<Value>>,
 }
 
@@ -106,13 +108,18 @@ async fn send(
     let mut sample_session = session("sample-session");
     sample_session.engine = engine;
     context.save_session(&sample_session);
+    let failed_link_ids = fake
+        .refresh_fails
+        .then(|| "sample-session".to_owned())
+        .into_iter()
+        .collect();
     let fake = Arc::new(fake);
     context.session_tasks = SessionTaskState::new(fake.clone());
     let cache = SessionEnrichmentCache::with_session_tasks(
         context.resume_updates.clone(),
         HashMap::from([("sample-session".to_owned(), vec![cached_task()])]),
         HashSet::new(),
-        HashSet::new(),
+        failed_link_ids,
     );
     let router = context.router_with_pull_request_cache(cache.clone());
     let responses = futures_util::future::join_all(requests.into_iter().map(|request| {
@@ -299,6 +306,51 @@ async fn a_failed_link_names_the_created_task_without_creating_another(
             ],
             vec![],
         ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_link_succeeds_even_if_refetching_it_fails(action_context: ActionContext) {
+    let fake = FakeSessionTasks {
+        refresh_fails: true,
+        ..FakeSessionTasks::default()
+    };
+
+    let actual = send(
+        action_context,
+        Engine::Claude,
+        fake,
+        vec![json!({ "type": "link", "taskId": "7" })],
+    )
+    .await;
+
+    assert_eq!(
+        actual,
+        (
+            vec![(StatusCode::OK, json!({ "ok": true }))],
+            vec![link_call("ClaudeCode", "7")],
+            vec![],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn an_unknown_session_is_not_found(mut action_context: ActionContext) {
+    let fake = Arc::new(FakeSessionTasks::default());
+    action_context.session_tasks = SessionTaskState::new(fake.clone());
+
+    let response = action_context
+        .router()
+        .oneshot(post("/sessions/missing-session/task", create_request()))
+        .await
+        .unwrap();
+
+    let calls = fake.calls.lock().unwrap().clone();
+    assert_eq!(
+        (response.status(), calls),
+        (StatusCode::NOT_FOUND, Vec::<Value>::new()),
     );
 }
 

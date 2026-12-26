@@ -62,7 +62,6 @@ impl SessionEnrichmentCache {
                 fetched,
                 &session_ids,
             ),
-            // The key stays invalidated, so the next listing retries in the background.
             Ok(Err(error)) => {
                 tracing::warn!(%error, session_id, "failed to fetch tasks of a linked session")
             }
