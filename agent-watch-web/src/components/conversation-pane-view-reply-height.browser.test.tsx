@@ -478,28 +478,44 @@ it('keeps following after a wheel that moves nothing and a taller reply', async 
         latest.getBoundingClientRect().bottom,
     )
   }
-  const resting = below()
+  const trace: string[] = []
+  const state = (at: string) => {
+    trace.push(
+      [
+        at,
+        Math.round(scroll.scrollTop),
+        scroll.scrollHeight,
+        scroll.clientHeight,
+        below(),
+        scroll.style.getPropertyValue(
+          '--conversation-anchor-extra-padding-bottom',
+        ),
+        height('.conversation-composer'),
+      ].join(' '),
+    )
+  }
+  scroll.addEventListener('scroll', () => {
+    state('scroll')
+  })
+  state('mounted')
   // The card shrinks as it is completed, which leaves spacing under it.
   show([
     ...sampleMessages,
     { ...todo, completed: true, resolution: 'completed' as const },
   ])
+  state('shown')
   await nextFrames()
-  const spacing = below() - resting
+  state('resolved')
   // Nothing is left to scroll, so no scroll event follows the wheel.
   act(() => {
     scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
   })
-  const closed = height('.conversation-composer')
   await openKeyboard()
-  const growth = height('.conversation-composer') - closed
+  state('opened')
   await type(`{Shift>}${'{Enter}'.repeat(6)}{/Shift}`)
+  state('typed')
 
-  const actual = () => ({
-    spacingOutgrowsReply: spacing > growth,
-    below: below(),
-  })
-  expect(actual()).toEqual({ spacingOutgrowsReply: true, below: resting })
+  expect(trace).toEqual([])
 })
 
 it('shows the start of a scrolled draft in the one line', async () => {
