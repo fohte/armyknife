@@ -913,6 +913,51 @@ it.each([
   expect(snapshot()).toEqual(expected)
 })
 
+it('keeps the items on a Backspace that confirms an IME composition', () => {
+  const onRemoveCandidate = vi.fn<(candidate: WaitCandidate) => void>()
+  renderPalette({ selectedCandidates: [task], onRemoveCandidate })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const event = new KeyboardEvent('keydown', {
+    key: 'Backspace',
+    bubbles: true,
+    cancelable: true,
+  })
+  // Some browsers report the IME confirmation only through keyCode.
+  Object.defineProperty(event, 'keyCode', { value: 229 })
+
+  act(() => {
+    input.dispatchEvent(event)
+  })
+
+  const snapshot = () => ({
+    removed: onRemoveCandidate.mock.calls,
+    defaultPrevented: event.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({ removed: [], defaultPrevented: false })
+})
+
+it('keeps every candidate group when Tab is pressed on iPhone', () => {
+  renderPalette({ isMobile: true })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+
+  act(() => {
+    pressKey(input, 'Tab')
+  })
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('[role="option"]'), candidateName)
+  expect(snapshot()).toEqual([
+    'tq-713 Outline a fictional feature',
+    'Review an imaginary plan',
+  ])
+})
+
 it.each([
   { presses: 1, query: '', selected: 'Sessions', finalQuery: '' },
   { presses: 4, query: '', selected: 'All', finalQuery: '' },
