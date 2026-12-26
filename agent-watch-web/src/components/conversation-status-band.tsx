@@ -19,13 +19,11 @@ import {
   groupRunningWork,
   namedRunningWork,
 } from '#components/conversation-status-band-state'
-import { formatElapsedTime } from '#components/format-elapsed-time'
 import { MarkdownMessage } from '#components/markdown-message'
 import { ReferenceWriter } from '#components/markdown-reference-links'
-import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { WaitingTargetsBand } from '#components/waiting-targets-band'
+import { WorkingElapsedTime } from '#components/working-elapsed-time'
 import type { BackgroundTask, ToolOperation } from '#types'
-import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
 type ConversationStatusBandProps = {
   state: ConversationStatusBandState | null
@@ -87,35 +85,6 @@ const reasonKinds: ReadonlySet<ConversationStatusBandState['kind']> = new Set([
   'error',
   'later',
 ])
-
-function WorkingTitle({
-  elapsedSeconds,
-  sessionId,
-}: {
-  elapsedSeconds: number
-  sessionId?: string | undefined
-}) {
-  const startedAt = useSessionElapsedStartedAt(sessionId)
-  if (startedAt === null) {
-    return <>Working · {formatElapsedTime(elapsedSeconds)}</>
-  }
-  return (
-    <LiveWorkingTitle elapsedSeconds={elapsedSeconds} startedAt={startedAt} />
-  )
-}
-
-function LiveWorkingTitle({
-  elapsedSeconds,
-  startedAt,
-}: {
-  elapsedSeconds: number
-  startedAt: number
-}) {
-  const elapsedOffsetSeconds = useLiveElapsedOffsetSeconds(startedAt)
-  return (
-    <>Working · {formatElapsedTime(elapsedSeconds + elapsedOffsetSeconds)}</>
-  )
-}
 
 export function ConversationStatusBand({
   state,
@@ -181,7 +150,13 @@ export function ConversationStatusBand({
       countsAsDetail && isMobile ? (
         statusLabels.working
       ) : (
-        <WorkingTitle elapsedSeconds={elapsedSeconds} sessionId={sessionId} />
+        <>
+          {statusLabels.working} ·{' '}
+          <WorkingElapsedTime
+            elapsedSeconds={elapsedSeconds}
+            sessionId={sessionId}
+          />
+        </>
       )
     ) : state.kind === 'background-tasks' ? (
       (workByKind[0]?.label ?? statusLabels[state.kind])

@@ -164,6 +164,15 @@ async function render(
           messages={messages}
           pendingDescendantCards={[sampleTodo(session, 1)]}
           actions={actions}
+          // A background task keeps the status band next to the waiting line.
+          backgroundTasks={[
+            {
+              id: 'sample-task',
+              kind: 'background_task',
+              description: 'Watch the sample build',
+              elapsedSeconds: 5,
+            },
+          ]}
           isMobile
           loading={false}
           error="Sample error"

@@ -101,6 +101,7 @@ const appTestFiles = [
   'src/components/use-startup-deadline-refresh.browser.test.tsx',
   'src/components/use-review-document-summaries.browser.test.tsx',
   'src/components/conversation-pane-header.test.tsx',
+  'src/components/conversation-pane-footer.browser.test.tsx',
   'src/components/merge-band.browser.test.tsx',
   'src/components/vibe-mode-control.browser.test.tsx',
   'src/components/session-pull-requests.test.tsx',

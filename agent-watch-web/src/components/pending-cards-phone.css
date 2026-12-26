@@ -16,6 +16,28 @@
   max-height: none;
 }
 
+.pending-cards[data-mobile='true'] .pending-cards-working {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  font-size: 13px;
+}
+
+.pending-cards[data-mobile='true'] .pending-cards-working-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--aw-color-working);
+}
+
+.pending-cards[data-mobile='true']
+  .pending-cards-working
+  + .pending-cards-toggle {
+  margin-left: 0;
+}
+
 /* With the keyboard up for a comment, only the title and the card stay. */
 .pending-cards[data-typing='card']
   :is(.pending-cards-line, .pending-cards-back) {

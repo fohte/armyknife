@@ -538,3 +538,22 @@ export const PhoneLineTitleReferences: Story = {
   decorators: withTitleReferences,
   args: { ...titleReferenceArgs, isMobile: true },
 }
+
+export const PhoneWorkingLine: Story = {
+  name: 'The phone line shows the running time of the turn',
+  args: {
+    session: { ...parentSession, elapsedSeconds: 72 },
+    isMobile: true,
+    showsWorking: true,
+  },
+}
+
+export const PhoneWorkingList: Story = {
+  name: 'The running time stays on the line under the listed titles',
+  args: { ...PhoneWorkingLine.args, defaultOpen: true },
+}
+
+export const PhoneWorkingOnlyLater: Story = {
+  name: 'The gray later line shows the running time of the turn',
+  args: { ...PhoneWorkingLine.args, sessions: [], cards: laterOnlyCards },
+}
