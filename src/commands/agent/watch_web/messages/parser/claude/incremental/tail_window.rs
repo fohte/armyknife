@@ -425,7 +425,9 @@ fn task_result_ids(record: &Value) -> impl Iterator<Item = &str> + '_ {
     })
 }
 
-fn visit_prefix_lines_reverse<R: Read + Seek>(
+pub(in crate::commands::agent::watch_web::messages::parser::claude) fn visit_prefix_lines_reverse<
+    R: Read + Seek,
+>(
     reader: &mut R,
     prefix_length: u64,
     mut visit: impl FnMut(&[u8]) -> bool,

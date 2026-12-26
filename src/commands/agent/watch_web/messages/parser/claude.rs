@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 
 mod background_tasks;
 mod events;
+mod finished_tasks;
 mod incremental;
 mod questions;
 mod render;
@@ -13,6 +14,7 @@ mod thinking;
 mod transcript_branch;
 mod user_input;
 
+pub(in crate::commands::agent) use finished_tasks::finished_task_ids;
 pub(in crate::commands::agent::watch_web::messages) use incremental::{
     IncrementalAppend, IncrementalClaudeParser,
 };

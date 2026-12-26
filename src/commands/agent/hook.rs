@@ -1057,7 +1057,10 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
             .pending_permission_request_ids
             .retain(|key, _| key == MAIN_THREAD_AGENT_KEY || live_agent_ids.contains(key));
     } else if event == HookEvent::PostToolUse {
-        background_tasks::record_launched_bash_task(&mut session, &input);
+        background_tasks::record_tool_result(&mut session, &input);
+    } else if matches!(event, HookEvent::StopFailure | HookEvent::Interrupt) {
+        // Neither event carries `background_tasks`.
+        background_tasks::drop_finished_tasks(&mut session, &input);
     }
     let active_permission_request_ids = session
         .pending_permission_request_ids
