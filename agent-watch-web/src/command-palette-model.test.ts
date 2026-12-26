@@ -143,6 +143,20 @@ it.each([
     expected: [closeAllDone],
   },
   {
+    name: 'every command, after New session',
+    list: sessions,
+    openSessionId: 'session-c',
+    query: '>',
+    expected: [
+      'New session: Start Claude Code or Codex in a directory',
+      'Close this session: Update readme · Done',
+      closeAllDone,
+      'Restart all sessions now: Restart every live session immediately',
+      'Restart all sessions when idle: Restart every live session after it becomes idle',
+      'Cancel all scheduled restarts: Cancel every restart scheduled for when idle',
+    ],
+  },
+  {
     name: 'a search for the title of the open session',
     list: sessions,
     openSessionId: 'session-a',

@@ -8095,7 +8095,7 @@ it('shows and runs Close in a Done conversation header', async () => {
 it.each([
   {
     outcome: 'asks before closing',
-    category: 'needs_action' as const,
+    category: 'in_progress' as const,
     expected: { confirmationOpen: true, closeUrls: [] },
   },
   {
@@ -8149,6 +8149,41 @@ it.each([
     expect(snapshot()).toEqual(expected)
   },
 )
+
+it('does not offer Close this session on an Inbox item screen', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>().mockImplementation(mockSessionActionFetch),
+  )
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-item', 'Answer a question', 'needs_action')],
+  })
+  act(() => {
+    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
+  })
+  await act(async () => {
+    await flushAsyncState()
+  })
+
+  act(() => {
+    dispatchKey(window, 'k', { ctrlKey: true })
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Jump to a session, tq task or project, or type > for commands"]',
+  )
+  if (input === null) throw new Error('Palette input was not rendered')
+  await act(async () => {
+    await userEvent.type(input, '>close')
+  })
+
+  expect(
+    Array.from(container.querySelectorAll('.command-palette-item strong')).map(
+      (title) => title.textContent,
+    ),
+  ).toEqual(['Close all done'])
+})
 
 it('does not start a second close batch while the first is pending', async () => {
   const closeRequest = {

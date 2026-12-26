@@ -45,7 +45,8 @@ export function itemSubtitle(item: PaletteItem) {
     case 'project':
       return aggregateSubtitle(item.sessions)
     case 'command':
-      return ''
+      // Only this command's description tells the user something its title does not.
+      return item.closeSessionId === undefined ? '' : item.description
   }
 }
 
