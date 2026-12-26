@@ -26,7 +26,6 @@ const session: Session = {
   ancestorSessionIds: [],
   pullRequest: null,
   activityStatus: 'working',
-  isTurnRunning: true,
 }
 
 const actions: SessionActions = {
@@ -311,8 +310,11 @@ it('offers only an immediate send once the turn has ended', async () => {
       posted.push(requestBody)
       return jsonResponse({ ok: true, queuedPromptId: 'sent-prompt' })
     },
-    // Background tasks keep the session working after its turn.
-    { ...session, isTurnRunning: false },
+    {
+      ...session,
+      activityStatus: 'stopped',
+      runningTaskCounts: { backgroundTasks: 1, subagents: 0 },
+    },
   )
 
   await act(async () => userEvent.fill(replyField(), 'A message'))

@@ -379,7 +379,7 @@ function replyRow() {
 
 it('is one line without the keyboard and keeps the draft for the next opening', async () => {
   const draft = `${lines(5)} /sample`
-  session = { ...session, isTurnRunning: true }
+  session = { ...session, activityStatus: 'working' }
   await render(draft, { images: 0, error: null })
   const field = textarea()
   const resting = replyRow()

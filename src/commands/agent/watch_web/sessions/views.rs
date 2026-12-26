@@ -314,14 +314,9 @@ pub(super) async fn session_views<S: SessionSource>(
                 is_archived: session.archived_at.is_some(),
                 is_closed: snapshot.closed_session_ids.contains(&session.session_id),
                 is_sweep_signaled: session.sweep_signaled,
-                is_turn_running: session.is_turn_running(),
-                // A registered wait outranks the background tasks it leaves running.
                 activity_status: if waiting {
                     SessionActivityStatus::Waiting
-                } else if matches!(
-                    display_status,
-                    DisplayStatus::Running | DisplayStatus::Background
-                ) {
+                } else if session.is_turn_running() {
                     SessionActivityStatus::Working
                 } else {
                     SessionActivityStatus::Stopped

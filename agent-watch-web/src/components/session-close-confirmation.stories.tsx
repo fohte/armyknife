@@ -52,7 +52,7 @@ export const QuestionSession: Story = {
 const stoppedSession: Session = {
   ...session,
   category: 'waiting',
-  activityStatus: 'working',
+  activityStatus: 'stopped',
   waitingForBackgroundTasks: true,
   runningTaskCounts: { backgroundTasks: 2, subagents: 1 },
 }
@@ -149,6 +149,38 @@ export const QuestionSessionWithRunningWork: Story = {
 export const QuestionSessionWithRunningWorkMobile: Story = {
   name: 'The mobile question sheet adds the tasks that closing also stops',
   args: { ...QuestionSessionWithRunningWork.args, mobile: true },
+}
+
+const proposalSession: Session = {
+  ...session,
+  category: 'needs_action',
+  kind: 'Proposal',
+}
+
+export const ProposalSessionWhileWorking: Story = {
+  name: 'The proposal dialog adds that closing also stops the running turn',
+  args: { session: proposalSession },
+}
+
+export const ProposalSessionWhileWorkingMobile: Story = {
+  name: 'The mobile proposal sheet adds that closing also stops the running turn',
+  args: { ...ProposalSessionWhileWorking.args, mobile: true },
+}
+
+export const LaterSessionWhileWorking: Story = {
+  name: 'The Later dialog adds that closing also stops the running turn',
+  args: { session: { ...session, category: 'later' } },
+}
+
+export const ProposalSessionWhileWorkingWithRunningWork: Story = {
+  name: 'The proposal dialog adds the running turn and then the running tasks',
+  args: {
+    session: {
+      ...proposalSession,
+      runningTaskCounts: { backgroundTasks: 2, subagents: 1 },
+    },
+    runningWork: { status: 'loaded', tasks, loadedAt: null },
+  },
 }
 
 export const SessionWithLivingChildren: Story = {

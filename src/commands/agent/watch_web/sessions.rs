@@ -240,8 +240,6 @@ pub(super) struct SessionView {
     is_closed: bool,
     #[serde(skip_serializing_if = "is_false")]
     is_sweep_signaled: bool,
-    #[serde(skip_serializing_if = "is_false")]
-    is_turn_running: bool,
     activity_status: SessionActivityStatus,
     waiting_reason: Option<String>,
     waiting_for_background_tasks: bool,
@@ -1854,6 +1852,111 @@ mod tests {
         serde_json::json!([session["category"], session["categoryWhenNotLater"]])
     }
 
+    fn start_turn(source: &mut TestSessionSource) {
+        source.sessions[0].status = SessionStatus::Running;
+    }
+
+    fn leave_background_task(source: &mut TestSessionSource) {
+        source.sessions[0]
+            .pending_bg_task_ids
+            .insert("fixture-bg".to_string());
+    }
+
+    fn leave_subagent(source: &mut TestSessionSource) {
+        source.sessions[0]
+            .pending_agent_task_ids
+            .insert("fixture-agent".to_string());
+    }
+
+    fn pause(source: &mut TestSessionSource) {
+        source.sessions[0].status = SessionStatus::Paused;
+    }
+
+    fn end(source: &mut TestSessionSource) {
+        source.sessions[0].status = SessionStatus::Ended;
+    }
+
+    fn register_wait(source: &mut TestSessionSource) {
+        source.sessions[0].agent_status = Some(AgentStatus {
+            kind: "external_wait".to_string(),
+            note: "waiting for an external build".to_string(),
+            set_at: None,
+            wait: None,
+        });
+        source.agent_statuses.insert(
+            "external_wait".to_string(),
+            AgentStatusConfig {
+                state: AgentStatusState::Waiting,
+            },
+        );
+    }
+
+    fn leave_later(source: &mut TestSessionSource) {
+        source.web_states[0].later_until = None;
+    }
+
+    fn ask_permission(source: &mut TestSessionSource) {
+        source.sessions[0].status = SessionStatus::WaitingInput;
+        permission_wait(source);
+    }
+
+    // The fixture's session is stopped and in Later unless a change says otherwise.
+    #[rstest]
+    #[case::running(&[leave_later, start_turn], "in_progress", "working", false, 0, 0)]
+    #[case::running_with_work(&[leave_later, start_turn, leave_background_task], "in_progress", "working", false, 1, 0)]
+    #[case::running_with_a_proposal(&[leave_later, start_turn, old_proposal], "needs_action", "working", false, 0, 0)]
+    #[case::running_in_later(&[start_turn as fn(&mut TestSessionSource)], "later", "working", false, 0, 0)]
+    #[case::stopped(&[leave_later as fn(&mut TestSessionSource)], "needs_action", "stopped", false, 0, 0)]
+    #[case::stopped_with_a_background_task(&[leave_later, leave_background_task], "waiting", "stopped", true, 1, 0)]
+    #[case::stopped_with_a_subagent(&[leave_later, leave_subagent], "waiting", "stopped", true, 0, 1)]
+    #[case::registered_wait(&[leave_later, register_wait], "waiting", "waiting", false, 0, 0)]
+    #[case::registered_wait_with_work(&[leave_later, register_wait, leave_background_task], "waiting", "waiting", true, 1, 0)]
+    #[case::stopped_with_work_and_a_proposal(&[leave_later, leave_background_task, old_proposal], "needs_action", "stopped", false, 1, 0)]
+    #[case::stopped_with_work_in_later(&[leave_background_task as fn(&mut TestSessionSource)], "later", "stopped", true, 1, 0)]
+    #[case::permission_prompt(&[leave_later, ask_permission], "needs_action", "stopped", false, 0, 0)]
+    #[case::failed(&[leave_later, failure], "needs_action", "stopped", false, 0, 0)]
+    #[case::paused(&[leave_later, pause], "done", "stopped", false, 0, 0)]
+    #[case::paused_with_a_registered_wait(&[leave_later, pause, register_wait], "waiting", "waiting", false, 0, 0)]
+    #[case::ended(&[leave_later, end], "done", "stopped", false, 0, 0)]
+    #[tokio::test]
+    async fn sessions_feed_says_working_only_while_the_turn_runs(
+        mut source: TestSessionSource,
+        #[case] changes: &[fn(&mut TestSessionSource)],
+        #[case] category: &str,
+        #[case] activity_status: &str,
+        #[case] waiting_for_background_tasks: bool,
+        #[case] background_tasks: usize,
+        #[case] subagents: usize,
+    ) {
+        for change in changes {
+            change(&mut source);
+        }
+        source.all_sessions[0] = source.sessions[0].clone();
+        let running_task_counts = if background_tasks + subagents == 0 {
+            serde_json::Value::Null
+        } else {
+            serde_json::json!({ "backgroundTasks": background_tasks, "subagents": subagents })
+        };
+
+        let (_, response) = sessions_response(source).await;
+        let session = &response["sessions"][0];
+
+        assert_eq!(
+            serde_json::json!([
+                session["category"],
+                session["activityStatus"],
+                session["waitingForBackgroundTasks"],
+                session["runningTaskCounts"],
+            ]),
+            serde_json::json!([
+                category,
+                activity_status,
+                waiting_for_background_tasks,
+                running_task_counts,
+            ]),
+        );
+    }
+
     // The fixture's session was last updated at 1000, when its to-dos and proposals were made too.
     #[rstest]
     #[case::todo_from_before(old_todo, Some(1_050), 1_000, "later")]
@@ -2139,7 +2242,6 @@ mod tests {
             },
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
         expected["sessions"][0]["unread"] = serde_json::json!(false);
         expected["sessions"][0]["untilDoneNeedsAction"] = serde_json::json!(true);
         expected["sessions"][0]["untilDoneResult"] = serde_json::json!({
@@ -2341,7 +2443,6 @@ mod tests {
             vibe_mode["ancestorSessionId"] = serde_json::json!(ancestor_session_id);
         }
         expected["sessions"][0]["vibeMode"] = vibe_mode;
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -2372,7 +2473,7 @@ mod tests {
                 Utc.timestamp_opt(responded_at, 0).unwrap(),
             );
         }
-        let mut expected = expected_response(
+        let expected = expected_response(
             "in_progress",
             None,
             false,
@@ -2392,7 +2493,6 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -2445,7 +2545,6 @@ mod tests {
             "mode": "inherited",
             "ancestorSessionId": "parent-session",
         });
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -2477,7 +2576,6 @@ mod tests {
             },
         );
         expected["sessions"][0]["launchId"] = serde_json::json!("launch-fixture");
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -2625,7 +2723,6 @@ mod tests {
             },
         );
         expected["sessions"][0]["restartWhenIdle"] = serde_json::json!(true);
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -2661,7 +2758,6 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
         expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
@@ -4030,7 +4126,6 @@ mod tests {
             },
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
         expected["sessions"][0]["preview"] = serde_json::json!("Check the sample page");
         expected["sessions"][0]["webUis"] = serde_json::json!([{
             "name": "crit",
@@ -4099,7 +4194,6 @@ mod tests {
             ]);
             expected["sessions"][0]["unlistedWaitingItems"] = waiting_since_last_activity("Review");
         }
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4454,7 +4548,6 @@ mod tests {
             },
         );
         expected["sessions"][0]["hasSessionTree"] = serde_json::json!(true);
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4488,7 +4581,6 @@ mod tests {
             },
         );
         expected["sessions"][0]["isCompacting"] = serde_json::json!(true);
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(actual, (StatusCode::OK, expected));
     }
@@ -4533,14 +4625,13 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
         expected["sessions"][0]["preview"] = serde_json::json!("Sample proposal");
         expected["sessions"][0]["waitingItems"] =
             serde_json::json!([stored_waiting_item("Proposal", "Sample proposal")]);
         if has_background_task {
             expected["sessions"][0]["runningTaskCounts"] = one_background_task();
         } else {
-            expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
+            expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
         }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
@@ -4578,7 +4669,6 @@ mod tests {
             },
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
         expected["sessions"][0]["preview"] = serde_json::json!("Check the page");
         expected["sessions"][0]["waitingItems"] =
             serde_json::json!([stored_waiting_item("Todo", "Check the page")]);
@@ -4624,7 +4714,6 @@ mod tests {
         expected["sessions"][0]["todoLaterCount"] = serde_json::json!(2);
         expected["sessions"][0]["todoLaterTitle"] = serde_json::json!("Check the alert sound");
         expected["sessions"][0]["preview"] = serde_json::json!("Check the alert sound");
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4871,7 +4960,6 @@ mod tests {
             },
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
         expected["sessions"][0]["preview"] = serde_json::json!("Check the page now");
         expected["sessions"][0]["todoLaterCount"] = serde_json::json!(1);
         expected["sessions"][0]["todoLaterTitle"] = serde_json::json!("Check the alert sound");
@@ -5085,7 +5173,6 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
         expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
         expected["sessions"][0]["runningTaskCounts"] = one_background_task();
 
@@ -5139,11 +5226,10 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        expected["sessions"][0]["activityStatus"] =
-            serde_json::json!(if is_waiting { "waiting" } else { "working" });
         expected["sessions"][0]["waitingForBackgroundTasks"] = serde_json::json!(true);
         expected["sessions"][0]["runningTaskCounts"] = one_background_task();
         if is_waiting {
+            expected["sessions"][0]["activityStatus"] = serde_json::json!("waiting");
             expected["sessions"][0]["waitingReason"] =
                 serde_json::json!("The synthetic task is complete.");
         }
@@ -5206,7 +5292,6 @@ mod tests {
         if has_background_task {
             expected["sessions"][0]["runningTaskCounts"] = one_background_task();
         }
-        expected["sessions"][0]["isTurnRunning"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }

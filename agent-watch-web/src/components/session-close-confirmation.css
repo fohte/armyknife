@@ -90,12 +90,19 @@
   font-size: 11.5px;
 }
 
-/* With a list, the session line sits under the title. */
-.session-close-confirmation:has(> .session-close-confirmation-running) > h2 {
+/* With a list or the still-working sentence, the session line sits under the title. */
+.session-close-confirmation:has(
+    > .session-close-confirmation-running,
+    > .session-close-confirmation-still-working
+  )
+  > h2 {
   order: -2;
 }
 
-.session-close-confirmation:has(> .session-close-confirmation-running)
+.session-close-confirmation:has(
+    > .session-close-confirmation-running,
+    > .session-close-confirmation-still-working
+  )
   > .session-close-confirmation-session {
   order: -1;
 }
