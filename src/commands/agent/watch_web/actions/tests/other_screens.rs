@@ -25,6 +25,8 @@ fn save_in(context: &ActionContext, status: SessionStatus) {
     // Past the grace period that follows a Claude stop.
     session.updated_at = Utc::now() - chrono::Duration::seconds(11);
     save_with_empty_transcript(context, session);
+    // Sending creates a missing marker, which advances the revision by itself.
+    store::ensure_watch_web_user_marker_from(&sessions_dir(context), SESSION_ID).unwrap();
 }
 
 /// The messages that a screen gets when it fetches the conversation, without their times.
@@ -120,7 +122,6 @@ async fn discard_reaches_other_screens(action_context: ActionContext) {
 async fn resend_reaches_other_screens_only_once_it_has_finished(action_context: ActionContext) {
     save_in(&action_context, SessionStatus::Running);
     insert_undelivered(&action_context);
-    store::ensure_watch_web_user_marker_from(&sessions_dir(&action_context), SESSION_ID).unwrap();
     let before = session_revision(&action_context);
     let (started, release) = action_context.block_next_message();
 
@@ -144,6 +145,52 @@ async fn resend_reaches_other_screens_only_once_it_has_finished(action_context: 
             shown(&action_context).await,
         ),
         (true, true, json!([queued(&new_id)])),
+    );
+}
+
+/// The replacement is already saved, so deleting the source is the only write of this request.
+#[rstest]
+#[tokio::test]
+async fn resend_of_an_already_replaced_message_reaches_other_screens(
+    action_context: ActionContext,
+) {
+    save_in(&action_context, SessionStatus::Running);
+    insert_undelivered(&action_context);
+    let dir = sessions_dir(&action_context);
+    let source_id = store::watch_web_queued_prompts_from(&dir, SESSION_ID).unwrap()[0].id;
+    store::set_watch_web_queued_prompt_resend_message_id_from(
+        &dir,
+        SESSION_ID,
+        source_id,
+        &message_id(2),
+    )
+    .unwrap();
+    store::insert_watch_web_queued_prompt_from(
+        &dir,
+        SESSION_ID,
+        &message_id(2),
+        "first",
+        &[],
+        None,
+        Utc::now(),
+    )
+    .unwrap();
+    let before = session_revision(&action_context);
+
+    let status = action_context
+        .router()
+        .oneshot(action_request("resend"))
+        .await
+        .unwrap()
+        .status();
+
+    assert_eq!(
+        (
+            status,
+            session_revision(&action_context) > before,
+            shown(&action_context).await,
+        ),
+        (StatusCode::OK, true, json!([queued(&message_id(2))])),
     );
 }
 
@@ -352,7 +399,7 @@ async fn first_message_of_a_new_session_reaches_other_screens(action_context: Ac
 #[case::give_up(|dir| held_prompts::give_up(dir, SESSION_ID))]
 #[case::mark_undelivered(|dir| held_prompts::mark_undelivered(dir, SESSION_ID, 99))]
 #[case::delete_resend_source(
-    |dir| held_prompts::delete_resend_source(dir, SESSION_ID, "fixture-message").map(drop)
+    |dir| held_prompts::delete_resend_source(dir, SESSION_ID, "fixture-message")
 )]
 fn write_that_changes_no_row_keeps_the_revision(
     #[case] write: fn(&Path) -> anyhow::Result<()>,

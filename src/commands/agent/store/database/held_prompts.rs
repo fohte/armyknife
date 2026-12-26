@@ -373,21 +373,20 @@ pub(crate) fn unread(sessions_dir: &Path) -> Result<Vec<UnreadPrompt>> {
 }
 
 /// Deletes the message that `message_id` was sending again, so that only one of the two is left.
-/// `false` when there was none.
 pub(crate) fn delete_resend_source(
     sessions_dir: &Path,
     session_id: &str,
     message_id: &str,
-) -> Result<bool> {
+) -> Result<()> {
     let mut connection = connection(sessions_dir, session_id)?;
-    let deleted = write_shown(&mut connection, session_id, |connection| {
+    write_shown(&mut connection, session_id, |connection| {
         connection.execute(
             "DELETE FROM watch_web_queued_prompt
              WHERE session_id = ?1 AND resend_message_id = ?2",
             params![session_id, message_id],
         )
     })?;
-    Ok(deleted > 0)
+    Ok(())
 }
 
 /// Runs a write to what the conversation shows of the queued prompts. When it changed a row,
