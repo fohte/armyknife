@@ -11,7 +11,7 @@ pub(super) fn update(
     is_notification_turn: bool,
 ) {
     let resumed_work = match event {
-        HookEvent::Stop | HookEvent::StopFailure => {
+        HookEvent::Stop | HookEvent::StopFailure | HookEvent::Interrupt => {
             // The turn that answered the message can end without using a tool.
             if session
                 .agent_status

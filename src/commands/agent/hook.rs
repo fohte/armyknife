@@ -469,6 +469,7 @@ fn new_session_record(
         read_at: (status == SessionStatus::Stopped).then_some(now),
         sweep_signaled: false,
         stop_blocked_by_armyknife: false,
+        prompt_id: None,
         agent_status: None,
         agent_status_clear_pending: false,
         engine: input.engine,
@@ -916,6 +917,18 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
             status.unwrap_or(SessionStatus::Running),
         )
     });
+    // The hooks of `Interrupt` and of the next prompt run side by side, so the
+    // next turn may have been recorded already.
+    if event == HookEvent::Interrupt
+        && let (Some(current), Some(interrupted)) = (&session.prompt_id, &input.prompt_id)
+        && current != interrupted
+    {
+        return Ok(ProcessResult::Skipped);
+    }
+    // Not only `UserPromptSubmit`: not every turn that can be interrupted fires it.
+    if input.agent_id.is_none() && input.prompt_id.is_some() {
+        session.prompt_id.clone_from(&input.prompt_id);
+    }
     session.restore_from_archive();
     let is_notification_turn = event == HookEvent::UserPromptSubmit
         && input.agent_id.is_none()
@@ -1133,10 +1146,12 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
                 });
             }
             // `Stop`, or a resume, which surfaces the session as unread again.
-            Some(SessionStatus::Stopped) if event != HookEvent::Notification => {
+            Some(SessionStatus::Stopped)
+                if !matches!(event, HookEvent::Notification | HookEvent::Interrupt) =>
+            {
                 session.complete_turn();
             }
-            // `idle_prompt` for a turn that never reached `Stop`.
+            // `Interrupt`, or `idle_prompt` for a turn that never reached `Stop`.
             Some(SessionStatus::Stopped) if previous_status != SessionStatus::Stopped => {
                 session.interrupt_turn();
             }
@@ -1168,14 +1183,20 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         session.current_tool = match event {
             HookEvent::PreToolUse => format_current_tool(&input),
             HookEvent::PermissionRequest if input.agent_id.is_none() => format_current_tool(&input),
-            HookEvent::PostToolUse | HookEvent::Stop | HookEvent::StopFailure => None,
+            HookEvent::PostToolUse
+            | HookEvent::Stop
+            | HookEvent::StopFailure
+            | HookEvent::Interrupt => None,
             _ => session.current_tool,
         };
         session.current_tool_name = match event {
             HookEvent::PreToolUse | HookEvent::PermissionRequest => {
                 input.tool_name.clone().or(session.current_tool_name)
             }
-            HookEvent::PostToolUse | HookEvent::Stop | HookEvent::StopFailure => None,
+            HookEvent::PostToolUse
+            | HookEvent::Stop
+            | HookEvent::StopFailure
+            | HookEvent::Interrupt => None,
             _ => session.current_tool_name,
         };
     }
@@ -1217,7 +1238,8 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
             | HookEvent::PostToolUse
             | HookEvent::PermissionRequest
             | HookEvent::Stop
-            | HookEvent::StopFailure => Some(false),
+            | HookEvent::StopFailure
+            | HookEvent::Interrupt => Some(false),
             HookEvent::SessionStart
                 if matches!(input.source.as_deref(), Some("compact" | "resume")) =>
             {
@@ -1766,7 +1788,7 @@ fn export_session_id_to_env_file(session_id: &str) {
 /// when a crit URL is linked, for `agent list` / `agent watch` / tmux.
 fn determine_status(event: HookEvent, input: &HookInput) -> Option<SessionStatus> {
     let status = match event {
-        HookEvent::Stop => Some(SessionStatus::Stopped),
+        HookEvent::Stop | HookEvent::Interrupt => Some(SessionStatus::Stopped),
         HookEvent::StopFailure => Some(SessionStatus::Failed),
         HookEvent::PermissionRequest => Some(SessionStatus::WaitingInput),
         HookEvent::Notification => match input.notification_type.as_deref() {
@@ -3404,6 +3426,7 @@ mod tests {
     )]
     #[case::permission_denied(HookEvent::PermissionDenied, None, None, None)]
     #[case::stop(HookEvent::Stop, None, None, Some(SessionStatus::Stopped))]
+    #[case::interrupt(HookEvent::Interrupt, None, None, Some(SessionStatus::Stopped))]
     #[case::stop_failure(HookEvent::StopFailure, None, None, Some(SessionStatus::Failed))]
     #[case::notification_unknown(HookEvent::Notification, Some("info"), None, None)]
     #[case::notification_missing_type(HookEvent::Notification, None, None, None)]
@@ -3586,6 +3609,7 @@ mod tests {
     #[case::notification("notification", HookEvent::Notification)]
     #[case::stop("stop", HookEvent::Stop)]
     #[case::stop_failure("stop-failure", HookEvent::StopFailure)]
+    #[case::interrupt("interrupt", HookEvent::Interrupt)]
     #[case::post_model_switch("post-model-switch", HookEvent::PostModelSwitch)]
     #[case::session_end("session-end", HookEvent::SessionEnd)]
     fn test_hook_event_parsing(#[case] event: &str, #[case] expected: HookEvent) {
@@ -4073,6 +4097,7 @@ mod tests {
     #[case::stop_failure(HookEvent::StopFailure, None, false)]
     #[case::session_end(HookEvent::SessionEnd, None, false)]
     #[case::compaction_start(HookEvent::SessionStart, Some("compact"), false)]
+    #[case::interrupt(HookEvent::Interrupt, None, false)]
     #[case::resume(HookEvent::SessionStart, Some("resume"), false)]
     #[case::startup_preserves_marker(HookEvent::SessionStart, Some("startup"), true)]
     fn compaction_state_clears_after_main_thread_tool_and_lifecycle_events(
@@ -4227,6 +4252,7 @@ mod tests {
     #[rstest]
     #[case::stop_notifies_without_pending(HookEvent::Stop, false, true)]
     #[case::stop_no_notify_with_pending(HookEvent::Stop, true, false)]
+    #[case::interrupt_no_notify(HookEvent::Interrupt, false, false)]
     #[case::permission_request_notifies_without_pending(HookEvent::PermissionRequest, false, true)]
     #[case::permission_request_notifies_with_pending(HookEvent::PermissionRequest, true, true)]
     #[case::notification_no_notify(HookEvent::Notification, false, false)]
@@ -4529,6 +4555,7 @@ mod tests {
 
     #[rstest]
     #[case::stop_preserves_paused(HookEvent::Stop, None, SessionStatus::Paused)]
+    #[case::interrupt_preserves_paused(HookEvent::Interrupt, None, SessionStatus::Paused)]
     #[case::pre_tool_use_transitions_to_running(
         HookEvent::PreToolUse,
         None,
@@ -4588,6 +4615,7 @@ mod tests {
             read_at: None,
             sweep_signaled: false,
             stop_blocked_by_armyknife: false,
+            prompt_id: None,
             agent_status: None,
             agent_status_clear_pending: false,
             engine: Engine::Claude,
@@ -5248,6 +5276,7 @@ mod tests {
             read_at: None,
             sweep_signaled,
             stop_blocked_by_armyknife: false,
+            prompt_id: None,
             agent_status: None,
             agent_status_clear_pending: false,
             engine,
@@ -6546,6 +6575,34 @@ mod tests {
         "{}",
         ReadAt::Kept
     )]
+    #[case::interrupt(
+        Some(SessionStatus::Running),
+        false,
+        HookEvent::Interrupt,
+        "{}",
+        ReadAt::Marked
+    )]
+    #[case::interrupt_of_a_read_session(
+        Some(SessionStatus::Running),
+        true,
+        HookEvent::Interrupt,
+        "{}",
+        ReadAt::Kept
+    )]
+    #[case::interrupt_while_stopped_and_unread(
+        Some(SessionStatus::Stopped),
+        false,
+        HookEvent::Interrupt,
+        "{}",
+        ReadAt::Unread
+    )]
+    #[case::interrupt_while_stopped_and_read(
+        Some(SessionStatus::Stopped),
+        true,
+        HookEvent::Interrupt,
+        "{}",
+        ReadAt::Kept
+    )]
     fn read_at_changes_only_on_completion_interruption_or_resume(
         #[case] initial_status: Option<SessionStatus>,
         #[case] initially_read: bool,
@@ -6582,6 +6639,220 @@ mod tests {
             Some(_) => ReadAt::Marked,
         };
         assert_eq!(actual, expected);
+    }
+
+    fn input_of_prompt(agent_id: Option<&str>, prompt_id: Option<&str>) -> HookInput {
+        let mut input = create_test_input(None);
+        input.agent_id = agent_id.map(str::to_string);
+        input.prompt_id = prompt_id.map(str::to_string);
+        input
+    }
+
+    /// A session in the middle of a turn that has everything an interrupt may touch.
+    fn mid_turn_session(permission_agent_key: &str) -> Session {
+        let mut session = create_test_session(None);
+        session.status = SessionStatus::WaitingInput;
+        session.status_after_permission = Some(SessionStatus::Running);
+        session.current_tool = Some("Bash(sleep 60)".to_string());
+        session.current_tool_name = Some("Bash".to_string());
+        session.prompt_id = Some("prompt-1".to_string());
+        session
+            .pending_permission_agent_ids
+            .insert(permission_agent_key.to_string());
+        session.pending_permission_request_ids.insert(
+            permission_agent_key.to_string(),
+            "fixture-request".to_string(),
+        );
+        session.pending_bg_task_ids.insert("fixture-bg".to_string());
+        session
+            .pending_agent_task_ids
+            .insert("fixture-agent".to_string());
+        session.agent_status = Some(AgentStatus {
+            kind: "external_wait".to_string(),
+            note: "waiting for CI".to_string(),
+            set_at: None,
+            wait: None,
+        });
+        session
+    }
+
+    fn session_snapshot(sessions_dir: &Path) -> serde_json::Value {
+        let session = store::load_session_from(sessions_dir, "test-123")
+            .expect("session should load")
+            .expect("session should exist");
+        let mut snapshot = serde_json::to_value(session).expect("session should serialize");
+        normalize_session_timestamps(&mut snapshot);
+        snapshot
+    }
+
+    fn run_hook(sessions_dir: &Path, event: HookEvent, input: HookInput) {
+        process_hook_event_without_instruction(event, input, sessions_dir, &SideEffects::none())
+            .expect("hook should succeed");
+    }
+
+    #[rstest]
+    #[case::main_permission_wait(MAIN_THREAD_AGENT_KEY, Some("prompt-1"))]
+    #[case::interrupt_without_a_prompt_id(MAIN_THREAD_AGENT_KEY, None)]
+    fn interrupt_stops_the_turn(
+        #[case] permission_agent_key: &str,
+        #[case] prompt_id: Option<&str>,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let session = mid_turn_session(permission_agent_key);
+        store::save_session_to(temp_dir.path(), &session).expect("save");
+
+        run_hook(
+            temp_dir.path(),
+            HookEvent::Interrupt,
+            input_of_prompt(None, prompt_id),
+        );
+
+        let mut expected = session;
+        expected.status = SessionStatus::Stopped;
+        expected.status_after_permission = None;
+        expected.current_tool = None;
+        expected.current_tool_name = None;
+        expected.pending_permission_agent_ids.clear();
+        expected.pending_permission_request_ids.clear();
+        expected.read_at = Some(Utc::now());
+        expected.agent_status_clear_pending = true;
+        let mut expected = serde_json::to_value(expected).expect("session should serialize");
+        normalize_session_timestamps(&mut expected);
+        assert_eq!(session_snapshot(temp_dir.path()), expected);
+    }
+
+    #[test]
+    fn interrupt_keeps_a_subagent_permission_wait_until_it_resolves() {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        store::save_session_to(temp_dir.path(), &mid_turn_session("fixture-agent")).expect("save");
+        let statuses = || {
+            let session = store::load_session_from(temp_dir.path(), "test-123")
+                .expect("session should load")
+                .expect("session should exist");
+            (session.status, session.status_after_permission)
+        };
+
+        run_hook(
+            temp_dir.path(),
+            HookEvent::Interrupt,
+            input_of_prompt(None, Some("prompt-1")),
+        );
+        let after_interrupt = statuses();
+        run_hook(
+            temp_dir.path(),
+            HookEvent::PostToolUse,
+            input_of_prompt(Some("fixture-agent"), Some("prompt-1")),
+        );
+
+        assert_eq!(
+            [after_interrupt, statuses()],
+            [
+                (SessionStatus::WaitingInput, Some(SessionStatus::Stopped)),
+                (SessionStatus::Stopped, None),
+            ]
+        );
+    }
+
+    #[rstest]
+    #[case::failed(SessionStatus::Failed, SessionStatus::Stopped)]
+    #[case::ended(SessionStatus::Ended, SessionStatus::Stopped)]
+    #[case::paused(SessionStatus::Paused, SessionStatus::Paused)]
+    fn interrupt_treats_a_finished_session_like_stop(
+        #[case] initial: SessionStatus,
+        #[case] expected: SessionStatus,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        save_test_session(temp_dir.path(), "test-123", |session| {
+            session.status = initial;
+        });
+
+        run_hook(
+            temp_dir.path(),
+            HookEvent::Interrupt,
+            input_of_prompt(None, None),
+        );
+
+        let session = store::load_session_from(temp_dir.path(), "test-123")
+            .expect("session should load")
+            .expect("session should exist");
+        assert_eq!(session.status, expected);
+    }
+
+    #[test]
+    fn interrupt_of_an_earlier_turn_changes_nothing() {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let session = mid_turn_session(MAIN_THREAD_AGENT_KEY);
+        store::save_session_to(temp_dir.path(), &session).expect("save");
+        let saved = || {
+            let session = store::load_session_from(temp_dir.path(), "test-123")
+                .expect("session should load")
+                .expect("session should exist");
+            serde_json::to_value(session).expect("session should serialize")
+        };
+        let before = saved();
+
+        run_hook(
+            temp_dir.path(),
+            HookEvent::Interrupt,
+            input_of_prompt(None, Some("prompt-0")),
+        );
+
+        assert_eq!(saved(), before);
+    }
+
+    #[rstest]
+    #[case::interrupt_first([
+        (HookEvent::Interrupt, "prompt-1"),
+        (HookEvent::UserPromptSubmit, "prompt-2"),
+    ])]
+    #[case::next_prompt_first([
+        (HookEvent::UserPromptSubmit, "prompt-2"),
+        (HookEvent::Interrupt, "prompt-1"),
+    ])]
+    fn the_next_turn_runs_in_either_hook_order(#[case] hooks: [(HookEvent, &str); 2]) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        save_test_session(temp_dir.path(), "test-123", |session| {
+            session.prompt_id = Some("prompt-1".to_string());
+        });
+
+        for (event, prompt_id) in hooks {
+            run_hook(
+                temp_dir.path(),
+                event,
+                input_of_prompt(None, Some(prompt_id)),
+            );
+        }
+
+        let session = store::load_session_from(temp_dir.path(), "test-123")
+            .expect("session should load")
+            .expect("session should exist");
+        assert_eq!(session.status, SessionStatus::Running);
+    }
+
+    #[rstest]
+    #[case::main_hook(None, Some("prompt-2"), "prompt-2")]
+    #[case::subagent_hook(Some("fixture-agent"), Some("prompt-2"), "prompt-1")]
+    #[case::hook_without_a_prompt_id(None, None, "prompt-1")]
+    fn main_hooks_record_the_prompt_id(
+        #[case] agent_id: Option<&str>,
+        #[case] prompt_id: Option<&str>,
+        #[case] expected: &str,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        save_test_session(temp_dir.path(), "test-123", |session| {
+            session.prompt_id = Some("prompt-1".to_string());
+        });
+
+        run_hook(
+            temp_dir.path(),
+            HookEvent::PreToolUse,
+            input_of_prompt(agent_id, prompt_id),
+        );
+
+        let session = store::load_session_from(temp_dir.path(), "test-123")
+            .expect("session should load")
+            .expect("session should exist");
+        assert_eq!(session.prompt_id.as_deref(), Some(expected));
     }
 
     fn create_test_session(tmux_info: Option<TmuxInfo>) -> Session {
@@ -6621,6 +6892,7 @@ mod tests {
             read_at: None,
             sweep_signaled: false,
             stop_blocked_by_armyknife: false,
+            prompt_id: None,
             agent_status: None,
             agent_status_clear_pending: false,
             engine: Engine::Claude,
@@ -8499,6 +8771,20 @@ mod tests {
             true,
             false,
             SessionStatus::Failed
+        )]
+        #[case::notified_on_interrupt(
+            HookEvent::Interrupt,
+            None,
+            true,
+            false,
+            SessionStatus::Stopped
+        )]
+        #[case::still_waiting_after_interrupt(
+            HookEvent::Interrupt,
+            None,
+            false,
+            true,
+            SessionStatus::Stopped
         )]
         #[case::still_waiting(HookEvent::Stop, None, false, true, SessionStatus::Stopped)]
         #[case::subagent_stop(

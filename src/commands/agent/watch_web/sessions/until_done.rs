@@ -151,23 +151,20 @@ pub(super) fn asks_since_registration(
     state: &store::WatchWebSessionState,
     session: &Session,
     turn: Option<UserTurnKind>,
-    interrupted: bool,
     agent_status_state: Option<AgentStatusState>,
     started: impl IntoIterator<Item = Option<DateTime<Utc>>>,
 ) -> bool {
-    // Permissions, questions, plans, errors, and interrupts record no start, so any activity since
+    // Permissions, questions, plans, and errors record no start, so any activity since
     // the snapshot makes them count as new.
     let active_since = state
         .activity_snapshot
         .is_none_or(|snapshot| session.updated_at > snapshot);
     let registered_at = state.until_done_registered_at.or(state.activity_snapshot);
     let is_new = |at: DateTime<Utc>| registered_at.is_none_or(|registered_at| at > registered_at);
-    let prompted = interrupted
-        || matches!(
-            turn,
-            Some(UserTurnKind::Failed | UserTurnKind::Allow | UserTurnKind::Ask)
-        )
-        || session.is_current_tool_named("ExitPlanMode");
+    let prompted = matches!(
+        turn,
+        Some(UserTurnKind::Failed | UserTurnKind::Allow | UserTurnKind::Ask)
+    ) || session.is_current_tool_named("ExitPlanMode");
     let new_user_status = session.status != SessionStatus::Running
         && agent_status_state == Some(AgentStatusState::User)
         && session

@@ -408,6 +408,7 @@ pub enum HookEvent {
     Notification,
     Stop,
     StopFailure,
+    Interrupt,
     PostModelSwitch,
     SessionEnd,
 }
@@ -425,6 +426,7 @@ impl HookEvent {
             "notification" => Ok(Self::Notification),
             "stop" => Ok(Self::Stop),
             "stop-failure" => Ok(Self::StopFailure),
+            "interrupt" => Ok(Self::Interrupt),
             "post-model-switch" => Ok(Self::PostModelSwitch),
             "session-end" => Ok(Self::SessionEnd),
             _ => Err(CcError::UnknownHookEvent(s.to_string()).into()),

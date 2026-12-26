@@ -161,7 +161,6 @@ async fn interrupt_repeats_escape_only_while_the_same_turn_runs(
     true,
     outcome(unconfirmed(), &[0, 1, 2], 3)
 )]
-#[case::already_interrupted(INTERRUPT_RECORD, "", true, outcome(not_running(), &[], 0))]
 #[tokio::test(start_paused = true)]
 async fn interrupt_reads_the_end_of_the_turn_from_the_transcript(
     #[case] before: &str,

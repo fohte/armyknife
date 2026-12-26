@@ -353,6 +353,7 @@ mod tests {
             read_at: None,
             sweep_signaled: false,
             stop_blocked_by_armyknife: false,
+            prompt_id: None,
             engine: crate::commands::agent::types::Engine::Claude,
             model: None,
             effort: None,

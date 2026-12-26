@@ -93,6 +93,13 @@ Add the following entries to `~/.claude/settings.json`:
         ]
       }
     ],
+    "Interrupt": [
+      {
+        "hooks": [
+          { "type": "command", "command": "a agent hook event interrupt" }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
@@ -103,6 +110,8 @@ Add the following entries to `~/.claude/settings.json`:
   }
 }
 ```
+
+The `Interrupt` hook requires Claude Code v2.1.335 or later. It records `Stopped` as soon as the main turn is interrupted; without it, an interrupted session counts as running until an `idle_prompt` notification arrives.
 
 Claude Code provides `CLAUDE_ENV_FILE` only during `SessionStart`. The `SessionStart` hook writes `ARMYKNIFE_SESSION_ID` there so later shell commands can resolve their calling session. Without this hook, commands such as `a agent new`, `a agent close --child`, and commit attribution may not be able to identify their caller. Codex has no equivalent env file and exposes its session ID as `CODEX_SESSION_ID`.
 

@@ -217,6 +217,10 @@ pub struct Session {
     /// Stop can keep that blocked turn's final message.
     #[serde(default, skip_serializing_if = "is_false")]
     pub stop_blocked_by_armyknife: bool,
+    /// `prompt_id` of the latest main-thread hook. An `Interrupt` carrying
+    /// another one belongs to an earlier turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_id: Option<String>,
     /// Which coding agent CLI this session belongs to. See `Engine`.
     #[serde(default)]
     pub engine: Engine,

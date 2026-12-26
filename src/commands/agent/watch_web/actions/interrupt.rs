@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use tokio::time::{Instant, sleep, sleep_until};
 
-use super::super::interrupted::{TurnEndWatch, is_waiting_after_user_interrupt};
+use super::super::interrupted::TurnEndWatch;
 use super::support::{require_tmux, run_blocking, send_claude_escape};
 use super::{ActionRuntime, ActionState, ApiError};
 use crate::commands::agent::claude_registry::TurnStatus;
@@ -67,14 +67,7 @@ async fn interrupt_claude_turn(
         }
     };
     let watched = session.clone();
-    let (already_interrupted, watch) = run_blocking(move || {
-        let watch = TurnEndWatch::start(&watched);
-        Ok((is_waiting_after_user_interrupt(&watched), watch))
-    })
-    .await?;
-    if already_interrupted {
-        return Ok(Interruption::NotRunning);
-    }
+    let watch = run_blocking(move || Ok(TurnEndWatch::start(&watched))).await?;
 
     for _ in 0..MAX_ESCAPES {
         send_claude_escape(runtime.clone(), tmux_info).await?;
