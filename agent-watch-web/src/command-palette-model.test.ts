@@ -119,6 +119,7 @@ it.each([
     query: '>close',
     expected: [
       'Close this session: Review checklist · To-do · Asks before closing',
+      closeAllDone,
     ],
   },
   {
@@ -139,6 +140,7 @@ it.each([
     query: '>close',
     expected: [
       'Close this session: Inspect service logs · Stopped · Asks before closing',
+      closeAllDone,
     ],
   },
   {

@@ -1,3 +1,5 @@
+import '#index.css'
+
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -472,7 +474,7 @@ it('shows Done with a check and muted label under the confirmation title', () =>
     labelColor: 'rgb(161, 161, 170)',
     orderedText: [
       'Close this session?',
-      'DoneSample question',
+      '✓DoneSample question',
       'It is waiting for your next message. Closing ends the session.',
       shortcuts,
     ],
