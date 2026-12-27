@@ -14,7 +14,7 @@ type ConfirmDialogProps = {
   pendingLabel?: string
   pending?: boolean
   confirmDisabled?: boolean
-  confirmVariant?: 'default' | 'danger'
+  confirmVariant?: 'default' | 'danger' | 'white'
   hideCancel?: boolean
   hideConfirm?: boolean
   presentation?: 'modal' | 'inline'

@@ -30,6 +30,13 @@ const idleSession: Session = {
   pullRequest: null,
 }
 
+const workingSession: Session = {
+  ...idleSession,
+  category: 'in_progress',
+  activityStatus: 'working',
+  kind: null,
+}
+
 const session: Session = {
   ...idleSession,
   runningTaskCounts: { backgroundTasks: 1, subagents: 1 },
@@ -163,6 +170,60 @@ function todoDialog() {
     confirm: texts('.confirm-dialog-actions button').at(-1),
   }
 }
+
+it.each([
+  {
+    name: 'desktop Close session',
+    closing: idleSession,
+    isMobile: false,
+    confirmLabel: 'Close session',
+  },
+  {
+    name: 'iPhone Close session',
+    closing: idleSession,
+    isMobile: true,
+    confirmLabel: 'Close session',
+  },
+  {
+    name: 'desktop Stop and close',
+    closing: workingSession,
+    isMobile: false,
+    confirmLabel: 'Stop and close',
+  },
+  {
+    name: 'iPhone Stop and close',
+    closing: workingSession,
+    isMobile: true,
+    confirmLabel: 'Stop and close',
+  },
+])(
+  '$name uses the white primary action style',
+  ({ closing, isMobile, confirmLabel }) => {
+    open(closing, undefined, isMobile)
+
+    const confirm = document.querySelector<HTMLButtonElement>(
+      '.confirm-dialog-confirm',
+    )
+    const style = confirm === null ? null : getComputedStyle(confirm)
+    expect(
+      style === null
+        ? null
+        : {
+            label: confirm?.textContent,
+            backgroundColor: style.backgroundColor,
+            borderColor: style.borderTopColor,
+            color: style.color,
+            fontWeight: style.fontWeight,
+          },
+    ).toEqual({
+      label: confirmLabel,
+      backgroundColor: 'rgb(250, 250, 250)',
+      borderColor: 'rgb(250, 250, 250)',
+      color: 'rgb(10, 10, 10)',
+      fontWeight: '700',
+    })
+  },
+)
 
 it('lists one waiting to-do in its own scrollable group', () => {
   open({
