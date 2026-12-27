@@ -206,17 +206,19 @@ it.each([
   {
     name: 'a regular close',
     closing: idleSession,
+    children: [],
     expected: '↵ Close session · Esc Cancel',
   },
   {
     name: 'a stop and close with child sessions',
     closing: { ...idleSession, activityStatus: 'working' as const },
+    children: [{ ...idleSession, id: 'child-session', title: 'A child' }],
     expected: '↵ Stop and close · Esc Cancel',
   },
 ])(
   'keeps keyboard shortcuts in the desktop confirmation for $name',
-  ({ closing, expected }) => {
-    open(closing)
+  ({ closing, children, expected }) => {
+    open(closing, undefined, false, children)
 
     expect(texts('.session-close-confirmation-shortcuts')).toEqual([expected])
   },
