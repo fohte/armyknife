@@ -3934,6 +3934,7 @@ mod tests {
     async fn sessions_response_exposes_the_first_nonempty_reply_line(
         mut source: TestSessionSource,
     ) {
+        source.web_states[0].later_until = None;
         let reply = indoc::indoc! {"
 
             First reply line

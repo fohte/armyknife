@@ -156,9 +156,14 @@ it('suppresses the first fresh response after resume and notifies on the next on
   expect(stateText()).toEqual('[]')
   render(true, 3, [session([question(1), question(2)])])
 
-  expect(stateText()).toEqual(
-    '[{"sessionId":"example-session","replyId":"inbox-item:[\"example-session\",\"Question\",2]:0","detail":"Question 2"}]',
-  )
+  const expected = JSON.stringify([
+    {
+      sessionId: 'example-session',
+      replyId: 'inbox-item:["example-session","Question",2]:0',
+      detail: 'Question 2',
+    },
+  ])
+  expect(stateText()).toEqual(expected)
 })
 
 it('allows a new reply after an unchanged first response on resume', () => {
@@ -168,7 +173,12 @@ it('allows a new reply after an unchanged first response on resume', () => {
   render(true, 2, [session()])
   render(true, 3, [session([question(1)])])
 
-  expect(stateText()).toEqual(
-    '[{"sessionId":"example-session","replyId":"inbox-item:[\"example-session\",\"Question\",1]:0","detail":"Question 1"}]',
-  )
+  const expected = JSON.stringify([
+    {
+      sessionId: 'example-session',
+      replyId: 'inbox-item:["example-session","Question",1]:0',
+      detail: 'Question 1',
+    },
+  ])
+  expect(stateText()).toEqual(expected)
 })

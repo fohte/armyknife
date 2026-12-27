@@ -4,6 +4,7 @@ import {
   inboxKindLabel,
   sessionKnownInboxItemKeys,
   sessionUnopenedReplies,
+  unopenedStarredReplySessionIds,
 } from '#inbox-items'
 import type { Session } from '#types'
 
@@ -93,6 +94,11 @@ export function observeReplyNotices(
   const snapshot = new Map<string, Set<string>>()
   const activeReplyIds = new Map<string, Set<string>>()
   const newestNewNoticeBySession = new Map<string, ReplyNotice>()
+  const shownSession = sessions.find(({ id }) => id === shownSessionId)
+  const activeSessionIds = unopenedStarredReplySessionIds(
+    sessions,
+    shownSession,
+  )
 
   for (const session of sessions) {
     const replies = sessionUnopenedReplies(session)
@@ -105,13 +111,7 @@ export function observeReplyNotices(
     }
     snapshot.set(session.id, replyIds)
 
-    if (
-      session.isToday !== true ||
-      session.isEnded === true ||
-      session.id === shownSessionId
-    ) {
-      continue
-    }
+    if (!activeSessionIds.has(session.id) || session.isEnded === true) continue
 
     activeReplyIds.set(
       session.id,
