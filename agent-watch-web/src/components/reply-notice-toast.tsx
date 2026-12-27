@@ -56,24 +56,22 @@ export function ReplyNoticeToast({
         aria-label={sessionCountLabel(entries.length)}
         className="reply-notice-toast reply-notice-toast--grouped"
       >
-        <div className="reply-notice-toast-heading">
-          <div className="reply-notice-toast-group-title">
-            <ReplyNoticeIcon
-              className="reply-notice-toast-group-icon"
-              kind="Question"
-            />
-            <h2>{sessionCountLabel(entries.length)}</h2>
-          </div>
-          <button
-            aria-label="Dismiss replies from all sessions"
-            className="reply-notice-toast-dismiss"
-            ref={keepFocusOnRemoval}
-            type="button"
-            onClick={onDismissAll}
-          >
-            <X aria-hidden="true" size={13} />
-          </button>
-        </div>
+        <ReplyNoticeIcon
+          className="reply-notice-toast-group-icon"
+          kind="Question"
+        />
+        <h2 className="reply-notice-toast-group-count">
+          {sessionCountLabel(entries.length)}
+        </h2>
+        <button
+          aria-label="Dismiss replies from all sessions"
+          className="reply-notice-toast-dismiss"
+          ref={keepFocusOnRemoval}
+          type="button"
+          onClick={onDismissAll}
+        >
+          <X aria-hidden="true" size={13} />
+        </button>
         <div
           aria-label="Sessions with new replies"
           className="reply-notice-toast-rows"
@@ -129,7 +127,7 @@ export function ReplyNoticeToast({
           key={notice.sessionId}
         >
           <span className="reply-notice-toast-icon" data-kind={notice.kind}>
-            <ReplyNoticeIcon kind={notice.iconKind} size={16} />
+            <ReplyNoticeIcon kind={notice.iconKind} />
           </span>
           <button
             aria-label={`Open ${notice.kind} reply from ${notice.sessionTitle}${notice.detail === null ? '' : `: ${notice.detail}`}`}
