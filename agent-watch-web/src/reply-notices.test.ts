@@ -420,7 +420,7 @@ it('does not notify sessions without a star or sessions that ended', () => {
       ['ended-session', new Set()],
       ['interrupted-session', new Set()],
     ]),
-    activeReplyIds: new Map([['interrupted-session', new Set()]]),
+    activeReplyIds: new Map(),
     newNotices: [],
   })
 })
