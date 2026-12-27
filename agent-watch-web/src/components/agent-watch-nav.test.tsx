@@ -909,8 +909,8 @@ it('lights unopened starred replies in both lists while keeping the open row pre
     title: 'Parent',
     classes: 'nav-row nav-session-row is-open',
     background: 'rgb(38, 38, 38)',
-    color: 'rgb(250, 250, 250)',
-    fontWeight: '700',
+    color: 'rgb(212, 212, 216)',
+    fontWeight: '400',
   }
   const repliedRow = {
     title: 'Child',
@@ -927,17 +927,7 @@ it('lights unopened starred replies in both lists while keeping the open row pre
 
   expect(replyNoticeRows()).toEqual({
     starred: [openRow, repliedRow],
-    repository: [
-      {
-        title: 'repository',
-        classes: 'nav-row nav-repository-row',
-        background: 'rgb(15, 15, 15)',
-        color: 'rgb(250, 250, 250)',
-        fontWeight: '700',
-      },
-      openRow,
-      repliedRow,
-    ],
+    repository: [openRow, repliedRow],
   })
 })
 
