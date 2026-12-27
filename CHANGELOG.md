@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1303](https://github.com/fohte/armyknife/compare/v0.1.1302...v0.1.1303) (2026-12-27)
+
+
+### Dependencies
+
+* update rust crate libc to v0.2.192 ([#3361](https://github.com/fohte/armyknife/issues/3361)) ([ec417f4](https://github.com/fohte/armyknife/commit/ec417f46b1ef7fb6b20838e2039454f5591816a6))
+* update rust crate notify to v9.0.1 ([#3362](https://github.com/fohte/armyknife/issues/3362)) ([61753f2](https://github.com/fohte/armyknife/commit/61753f26bbbf19d61a7e78af61e09b9b6c84a171))
+
 ## [0.1.1302](https://github.com/fohte/armyknife/compare/v0.1.1301...v0.1.1302) (2026-12-27)
 
 
