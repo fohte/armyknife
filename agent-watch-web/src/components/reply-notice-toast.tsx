@@ -17,11 +17,9 @@ type ReplyNoticeToastProps = {
 
 function ReplyNoticeIcon({
   kind,
-  size = 14,
   className,
 }: {
   kind: string
-  size?: number
   className?: string
 }) {
   const Icon =
@@ -30,7 +28,7 @@ function ReplyNoticeIcon({
       : kind === 'Merge'
         ? GitMerge
         : sessionKindIcon(kind)
-  return <Icon aria-hidden="true" className={className} size={size} />
+  return <Icon aria-hidden="true" className={className} size={14} />
 }
 
 function dismissLabel(sessionTitle: string) {
@@ -60,9 +58,7 @@ export function ReplyNoticeToast({
           className="reply-notice-toast-group-icon"
           kind="Question"
         />
-        <h2 className="reply-notice-toast-group-count">
-          {sessionCountLabel(entries.length)}
-        </h2>
+        <h2>{sessionCountLabel(entries.length)}</h2>
         <button
           aria-label="Dismiss replies from all sessions"
           className="reply-notice-toast-dismiss"

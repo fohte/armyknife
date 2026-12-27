@@ -25,6 +25,7 @@ type SessionReplyNoticeSnapshot = {
   replyIds: ReadonlySet<string>
   turnItemReplyIds: ReadonlySet<string>
   readAt: number | null
+  turnUpdatedAt: string | null
 }
 export type ReplyNoticeSnapshot = ReadonlyMap<
   string,
@@ -125,7 +126,7 @@ export function observeReplyNotices(
 ): ReplyNoticeObservation {
   const snapshot = new Map<string, SessionReplyNoticeSnapshot>()
   const activeReplyIds = new Map<string, Set<string>>()
-  const newestNewNoticeBySession = new Map<string, ReplyNotice>()
+  const newNotices: ReplyNotice[] = []
   const shownSession = sessions.find(({ id }) => id === shownSessionId)
   const activeSessionIds = unopenedStarredReplySessionIds(
     sessions,
@@ -137,6 +138,7 @@ export function observeReplyNotices(
     const previousSession = previous?.get(session.id)
     const knownItemKeys = new Set(sessionKnownInboxItemKeys(session))
     const currentItems = sessionInboxItems(session)
+    const currentTurnUpdatedAt = session.updatedAt ?? null
     const replyIds = new Set(
       currentItems.map(({ key }) => inboxItemReplyId(key)),
     )
@@ -153,14 +155,18 @@ export function observeReplyNotices(
         if (knownItemKeys.has(key)) replyIds.add(previousId)
       } else if (
         previousId === turnReplyId(session.id) &&
-        session.category === 'later'
+        session.category === 'later' &&
+        previousSession?.turnUpdatedAt === currentTurnUpdatedAt
       ) {
+        // Later can hide a new completed turn, so keep only an unchanged turn timestamp.
         replyIds.add(previousId)
       }
     }
     // Inbox items can hide an independently unread turn from sessionUnopenedReplies.
     const hasTurn = sessionHasUnopenedTurn(session)
     const currentReadAt = timestamp(session.readAt)
+    const turnUpdatedAt =
+      hasTurn || session.category === 'later' ? currentTurnUpdatedAt : null
     const savedReadAt = latestReadAt(
       previousSession?.readAt ?? null,
       currentReadAt,
@@ -177,6 +183,7 @@ export function observeReplyNotices(
         replyIds,
         turnItemReplyIds,
         readAt: savedReadAt,
+        turnUpdatedAt,
       })
       continue
     }
@@ -236,14 +243,10 @@ export function observeReplyNotices(
       replyIds,
       turnItemReplyIds,
       readAt: savedReadAt,
+      turnUpdatedAt,
     })
 
-    for (const candidate of newNotice === undefined ? [] : [newNotice]) {
-      const newest = newestNewNoticeBySession.get(session.id)
-      if (newest === undefined || candidate.sortAt > newest.sortAt) {
-        newestNewNoticeBySession.set(session.id, candidate)
-      }
-    }
+    if (newNotice !== undefined) newNotices.push(newNotice)
   }
 
   return {
@@ -251,9 +254,7 @@ export function observeReplyNotices(
     activeReplyIds,
     newNotices: suppressNewNotices
       ? []
-      : [...newestNewNoticeBySession.values()].sort(
-          (left, right) => left.sortAt - right.sortAt,
-        ),
+      : newNotices.sort((left, right) => left.sortAt - right.sortAt),
   }
 }
 

@@ -15,10 +15,6 @@
   line-height: 1.5;
 }
 
-.reply-notice-toast--grouped {
-  flex: 0 0 auto;
-}
-
 .reply-notice-toast-group-icon {
   padding-top: 2px;
   color: var(--aw-color-warning);

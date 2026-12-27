@@ -22,20 +22,24 @@ type ReplySnapshotEntry = readonly [
   replyIds: readonly string[],
   readAt?: string | null,
   turnItemReplyIds?: readonly string[],
+  turnUpdatedAt?: string | null,
 ]
 
 function replySnapshot(
   entries: readonly ReplySnapshotEntry[],
 ): ReplyNoticeSnapshot {
   return new Map(
-    entries.map(([sessionId, replyIds, readAt, turnItemReplyIds]) => [
-      sessionId,
-      {
-        replyIds: new Set(replyIds),
-        turnItemReplyIds: new Set(turnItemReplyIds ?? []),
-        readAt: readAt == null ? null : Date.parse(readAt),
-      },
-    ]),
+    entries.map(
+      ([sessionId, replyIds, readAt, turnItemReplyIds, turnUpdatedAt]) => [
+        sessionId,
+        {
+          replyIds: new Set(replyIds),
+          turnItemReplyIds: new Set(turnItemReplyIds ?? []),
+          readAt: readAt == null ? null : Date.parse(readAt),
+          turnUpdatedAt: turnUpdatedAt ?? null,
+        },
+      ],
+    ),
   )
 }
 
@@ -222,12 +226,89 @@ it('does not notify the same Replied notice after a Later round trip', () => {
       null,
     ),
   ).toEqual({
-    snapshot: replySnapshot([['sample-session', ['turn:sample-session']]]),
+    snapshot: replySnapshot([
+      ['sample-session', ['turn:sample-session'], null, [], laterSince],
+    ]),
     activeReplyIds: new Map([
       ['sample-session', new Set(['turn:sample-session'])],
     ]),
     newNotices: [],
   })
+})
+
+it('notifies a new Replied turn that completes during blocker-based Later', () => {
+  const firstReply = observeReplyNotices(
+    null,
+    [session('sample-session')],
+    null,
+  )
+  const firstTurn = observeReplyNotices(
+    firstReply.snapshot,
+    [
+      session('sample-session', [], {
+        category: 'done',
+        unread: true,
+        readAt: null,
+        lastReplyLine: 'First reply',
+        updatedAt: firstSince,
+      }),
+    ],
+    null,
+  )
+  const later = observeReplyNotices(
+    firstTurn.snapshot,
+    [
+      session('sample-session', [], {
+        category: 'later',
+        categoryWhenNotLater: 'done',
+        unread: true,
+        readAt: null,
+        lastReplyLine: 'First reply',
+        updatedAt: firstSince,
+      }),
+    ],
+    null,
+  )
+  const newTurnWhileLater = observeReplyNotices(
+    later.snapshot,
+    [
+      session('sample-session', [], {
+        category: 'later',
+        categoryWhenNotLater: 'done',
+        unread: true,
+        readAt: null,
+        lastReplyLine: 'Second reply',
+        updatedAt: laterSince,
+      }),
+    ],
+    null,
+  )
+
+  expect(
+    observeReplyNotices(
+      newTurnWhileLater.snapshot,
+      [
+        session('sample-session', [], {
+          category: 'done',
+          unread: true,
+          readAt: null,
+          lastReplyLine: 'Second reply',
+          updatedAt: laterSince,
+        }),
+      ],
+      null,
+    ).newNotices,
+  ).toEqual([
+    {
+      replyId: 'turn:sample-session',
+      sessionId: 'sample-session',
+      sessionTitle: 'Example session',
+      kind: 'Replied',
+      iconKind: 'Replied',
+      detail: 'Second reply',
+      sortAt: Date.parse(laterSince),
+    },
+  ])
 })
 
 it('notifies a new starred inbox item with its item title', () => {
@@ -379,7 +460,9 @@ it('only treats a turn as new when that session did not already have a turn', ()
   }
 
   expect(observeReplyNotices(previous, [updatedTurn], null)).toEqual({
-    snapshot: replySnapshot([['sample-session', ['turn:sample-session']]]),
+    snapshot: replySnapshot([
+      ['sample-session', ['turn:sample-session'], null, [], laterSince],
+    ]),
     activeReplyIds: new Map([
       ['sample-session', new Set(['turn:sample-session'])],
     ]),
@@ -620,7 +703,9 @@ it('returns the reply-only line without using the session preview', () => {
   expect(
     observeReplyNotices(replySnapshot([['sample-session', []]]), current, null),
   ).toEqual({
-    snapshot: replySnapshot([['sample-session', ['turn:sample-session']]]),
+    snapshot: replySnapshot([
+      ['sample-session', ['turn:sample-session'], null, [], laterSince],
+    ]),
     activeReplyIds: new Map([
       ['sample-session', new Set(['turn:sample-session'])],
     ]),
@@ -659,6 +744,8 @@ it('notifies a new turn when an existing inbox item remains', () => {
       [
         'sample-session',
         ['inbox-item:["sample-session","Question",1]:0', 'turn:sample-session'],
+        laterSince,
+        [],
         laterSince,
       ],
     ]),
@@ -897,7 +984,7 @@ it('does not stack Replied after an item toast across a stopped span', () => {
   }
   const baseline = observeReplyNotices(
     null,
-    [session('todo-session', [], { readAt: firstSince })],
+    [session('todo-session')],
     null,
   ).snapshot
   const itemNotice = observeReplyNotices(
@@ -905,7 +992,6 @@ it('does not stack Replied after an item toast across a stopped span', () => {
     [
       session('todo-session', [todo], {
         activityStatus: 'working',
-        readAt: firstSince,
       }),
     ],
     null,
@@ -915,7 +1001,6 @@ it('does not stack Replied after an item toast across a stopped span', () => {
     [
       session('todo-session', [todo], {
         activityStatus: 'stopped',
-        readAt: firstSince,
         waitingReason: 'Waiting for a reply',
       }),
     ],
@@ -926,7 +1011,6 @@ it('does not stack Replied after an item toast across a stopped span', () => {
     [
       session('todo-session', [todo], {
         activityStatus: 'working',
-        readAt: firstSince,
       }),
     ],
     null,
