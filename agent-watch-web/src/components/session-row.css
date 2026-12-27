@@ -66,6 +66,12 @@
   background: currentColor;
 }
 
+.session-row-status-check {
+  color: var(--aw-text-disabled);
+  font-size: 11px;
+  line-height: 1;
+}
+
 .session-row-status.category-in_progress .session-row-status-mark,
 .session-row-status--confirmation:is(.category-waiting, .category-later)
   .session-row-status-mark {
@@ -80,6 +86,10 @@
   align-items: center;
   gap: 8px;
   margin: 0;
+}
+
+.session-row-status--confirmation.category-done > span:last-child {
+  color: var(--aw-text-muted);
 }
 
 .session-row-content .session-content {

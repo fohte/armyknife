@@ -2,8 +2,8 @@ import '#components/restart-session-confirmation.css'
 import '#components/session-row.css'
 
 import { ConfirmDialog } from '#components/confirm-dialog'
+import { SessionStateLabel } from '#components/session-state-label'
 import {
-  sessionRowStatusClassName,
   type SessionRowStatusData,
   sessionRowStatusLabel,
 } from '#session-row-status'
@@ -36,12 +36,7 @@ export function RestartSessionConfirmation({
       onConfirm={onConfirm}
     >
       <div className="restart-session-confirmation-session">
-        <span
-          className={`${sessionRowStatusClassName(session)} session-row-status--confirmation`}
-        >
-          <span aria-hidden="true" className="session-row-status-mark" />
-          <span>{statusLabel}</span>
-        </span>
+        <SessionStateLabel label={statusLabel} session={session} />
         <strong title={session.title}>{session.title}</strong>
       </div>
     </ConfirmDialog>

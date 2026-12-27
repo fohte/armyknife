@@ -3,6 +3,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { AppWorkspaceSessionConfirmations } from '#app-workspace-session-confirmations'
+import {
+  createSessionElapsedStore,
+  type SessionElapsedStore,
+  SessionElapsedStoreProvider,
+} from '#components/session-elapsed-context'
 import type { BackgroundTask, Session } from '#types'
 
 const idleSession: Session = {
@@ -81,12 +86,13 @@ afterEach(() => {
   container.remove()
   requests = []
   vi.restoreAllMocks()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
-function open(closing: Session) {
+function open(closing: Session, store?: SessionElapsedStore) {
   act(() => {
-    root?.render(
+    const confirmation = (
       <AppWorkspaceSessionConfirmations
         isMobile={false}
         closeConfirmationSession={closing}
@@ -96,7 +102,16 @@ function open(closing: Session) {
         onConfirmClose={() => undefined}
         onCancelDiscard={() => undefined}
         onConfirmDiscard={() => undefined}
-      />,
+      />
+    )
+    root?.render(
+      store === undefined ? (
+        confirmation
+      ) : (
+        <SessionElapsedStoreProvider store={store}>
+          {confirmation}
+        </SessionElapsedStoreProvider>
+      ),
     )
   })
 }
@@ -374,4 +389,120 @@ it('shows the session line under the title when the running turn is added', () =
     stillWorking,
     shortcuts,
   ])
+})
+
+it.each([
+  { kind: 'Todo' as const, state: 'To-do' },
+  { kind: 'Stopped' as const, state: 'Stopped' },
+])(
+  'shows $state with the yellow square in the close confirmation',
+  ({ kind, state }) => {
+    open({ ...idleSession, kind })
+
+    const status = document.querySelector<HTMLElement>(
+      '.session-close-confirmation-session .session-row-status',
+    )
+    const mark = document.querySelector<HTMLElement>(
+      '.session-close-confirmation-session .session-row-status-mark',
+    )
+    const snapshot = () => ({
+      status: status?.textContent,
+      markColor: mark === null ? null : getComputedStyle(mark).backgroundColor,
+      markRadius: mark === null ? null : getComputedStyle(mark).borderRadius,
+    })
+    expect(snapshot()).toEqual({
+      status: state,
+      markColor: 'rgb(251, 191, 36)',
+      markRadius: '0px',
+    })
+  },
+)
+
+it('shows Done with a check and muted label under the confirmation title', () => {
+  const child: Session = {
+    ...idleSession,
+    id: 'child-session',
+    title: 'A child',
+  }
+  act(() => {
+    root?.render(
+      <AppWorkspaceSessionConfirmations
+        isMobile={false}
+        closeConfirmationSession={{
+          ...idleSession,
+          category: 'done',
+          kind: null,
+        }}
+        closeConfirmationChildren={[child]}
+        discardConfirmation={undefined}
+        onCancelClose={() => undefined}
+        onConfirmClose={() => undefined}
+        onCancelDiscard={() => undefined}
+        onConfirmDiscard={() => undefined}
+      />,
+    )
+  })
+
+  const check = document.querySelector<HTMLElement>(
+    '.session-close-confirmation-session .session-row-status-check',
+  )
+  const label = document.querySelector<HTMLElement>(
+    '.session-close-confirmation-session .session-row-status > span:last-child',
+  )
+  const orderedText = [
+    ...document.querySelectorAll(
+      '.session-close-confirmation > :is(h2, .session-close-confirmation-session, p)',
+    ),
+  ]
+    .sort(
+      (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
+    )
+    .map((element) => element.textContent)
+  const snapshot = () => ({
+    check: check?.textContent,
+    checkColor: check === null ? null : getComputedStyle(check).color,
+    label: label?.textContent,
+    labelColor: label === null ? null : getComputedStyle(label).color,
+    orderedText,
+  })
+  expect(snapshot()).toEqual({
+    check: '✓',
+    checkColor: 'rgb(113, 113, 122)',
+    label: 'Done',
+    labelColor: 'rgb(161, 161, 170)',
+    orderedText: [
+      'Close this session?',
+      'DoneSample question',
+      'It is waiting for your next message. Closing ends the session.',
+      shortcuts,
+    ],
+  })
+})
+
+it('updates the Working elapsed time once per second in the close confirmation', async () => {
+  vi.restoreAllMocks()
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2035-01-01T00:00:30.000Z'))
+  const store = createSessionElapsedStore()
+  store.setStartedAt('sample-session', Date.now())
+  open(
+    {
+      ...idleSession,
+      category: 'in_progress',
+      activityStatus: 'working',
+      kind: null,
+      elapsedSeconds: 18,
+    },
+    store,
+  )
+
+  const label = () =>
+    document.querySelector(
+      '.session-close-confirmation-session .session-row-status > span:last-child',
+    )?.textContent
+  expect(label()).toBe('Working · 18s')
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_000)
+  })
+  expect(label()).toBe('Working · 19s')
 })

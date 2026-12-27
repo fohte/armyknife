@@ -17,5 +17,7 @@ export function sessionRowStatusLabel(session: SessionRowStatusData) {
   if (session.category === 'in_progress') return 'Working'
   if (session.category === 'waiting') return 'Waiting'
   if (session.category === 'done') return 'Done'
+  if (session.category === 'later') return 'Later'
+  if (session.kind === 'Todo') return 'To-do'
   return session.kind ?? 'Stopped'
 }

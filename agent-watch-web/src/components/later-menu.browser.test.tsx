@@ -99,13 +99,6 @@ it.each<{
     radius: round,
   },
   {
-    name: 'a Done session',
-    change: { category: 'done', kind: null },
-    state: 'Done',
-    color: 'rgb(113, 113, 122)',
-    radius: square,
-  },
-  {
     name: 'a waiting session',
     change: { category: 'waiting', kind: null },
     state: 'Waiting',
@@ -127,6 +120,13 @@ it.each<{
     radius: round,
   },
   {
+    name: 'a Later session with a to-do kind',
+    change: { category: 'later', kind: 'Todo' },
+    state: 'Later',
+    color: gray,
+    radius: round,
+  },
+  {
     name: 'a failed session',
     change: { kind: 'Error' },
     state: 'Error',
@@ -136,7 +136,7 @@ it.each<{
   {
     name: 'a session with a todo',
     change: { kind: 'Todo' },
-    state: 'Todo',
+    state: 'To-do',
     color: yellow,
     radius: square,
   },
@@ -171,6 +171,25 @@ it.each<{
     })
   },
 )
+
+it('shows the Done check and muted status label', () => {
+  render({ ...session, category: 'done', kind: null })
+
+  const check = find('.session-row-status-check')
+  const label = find('.session-row-status > span:last-child')
+  const snapshot = () => ({
+    check: check.textContent,
+    checkColor: getComputedStyle(check).color,
+    label: label.textContent,
+    labelColor: getComputedStyle(label).color,
+  })
+  expect(snapshot()).toEqual({
+    check: '✓',
+    checkColor: 'rgb(113, 113, 122)',
+    label: 'Done',
+    labelColor: 'rgb(161, 161, 170)',
+  })
+})
 
 it('spaces and colors the line as designed', () => {
   render(session)

@@ -23,6 +23,54 @@ const session: Session = {
 
 it.each([
   {
+    name: 'to-do sessions',
+    session: {
+      ...session,
+      category: 'needs_action',
+      activityStatus: 'waiting',
+      kind: 'Todo',
+    } satisfies Session,
+    expected: {
+      state: 'To-do',
+      title: 'Close this session?',
+      description:
+        'It is waiting for your next message. Closing ends the session.',
+      confirmLabel: 'Close session',
+    },
+  },
+  {
+    name: 'stopped sessions',
+    session: {
+      ...session,
+      category: 'needs_action',
+      activityStatus: 'stopped',
+      kind: 'Stopped',
+    } satisfies Session,
+    expected: {
+      state: 'Stopped',
+      title: 'Close this session?',
+      description:
+        'It is waiting for your next message. Closing ends the session.',
+      confirmLabel: 'Close session',
+    },
+  },
+  {
+    name: 'Done sessions with living children',
+    session: {
+      ...session,
+      category: 'done',
+      activityStatus: 'stopped',
+      kind: null,
+    } satisfies Session,
+    expected: {
+      state: 'Done',
+      title: 'Close this session?',
+      description:
+        'It is waiting for your next message. Closing ends the session.',
+      confirmLabel: 'Close session',
+    },
+  },
+  {
     name: 'working sessions',
     session,
     expected: {
