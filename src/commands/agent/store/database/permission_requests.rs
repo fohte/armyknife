@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::Result;
-use chrono::Utc;
+use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +27,7 @@ pub(crate) struct PermissionRequestData {
     pub(crate) tool_name: Option<String>,
     pub(crate) tool_input: Value,
     pub(crate) pending: bool,
+    pub(crate) requested_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -96,6 +97,7 @@ pub(super) fn insert_permission_request(
     tool_name: Option<&str>,
     tool_input: &Value,
 ) -> Result<()> {
+    let requested_at = Utc::now().to_rfc3339_opts(SecondsFormat::AutoSi, true);
     connection.execute(
         "DELETE FROM permission_request_decision
          WHERE session_id = ?1
@@ -104,14 +106,15 @@ pub(super) fn insert_permission_request(
     )?;
     connection.execute(
         "INSERT INTO permission_request_decision
-            (request_id, session_id, agent_key, tool_name, tool_input)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+            (request_id, session_id, agent_key, tool_name, tool_input, requested_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             request_id,
             session_id,
             agent_key,
             tool_name,
             serde_json::to_string(tool_input)?,
+            requested_at,
         ],
     )?;
     Ok(())
@@ -145,7 +148,7 @@ pub(crate) fn permission_request_data_for_agents(
 
     let connection = open_connection(sessions_dir)?;
     let mut statement = connection.prepare(
-        "SELECT tool_name, tool_input, decision IS NULL
+        "SELECT tool_name, tool_input, decision IS NULL, requested_at
          FROM permission_request_decision
          WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3 AND settled_at IS NULL",
     )?;
@@ -157,14 +160,16 @@ pub(crate) fn permission_request_data_for_agents(
                     row.get::<_, Option<String>>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, bool>(2)?,
+                    row.get::<_, Option<String>>(3)?,
                 ))
             })
             .optional()?
-            .map(|(tool_name, tool_input, pending)| {
+            .map(|(tool_name, tool_input, pending, requested_at)| {
                 Ok::<_, anyhow::Error>(PermissionRequestData {
                     tool_name,
                     tool_input: serde_json::from_str(&tool_input)?,
                     pending,
+                    requested_at: parse_requested_at(requested_at)?,
                 })
             })
             .transpose()?;
@@ -222,7 +227,7 @@ pub(super) fn permission_request_data_from_connection(
     super::validate_session_id(session_id)?;
     connection
         .query_row(
-            "SELECT tool_name, tool_input, decision IS NULL
+            "SELECT tool_name, tool_input, decision IS NULL, requested_at
              FROM permission_request_decision
              WHERE session_id = ?1 AND request_id = ?2 AND settled_at IS NULL",
             params![session_id, request_id],
@@ -230,18 +235,27 @@ pub(super) fn permission_request_data_from_connection(
                 let tool_name = row.get(0)?;
                 let tool_input = row.get::<_, String>(1)?;
                 let pending = row.get(2)?;
-                Ok((tool_name, tool_input, pending))
+                let requested_at = row.get(3)?;
+                Ok((tool_name, tool_input, pending, requested_at))
             },
         )
         .optional()?
-        .map(|(tool_name, tool_input, pending)| {
+        .map(|(tool_name, tool_input, pending, requested_at)| {
             Ok(PermissionRequestData {
                 tool_name,
                 tool_input: serde_json::from_str(&tool_input)?,
                 pending,
+                requested_at: parse_requested_at(requested_at)?,
             })
         })
         .transpose()
+}
+
+fn parse_requested_at(value: Option<String>) -> Result<Option<DateTime<Utc>>> {
+    value
+        .map(|value| DateTime::parse_from_rfc3339(&value).map(|at| at.with_timezone(&Utc)))
+        .transpose()
+        .map_err(Into::into)
 }
 
 pub(crate) fn resolve_permission_request(
@@ -527,6 +541,110 @@ mod tests {
         .expect("request should be registered");
         transaction.commit().expect("request should be committed");
         sessions_dir
+    }
+
+    #[rstest::rstest]
+    fn permission_request_records_when_it_was_requested(pending_bash_request: TempDir) {
+        let request = permission_request_data(
+            pending_bash_request.path(),
+            "session-cobalt",
+            "request-cobalt",
+        )
+        .expect("request should load")
+        .map(|mut data| {
+            data.requested_at = data
+                .requested_at
+                .take()
+                .map(|_| Utc.timestamp_opt(0, 0).single().unwrap());
+            data
+        });
+        let epoch = Utc.timestamp_opt(0, 0).single().unwrap();
+
+        assert_eq!(
+            request,
+            Some(PermissionRequestData {
+                tool_name: Some("Bash".to_string()),
+                tool_input: serde_json::json!({"command": "echo fictional"}),
+                pending: true,
+                requested_at: Some(epoch),
+            }),
+        );
+    }
+
+    #[rstest::rstest]
+    fn permission_request_reinsertion_refreshes_requested_at(pending_bash_request: TempDir) {
+        let connection =
+            open_connection(pending_bash_request.path()).expect("database should open");
+        connection
+            .execute(
+                "UPDATE permission_request_decision SET requested_at = '1970-01-01T00:00:00Z'",
+                [],
+            )
+            .expect("old request time should be stored");
+        insert_permission_request(
+            &connection,
+            "session-cobalt",
+            MAIN_THREAD_AGENT_KEY,
+            "request-cobalt",
+            Some("Bash"),
+            &serde_json::json!({"command": "echo fictional"}),
+        )
+        .expect("repeated request should replace the old row");
+        let epoch = Utc.timestamp_opt(0, 0).single().unwrap();
+        let request = permission_request_data(
+            pending_bash_request.path(),
+            "session-cobalt",
+            "request-cobalt",
+        )
+        .expect("request should load")
+        .map(|mut data| {
+            data.requested_at = data
+                .requested_at
+                .take()
+                .filter(|at| at > &epoch)
+                .map(|_| epoch);
+            data
+        });
+
+        assert_eq!(
+            request,
+            Some(PermissionRequestData {
+                tool_name: Some("Bash".to_string()),
+                tool_input: serde_json::json!({"command": "echo fictional"}),
+                pending: true,
+                requested_at: Some(epoch),
+            }),
+        );
+    }
+
+    #[rstest::rstest]
+    fn legacy_permission_request_without_requested_at_remains_unstamped(
+        pending_bash_request: TempDir,
+    ) {
+        let connection =
+            open_connection(pending_bash_request.path()).expect("database should open");
+        connection
+            .execute(
+                "UPDATE permission_request_decision SET requested_at = NULL",
+                [],
+            )
+            .expect("legacy request time should be cleared");
+        let request = permission_request_data(
+            pending_bash_request.path(),
+            "session-cobalt",
+            "request-cobalt",
+        )
+        .expect("request should load");
+
+        assert_eq!(
+            request,
+            Some(PermissionRequestData {
+                tool_name: Some("Bash".to_string()),
+                tool_input: serde_json::json!({"command": "echo fictional"}),
+                pending: true,
+                requested_at: None,
+            }),
+        );
     }
 
     fn poll_request(

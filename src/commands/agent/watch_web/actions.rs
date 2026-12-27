@@ -2250,11 +2250,13 @@ mod tests {
                     tool_name: Some("Bash".to_string()),
                     tool_input: json!({}),
                     pending: true,
+                    requested_at: None,
                 }),
                 Some(store::PermissionRequestData {
                     tool_name: Some("Write".to_string()),
                     tool_input: json!({}),
                     pending: true,
+                    requested_at: None,
                 }),
             ),
         );

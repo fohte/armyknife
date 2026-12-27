@@ -40,7 +40,8 @@ export function sessionUnopenedReplies(session: Session): UnopenedReply[] {
   const readAt = timestamp(session.readAt ?? undefined)
   if (items.length > 0) {
     return items.flatMap((item) =>
-      session.readAt == null || timestamp(item.waiting.since) > readAt
+      session.readAt == null ||
+      timestamp(item.waiting.requestedAt ?? item.waiting.since) > readAt
         ? [{ type: 'inbox-item' as const, item }]
         : [],
     )

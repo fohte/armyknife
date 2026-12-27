@@ -126,6 +126,77 @@ it('marks a new stopped turn read when its existing inbox item stays the same', 
   ])
 })
 
+it.each(['waiting', 'later'] as const)(
+  'marks an unread %s conversation read without Inbox items',
+  async (category) => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render({ ...session, category, unread: true, waitingItems: [] })
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET']),
+    ).toEqual([['/api/sessions/sample-session/read', 'POST']])
+  },
+)
+
+it('does not resend for a future item when only updatedAt changes', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
+  vi.stubGlobal('fetch', fetchMock)
+  const futureMerge: Session = {
+    ...session,
+    waitingItems: [],
+    pullRequests: [
+      {
+        number: 42,
+        state: 'Open',
+        owner: 'sample-org',
+        repo: 'service',
+        readyToMergeSince: '2035-01-01T00:00:00.000Z',
+      },
+    ],
+  }
+
+  render({ ...futureMerge, updatedAt: '2034-12-31T23:00:00.000Z' })
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+  render({ ...futureMerge, updatedAt: '2034-12-31T23:05:00.000Z' })
+
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    '/api/sessions/sample-session/read',
+  ])
+})
+
+it('can mark the same Inbox item again after readAt is cleared', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
+  vi.stubGlobal('fetch', fetchMock)
+
+  render(session)
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+  render({ ...session, readAt: '2030-01-01T10:01:00.000Z' })
+  render(session)
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    '/api/sessions/sample-session/read',
+    '/api/sessions/sample-session/read',
+  ])
+})
+
 it('does not resend for a future inbox item when unread clears', async () => {
   const fetchMock = vi
     .fn<typeof fetch>()

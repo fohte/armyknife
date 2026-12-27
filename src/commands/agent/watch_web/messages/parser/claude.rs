@@ -625,6 +625,7 @@ mod tests {
             tool_name: Some("Bash".to_string()),
             tool_input: json!({"command": "echo awaiting approval"}),
             pending: true,
+            requested_at: None,
         };
 
         assert_eq!(
@@ -729,6 +730,7 @@ mod tests {
             tool_name: Some("Bash".to_string()),
             tool_input: json!({"command": "echo awaiting approval"}),
             pending: true,
+            requested_at: None,
         };
 
         assert_eq!(
@@ -2428,6 +2430,7 @@ mod tests {
                     tool_name: Some("Bash".to_string()),
                     tool_input: serde_json::json!({"command": "echo awaiting approval"}),
                     pending: true,
+                    requested_at: None,
                 }),
                 None,
             )

@@ -624,6 +624,7 @@ mod tests {
             tool_name: Some("Bash".to_string()),
             tool_input: serde_json::json!({"command": "a sample command"}),
             pending: true,
+            requested_at: None,
         };
         let claude_transcript = indoc! {r#"
             {"uuid":"fixture-before","parentUuid":null,"timestamp":"2026-06-01T12:00:00Z","type":"assistant","message":{"content":[{"type":"text","text":"before"}]}}

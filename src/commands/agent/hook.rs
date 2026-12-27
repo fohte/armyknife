@@ -946,13 +946,6 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     }
     let was_waiting_for_input = session.status == SessionStatus::WaitingInput;
     let had_pending_permission_requests = session.has_pending_permission_requests();
-    let permission_agent_key = input
-        .agent_id
-        .clone()
-        .unwrap_or_else(|| MAIN_THREAD_AGENT_KEY.to_string());
-    let had_permission_request_for_agent = session
-        .pending_permission_agent_ids
-        .contains(&permission_agent_key);
     let was_asking_user = session.is_current_tool_named("AskUserQuestion")
         || (input.engine == Engine::Codex
             && session.is_current_tool_named("request_user_input_async"));
@@ -1132,17 +1125,8 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
             // A failed turn is reported even while a permission request is pending.
             Some(SessionStatus::Failed) => {
                 session.status = SessionStatus::Failed;
-                session.read_at = None;
             }
             Some(SessionStatus::WaitingInput) => {
-                let new_permission_wait = match event {
-                    HookEvent::PermissionRequest => !had_permission_request_for_agent,
-                    HookEvent::Notification => !was_waiting_for_input,
-                    _ => false,
-                };
-                if new_permission_wait {
-                    session.read_at = None;
-                }
                 // The main thread asks for permission only while its turn is running.
                 let main_thread_asks =
                     event == HookEvent::PermissionRequest && input.agent_id.is_none();
@@ -2954,9 +2938,14 @@ mod tests {
             .get(MAIN_THREAD_AGENT_KEY)
             .expect("request ID should be recorded");
 
+        let request = store::permission_request_data(sessions_dir, "test-123", request_id)
+            .expect("request data should load")
+            .map(|mut data| {
+                data.requested_at = data.requested_at.map(|_| Utc.timestamp_opt(0, 0).unwrap());
+                data
+            });
         assert_eq!(
-            store::permission_request_data(sessions_dir, "test-123", request_id)
-                .expect("request data should load"),
+            request,
             Some(store::PermissionRequestData {
                 tool_name: Some("AskUserQuestion".to_string()),
                 tool_input: serde_json::json!({
@@ -2966,6 +2955,7 @@ mod tests {
                     }],
                 }),
                 pending: true,
+                requested_at: Some(Utc.timestamp_opt(0, 0).unwrap()),
             }),
         );
     }
@@ -2999,13 +2989,19 @@ mod tests {
             .get("agent-fixture")
             .expect("subagent request ID should be recorded");
 
+        let request = store::permission_request_data(sessions_dir, "test-123", request_id)
+            .expect("subagent request data should load")
+            .map(|mut data| {
+                data.requested_at = data.requested_at.map(|_| Utc.timestamp_opt(0, 0).unwrap());
+                data
+            });
         assert_eq!(
-            store::permission_request_data(sessions_dir, "test-123", request_id)
-                .expect("subagent request data should load"),
+            request,
             Some(store::PermissionRequestData {
                 tool_name: Some("Bash".to_string()),
                 tool_input: serde_json::json!({ "command": "echo fictional" }),
                 pending: true,
+                requested_at: Some(Utc.timestamp_opt(0, 0).unwrap()),
             }),
         );
     }
@@ -4890,19 +4886,24 @@ mod tests {
         let session = store::load_session_from(sessions_dir, "codex-lifecycle")
             .expect("load")
             .expect("session exists");
+        let request = store::permission_request_data(
+            sessions_dir,
+            "codex-lifecycle",
+            session
+                .pending_permission_request_ids
+                .get(MAIN_THREAD_AGENT_KEY)
+                .expect("Codex request should be tracked"),
+        )
+        .expect("permission data should load")
+        .map(|mut data| {
+            data.requested_at = data.requested_at.map(|_| Utc.timestamp_opt(0, 0).unwrap());
+            data
+        });
         assert_eq!(
             (
                 session.status,
                 session.pending_permission_agent_ids,
-                store::permission_request_data(
-                    sessions_dir,
-                    "codex-lifecycle",
-                    session
-                        .pending_permission_request_ids
-                        .get(MAIN_THREAD_AGENT_KEY)
-                        .expect("Codex request should be tracked"),
-                )
-                .expect("permission data should load"),
+                request,
             ),
             (
                 SessionStatus::WaitingInput,
@@ -4911,6 +4912,7 @@ mod tests {
                     tool_name: Some("Bash".to_string()),
                     tool_input: serde_json::json!({"command": "echo waiting"}),
                     pending: true,
+                    requested_at: Some(Utc.timestamp_opt(0, 0).unwrap()),
                 }),
             ),
         );
@@ -6575,28 +6577,28 @@ mod tests {
         true,
         HookEvent::PermissionRequest,
         r#"{"tool_name":"AskUserQuestion"}"#,
-        ReadAt::Unread
+        ReadAt::Kept
     )]
     #[case::plan_permission_starts_new_wait(
         Some(SessionStatus::Running),
         true,
         HookEvent::PermissionRequest,
         r#"{"tool_name":"ExitPlanMode"}"#,
-        ReadAt::Unread
+        ReadAt::Kept
     )]
     #[case::permission_notification_starts_new_wait(
         Some(SessionStatus::Running),
         true,
         HookEvent::Notification,
         r#"{"notification_type":"permission_prompt"}"#,
-        ReadAt::Unread
+        ReadAt::Kept
     )]
-    #[case::failed_turn_clears_read_at(
+    #[case::failed_turn_keeps_read_at(
         Some(SessionStatus::Running),
         true,
         HookEvent::StopFailure,
         "{}",
-        ReadAt::Unread
+        ReadAt::Kept
     )]
     #[case::idle_prompt_after_an_interrupt(
         Some(SessionStatus::Running),
@@ -6689,7 +6691,7 @@ mod tests {
         "{}",
         ReadAt::Kept
     )]
-    fn read_at_clears_for_new_replies_and_stays_set_after_interruption(
+    fn read_at_changes_on_completion_resume_and_interruption(
         #[case] initial_status: Option<SessionStatus>,
         #[case] initially_read: bool,
         #[case] event: HookEvent,

@@ -26,13 +26,13 @@ set -g pane-border-format '#{@armyknife-cc-pane-status}#{@armyknife-agent-status
 
 ## Unread stopped sessions
 
-The `✱` marker is shown only for stopped sessions without a read timestamp. A main turn completion, resume, rewind, new permission wait, or failed turn clears the timestamp. An interrupted turn keeps or receives a read timestamp; armyknife detects interruption from Claude Code's `Interrupt` hook or `idle_prompt` notification, or for Codex from `SessionEnd` and [sweep](sweep.md). For watch-web read behavior, see [opening a conversation](watch-web.md#opening-a-conversation-marks-unopened-replies-read). To mark a session read when focus changes through tmux key bindings or the mouse, add this hook to tmux configuration:
+The `✱` marker is shown only for stopped sessions without a read timestamp. A completed main turn and a Codex failure found by [sweep](sweep.md) clear the timestamp; a session created by rewind starts without one. Permission waits and Claude Code's `StopFailure` keep the existing timestamp. An interrupted turn keeps or receives a read timestamp; armyknife detects interruption from Claude Code's `Interrupt` hook or `idle_prompt` notification, or for Codex from `SessionEnd` and sweep. For watch-web read behavior, see [opening a conversation](watch-web.md#opening-a-conversation-marks-unopened-replies-read). To mark an unread stopped session read when focus changes through tmux key bindings or the mouse, add this hook to tmux configuration:
 
 ```tmux
 set-hook -g pane-focus-in 'run-shell -b "a agent tmux mark-read -t #{pane_id}"'
 ```
 
-The `-b` option runs `a agent tmux mark-read` in the background so a focus transition does not wait for the disk update. Tmux marks any session read only when it has no read timestamp, so revisiting a pane does not refresh it. Without the hook, the TUI's focus action still marks the session read.
+The `-b` option runs `a agent tmux mark-read` in the background so a focus transition does not wait for the disk update. Tmux marks an unread stopped session only when it has no read timestamp, so revisiting a pane does not refresh it. Without the hook, the TUI's focus action still marks the session read.
 
 ## Status bar action
 

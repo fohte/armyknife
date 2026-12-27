@@ -22,6 +22,8 @@ pub(super) struct WaitingItem {
     /// When the wait started; the session's last conversation activity where that is not recorded.
     pub(super) since: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    requested_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     seq: Option<i64>,
@@ -38,6 +40,7 @@ impl WaitingItem {
         Self {
             kind,
             since,
+            requested_at: None,
             title: None,
             seq: None,
             request_id: None,
@@ -221,6 +224,7 @@ fn push_prompts(items: &mut Vec<WaitingItem>, context: &WaitingContext<'_>) {
                 items.push(WaitingItem {
                     request_id: request_id.cloned(),
                     title,
+                    requested_at: data.and_then(|data| data.requested_at),
                     ..WaitingItem::new(SessionKind::Question, since)
                 });
             }
@@ -230,6 +234,7 @@ fn push_prompts(items: &mut Vec<WaitingItem>, context: &WaitingContext<'_>) {
             tool => items.push(WaitingItem {
                 request_id: request_id.cloned(),
                 tool: tool.map(str::to_owned),
+                requested_at: data.and_then(|data| data.requested_at),
                 ..WaitingItem::new(SessionKind::Approve, since)
             }),
         }
@@ -248,6 +253,7 @@ fn push_prompts(items: &mut Vec<WaitingItem>, context: &WaitingContext<'_>) {
             title: data
                 .and_then(|data| data.tool_input.get("plan")?.as_str())
                 .and_then(first_heading),
+            requested_at: data.and_then(|data| data.requested_at),
             ..WaitingItem::new(SessionKind::Plan, since)
         });
     }

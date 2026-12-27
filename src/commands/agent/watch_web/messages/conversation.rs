@@ -691,6 +691,7 @@ mod tests {
                 tool_name: Some("Bash".to_string()),
                 tool_input: json!({"command": "echo awaiting approval"}),
                 pending: true,
+                requested_at: None,
             }))
         });
         let conversation = load_conversation_with_queued_prompts(

@@ -94,6 +94,7 @@ export type WorkTypeDisplay = {
 export type WaitingItem = {
   kind: SessionKind
   since: string
+  requestedAt?: string
   title?: string
   seq?: number
   requestId?: string

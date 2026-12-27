@@ -1279,7 +1279,7 @@ fn adds_action_event_kind_to_version_thirty_database(database_fixture: DatabaseF
 }
 
 #[rstest]
-fn adds_permission_request_mailbox_to_version_nine_database(database_fixture: DatabaseFixture) {
+fn adds_permission_request_time_to_version_nine_database(database_fixture: DatabaseFixture) {
     let DatabaseFixture {
         temp_dir,
         mut connection,
@@ -1327,6 +1327,7 @@ fn adds_permission_request_mailbox_to_version_nine_database(database_fixture: Da
                 EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'permission_request_decision_session_agent'),
                 EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'permission_request_decision_delete_session'),
                 EXISTS(SELECT 1 FROM pragma_table_info('permission_request_decision') WHERE name = 'answers' AND [notnull] = 0),
+                EXISTS(SELECT 1 FROM pragma_table_info('permission_request_decision') WHERE name = 'requested_at' AND [notnull] = 0),
                 EXISTS(SELECT 1 FROM pragma_table_info('watch_web_peer_out_message') WHERE name = 'failed' AND [notnull] = 1),
                 (SELECT failed FROM watch_web_peer_out_message WHERE from_session_id = 'fixture-sender'),
                 (SELECT title || ':' || why FROM agent_decision LIMIT 1)
@@ -1345,6 +1346,7 @@ fn adds_permission_request_mailbox_to_version_nine_database(database_fixture: Da
                     row.get(7)?,
                     row.get(8)?,
                     row.get(9)?,
+                    row.get(10)?,
                 ))
             },
         )
@@ -1358,6 +1360,7 @@ fn adds_permission_request_mailbox_to_version_nine_database(database_fixture: Da
         (
             9,
             (
+                true,
                 true,
                 true,
                 true,

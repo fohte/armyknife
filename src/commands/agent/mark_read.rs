@@ -17,13 +17,13 @@ pub struct MarkReadArgs {
 /// Runs the mark-read command.
 ///
 /// Resolves the Claude Code session bound to the given (or current) tmux
-/// pane and marks it as read if it has no read timestamp. Intended to
+/// pane and marks it as read if it is an unread `Stopped` session. Intended to
 /// be wired into tmux's `pane-focus-in` hook so navigating to a pane in
 /// tmux clears its `✱` unread glyph regardless of the path taken (TUI's
 /// `f` key, native tmux keybindings, mouse, etc.).
 ///
 /// No-op when the pane has no session id option, the session record is
-/// missing, or it is already marked read.
+/// missing, or the session is not unread `Stopped`.
 pub fn run(args: &MarkReadArgs) -> Result<()> {
     let Some(session_id) = lookup_session_id(args.pane_id.as_deref()) else {
         return Ok(());

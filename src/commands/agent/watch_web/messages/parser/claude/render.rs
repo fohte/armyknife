@@ -452,6 +452,7 @@ mod tests {
             tool_name: Some("Bash".to_string()),
             tool_input: json!({"command": "run fixture"}),
             pending: true,
+            requested_at: None,
         };
 
         assert_eq!(

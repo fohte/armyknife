@@ -3166,6 +3166,7 @@ mod tests {
                 "kind": "Stopped",
                 "title": "child title",
                 "preview": "last message",
+                "readAt": null,
                 "elapsedSeconds": 100,
                 "task": {
                     "id": "task-id",
@@ -3341,6 +3342,7 @@ mod tests {
                         "kind": null,
                         "title": "child title",
                         "preview": "last message",
+                        "readAt": null,
                         "elapsedSeconds": 100,
                         "task": {
                             "id": "task-id",
@@ -3418,6 +3420,7 @@ mod tests {
                         "kind": "Stopped",
                         "title": "child title",
                         "preview": "last message",
+                        "readAt": null,
                         "elapsedSeconds": 100,
                         "task": {
                             "id": "task-id",
@@ -3447,6 +3450,7 @@ mod tests {
                         "kind": "Stopped",
                         "title": "Grandchild session",
                         "preview": "working on delegated task",
+                        "readAt": null,
                         "elapsedSeconds": 300,
                         "task": null,
                         "repo": "example-org/grandchild-repo",
@@ -3951,6 +3955,7 @@ mod tests {
                         "questions": [{"question": "Which fallback should appear?"}],
                     }),
                     pending: true,
+                    requested_at: None,
                 }
             }))
         });

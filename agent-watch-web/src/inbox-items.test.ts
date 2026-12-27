@@ -78,44 +78,61 @@ it('lists the items of needs action sessions except Stopped', () => {
 })
 
 it('returns only inbox items newer than readAt', () => {
-  const owner = session(
-    'sample',
-    [
-      { kind: 'Question', since: '2030-01-01T09:59:59.000Z' },
-      { kind: 'Approve', since: '2030-01-01T10:00:01.000Z', requestId: 'new' },
-    ],
-    { readAt: '2030-01-01T10:00:00.000Z' },
-  )
+  const old: WaitingItem = {
+    kind: 'Question',
+    since: '2030-01-01T09:59:59.000Z',
+  }
+  const newer: WaitingItem = {
+    kind: 'Approve',
+    since: '2030-01-01T10:00:01.000Z',
+    requestId: 'new',
+  }
+  const owner = session('sample', [old, newer], {
+    readAt: '2030-01-01T10:00:00.000Z',
+  })
 
-  expect(
-    sessionUnopenedReplies(owner).map((reply) =>
-      reply.type === 'inbox-item'
-        ? [reply.type, reply.item.waiting.kind, reply.item.waiting.requestId]
-        : [reply.type],
-    ),
-  ).toEqual([['inbox-item', 'Approve', 'new']])
+  expect(sessionUnopenedReplies(owner)).toEqual([
+    {
+      type: 'inbox-item',
+      item: {
+        key: '["sample","Approve","new"]:0',
+        session: owner,
+        waiting: newer,
+      },
+    },
+  ])
 })
 
-it('returns stopped reply only when it is unread or paused without readAt', () => {
-  const cases = [
-    session('unread-action', [], { unread: true }),
-    session('paused-done', [], { category: 'done', isPaused: true }),
-    session('waiting-unread', [], { category: 'waiting', unread: true }),
-    session('read-paused', [], {
-      category: 'done',
-      isPaused: true,
-      readAt: '2030-01-01T10:00:00.000Z',
-    }),
-  ]
+const unreadAction = session('unread-action', [], { unread: true })
+const pausedDone = session('paused-done', [], {
+  category: 'done',
+  isPaused: true,
+})
+const waitingUnread = session('waiting-unread', [], {
+  category: 'waiting',
+  unread: true,
+})
+const readPaused = session('read-paused', [], {
+  category: 'done',
+  isPaused: true,
+  readAt: '2030-01-01T10:00:00.000Z',
+})
 
-  expect(
-    cases.flatMap((owner) =>
-      sessionUnopenedReplies(owner).map((reply) => [owner.id, reply.type]),
-    ),
-  ).toEqual([
-    ['unread-action', 'turn'],
-    ['paused-done', 'turn'],
-  ])
+it.each([
+  {
+    name: 'an unread needs action turn',
+    owner: unreadAction,
+    expected: [{ type: 'turn', session: unreadAction }],
+  },
+  {
+    name: 'a paused done turn without readAt',
+    owner: pausedDone,
+    expected: [{ type: 'turn', session: pausedDone }],
+  },
+  { name: 'a waiting turn', owner: waitingUnread, expected: [] },
+  { name: 'a paused turn that was read', owner: readPaused, expected: [] },
+])('returns unopened replies for $name', ({ owner, expected }) => {
+  expect(sessionUnopenedReplies(owner)).toEqual(expected)
 })
 
 it('keeps future-dated inbox items unopened after readAt', () => {
@@ -127,36 +144,95 @@ it('keeps future-dated inbox items unopened after readAt', () => {
     readAt: '2030-01-01T10:00:00.000Z',
   })
 
-  expect(sessionUnopenedReplies(owner).map((reply) => reply.type)).toEqual([
-    'inbox-item',
+  expect(sessionUnopenedReplies(owner)).toEqual([
+    {
+      type: 'inbox-item',
+      item: {
+        key: '["future-item","Merge","sample-org","service",12]',
+        session: owner,
+        waiting: {
+          kind: 'Merge',
+          since: '2035-01-01T00:00:00.000Z',
+          title: 'PR #12 Limit the retries',
+        },
+        pullRequest: {
+          ...pullRequest,
+          readyToMergeSince: '2035-01-01T00:00:00.000Z',
+        },
+      },
+    },
+  ])
+})
+
+it('uses a permission request time after readAt even when since is older', () => {
+  const waiting: WaitingItem = {
+    kind: 'Plan',
+    since: '2030-01-01T09:59:00.000Z',
+    requestedAt: '2030-01-01T10:02:00.000Z',
+    requestId: 'sample-request',
+  }
+  const owner = session('permission-after-read', [waiting], {
+    readAt: '2030-01-01T10:01:00.000Z',
+  })
+
+  expect(sessionUnopenedReplies(owner)).toEqual([
+    {
+      type: 'inbox-item',
+      item: {
+        key: '["permission-after-read","Plan","sample-request"]:0',
+        session: owner,
+        waiting,
+      },
+    },
   ])
 })
 
 it('gives every item its own key', () => {
   const approve: WaitingItem = { kind: 'Approve', since, tool: 'Bash' }
+  const owner = session('sample', [
+    { kind: 'Todo', since, seq: 1 },
+    { kind: 'Todo', since, seq: 2 },
+    { ...approve, requestId: 'sample-request' },
+    approve,
+    approve,
+    {
+      kind: 'Review',
+      since,
+      document: { id: 'sample-draft', kind: 'pr_draft', target: {} },
+    },
+  ])
 
-  expect(
-    listInboxItems([
-      session('sample', [
-        { kind: 'Todo', since, seq: 1 },
-        { kind: 'Todo', since, seq: 2 },
-        { ...approve, requestId: 'sample-request' },
-        approve,
-        approve,
-        {
-          kind: 'Review',
-          since,
-          document: { id: 'sample-draft', kind: 'pr_draft', target: {} },
-        },
-      ]),
-    ]).map(({ key }) => key),
-  ).toEqual([
-    '["sample","Todo",1]:0',
-    '["sample","Todo",2]:0',
-    '["sample","Approve","sample-request"]:0',
-    '["sample","Approve",null]:0',
-    '["sample","Approve",null]:1',
-    '["sample","Review","sample-draft"]:0',
+  expect(listInboxItems([owner])).toEqual([
+    {
+      key: '["sample","Todo",1]:0',
+      session: owner,
+      waiting: owner.waitingItems?.[0],
+    },
+    {
+      key: '["sample","Todo",2]:0',
+      session: owner,
+      waiting: owner.waitingItems?.[1],
+    },
+    {
+      key: '["sample","Approve","sample-request"]:0',
+      session: owner,
+      waiting: owner.waitingItems?.[2],
+    },
+    {
+      key: '["sample","Approve",null]:0',
+      session: owner,
+      waiting: owner.waitingItems?.[3],
+    },
+    {
+      key: '["sample","Approve",null]:1',
+      session: owner,
+      waiting: owner.waitingItems?.[4],
+    },
+    {
+      key: '["sample","Review","sample-draft"]:0',
+      session: owner,
+      waiting: owner.waitingItems?.[5],
+    },
   ])
 })
 

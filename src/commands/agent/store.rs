@@ -416,7 +416,7 @@ pub(crate) fn touch_session_in(sessions_dir: &Path, session_id: &str) -> Result<
     database::touch_session(sessions_dir, session_id)
 }
 
-/// Atomically marks a session as read if it has no read timestamp yet.
+/// Atomically marks an unread stopped session as read.
 /// Used by tmux focus hooks so revisiting a pane does not rewrite the timestamp.
 pub(crate) fn mark_session_read_in(
     sessions_dir: &Path,
@@ -424,7 +424,7 @@ pub(crate) fn mark_session_read_in(
     now: DateTime<Utc>,
 ) -> Result<()> {
     update_session_in(sessions_dir, session_id, |session| {
-        if session.read_at.is_some() {
+        if session.status != SessionStatus::Stopped || session.read_at.is_some() {
             return false;
         }
         session.read_at = Some(now);
@@ -433,7 +433,7 @@ pub(crate) fn mark_session_read_in(
 }
 
 /// Marks any non-ended session as read. Overwrites an existing timestamp because
-/// watch-web treats waiting items newer than `read_at` as unopened.
+/// watch-web compares each Inbox item's request time, or `since`, with `read_at`.
 pub(crate) fn mark_session_read_from_web_in(
     sessions_dir: &Path,
     session_id: &str,
@@ -3000,12 +3000,12 @@ mod tests {
         }
 
         #[rstest]
-        // Any unread state is marked read.
+        // Only an unread Stopped session is marked read.
         #[case::unread_stopped_marked(SessionStatus::Stopped, None, true)]
-        #[case::running_marked(SessionStatus::Running, None, true)]
-        #[case::waiting_input_marked(SessionStatus::WaitingInput, None, true)]
-        #[case::failed_marked(SessionStatus::Failed, None, true)]
-        #[case::paused_marked(SessionStatus::Paused, None, true)]
+        #[case::running_noop(SessionStatus::Running, None, false)]
+        #[case::waiting_input_noop(SessionStatus::WaitingInput, None, false)]
+        #[case::failed_noop(SessionStatus::Failed, None, false)]
+        #[case::paused_noop(SessionStatus::Paused, None, false)]
         // Existing timestamps are preserved.
         #[case::read_stopped_noop(
             SessionStatus::Stopped,
@@ -3017,9 +3017,8 @@ mod tests {
             Some(Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()),
             false,
         )]
-        // Tmux focus marks every state when it has no read timestamp.
-        #[case::ended_marked(SessionStatus::Ended, None, true)]
-        fn tmux_mark_read_only_sets_missing_timestamps(
+        #[case::ended_noop(SessionStatus::Ended, None, false)]
+        fn tmux_mark_read_marks_only_unread_stopped_sessions(
             temp_session_dir: TempSessionDir,
             #[case] status: SessionStatus,
             #[case] initial: Option<DateTime<Utc>>,

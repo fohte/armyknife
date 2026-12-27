@@ -1953,6 +1953,7 @@ mod tests {
                         "questions": [{"question": "Choose a fixture option."}],
                     }),
                     pending: false,
+                    requested_at: None,
                 }),
                 2,
                 vec!["sibling-session".to_owned(), "test-session".to_owned()],
@@ -2063,6 +2064,7 @@ mod tests {
                         "questions": [{"question": "Choose a fixture option."}],
                     }),
                     pending: false,
+                    requested_at: None,
                 }),
                 2,
                 vec!["sibling-session".to_owned(), "test-session".to_owned()],
@@ -2840,6 +2842,7 @@ mod tests {
                         "questions": [{"question": "Choose a fixture option."}]
                     }),
                     pending: false,
+                    requested_at: None,
                 }),
                 vec![
                     (
