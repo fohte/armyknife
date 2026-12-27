@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1302](https://github.com/fohte/armyknife/compare/v0.1.1301...v0.1.1302) (2026-12-27)
+
+
+### Dependencies
+
+* update rust crate tokio to v1.54.2 ([#3296](https://github.com/fohte/armyknife/issues/3296)) ([3edaf8a](https://github.com/fohte/armyknife/commit/3edaf8a16efbb77c739a6fed0d303dcc61e95cca))
+
 ## [0.1.1301](https://github.com/fohte/armyknife/compare/v0.1.1300...v0.1.1301) (2026-12-27)
 
 
