@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1305](https://github.com/fohte/armyknife/compare/v0.1.1304...v0.1.1305) (2026-12-27)
+
+
+### Bug Fixes
+
+* **watch-web:** keep Working after a failed wait ([#3369](https://github.com/fohte/armyknife/issues/3369)) ([a719346](https://github.com/fohte/armyknife/commit/a71934625cef31bfdcb8cc2eb14eb8e1e2967daa))
+
 ## [0.1.1304](https://github.com/fohte/armyknife/compare/v0.1.1303...v0.1.1304) (2026-12-27)
 
 
