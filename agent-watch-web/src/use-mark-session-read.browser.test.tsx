@@ -25,6 +25,19 @@ const session: Session = {
   pullRequest: null,
   waitingItems: [{ kind: 'Question', since: '2030-01-01T10:00:00.000Z' }],
 }
+const futureMergeSession: Session = {
+  ...session,
+  waitingItems: [],
+  pullRequests: [
+    {
+      number: 42,
+      state: 'Open',
+      owner: 'sample-org',
+      repo: 'service',
+      readyToMergeSince: '2035-01-01T00:00:00.000Z',
+    },
+  ],
+}
 
 function MarkReadProbe({ shown }: { shown: Session | undefined }) {
   useMarkSessionRead(shown)
@@ -110,31 +123,11 @@ it.each([
   {
     name: 'a future merge item',
     initialSession: {
-      ...session,
-      waitingItems: [],
-      pullRequests: [
-        {
-          number: 42,
-          state: 'Open',
-          owner: 'sample-org',
-          repo: 'service',
-          readyToMergeSince: '2035-01-01T00:00:00.000Z',
-        },
-      ],
+      ...futureMergeSession,
       updatedAt: '2034-12-31T23:00:00.000Z',
     },
     updatedSession: {
-      ...session,
-      waitingItems: [],
-      pullRequests: [
-        {
-          number: 42,
-          state: 'Open',
-          owner: 'sample-org',
-          repo: 'service',
-          readyToMergeSince: '2035-01-01T00:00:00.000Z',
-        },
-      ],
+      ...futureMergeSession,
       updatedAt: '2034-12-31T23:05:00.000Z',
     },
   },
@@ -204,26 +197,13 @@ it.each(['waiting', 'later'] as const)(
   },
 )
 
-it('sends again when a session is reopened before readAt updates', async () => {
+it('sends again for an unchanged Merge item after switching sessions', async () => {
   const fetchMock = vi
     .fn<typeof fetch>()
     .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
   vi.stubGlobal('fetch', fetchMock)
-  const futureMerge: Session = {
-    ...session,
-    waitingItems: [],
-    pullRequests: [
-      {
-        number: 42,
-        state: 'Open',
-        owner: 'sample-org',
-        repo: 'service',
-        readyToMergeSince: '2035-01-01T00:00:00.000Z',
-      },
-    ],
-  }
-  const sessionA = { ...futureMerge, id: 'session-a' }
-  const sessionB = { ...futureMerge, id: 'session-b' }
+  const sessionA = { ...futureMergeSession, id: 'session-a' }
+  const sessionB = { ...futureMergeSession, id: 'session-b' }
 
   render(sessionA)
   await vi.waitFor(() => {
@@ -244,6 +224,49 @@ it('sends again when a session is reopened before readAt updates', async () => {
     '/api/sessions/session-a/read',
   ])
 })
+
+it.each([
+  { reset: 'the session is absent' },
+  { reset: 'the page is hidden' },
+] as const)(
+  'sends again when $reset clears its attempt record',
+  async ({ reset }) => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
+    vi.stubGlobal('fetch', fetchMock)
+    const shownSession = { ...futureMergeSession, id: 'session-a' }
+
+    render(shownSession)
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    if (reset === 'the session is absent') {
+      render(undefined)
+      render(shownSession)
+    } else {
+      const visibility = vi.spyOn(document, 'visibilityState', 'get')
+      visibility.mockReturnValue('hidden')
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      visibility.mockReturnValue('visible')
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    }
+
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/sessions/session-a/read',
+      '/api/sessions/session-a/read',
+    ])
+  },
+)
 
 it('can mark the same Inbox item again after readAt is cleared', async () => {
   const fetchMock = vi
@@ -272,22 +295,8 @@ it('does not resend for a future inbox item when unread clears', async () => {
     .fn<typeof fetch>()
     .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
   vi.stubGlobal('fetch', fetchMock)
-  const mergeSession: Session = {
-    ...session,
-    waitingItems: [],
-    pullRequests: [
-      {
-        number: 42,
-        state: 'Open',
-        owner: 'sample-org',
-        repo: 'service',
-        readyToMergeSince: '2035-01-01T00:00:00.000Z',
-      },
-    ],
-  }
-
   render({
-    ...mergeSession,
+    ...futureMergeSession,
     unread: true,
     updatedAt: '2034-12-31T23:00:00.000Z',
   })
@@ -295,7 +304,7 @@ it('does not resend for a future inbox item when unread clears', async () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
   render({
-    ...mergeSession,
+    ...futureMergeSession,
     unread: false,
     readAt: '2034-12-31T23:30:00.000Z',
     updatedAt: '2034-12-31T23:00:00.000Z',
