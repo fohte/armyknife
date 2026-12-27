@@ -61,6 +61,7 @@ export function AppWorkspace({
   useMarkSessionRead(shownSession)
   useReplyNoticeObserver({
     loaded: state.loaded,
+    snapshotRevision: state.sessionsSnapshotRevision,
     sessions: state.sessions,
     shownSession,
     openSession: actions.openSessionFromNavigation,

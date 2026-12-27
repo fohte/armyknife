@@ -169,6 +169,7 @@ function WorkspaceProbe({
     inboxSessions: sessions,
     sessionRefreshRevisions: emptySessionRefreshRevisions,
     sessionsReceivedAt: 0,
+    sessionsSnapshotRevision: 0,
     loaded: true,
     error: null,
     inboxFilterQuery: '',

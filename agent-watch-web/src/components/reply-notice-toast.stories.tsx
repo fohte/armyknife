@@ -20,7 +20,7 @@ function entry(
     ...(kind === 'Review' ? { documentId: 'example-review-document' } : {}),
     sortAt: 1_800_000_000_000,
   }
-  return { notice, expiresAt: 1_800_000_008_000 }
+  return { notice }
 }
 
 const question = entry(

@@ -14,7 +14,6 @@ import {
   dismissAllReplyToasts,
   dismissReplyToast,
   emptyReplyToastState,
-  expireReplyToasts,
   reconcileReplyToasts,
   REPLY_TOAST_AUTO_DISMISS_MS,
   type ReplyNotice,
@@ -63,7 +62,6 @@ export function ReplyNoticeToastsProvider({
 
   const notify = useCallback((notices: readonly ReplyNotice[]) => {
     if (notices.length === 0) return
-    const now = Date.now()
     for (const notice of notices) {
       const sessionId = notice.sessionId
       const previous = timers.current.get(sessionId)
@@ -72,15 +70,12 @@ export function ReplyNoticeToastsProvider({
       const handle = setTimeout(() => {
         if (timers.current.get(sessionId)?.token !== token) return
         timers.current.delete(sessionId)
-        setState((current) => expireReplyToasts(current, Date.now()))
+        setState((current) => dismissReplyToast(current, sessionId))
       }, REPLY_TOAST_AUTO_DISMISS_MS)
       timers.current.set(sessionId, { handle, token })
     }
     setState((current) =>
-      notices.reduce(
-        (next, notice) => upsertReplyToast(next, notice, now),
-        current,
-      ),
+      notices.reduce((next, notice) => upsertReplyToast(next, notice), current),
     )
   }, [])
 

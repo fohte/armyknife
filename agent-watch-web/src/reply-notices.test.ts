@@ -4,7 +4,6 @@ import {
   dismissAllReplyToasts,
   dismissReplyToast,
   emptyReplyToastState,
-  expireReplyToasts,
   observeReplyNotices,
   reconcileReplyToasts,
   type ReplyNotice,
@@ -95,6 +94,41 @@ it('uses the first snapshot after returning to the page as a baseline', () => {
       [session('sample-session', [question(1)])],
       null,
       true,
+    ),
+  ).toEqual({
+    snapshot: new Map([
+      [
+        'sample-session',
+        new Set(['inbox-item:["sample-session","Question",1]:0']),
+      ],
+    ]),
+    activeReplyIds: new Map([
+      [
+        'sample-session',
+        new Set(['inbox-item:["sample-session","Question",1]:0']),
+      ],
+    ]),
+    newNotices: [],
+  })
+})
+
+it('does not notify an item that returns from Later', () => {
+  const first = observeReplyNotices(
+    null,
+    [session('sample-session', [question(1)])],
+    null,
+  ).snapshot
+  const later = observeReplyNotices(
+    first,
+    [session('sample-session', [], { category: 'later' })],
+    null,
+  ).snapshot
+
+  expect(
+    observeReplyNotices(
+      later,
+      [session('sample-session', [question(1)])],
+      null,
     ),
   ).toEqual({
     snapshot: new Map([
@@ -422,7 +456,6 @@ it.each([
             'sample-session',
             'inbox-item:["sample-session","Question",1]:0',
           ),
-          expiresAt: 9_000,
         },
       ],
       grouped: false,
@@ -449,21 +482,17 @@ it('groups the third overlapping session in newest-first order', () => {
   const second = notice('second-session')
   const third = notice('third-session')
   const grouped = [first, second, third].reduce(
-    (state, current, index) => upsertReplyToast(state, current, index * 100),
+    (state, current) => upsertReplyToast(state, current),
     emptyReplyToastState,
   )
 
   expect(grouped).toEqual({
-    entries: [
-      { notice: third, expiresAt: 8_200 },
-      { notice: second, expiresAt: 8_100 },
-      { notice: first, expiresAt: 8_000 },
-    ],
+    entries: [{ notice: third }, { notice: second }, { notice: first }],
     grouped: true,
   })
 })
 
-it('refreshes a replaced row and keeps the grouped toast until its final row expires', () => {
+it('refreshes a replaced row and keeps grouped mode after rows are removed', () => {
   const first = notice('first-session')
   const second = notice('second-session')
   const third = notice('third-session')
@@ -472,15 +501,14 @@ it('refreshes a replaced row and keeps the grouped toast until its final row exp
     kind: 'Review',
   }
   const grouped = [first, second, third].reduce(
-    (state, current, index) => upsertReplyToast(state, current, index * 100),
+    (state, current) => upsertReplyToast(state, current),
     emptyReplyToastState,
   )
-  const refreshed = upsertReplyToast(grouped, replacement, 1_000)
+  const refreshed = upsertReplyToast(grouped, replacement)
   const afterDismiss = dismissReplyToast(refreshed, 'third-session')
-  const afterExpiry = expireReplyToasts(afterDismiss, 8_100)
 
-  expect(afterExpiry).toEqual({
-    entries: [{ notice: replacement, expiresAt: 9_000 }],
+  expect(afterDismiss).toEqual({
+    entries: [{ notice: replacement }, { notice: first }],
     grouped: true,
   })
 })
@@ -490,7 +518,7 @@ it('removes only inactive rows from a grouped reply toast', () => {
   const second = notice('second-session')
   const third = notice('third-session')
   const grouped = [first, second, third].reduce(
-    (state, current, index) => upsertReplyToast(state, current, index * 100),
+    (state, current) => upsertReplyToast(state, current),
     emptyReplyToastState,
   )
 
@@ -504,10 +532,7 @@ it('removes only inactive rows from a grouped reply toast', () => {
       ]),
     ),
   ).toEqual({
-    entries: [
-      { notice: third, expiresAt: 8_200 },
-      { notice: first, expiresAt: 8_000 },
-    ],
+    entries: [{ notice: third }, { notice: first }],
     grouped: true,
   })
 })
@@ -518,7 +543,7 @@ it('resets grouped mode after every row is removed', () => {
     notice('second-session'),
     notice('third-session'),
   ].reduce(
-    (state, current, index) => upsertReplyToast(state, current, index * 100),
+    (state, current) => upsertReplyToast(state, current),
     emptyReplyToastState,
   )
 
@@ -539,7 +564,7 @@ it('dismisses all rows in the grouped reply toast', () => {
     notice('second-session'),
     notice('third-session'),
   ].reduce(
-    (state, current, index) => upsertReplyToast(state, current, index * 100),
+    (state, current) => upsertReplyToast(state, current),
     emptyReplyToastState,
   )
 

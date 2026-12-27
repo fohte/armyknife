@@ -21,6 +21,7 @@ type UseAppSessionFeedOptions = {
   ) => void
   setSessions: Dispatch<SetStateAction<Session[]>>
   setSessionsReceivedAt: Dispatch<SetStateAction<number>>
+  setSessionsSnapshotRevision: Dispatch<SetStateAction<number>>
   setLoaded: Dispatch<SetStateAction<boolean>>
   setError: (error: string | null) => void
   setAvailableVersion: Dispatch<SetStateAction<string | null>>
@@ -36,6 +37,7 @@ export function useAppSessionFeed({
   recordSessionChanges,
   setSessions,
   setSessionsReceivedAt,
+  setSessionsSnapshotRevision,
   setLoaded,
   setError,
   setAvailableVersion,
@@ -81,6 +83,7 @@ export function useAppSessionFeed({
           )
           recordSessionChanges(changedSessionIds, changedSessions)
           setSessionsReceivedAt(receivedAt)
+          setSessionsSnapshotRevision((revision) => revision + 1)
           setLoaded(true)
         },
         setError,
@@ -109,6 +112,7 @@ export function useAppSessionFeed({
       setLoaded,
       setSessions,
       setSessionsReceivedAt,
+      setSessionsSnapshotRevision,
     ],
   )
 }

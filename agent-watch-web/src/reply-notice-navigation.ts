@@ -1,15 +1,14 @@
+import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
 import type { SessionTabReference } from '#components/session-view-tabs'
 import type { ReplyNotice } from '#reply-notices'
 import type { Session } from '#types'
 
 function hasCritTab(session: Session) {
   return (
+    getPendingCritReviewUrl(session) !== null ||
     (session.webUis ?? []).some(
       (webUi) => webUi.name === 'crit' && webUi.url.trim() !== '',
-    ) ||
-    (session.isWaitingForCritReview === true &&
-      session.critUrl != null &&
-      session.critUrl.trim() !== '')
+    )
   )
 }
 

@@ -55,6 +55,18 @@ export function sessionUnopenedReplies(session: Session): UnopenedReply[] {
   return []
 }
 
+export function sessionKnownInboxItemKeys(session: Session): string[] {
+  if (session.isEnded === true) return []
+
+  const items = [
+    ...sessionInboxItems(session),
+    ...keyedItems(session, session.waitingItems ?? []),
+    ...keyedItems(session, session.unlistedWaitingItems ?? []),
+    ...mergeInboxItems({ ...session, category: 'waiting' }),
+  ]
+  return [...new Set(items.map(({ key }) => key))]
+}
+
 function buildInboxItems(session: Session): InboxItem[] {
   if (session.isEnded === true) return []
   return [...waitingInboxItems(session), ...mergeInboxItems(session)]

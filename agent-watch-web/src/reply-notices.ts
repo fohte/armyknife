@@ -2,6 +2,7 @@ import {
   inboxItemTitle,
   inboxItemWaitingSince,
   inboxKindLabel,
+  sessionKnownInboxItemKeys,
   sessionUnopenedReplies,
 } from '#inbox-items'
 import type { Session } from '#types'
@@ -28,7 +29,6 @@ export type ReplyNoticeObservation = {
 
 export type ReplyToastEntry = {
   notice: ReplyNotice
-  expiresAt: number
 }
 
 export type ReplyToastState = {
@@ -96,7 +96,13 @@ export function observeReplyNotices(
 
   for (const session of sessions) {
     const replies = sessionUnopenedReplies(session)
-    const replyIds = new Set(replies.map((reply) => replyId(session, reply)))
+    const replyIds = new Set([
+      ...sessionKnownInboxItemKeys(session).map((key) => `inbox-item:${key}`),
+      ...replies.map((reply) => replyId(session, reply)),
+    ])
+    for (const previousId of previous?.get(session.id) ?? []) {
+      if (previousId.startsWith('inbox-item:')) replyIds.add(previousId)
+    }
     snapshot.set(session.id, replyIds)
 
     if (
@@ -107,7 +113,10 @@ export function observeReplyNotices(
       continue
     }
 
-    activeReplyIds.set(session.id, replyIds)
+    activeReplyIds.set(
+      session.id,
+      new Set(replies.map((reply) => replyId(session, reply))),
+    )
     const previousReplyIds = previous?.get(session.id)
     for (const reply of replies) {
       const id = replyId(session, reply)
@@ -135,13 +144,9 @@ export function observeReplyNotices(
 export function upsertReplyToast(
   state: ReplyToastState,
   notice: ReplyNotice,
-  now: number,
 ): ReplyToastState {
   const entries = [
-    {
-      notice,
-      expiresAt: now + REPLY_TOAST_AUTO_DISMISS_MS,
-    },
+    { notice },
     ...state.entries.filter(
       ({ notice: current }) => current.sessionId !== notice.sessionId,
     ),
@@ -178,14 +183,4 @@ export function dismissReplyToast(
 
 export function dismissAllReplyToasts(state: ReplyToastState): ReplyToastState {
   return state.entries.length === 0 ? state : emptyReplyToastState
-}
-
-export function expireReplyToasts(
-  state: ReplyToastState,
-  now: number,
-): ReplyToastState {
-  const entries = state.entries.filter(({ expiresAt }) => expiresAt > now)
-  return entries.length === 0
-    ? emptyReplyToastState
-    : { entries, grouped: state.grouped }
 }

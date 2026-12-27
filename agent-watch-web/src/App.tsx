@@ -90,6 +90,7 @@ function AppContent() {
     window.dispatchEvent(new Event('review-documents-changed'))
   }, [])
   const [sessionsReceivedAt, setSessionsReceivedAt] = useState(() => Date.now())
+  const [sessionsSnapshotRevision, setSessionsSnapshotRevision] = useState(0)
   const {
     selectedId,
     messageId,
@@ -320,6 +321,7 @@ function AppContent() {
     recordSessionChanges,
     setSessions,
     setSessionsReceivedAt,
+    setSessionsSnapshotRevision,
     setLoaded,
     setError,
     setAvailableVersion,
@@ -397,6 +399,7 @@ function AppContent() {
             inboxSessions,
             sessionRefreshRevisions: sessionRevisions,
             sessionsReceivedAt,
+            sessionsSnapshotRevision,
             loaded,
             error,
             inboxFilterQuery,

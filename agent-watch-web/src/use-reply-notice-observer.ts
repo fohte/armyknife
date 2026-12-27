@@ -13,6 +13,7 @@ import type { Session } from '#types'
 
 type UseReplyNoticeObserverOptions = {
   loaded: boolean
+  snapshotRevision: number
   sessions: readonly Session[]
   shownSession: Session | undefined
   openSession: (sessionId: string) => void
@@ -21,6 +22,7 @@ type UseReplyNoticeObserverOptions = {
 
 export function useReplyNoticeObserver({
   loaded,
+  snapshotRevision,
   sessions,
   shownSession,
   openSession,
@@ -31,14 +33,20 @@ export function useReplyNoticeObserver({
   const notify = toasts?.notify
   const registerOpenHandler = toasts?.registerOpenHandler
   const previous = useRef<ReplyNoticeSnapshot | null>(null)
-  const suppressNextSnapshot = useRef(true)
+  const snapshotRevisionRef = useRef(snapshotRevision)
+  snapshotRevisionRef.current = snapshotRevision
+  const processedSnapshotRevision = useRef<number | null>(null)
+  const hasBaseline = useRef(false)
+  const resumeBaselineAfterRevision = useRef<number | null>(null)
 
   useEffect(
     () =>
       subscribeToPageVisibility(
         typeof document === 'undefined' ? undefined : document,
-        () => {
-          suppressNextSnapshot.current = true
+        (visible) => {
+          if (visible) {
+            resumeBaselineAfterRevision.current = snapshotRevisionRef.current
+          }
         },
       ),
     [],
@@ -47,17 +55,25 @@ export function useReplyNoticeObserver({
   useEffect(() => {
     if (!loaded || reconcile === undefined || notify === undefined) return
 
+    const isNewSnapshot = processedSnapshotRevision.current !== snapshotRevision
+    const isResumeSnapshot =
+      resumeBaselineAfterRevision.current !== null &&
+      snapshotRevision > resumeBaselineAfterRevision.current
     const observation = observeReplyNotices(
       previous.current,
       sessions,
       shownSession?.id ?? null,
-      suppressNextSnapshot.current,
+      !hasBaseline.current || !isNewSnapshot || isResumeSnapshot,
     )
-    previous.current = observation.snapshot
-    suppressNextSnapshot.current = false
+    if (isNewSnapshot) {
+      processedSnapshotRevision.current = snapshotRevision
+      previous.current = observation.snapshot
+      hasBaseline.current = true
+      if (isResumeSnapshot) resumeBaselineAfterRevision.current = null
+    }
     reconcile(observation.activeReplyIds)
     notify(observation.newNotices)
-  }, [loaded, sessions, shownSession?.id, reconcile, notify])
+  }, [loaded, sessions, snapshotRevision, shownSession?.id, reconcile, notify])
 
   const openNotice = useCallback(
     (notice: ReplyNotice) => {
