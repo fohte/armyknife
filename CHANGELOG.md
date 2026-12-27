@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1297](https://github.com/fohte/armyknife/compare/v0.1.1296...v0.1.1297) (2026-12-27)
+
+
+### Bug Fixes
+
+* **watch-web:** clarify to-do and stopped copy ([#3347](https://github.com/fohte/armyknife/issues/3347)) ([99860f7](https://github.com/fohte/armyknife/commit/99860f75e77e5e568000ad54bbe118c8c5c33d50))
+
 ## [0.1.1296](https://github.com/fohte/armyknife/compare/v0.1.1295...v0.1.1296) (2026-12-27)
 
 
