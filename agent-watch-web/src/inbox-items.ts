@@ -59,7 +59,7 @@ export function sessionHasUnopenedTurn(session: Session) {
   )
 }
 
-export function isStarredSessionNotShown(
+function isStarredSessionNotShown(
   session: Session,
   shownSession: Session | undefined,
 ) {
