@@ -630,6 +630,8 @@ mod tests {
             Ok(())
         }
 
+        fn sync_read_status(&self, _pane_id: &str, _sessions_dir: &Path) {}
+
         fn close_session<'a>(
             &'a self,
             _session: &'a Session,

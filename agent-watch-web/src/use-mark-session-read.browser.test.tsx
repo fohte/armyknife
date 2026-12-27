@@ -101,6 +101,94 @@ it('sends another mark-read when a new reply appears while the conversation stay
   ])
 })
 
+it('marks a new stopped turn read when its existing inbox item stays the same', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
+  vi.stubGlobal('fetch', fetchMock)
+
+  render({ ...session, updatedAt: '2030-01-01T09:00:00.000Z' })
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+  render({
+    ...session,
+    unread: true,
+    updatedAt: '2030-01-01T10:03:00.000Z',
+  })
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    '/api/sessions/sample-session/read',
+    '/api/sessions/sample-session/read',
+  ])
+})
+
+it('does not resend for a future inbox item when unread clears', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
+  vi.stubGlobal('fetch', fetchMock)
+  const mergeSession: Session = {
+    ...session,
+    waitingItems: [],
+    pullRequests: [
+      {
+        number: 42,
+        state: 'Open',
+        owner: 'sample-org',
+        repo: 'service',
+        readyToMergeSince: '2035-01-01T00:00:00.000Z',
+      },
+    ],
+  }
+
+  render({
+    ...mergeSession,
+    unread: true,
+    updatedAt: '2034-12-31T23:00:00.000Z',
+  })
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+  render({
+    ...mergeSession,
+    unread: false,
+    readAt: '2034-12-31T23:30:00.000Z',
+    updatedAt: '2034-12-31T23:00:00.000Z',
+  })
+
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    '/api/sessions/sample-session/read',
+  ])
+})
+
+it('retries a failed mark-read when the conversation is shown again', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  vi.stubGlobal('fetch', fetchMock)
+
+  render(session)
+  await vi.waitFor(() => {
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+  render(undefined)
+  render(session)
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    '/api/sessions/sample-session/read',
+    '/api/sessions/sample-session/read',
+  ])
+})
+
 it('waits to mark a shown reply read until the page is visible', async () => {
   const visibility = vi.spyOn(document, 'visibilityState', 'get')
   visibility.mockReturnValue('hidden')

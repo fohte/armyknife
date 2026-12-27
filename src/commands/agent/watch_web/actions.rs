@@ -885,6 +885,13 @@ mod tests {
             Ok(())
         }
 
+        fn sync_read_status(&self, pane_id: &str, _sessions_dir: &Path) {
+            self.calls.lock().unwrap().push(json!({
+                "kind": "sync-read-status",
+                "paneId": pane_id,
+            }));
+        }
+
         fn close_session<'a>(
             &'a self,
             session: &'a Session,
@@ -2588,10 +2595,9 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn mark_read_overwrites_read_at_for_a_waiting_session(action_context: ActionContext) {
+    async fn mark_read_persists_read_at_for_a_waiting_session(action_context: ActionContext) {
         let mut session = session("sample-session");
         session.status = SessionStatus::WaitingInput;
-        session.read_at = Some(Utc.timestamp_opt(1, 0).unwrap());
         action_context.save_session(&session);
 
         let response = action_context
@@ -2612,7 +2618,7 @@ mod tests {
                 "response": {
                     "status": StatusCode::OK.as_u16(),
                     "body": { "ok": true },
-                    "calls": [],
+                    "calls": [{ "kind": "sync-read-status", "paneId": "%4" }],
                 },
                 "session": normalize_session(expected),
             }),

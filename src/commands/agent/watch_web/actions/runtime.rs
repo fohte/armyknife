@@ -13,6 +13,7 @@ use super::codex_rush::CodexDeliveries;
 use super::resume::{RetryResumeError, RetryResumeOutcome};
 use crate::commands::agent::claude_registry::TurnStatus;
 use crate::commands::agent::codex_steer::RunningTurn;
+use crate::commands::agent::tmux_sync::{LiveTmuxStatusSyncer, TmuxStatusSyncer};
 use crate::shared::config::Config;
 
 pub(in crate::commands::agent::watch_web) trait ActionRuntime:
@@ -57,6 +58,7 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
     fn claude_turn_status(&self, session_id: &str) -> Option<TurnStatus>;
     fn interrupt_codex(&self, thread_id: &str) -> Result<()>;
     fn focus(&self, tmux_info: &TmuxInfo) -> Result<()>;
+    fn sync_read_status(&self, pane_id: &str, sessions_dir: &Path);
     fn close_session<'a>(
         &'a self,
         session: &'a Session,
@@ -314,6 +316,10 @@ impl ActionRuntime for LiveActionRuntime {
             &tmux_info.pane_id,
         )
         .map_err(anyhow::Error::from)
+    }
+
+    fn sync_read_status(&self, pane_id: &str, sessions_dir: &Path) {
+        LiveTmuxStatusSyncer.sync(Some(pane_id), None, None, None, sessions_dir);
     }
 
     fn close_session<'a>(

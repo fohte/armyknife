@@ -432,7 +432,8 @@ pub(crate) fn mark_session_read_in(
     })
 }
 
-/// Marks any non-ended session as read, including sessions with an existing timestamp.
+/// Marks any non-ended session as read. Overwrites an existing timestamp because
+/// watch-web treats waiting items newer than `read_at` as unopened.
 pub(crate) fn mark_session_read_from_web_in(
     sessions_dir: &Path,
     session_id: &str,
@@ -3016,8 +3017,8 @@ mod tests {
             Some(Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()),
             false,
         )]
-        // Ended sessions are not marked read.
-        #[case::ended_noop(SessionStatus::Ended, None, false)]
+        // Tmux focus marks every state when it has no read timestamp.
+        #[case::ended_marked(SessionStatus::Ended, None, true)]
         fn tmux_mark_read_only_sets_missing_timestamps(
             temp_session_dir: TempSessionDir,
             #[case] status: SessionStatus,

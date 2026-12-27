@@ -1,23 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { sessionUnopenedReplies } from '#inbox-items'
+import { isOkResponse } from '#queued-prompt-http'
 import { requestPostJson } from '#session-operation-http'
 import { isPageVisible, subscribeToPageVisibility } from '#session-visibility'
 import type { Session } from '#types'
 
-function isSuccess(value: unknown): value is { ok: true } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'ok' in value &&
-    value.ok === true
-  )
-}
-
 function replyKey(reply: ReturnType<typeof sessionUnopenedReplies>[number]) {
-  return reply.type === 'inbox-item'
-    ? `item:${reply.item.key}:${reply.item.waiting.since}`
-    : `turn:${reply.session.updatedAt ?? ''}`
+  if (reply.type === 'turn') return `turn:${reply.session.updatedAt ?? ''}`
+
+  return `item:${reply.item.key}:${reply.item.waiting.since}:${reply.item.session.updatedAt ?? ''}`
 }
 
 export function useMarkSessionRead(session: Session | undefined) {
@@ -41,17 +33,22 @@ export function useMarkSessionRead(session: Session | undefined) {
     const replies = sessionUnopenedReplies(session)
     if (replies.length === 0) return
     const attempted = attemptedReplies.current.get(session.id) ?? new Set()
-    const hasNewReply = replies.some((reply) => !attempted.has(replyKey(reply)))
-    for (const reply of replies) attempted.add(replyKey(reply))
+    const newReplyKeys = replies
+      .map(replyKey)
+      .filter((key) => !attempted.has(key))
+    if (newReplyKeys.length === 0) return
+    for (const key of newReplyKeys) attempted.add(key)
     attemptedReplies.current.set(session.id, attempted)
-    if (!hasNewReply) return
 
     void requestPostJson(
       `/api/sessions/${encodeURIComponent(session.id)}/read`,
-      isSuccess,
+      isOkResponse,
     ).match(
       () => undefined,
-      () => undefined,
+      (error) => {
+        console.warn('Failed to mark session read', error)
+        for (const key of newReplyKeys) attempted.delete(key)
+      },
     )
   }, [pageVisible, session])
 }

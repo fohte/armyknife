@@ -6584,6 +6584,13 @@ mod tests {
         r#"{"tool_name":"ExitPlanMode"}"#,
         ReadAt::Unread
     )]
+    #[case::permission_notification_starts_new_wait(
+        Some(SessionStatus::Running),
+        true,
+        HookEvent::Notification,
+        r#"{"notification_type":"permission_prompt"}"#,
+        ReadAt::Unread
+    )]
     #[case::failed_turn_clears_read_at(
         Some(SessionStatus::Running),
         true,
@@ -6742,6 +6749,36 @@ mod tests {
             &SideEffects::none(),
         )
         .expect("duplicate permission notification should succeed");
+
+        let read_at = store::load_session_from(sessions_dir, "read-sess")
+            .expect("load")
+            .expect("session exists")
+            .read_at;
+        assert_eq!(read_at, Some(earlier));
+    }
+
+    #[test]
+    fn repeated_permission_request_keeps_read_at() {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let sessions_dir = temp_dir.path();
+        let earlier = Utc::now() - chrono::TimeDelta::hours(1);
+        save_test_session(sessions_dir, "read-sess", |session| {
+            session.status = SessionStatus::WaitingInput;
+            session.read_at = Some(earlier);
+            session.pending_permission_agent_ids = set_of(&[MAIN_THREAD_AGENT_KEY]);
+        });
+        let mut input = create_test_input(None);
+        input.session_id = "read-sess".to_string();
+        input.cwd = PathBuf::from("/tmp/test");
+        input.tool_name = Some("Bash".to_string());
+
+        process_hook_event_without_instruction(
+            HookEvent::PermissionRequest,
+            input,
+            sessions_dir,
+            &SideEffects::none(),
+        )
+        .expect("repeated permission request should succeed");
 
         let read_at = store::load_session_from(sessions_dir, "read-sess")
             .expect("load")
