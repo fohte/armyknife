@@ -7,6 +7,7 @@ export function closesWithoutAsking(
 ) {
   return (
     session.category === 'done' &&
+    (session.todoLaterCount ?? 0) === 0 &&
     !sessions.some((candidate) => isLivingDirectChildOf(candidate, session.id))
   )
 }

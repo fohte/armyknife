@@ -9,7 +9,9 @@ import { groupRunningWork } from '#components/conversation-status-band-state'
 import { SessionStateLabel } from '#components/session-state-label'
 import {
   countRunningTasks,
+  doneTodosSetAsideForLater,
   getSessionCloseCopy,
+  hasDoneTodosSetAsideForLater,
   isStoppedOnBackgroundTasks,
   isWaitingForTodos,
   waitingTodos,
@@ -160,7 +162,10 @@ export function SessionCloseConfirmation({
       ? countRunningTasks(session)
       : tasks.length
   const copy = getSessionCloseCopy(session, runningCount)
-  const todos = waitingTodos(session)
+  const showsDoneTodos = hasDoneTodosSetAsideForLater(session)
+  const todos = showsDoneTodos
+    ? doneTodosSetAsideForLater(session)
+    : waitingTodos(session)
   const showsWaitingTodos = isWaitingForTodos(session)
   const [closeChildren, setCloseChildren] = useState<boolean | null>(null)
 
@@ -183,7 +188,7 @@ export function SessionCloseConfirmation({
         <SessionStateLabel session={session} showWorkingElapsedTime />
         <strong title={session.title}>{session.title}</strong>
       </div>
-      {showsWaitingTodos ? (
+      {showsWaitingTodos || showsDoneTodos ? (
         <div
           aria-label="To-dos"
           className="session-close-confirmation-running session-close-confirmation-todos"
