@@ -102,6 +102,48 @@ const closeAllDone = 'Close all done: Close every done session'
 
 it.each([
   {
+    name: 'a session waiting on a to-do',
+    list: [
+      {
+        ...session(
+          'todo-session',
+          'Review checklist',
+          'needs_action',
+          null,
+          'docs',
+        ),
+        kind: 'Todo',
+      },
+    ],
+    openSessionId: 'todo-session',
+    query: '>close',
+    expected: [
+      'Close this session: Review checklist · To-do · Asks before closing',
+      closeAllDone,
+    ],
+  },
+  {
+    name: 'a stopped session',
+    list: [
+      {
+        ...session(
+          'stopped-session',
+          'Inspect service logs',
+          'needs_action',
+          null,
+          'docs',
+        ),
+        kind: 'Stopped',
+      },
+    ],
+    openSessionId: 'stopped-session',
+    query: '>close',
+    expected: [
+      'Close this session: Inspect service logs · Stopped · Asks before closing',
+      closeAllDone,
+    ],
+  },
+  {
     name: 'a session that needs an answer',
     list: sessions,
     openSessionId: 'session-a',

@@ -6,6 +6,14 @@
   font-size: 12px;
 }
 
+.restart-session-confirmation > h2 {
+  order: -2;
+}
+
+.restart-session-confirmation > .restart-session-confirmation-session {
+  order: -1;
+}
+
 .confirm-dialog--mobile .restart-session-confirmation-session {
   font-size: 13px;
 }

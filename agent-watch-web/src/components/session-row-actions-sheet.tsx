@@ -5,8 +5,7 @@ import { Button } from '@fohte/ui/button'
 import { X } from 'lucide-react'
 
 import { MobileSheet } from '#components/mobile-sheet'
-import { getSessionCloseState } from '#session-close-copy'
-import { sessionRowStatusClassName } from '#session-row-status'
+import { SessionStateLabel } from '#components/session-state-label'
 import type { Session } from '#types'
 
 type SessionRowActionsSheetProps = {
@@ -20,8 +19,6 @@ export function SessionRowActionsSheet({
   onCloseSession,
   onCancel,
 }: SessionRowActionsSheetProps) {
-  const state = getSessionCloseState(session)
-
   return (
     <MobileSheet
       className="session-row-actions-sheet"
@@ -29,12 +26,7 @@ export function SessionRowActionsSheet({
       onClose={onCancel}
     >
       <div className="session-row-actions-heading">
-        <span
-          className={`${sessionRowStatusClassName(session)} session-row-status--confirmation`}
-        >
-          <span aria-hidden="true" className="session-row-status-mark" />
-          <span>{state}</span>
-        </span>
+        <SessionStateLabel session={session} />
         <strong title={session.title}>{session.title}</strong>
       </div>
       <div

@@ -82,6 +82,22 @@ it.each<{
     close: 'Close session…',
   },
   {
+    name: 'a session waiting on a to-do',
+    change: { kind: 'Todo' },
+    state: 'To-do',
+    color: yellow,
+    radius: square,
+    close: 'Close session…',
+  },
+  {
+    name: 'a stopped session',
+    change: { kind: 'Stopped' },
+    state: 'Stopped',
+    color: yellow,
+    radius: square,
+    close: 'Close session…',
+  },
+  {
     name: 'a failed session',
     change: { kind: 'Error' },
     state: 'Error',
@@ -109,14 +125,6 @@ it.each<{
     radius: '50%',
     close: 'Close session…',
   },
-  {
-    name: 'a Done session',
-    change: { category: 'done', kind: null },
-    state: 'Done',
-    color: 'rgb(113, 113, 122)',
-    radius: square,
-    close: 'Close',
-  },
 ])(
   'heads the sheet with the state of $name',
   ({ change, state, color, radius, close }) => {
@@ -141,6 +149,25 @@ it.each<{
     })
   },
 )
+
+it('uses the Done check and its separate muted label color', () => {
+  render({ ...session, category: 'done', kind: null })
+
+  const check = container.querySelector('.session-row-status-check')
+  const label = container.querySelector('.session-row-status > span:last-child')
+  const snapshot = () => ({
+    check: check?.textContent,
+    checkColor: check === null ? null : getComputedStyle(check).color,
+    label: label?.textContent,
+    labelColor: label === null ? null : getComputedStyle(label).color,
+  })
+  expect(snapshot()).toEqual({
+    check: '✓',
+    checkColor: 'rgb(113, 113, 122)',
+    label: 'Done',
+    labelColor: 'rgb(161, 161, 170)',
+  })
+})
 
 it('keeps its button sizes inside the shell and clears the bottom edge', () => {
   render(session)

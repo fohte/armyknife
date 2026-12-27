@@ -16,11 +16,6 @@
   gap: 8px;
 }
 
-.session-close-confirmation-session > span {
-  flex: none;
-  color: var(--aw-text-secondary);
-}
-
 .session-close-confirmation-session > strong {
   min-width: 0;
   overflow: hidden;
@@ -90,21 +85,16 @@
   font-size: 11.5px;
 }
 
-/* With a list or the still-working sentence, the session line sits under the title. */
-.session-close-confirmation:has(
-    > .session-close-confirmation-running,
-    > .session-close-confirmation-still-working
-  )
-  > h2 {
+.session-close-confirmation > h2 {
   order: -2;
 }
 
-.session-close-confirmation:has(
-    > .session-close-confirmation-running,
-    > .session-close-confirmation-still-working
-  )
-  > .session-close-confirmation-session {
+.session-close-confirmation > .session-close-confirmation-session {
   order: -1;
+}
+
+.confirm-dialog-backdrop--mobile .session-close-confirmation-session {
+  font-size: 13px;
 }
 
 .session-close-confirmation-running {

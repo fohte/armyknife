@@ -25,7 +25,7 @@ it.each([
   ['needs_action', 'Error', exclamation, error, 'Error'],
   ['needs_action', 'Stopped', sessionBubbleIcon, gray, 'Stopped'],
   ['later', null, sessionBubbleIcon, gray, 'Stopped'],
-  ['needs_action', 'Todo', sessionBubbleIcon, gray, 'Todo'],
+  ['needs_action', 'Todo', sessionBubbleIcon, gray, 'To-do'],
   ['waiting', 'Question', sessionBubbleIcon, gray, 'Waiting'],
   ['done', null, sessionBubbleIcon, gray, 'Done'],
 ])('shows %s session of kind %s', (category, kind, icon, color, label) => {

@@ -1,7 +1,7 @@
+import { sessionActionStatusLabel } from '#session-row-status'
 import type { Session } from '#types'
 
 export type SessionCloseCopy = {
-  state: string
   title: string
   description: string
   confirmLabel: string
@@ -20,9 +20,7 @@ export function countRunningTasks(session: Session) {
 }
 
 export function getSessionCloseState(session: Session) {
-  return session.category === 'done'
-    ? 'Done'
-    : getSessionCloseCopy(session).state
+  return sessionActionStatusLabel(session)
 }
 
 export function getSessionCloseCopy(
@@ -31,10 +29,8 @@ export function getSessionCloseCopy(
 ): SessionCloseCopy {
   // Closing also stops the background tasks a waiting session left running.
   const isWaitingWithBackgroundTasks = isStoppedOnBackgroundTasks(session)
-
   if (isWaitingWithBackgroundTasks && session.canOpenInTerminal !== false) {
     return {
-      state: 'Waiting',
       title: 'Stop and close this session?',
       description:
         runningCount === 1
@@ -48,7 +44,6 @@ export function getSessionCloseCopy(
     const hasNoTerminalPane = session.canOpenInTerminal === false
 
     return {
-      state: isWaitingWithBackgroundTasks ? 'Waiting' : 'Working',
       title: hasNoTerminalPane
         ? 'Close without stopping the work?'
         : 'Stop and close this session?',
@@ -61,7 +56,6 @@ export function getSessionCloseCopy(
 
   if (session.category === 'later') {
     return {
-      state: 'Later',
       title: 'Close this session?',
       description:
         'You set it aside for later. Closing ends the session, and it leaves Later.',
@@ -72,7 +66,6 @@ export function getSessionCloseCopy(
   switch (session.kind) {
     case 'Question':
       return {
-        state: 'Question',
         title: 'Close without answering?',
         description:
           'It is waiting for your answer to a question. Closing ends the session, and the question stays unanswered.',
@@ -80,7 +73,6 @@ export function getSessionCloseCopy(
       }
     case 'Proposal':
       return {
-        state: 'Proposal',
         title: 'Close without choosing?',
         description:
           'It is waiting for you to choose a proposal. Closing ends the session.',
@@ -88,7 +80,6 @@ export function getSessionCloseCopy(
       }
     case 'Approve':
       return {
-        state: 'Approve',
         title: 'Close without allowing?',
         description:
           'It is waiting for permission to run a command. Closing ends the session without running it.',
@@ -96,7 +87,6 @@ export function getSessionCloseCopy(
       }
     case 'Review':
       return {
-        state: 'Review',
         title: 'Close before reviewing?',
         description:
           'It is waiting for your review. Closing ends the session; the pull request stays open.',
@@ -104,7 +94,6 @@ export function getSessionCloseCopy(
       }
     case 'Plan':
       return {
-        state: 'Plan',
         title: 'Close without confirming the plan?',
         description:
           'It is waiting for you to confirm its plan. Closing ends the session before any of the plan is carried out.',
@@ -112,7 +101,6 @@ export function getSessionCloseCopy(
       }
     case 'Error':
       return {
-        state: 'Error',
         title: 'Close with the error unresolved?',
         description:
           'Its last run failed. Closing ends the session without fixing the error.',
@@ -120,7 +108,6 @@ export function getSessionCloseCopy(
       }
     default:
       return {
-        state: 'Waiting',
         title: 'Close this session?',
         description:
           'It is waiting for your next message. Closing ends the session.',
