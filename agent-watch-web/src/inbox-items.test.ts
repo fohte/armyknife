@@ -211,10 +211,18 @@ it('marks unopened replies only for other starred sessions', () => {
     readAt: '2030-01-01T10:00:01.000Z',
   })
   const unstarredReply = session('unstarred-reply', [waiting])
+  const mergeOnly = session('merge-only', [], {
+    category: 'waiting',
+    isToday: true,
+    readAt: since,
+    pullRequests: [
+      { ...pullRequest, readyToMergeSince: '2030-01-01T10:00:01.000Z' },
+    ],
+  })
 
   expect(
     unopenedStarredReplySessionIds(
-      [opened, starredReply, readStarred, unstarredReply],
+      [opened, starredReply, readStarred, unstarredReply, mergeOnly],
       opened,
     ),
   ).toEqual(new Set(['starred-reply']))

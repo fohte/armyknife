@@ -146,7 +146,6 @@ export function AppWorkspace({
       <InboxConversationPanes
         inboxProps={inboxProps}
         sessions={state.sessions}
-        starredSessionReplied={unopenedStarredReplyIds.size > 0}
         selectedSession={state.selectedSession}
         itemPane={state.itemPane}
         linkedMessageId={state.messageId}

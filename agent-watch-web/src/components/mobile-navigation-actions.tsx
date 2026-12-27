@@ -2,6 +2,8 @@ import '#components/mobile-navigation-actions.css'
 
 import { Menu, Plus, Search } from 'lucide-react'
 
+import { mobileNavigationNotice } from '#mobile-navigation-notice'
+
 type MobileNavigationActionsProps = {
   activityFailed?: boolean
   starredSessionReplied?: boolean
@@ -17,29 +19,20 @@ export function MobileNavigationActions({
   onOpenPalette,
   onNewSession = () => undefined,
 }: MobileNavigationActionsProps) {
+  const notice = mobileNavigationNotice(activityFailed, starredSessionReplied)
+
   return (
     <div className="mobile-nav-actions">
       <button
-        aria-label={
-          activityFailed
-            ? 'Open navigation, Activity has a failure'
-            : starredSessionReplied
-              ? 'Open navigation, a starred session replied'
-              : 'Open navigation'
-        }
+        aria-label={notice.label}
         className="mobile-nav-action"
         onClick={onOpenNavigation}
         type="button"
       >
         <Menu aria-hidden="true" size={19} />
-        {activityFailed || starredSessionReplied ? (
-          <span
-            className={
-              activityFailed ? 'mobile-nav-failure' : 'mobile-nav-replied'
-            }
-            aria-hidden="true"
-          />
-        ) : null}
+        {notice.mark === undefined ? null : (
+          <span className={`mobile-nav-${notice.mark}`} aria-hidden="true" />
+        )}
       </button>
       <button
         aria-label="New session"

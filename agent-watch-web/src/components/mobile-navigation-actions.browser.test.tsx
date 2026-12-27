@@ -55,7 +55,41 @@ it('opens new session from the Inbox header without an Activity entry', async ()
   })
 })
 
-it('marks an unopened starred reply and gives Activity failures priority', () => {
+it('marks an unopened starred reply in the Inbox navigation button', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MobileNavigationActions
+        starredSessionReplied
+        onOpenNavigation={() => undefined}
+        onOpenPalette={() => undefined}
+      />,
+    )
+  })
+
+  const button = container.querySelector<HTMLButtonElement>(
+    '.mobile-nav-action[aria-label="Open navigation, a starred session replied"]',
+  )
+  const mark = button?.querySelector('.mobile-nav-replied')
+  const navigationMark = () => ({
+    label: button?.getAttribute('aria-label'),
+    failureMark: button?.querySelector('.mobile-nav-failure') !== null,
+    replyMark: mark !== null,
+    markColor:
+      mark === null || mark === undefined
+        ? null
+        : getComputedStyle(mark).backgroundColor,
+  })
+
+  expect(navigationMark()).toEqual({
+    label: 'Open navigation, a starred session replied',
+    failureMark: false,
+    replyMark: true,
+    markColor: 'rgb(251, 191, 36)',
+  })
+})
+
+it('gives Activity failures priority over an unopened starred reply', () => {
   root = createRoot(container)
   act(() => {
     root?.render(

@@ -412,6 +412,48 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('shows an unopened starred reply mark on the phone in the Inbox and conversation', () => {
+  const replySession = makeSession('reply-session', 'Reply session')
+  replySession.isToday = true
+  const openSession = makeSession('open-session', 'Open session')
+  stubConversationServer([])
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+
+  const render = (selectedSession?: Session) => {
+    act(() => {
+      root?.render(
+        <WorkspaceProbe
+          sessions={[replySession, openSession]}
+          selectedSession={selectedSession}
+          closeDoneSessions={() => Promise.resolve()}
+        />,
+      )
+    })
+  }
+  render()
+  const inboxButton =
+    container.querySelector<HTMLButtonElement>('.mobile-nav-action')
+  if (inboxButton === null) throw new Error('Expected the Inbox navigation')
+  const inboxLabel = inboxButton.getAttribute('aria-label')
+
+  render(openSession)
+  const conversationButton = container.querySelector<HTMLButtonElement>(
+    '.mobile-conversation-nav-toggle',
+  )
+  if (conversationButton === null) {
+    throw new Error('Expected the conversation navigation')
+  }
+  const conversationLabel = conversationButton.getAttribute('aria-label')
+
+  const navigationLabels = () => ({ inboxLabel, conversationLabel })
+  expect(navigationLabels()).toEqual({
+    inboxLabel: 'Open navigation, a starred session replied',
+    conversationLabel: 'Open navigation, a starred session replied',
+  })
+})
+
 it('keeps unchanged inbox rows from AppWorkspace from rendering on feed updates', () => {
   container = document.createElement('div')
   document.body.append(container)

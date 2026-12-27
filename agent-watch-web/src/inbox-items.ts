@@ -65,7 +65,10 @@ export function unopenedStarredReplySessionIds(
         (session) =>
           session.isToday === true &&
           session.id !== shownSession?.id &&
-          sessionUnopenedReplies(session).length > 0,
+          sessionUnopenedReplies(session).some(
+            (reply) =>
+              reply.type === 'turn' || reply.item.waiting.kind !== 'Merge',
+          ),
       )
       .map((session) => session.id),
   )
