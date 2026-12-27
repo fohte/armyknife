@@ -196,10 +196,17 @@ it.each([
     isMobile: true,
     confirmLabel: 'Stop and close',
   },
+  {
+    name: 'Close only this one with living children',
+    closing: workingSession,
+    children: [{ ...idleSession, id: 'child-session', title: 'A child' }],
+    isMobile: false,
+    confirmLabel: 'Close only this one',
+  },
 ])(
   '$name uses the white primary action style',
-  ({ closing, isMobile, confirmLabel }) => {
-    open(closing, undefined, isMobile)
+  ({ closing, children = [], isMobile, confirmLabel }) => {
+    open(closing, undefined, isMobile, children)
 
     const confirm = document.querySelector<HTMLButtonElement>(
       '.confirm-dialog-confirm',
@@ -336,7 +343,7 @@ it.each([
   },
 )
 
-it('shows later to-dos above the existing child choice', () => {
+it('places Done child sessions before to-dos set aside for later', () => {
   open(
     {
       ...idleSession,
@@ -354,20 +361,253 @@ it('shows later to-dos above the existing child choice', () => {
 
   const order = [
     ...document.querySelectorAll(
-      '.session-close-confirmation > :is(h2, p, [aria-label="To-dos"], .session-close-confirmation-children)',
+      '.session-close-confirmation > :is(h2, p, [aria-label="To-dos"], .session-close-confirmation-child-sessions)',
     ),
   ].map((element) =>
     element.matches('.session-close-confirmation-shortcuts')
       ? element.textContent
       : element.className || element.textContent,
   )
-  expect(order).toEqual([
-    'Close with a to-do left?',
-    'You set this to-do aside for later. Closing ends the session and withdraws it.',
-    'session-close-confirmation-running session-close-confirmation-todos',
-    'session-close-confirmation-children',
-    '↵ Close session · Esc Cancel',
+  const snapshot = () => ({
+    order,
+    todos: texts('[aria-label="To-dos"] li'),
+    buttons: texts('.confirm-dialog-actions button'),
+  })
+  expect(snapshot()).toEqual({
+    order: [
+      'Close with a child session still open?',
+      'This session is done, but the session it started is still open. Close all also closes the sessions it started.',
+      'session-close-confirmation-running session-close-confirmation-child-sessions',
+      'You set this to-do aside for later. Closing ends the session and withdraws it.',
+      'session-close-confirmation-running session-close-confirmation-todos',
+      '↵ Close only this one · Esc Cancel',
+    ],
+    todos: ['First task'],
+    buttons: ['Cancel', 'Close all', 'Close only this one'],
+  })
+})
+
+it.each([
+  {
+    name: 'one child session',
+    children: [
+      {
+        ...idleSession,
+        id: 'working-child',
+        category: 'in_progress' as const,
+        activityStatus: 'working' as const,
+        kind: null,
+        title: 'Working child',
+      },
+    ],
+    title: 'Close with a child session still open?',
+    description:
+      'This session is done, but the session it started is still open. Close all also closes the sessions it started.',
+    heading: 'Child sessions (1)',
+    rows: [{ title: 'Working child', state: 'Working' }],
+  },
+  {
+    name: 'two child sessions',
+    children: [
+      {
+        ...idleSession,
+        id: 'working-child',
+        category: 'in_progress' as const,
+        activityStatus: 'working' as const,
+        kind: null,
+        title: 'Working child',
+      },
+      {
+        ...idleSession,
+        id: 'question-child',
+        category: 'needs_action' as const,
+        activityStatus: 'waiting' as const,
+        kind: 'Question' as const,
+        title: 'Question child',
+      },
+    ],
+    title: 'Close with 2 child sessions still open?',
+    description:
+      'This session is done, but the sessions it started are still open. Close all also closes the sessions they started.',
+    heading: 'Child sessions (2)',
+    rows: [
+      { title: 'Working child', state: 'Working' },
+      { title: 'Question child', state: 'Question' },
+    ],
+  },
+])(
+  'shows Done copy and every state for $name',
+  ({ children, title, description, heading, rows }) => {
+    open(
+      { ...idleSession, category: 'done', activityStatus: 'stopped' },
+      undefined,
+      false,
+      children,
+    )
+
+    const group = document.querySelector<HTMLElement>(
+      '[aria-label="Child sessions"]',
+    )
+    const snapshot = () => ({
+      title: document.querySelector('.session-close-confirmation > h2')
+        ?.textContent,
+      paragraphs: texts('.session-close-confirmation > p'),
+      groupLabel: group?.getAttribute('aria-label'),
+      heading: group?.querySelector(
+        '.session-close-confirmation-running-heading',
+      )?.textContent,
+      rows: Array.from(group?.querySelectorAll('li') ?? [], (row) => ({
+        title: row.querySelector('strong')?.textContent,
+        state: row.querySelector('.session-row-status--confirmation')
+          ?.textContent,
+      })),
+      buttons: texts('.confirm-dialog-actions button'),
+      focus: document.activeElement?.textContent,
+    })
+    expect(snapshot()).toEqual({
+      title,
+      paragraphs: [description, '↵ Close only this one · Esc Cancel'],
+      groupLabel: 'Child sessions',
+      heading,
+      rows,
+      buttons: ['Cancel', 'Close all', 'Close only this one'],
+      focus: 'Close only this one',
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'one child session',
+    children: [{ ...idleSession, id: 'child-session', title: 'A child' }],
+    explanation: 'Close all also closes the session it started.',
+  },
+  {
+    name: 'several child sessions',
+    children: [
+      { ...idleSession, id: 'first-child', title: 'First child' },
+      { ...idleSession, id: 'second-child', title: 'Second child' },
+    ],
+    explanation: 'Close all also closes the sessions they started.',
+  },
+])(
+  'adds the child explanation and list after non-Done content for $name',
+  ({ children, explanation }) => {
+    open(workingSession, undefined, false, children)
+
+    const snapshot = () => ({
+      title: document.querySelector('.session-close-confirmation > h2')
+        ?.textContent,
+      paragraphs: texts('.session-close-confirmation > p'),
+      childHeading: texts(
+        '.session-close-confirmation-child-sessions .session-close-confirmation-running-heading',
+      ),
+      childRows: Array.from(
+        document.querySelectorAll(
+          '.session-close-confirmation-child-sessions li > strong',
+        ),
+        (title) => title.textContent,
+      ),
+      confirm: texts('.confirm-dialog-confirm'),
+    })
+    expect(snapshot()).toEqual({
+      title: 'Stop and close this session?',
+      paragraphs: [
+        'It is working now. Closing stops the work in progress and ends the session.',
+        explanation,
+        '↵ Close only this one · Esc Cancel',
+      ],
+      childHeading: [`Child sessions (${String(children.length)})`],
+      childRows: children.map((child) => child.title),
+      confirm: ['Close only this one'],
+    })
+  },
+)
+
+it('uses the close button colors and stacks the three iPhone actions', () => {
+  const child = { ...idleSession, id: 'child-session', title: 'A child' }
+  open(workingSession, undefined, false, [child])
+
+  const buttons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>(
+      '.confirm-dialog-actions button',
+    ),
+  )
+  const desktop = buttons.map((button) => {
+    const style = getComputedStyle(button)
+    return {
+      label: button.textContent,
+      borderColor: style.borderTopColor,
+      backgroundColor: style.backgroundColor,
+      color: style.color,
+      order: style.order,
+    }
+  })
+  expect(desktop).toEqual([
+    {
+      label: 'Cancel',
+      borderColor: 'rgb(42, 42, 42)',
+      backgroundColor: 'rgba(0, 0, 0, 0)',
+      color: 'rgb(212, 212, 216)',
+      order: '0',
+    },
+    {
+      label: 'Close all',
+      borderColor: 'rgb(63, 63, 70)',
+      backgroundColor: 'rgba(0, 0, 0, 0)',
+      color: 'rgb(250, 250, 250)',
+      order: '0',
+    },
+    {
+      label: 'Close only this one',
+      borderColor: 'rgb(250, 250, 250)',
+      backgroundColor: 'rgb(250, 250, 250)',
+      color: 'rgb(10, 10, 10)',
+      order: '0',
+    },
   ])
+
+  open(workingSession, undefined, true, [child])
+  const mobileButtons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>(
+      '.confirm-dialog-actions button',
+    ),
+  )
+    .map((button) => ({
+      label: button.textContent,
+      order: getComputedStyle(button).order,
+    }))
+    .sort((left, right) => Number(left.order) - Number(right.order))
+  expect(mobileButtons).toEqual([
+    { label: 'Close only this one', order: '0' },
+    { label: 'Close all', order: '1' },
+    { label: 'Cancel', order: '2' },
+  ])
+
+  const mobileCloseAll = mobileButtons.find(
+    ({ label }) => label === 'Close all',
+  )
+  const closeAllButton = Array.from(
+    document.querySelectorAll<HTMLButtonElement>(
+      '.confirm-dialog-actions button',
+    ),
+  ).find((button) => button.textContent === 'Close all')
+  if (mobileCloseAll === undefined || closeAllButton === undefined) {
+    throw new Error('Expected the mobile Close all action')
+  }
+  const closeAllStyle = getComputedStyle(closeAllButton)
+  const closeAllSnapshot = () => ({
+    order: mobileCloseAll.order,
+    borderColor: closeAllStyle.borderTopColor,
+    backgroundColor: closeAllStyle.backgroundColor,
+    color: closeAllStyle.color,
+  })
+  expect(closeAllSnapshot()).toEqual({
+    order: '1',
+    borderColor: 'rgb(63, 63, 70)',
+    backgroundColor: 'rgba(0, 0, 0, 0)',
+    color: 'rgb(250, 250, 250)',
+  })
 })
 
 it('keeps the to-do group scrollable within the mobile sheet height', () => {
@@ -462,7 +702,7 @@ it.each([
       kind: null,
     },
     children: [{ ...idleSession, id: 'child-session', title: 'A child' }],
-    expected: '↵ Stop and close · Esc Cancel',
+    expected: '↵ Close only this one · Esc Cancel',
   },
 ])(
   'keeps keyboard shortcuts in the desktop confirmation for $name',

@@ -10,6 +10,7 @@ type ConfirmDialogProps = {
   description?: ReactNode
   children?: ReactNode
   confirmLabel: string
+  secondaryAction?: { label: string; onClick: () => void }
   cancelLabel?: string
   pendingLabel?: string
   pending?: boolean
@@ -35,6 +36,7 @@ export function ConfirmDialog({
   description,
   children,
   confirmLabel,
+  secondaryAction,
   cancelLabel = 'Cancel',
   pendingLabel,
   pending = false,
@@ -100,12 +102,22 @@ export function ConfirmDialog({
       <div className="confirm-dialog-actions">
         {hideCancel ? null : (
           <button
-            className={cancelButtonClassName}
+            className={`confirm-dialog-cancel${cancelButtonClassName === undefined ? '' : ` ${cancelButtonClassName}`}`}
             disabled={pending}
             onClick={onCancel}
             type="button"
           >
             {cancelLabel}
+          </button>
+        )}
+        {secondaryAction === undefined ? null : (
+          <button
+            className="confirm-dialog-secondary-action"
+            disabled={pending}
+            onClick={secondaryAction.onClick}
+            type="button"
+          >
+            {secondaryAction.label}
           </button>
         )}
         {hideConfirm ? null : (

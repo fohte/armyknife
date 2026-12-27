@@ -48,7 +48,21 @@ export function isWaitingForTodos(session: Session) {
 export function getSessionCloseCopy(
   session: Session,
   runningCount = countRunningTasks(session),
+  childCount = 0,
 ): SessionCloseCopy {
+  if (session.category === 'done' && childCount > 0) {
+    const isSingleChild = childCount === 1
+    return {
+      title: isSingleChild
+        ? 'Close with a child session still open?'
+        : `Close with ${String(childCount)} child sessions still open?`,
+      description: isSingleChild
+        ? 'This session is done, but the session it started is still open. Close all also closes the sessions it started.'
+        : 'This session is done, but the sessions it started are still open. Close all also closes the sessions they started.',
+      confirmLabel: 'Close only this one',
+    }
+  }
+
   // Closing also stops the background tasks a waiting session left running.
   const isWaitingWithBackgroundTasks = isStoppedOnBackgroundTasks(session)
   if (isWaitingWithBackgroundTasks && session.canOpenInTerminal !== false) {

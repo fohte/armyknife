@@ -343,3 +343,34 @@ it.each([
     expect(getSessionCloseCopy(session)).toEqual(expected)
   },
 )
+
+it.each([
+  {
+    name: 'one child session',
+    childCount: 1,
+    expected: {
+      title: 'Close with a child session still open?',
+      description:
+        'This session is done, but the session it started is still open. Close all also closes the sessions it started.',
+      confirmLabel: 'Close only this one',
+    },
+  },
+  {
+    name: 'several child sessions',
+    childCount: 3,
+    expected: {
+      title: 'Close with 3 child sessions still open?',
+      description:
+        'This session is done, but the sessions it started are still open. Close all also closes the sessions they started.',
+      confirmLabel: 'Close only this one',
+    },
+  },
+])('returns Done copy for $name', ({ childCount, expected }) => {
+  expect(
+    getSessionCloseCopy(
+      { ...session, category: 'done', activityStatus: 'stopped' },
+      undefined,
+      childCount,
+    ),
+  ).toEqual(expected)
+})

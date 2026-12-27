@@ -5,8 +5,64 @@
 }
 
 .session-close-confirmation > p {
-  color: var(--aw-text-secondary);
+  color: var(--aw-text-body);
   line-height: 1.55;
+}
+
+.session-close-confirmation .confirm-dialog-actions .confirm-dialog-cancel {
+  border-color: var(--aw-border);
+  background: transparent;
+  color: var(--aw-text-body);
+}
+
+.session-close-confirmation
+  .confirm-dialog-actions
+  .confirm-dialog-secondary-action {
+  border-color: var(--aw-border-control);
+  background: transparent;
+  color: var(--aw-text-primary);
+}
+
+.session-close-confirmation
+  .confirm-dialog-actions:has(.confirm-dialog-secondary-action)
+  .confirm-dialog-cancel {
+  margin-right: auto;
+}
+
+.confirm-dialog-backdrop--mobile
+  .session-close-confirmation
+  .confirm-dialog-actions:has(.confirm-dialog-secondary-action) {
+  grid-template-columns: 1fr;
+}
+
+.confirm-dialog-backdrop--mobile
+  .session-close-confirmation
+  .confirm-dialog-actions:has(.confirm-dialog-secondary-action)
+  .confirm-dialog-confirm {
+  order: 0;
+}
+
+.confirm-dialog-backdrop--mobile
+  .session-close-confirmation
+  .confirm-dialog-actions:has(.confirm-dialog-secondary-action)
+  .confirm-dialog-secondary-action {
+  order: 1;
+}
+
+.confirm-dialog-backdrop--mobile
+  .session-close-confirmation
+  .confirm-dialog-actions:has(.confirm-dialog-secondary-action)
+  .confirm-dialog-cancel {
+  order: 2;
+  margin-right: 0;
+}
+
+.confirm-dialog-backdrop--mobile
+  .session-close-confirmation
+  .confirm-dialog-actions
+  .confirm-dialog-cancel {
+  border-color: var(--aw-border-control);
+  color: var(--aw-text-primary);
 }
 
 .session-close-confirmation-session {
@@ -22,61 +78,6 @@
   color: var(--aw-text-primary);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.session-close-confirmation-children {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 10px;
-  border: 1px solid var(--aw-border-row);
-  border-radius: 8px;
-}
-
-.session-close-confirmation-children > legend {
-  padding: 0 4px;
-  color: var(--aw-text-secondary);
-  font-size: 12px;
-}
-
-.session-close-confirmation-children > ul {
-  display: grid;
-  gap: 4px;
-  max-height: 120px;
-  overflow: auto;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.session-close-confirmation-children > ul > li,
-.session-close-confirmation-children > label {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-}
-
-.session-close-confirmation-children > ul > li > strong {
-  overflow: hidden;
-  color: var(--aw-text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-close-confirmation-children > ul > li > span {
-  flex: none;
-  color: var(--aw-text-muted);
-  font-size: 11px;
-}
-
-.session-close-confirmation-children > label {
-  color: var(--aw-text-primary);
-  cursor: pointer;
-}
-
-.session-close-confirmation-children input {
-  accent-color: var(--aw-color-brand);
 }
 
 .session-close-confirmation .session-close-confirmation-shortcuts {
@@ -139,6 +140,23 @@
 .session-close-confirmation-running li > span:last-child {
   flex: none;
   color: var(--aw-text-muted);
+}
+
+.session-close-confirmation-child-sessions li {
+  align-items: center;
+}
+
+.session-close-confirmation-child-sessions li > strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--aw-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-close-confirmation-child-state {
+  flex: none;
 }
 
 .session-close-confirmation-running.session-close-confirmation-todos li > span {
