@@ -15,11 +15,6 @@
   line-height: 1.5;
 }
 
-.reply-notice-toast-group-icon {
-  padding-top: 2px;
-  color: var(--aw-color-warning);
-}
-
 .reply-notice-toast h2 {
   min-width: 0;
   margin: 0;

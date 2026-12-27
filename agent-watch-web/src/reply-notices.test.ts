@@ -1059,7 +1059,7 @@ it('prefers a newly listed item over Replied in the same turn', () => {
   const previous = observeReplyNotices(
     null,
     [
-      session('sample-session', [todo], {
+      session('sample-session', [], {
         category: 'in_progress',
         activityStatus: 'working',
         readAt: firstSince,

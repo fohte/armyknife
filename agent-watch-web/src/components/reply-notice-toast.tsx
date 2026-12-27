@@ -54,10 +54,9 @@ export function ReplyNoticeToast({
         aria-label={sessionCountLabel(entries.length)}
         className="reply-notice-toast reply-notice-toast--grouped"
       >
-        <ReplyNoticeIcon
-          className="reply-notice-toast-group-icon"
-          kind="Question"
-        />
+        <span className="reply-notice-toast-icon">
+          <ReplyNoticeIcon kind="Question" />
+        </span>
         <h2>{sessionCountLabel(entries.length)}</h2>
         <button
           aria-label="Dismiss replies from all sessions"
