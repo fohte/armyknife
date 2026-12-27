@@ -160,7 +160,7 @@ it('does not notify an item that returns from Later', () => {
       [
         'sample-session',
         ['inbox-item:["sample-session","Question",1]:0'],
-        undefined,
+        null,
         ['inbox-item:["sample-session","Question",1]:0'],
       ],
     ]),
@@ -183,7 +183,7 @@ it('notifies a new starred inbox item with its item title', () => {
       [
         'sample-session',
         ['inbox-item:["sample-session","Question",1]:0'],
-        undefined,
+        null,
         ['inbox-item:["sample-session","Question",1]:0'],
       ],
     ]),
@@ -224,7 +224,7 @@ it('does not notify again when an existing item gets a newer timestamp', () => {
       [
         'sample-session',
         ['inbox-item:["sample-session","Question",1]:0'],
-        undefined,
+        null,
         ['inbox-item:["sample-session","Question",1]:0'],
       ],
     ]),
@@ -351,7 +351,7 @@ it('uses the newest newly added item in each session', () => {
           'inbox-item:["sample-session","Question",2]:0',
           'inbox-item:["sample-session","Question",3]:0',
         ],
-        undefined,
+        null,
         [
           'inbox-item:["sample-session","Question",1]:0',
           'inbox-item:["sample-session","Question",2]:0',

@@ -96,8 +96,8 @@ function render(
   loaded: boolean,
   snapshotRevision: number,
   sessions: readonly Session[],
-  openSession = vi.fn(),
-  setSessionTabRequest = vi.fn(),
+  openSession: (sessionId: string) => void = vi.fn(),
+  setSessionTabRequest: (request: SessionTabReference) => void = vi.fn(),
 ) {
   act(() => {
     root?.render(
