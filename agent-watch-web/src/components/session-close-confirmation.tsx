@@ -176,7 +176,7 @@ export function SessionCloseConfirmation({
       description={copy.description}
       confirmLabel={copy.confirmLabel}
       confirmDisabled={children.length > 0 && closeChildren === null}
-      confirmVariant="danger"
+      confirmVariant="white"
       mobile={mobile}
       trapFocus={mobile}
       onCancel={onCancel}

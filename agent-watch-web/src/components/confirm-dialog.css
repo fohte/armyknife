@@ -63,6 +63,13 @@
   color: var(--aw-bg-app, #fff);
 }
 
+.confirm-dialog-actions .confirm-dialog-confirm--white {
+  border-color: var(--aw-text-primary);
+  background: var(--aw-text-primary);
+  color: var(--aw-bg-app);
+  font-weight: 700;
+}
+
 .confirm-dialog--inline {
   width: 100%;
   max-height: none;
