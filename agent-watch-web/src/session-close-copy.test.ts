@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 
 import { getSessionCloseCopy } from '#session-close-copy'
 import type { Session } from '#types'
+import { failedUntilDoneFields } from '#until-done-session-fixtures.test'
 
 const session: Session = {
   id: 'sample-session',
@@ -23,23 +24,7 @@ const session: Session = {
 
 const failedUntilDoneRunningSession: Session = {
   ...session,
-  untilDoneNeedsAction: true,
-  untilDoneResult: {
-    outcome: 'failed',
-    taskId: 'sample-task',
-    targets: [
-      {
-        id: 'sample-target',
-        kind: 'github_pull_request',
-        reference: 'sample-target',
-        title: 'Sample target',
-        url: null,
-        state: 'failed',
-      },
-    ],
-    occurredAt: '2035-01-01T00:00:00Z',
-    reason: 'Sample target failed',
-  },
+  ...failedUntilDoneFields,
 }
 
 it.each([

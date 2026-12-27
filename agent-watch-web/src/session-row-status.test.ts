@@ -5,6 +5,7 @@ import {
   sessionRowStatusLabel,
 } from '#session-row-status'
 import type { Session } from '#types'
+import { failedUntilDoneFields } from '#until-done-session-fixtures.test'
 
 const failedUntilDoneRunningSession: Session = {
   id: 'sample-session',
@@ -22,23 +23,7 @@ const failedUntilDoneRunningSession: Session = {
   parent: null,
   ancestorSessionIds: [],
   pullRequest: null,
-  untilDoneNeedsAction: true,
-  untilDoneResult: {
-    outcome: 'failed',
-    taskId: 'sample-task',
-    targets: [
-      {
-        id: 'sample-target',
-        kind: 'github_pull_request',
-        reference: 'sample-target',
-        title: 'Sample target',
-        url: null,
-        state: 'failed',
-      },
-    ],
-    occurredAt: '2035-01-01T00:00:00Z',
-    reason: 'Sample target failed',
-  },
+  ...failedUntilDoneFields,
 }
 
 it.each([
