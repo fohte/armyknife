@@ -42,6 +42,7 @@ fn request(id: &str, tool: &str, tool_input: Value) -> (String, PermissionReques
             tool_name: Some(tool.to_owned()),
             tool_input,
             pending: true,
+            requested_at: Some(DateTime::UNIX_EPOCH),
         },
     )
 }
@@ -54,7 +55,7 @@ fn request(id: &str, tool: &str, tool_input: Value) -> (String, PermissionReques
     vec![request("request-a", "Bash", json!({}))],
     Vec::new(),
     json!([
-        { "kind": "Approve", "since": "1970-01-01T00:16:40Z", "requestId": "request-a", "tool": "Bash" },
+        { "kind": "Approve", "since": "1970-01-01T00:16:40Z", "requestedAt": "1970-01-01T00:00:00Z", "requestId": "request-a", "tool": "Bash" },
         { "kind": "Approve", "since": "1970-01-01T00:16:40Z", "requestId": "request-b" },
     ]),
 )]
@@ -74,6 +75,7 @@ fn request(id: &str, tool: &str, tool_input: Value) -> (String, PermissionReques
     json!([{
         "kind": "Plan",
         "since": "1970-01-01T00:16:40Z",
+        "requestedAt": "1970-01-01T00:00:00Z",
         "title": "Sample rollout plan",
         "requestId": "request-plan",
     }]),
@@ -89,6 +91,7 @@ fn request(id: &str, tool: &str, tool_input: Value) -> (String, PermissionReques
     json!([{
         "kind": "Question",
         "since": "1970-01-01T00:16:40Z",
+        "requestedAt": "1970-01-01T00:00:00Z",
         "title": "Which layout?",
         "requestId": "request-a",
     }]),

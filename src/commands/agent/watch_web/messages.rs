@@ -1248,6 +1248,7 @@ mod tests {
                 tool_name: Some("Bash".to_string()),
                 tool_input: json!({"command": "run fixture"}),
                 pending: request_id.starts_with("permission-request-"),
+                requested_at: None,
             }))
         });
         let router = routes_with_proposals_and_peer_out_messages(
@@ -3498,6 +3499,7 @@ mod tests {
                     }],
                 }),
                 pending: true,
+                requested_at: None,
             }))
         });
 
@@ -3655,6 +3657,7 @@ mod tests {
                 tool_name: Some(tool_name.to_string()),
                 tool_input,
                 pending: true,
+                requested_at: None,
             }))
         });
 
@@ -3756,6 +3759,7 @@ mod tests {
                 tool_name: Some("Bash".to_string()),
                 tool_input: json!({"command": "run fixture"}),
                 pending: true,
+                requested_at: None,
             }))
         });
 
@@ -3806,6 +3810,7 @@ mod tests {
                 tool_name: Some(tool_name.to_string()),
                 tool_input: tool_input.clone(),
                 pending: true,
+                requested_at: None,
             }))
         });
 

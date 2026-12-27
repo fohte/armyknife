@@ -383,6 +383,7 @@ where
 
             if is_failed {
                 current.status = next_status;
+                current.read_at = None;
                 current.last_message = Some(
                     error_message
                         .clone()
@@ -780,7 +781,11 @@ mod tests {
                         .then_some(SessionStatus::Stopped),
                     expected_current_tool,
                     expected_current_tool_name,
-                    session.read_at,
+                    if expected_status == SessionStatus::Failed {
+                        None
+                    } else {
+                        session.read_at
+                    },
                     expected_last_message.map(str::to_string),
                 ),
                 vec!["fixture-thread-id".to_string()],

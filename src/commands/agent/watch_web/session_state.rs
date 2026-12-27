@@ -506,6 +506,15 @@ mod tests {
     const FIXTURE_TASK_42_ID: &str = "c9d48a62-5e36-4a3c-bd71-902ef013a4b8";
     const FIXTURE_PRIMARY_TASK_ID: &str = "a625b3dc-0daa-4846-931a-3b531caa6c91";
 
+    fn normalize_permission_request_timestamp(
+        request: Option<store::PermissionRequestData>,
+    ) -> Option<store::PermissionRequestData> {
+        request.map(|mut data| {
+            data.requested_at = data.requested_at.map(|_| DateTime::UNIX_EPOCH);
+            data
+        })
+    }
+
     #[derive(Clone)]
     struct RecordingTqBlockers {
         added: AddedBlockers,
@@ -1938,7 +1947,10 @@ mod tests {
             (
                 response.status(),
                 stopped_ids,
-                store::permission_request_data(dir, "sibling-session", "sibling-question").unwrap(),
+                normalize_permission_request_timestamp(
+                    store::permission_request_data(dir, "sibling-session", "sibling-question",)
+                        .unwrap()
+                ),
                 store::watch_web_later_until_done_events_from(dir, "sibling-session")
                     .unwrap()
                     .len(),
@@ -1953,6 +1965,7 @@ mod tests {
                         "questions": [{"question": "Choose a fixture option."}],
                     }),
                     pending: false,
+                    requested_at: Some(DateTime::UNIX_EPOCH),
                 }),
                 2,
                 vec!["sibling-session".to_owned(), "test-session".to_owned()],
@@ -2042,7 +2055,10 @@ mod tests {
                 first_response.status(),
                 second_response.status(),
                 stop_calls.lock().unwrap().clone(),
-                store::permission_request_data(dir, "sibling-session", "sibling-question").unwrap(),
+                normalize_permission_request_timestamp(
+                    store::permission_request_data(dir, "sibling-session", "sibling-question",)
+                        .unwrap()
+                ),
                 store::watch_web_later_until_done_events_from(dir, "sibling-session")
                     .unwrap()
                     .len(),
@@ -2063,6 +2079,7 @@ mod tests {
                         "questions": [{"question": "Choose a fixture option."}],
                     }),
                     pending: false,
+                    requested_at: Some(DateTime::UNIX_EPOCH),
                 }),
                 2,
                 vec!["sibling-session".to_owned(), "test-session".to_owned()],
@@ -2813,8 +2830,9 @@ mod tests {
 
         let first_response = app.clone().oneshot(request()).await.unwrap();
         let second_response = app.oneshot(request()).await.unwrap();
-        let question =
-            store::permission_request_data(dir, "test-session", "question-request-first").unwrap();
+        let question = normalize_permission_request_timestamp(
+            store::permission_request_data(dir, "test-session", "question-request-first").unwrap(),
+        );
         let mut stopped_events = recorded_stops.lock().unwrap().clone();
         for (_, event_data) in &mut stopped_events {
             event_data.set_at = configured_at;
@@ -2840,6 +2858,7 @@ mod tests {
                         "questions": [{"question": "Choose a fixture option."}]
                     }),
                     pending: false,
+                    requested_at: Some(DateTime::UNIX_EPOCH),
                 }),
                 vec![
                     (

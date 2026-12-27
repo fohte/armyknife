@@ -2004,6 +2004,15 @@ mod tests {
     use indoc::indoc;
     use rstest::{fixture, rstest};
 
+    fn normalize_permission_request_timestamp(
+        request: Option<store::PermissionRequestData>,
+    ) -> Option<store::PermissionRequestData> {
+        request.map(|mut data| {
+            data.requested_at = data.requested_at.map(|_| Utc.timestamp_opt(0, 0).unwrap());
+            data
+        })
+    }
+
     #[test]
     fn codex_post_tool_use_routes_receipt_context() {
         assert_eq!(
@@ -2940,9 +2949,12 @@ mod tests {
             .get(MAIN_THREAD_AGENT_KEY)
             .expect("request ID should be recorded");
 
-        assert_eq!(
+        let request = normalize_permission_request_timestamp(
             store::permission_request_data(sessions_dir, "test-123", request_id)
                 .expect("request data should load"),
+        );
+        assert_eq!(
+            request,
             Some(store::PermissionRequestData {
                 tool_name: Some("AskUserQuestion".to_string()),
                 tool_input: serde_json::json!({
@@ -2952,6 +2964,7 @@ mod tests {
                     }],
                 }),
                 pending: true,
+                requested_at: Some(Utc.timestamp_opt(0, 0).unwrap()),
             }),
         );
     }
@@ -2985,13 +2998,17 @@ mod tests {
             .get("agent-fixture")
             .expect("subagent request ID should be recorded");
 
-        assert_eq!(
+        let request = normalize_permission_request_timestamp(
             store::permission_request_data(sessions_dir, "test-123", request_id)
                 .expect("subagent request data should load"),
+        );
+        assert_eq!(
+            request,
             Some(store::PermissionRequestData {
                 tool_name: Some("Bash".to_string()),
                 tool_input: serde_json::json!({ "command": "echo fictional" }),
                 pending: true,
+                requested_at: Some(Utc.timestamp_opt(0, 0).unwrap()),
             }),
         );
     }
@@ -4876,19 +4893,22 @@ mod tests {
         let session = store::load_session_from(sessions_dir, "codex-lifecycle")
             .expect("load")
             .expect("session exists");
+        let request = normalize_permission_request_timestamp(
+            store::permission_request_data(
+                sessions_dir,
+                "codex-lifecycle",
+                session
+                    .pending_permission_request_ids
+                    .get(MAIN_THREAD_AGENT_KEY)
+                    .expect("Codex request should be tracked"),
+            )
+            .expect("permission data should load"),
+        );
         assert_eq!(
             (
                 session.status,
                 session.pending_permission_agent_ids,
-                store::permission_request_data(
-                    sessions_dir,
-                    "codex-lifecycle",
-                    session
-                        .pending_permission_request_ids
-                        .get(MAIN_THREAD_AGENT_KEY)
-                        .expect("Codex request should be tracked"),
-                )
-                .expect("permission data should load"),
+                request,
             ),
             (
                 SessionStatus::WaitingInput,
@@ -4897,6 +4917,7 @@ mod tests {
                     tool_name: Some("Bash".to_string()),
                     tool_input: serde_json::json!({"command": "echo waiting"}),
                     pending: true,
+                    requested_at: Some(Utc.timestamp_opt(0, 0).unwrap()),
                 }),
             ),
         );
@@ -6555,6 +6576,34 @@ mod tests {
         HookEvent::SessionStart,
         r#"{"source":"resume"}"#,
         ReadAt::Unread
+    )]
+    #[case::permission_request_keeps_read_at(
+        Some(SessionStatus::Running),
+        true,
+        HookEvent::PermissionRequest,
+        r#"{"tool_name":"AskUserQuestion"}"#,
+        ReadAt::Kept
+    )]
+    #[case::plan_permission_keeps_read_at(
+        Some(SessionStatus::Running),
+        true,
+        HookEvent::PermissionRequest,
+        r#"{"tool_name":"ExitPlanMode"}"#,
+        ReadAt::Kept
+    )]
+    #[case::permission_notification_keeps_read_at(
+        Some(SessionStatus::Running),
+        true,
+        HookEvent::Notification,
+        r#"{"notification_type":"permission_prompt"}"#,
+        ReadAt::Kept
+    )]
+    #[case::failed_turn_keeps_read_at(
+        Some(SessionStatus::Running),
+        true,
+        HookEvent::StopFailure,
+        "{}",
+        ReadAt::Kept
     )]
     #[case::idle_prompt_after_an_interrupt(
         Some(SessionStatus::Running),

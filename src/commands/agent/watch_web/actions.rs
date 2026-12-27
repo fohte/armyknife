@@ -336,6 +336,15 @@ mod tests {
     use crate::commands::agent::claude_registry::TurnStatus;
     use crate::commands::agent::types::{MAIN_THREAD_AGENT_KEY, TmuxInfo};
 
+    fn normalize_permission_request_timestamp(
+        request: Option<store::PermissionRequestData>,
+    ) -> Option<store::PermissionRequestData> {
+        request.map(|mut data| {
+            data.requested_at = data.requested_at.map(|_| Utc.timestamp_opt(0, 0).unwrap());
+            data
+        })
+    }
+
     fn test_close_checks_inspector() -> CloseChecksInspector {
         Arc::new(|request| {
             Box::pin(async move {
@@ -883,6 +892,13 @@ mod tests {
                 "socketPath": tmux_info.socket_path,
             }));
             Ok(())
+        }
+
+        fn sync_read_status(&self, pane_id: &str, _sessions_dir: &Path) {
+            self.calls.lock().unwrap().push(json!({
+                "kind": "sync-read-status",
+                "paneId": pane_id,
+            }));
         }
 
         fn close_session<'a>(
@@ -2211,18 +2227,22 @@ mod tests {
                 waiter
                     .poll("sample-session", "agent-fixture-b", "permission-request-b")
                     .unwrap(),
-                store::permission_request_data(
-                    &sessions_dir,
-                    "sample-session",
-                    "permission-request-main",
-                )
-                .unwrap(),
-                store::permission_request_data(
-                    &sessions_dir,
-                    "sample-session",
-                    "permission-request-a",
-                )
-                .unwrap(),
+                normalize_permission_request_timestamp(
+                    store::permission_request_data(
+                        &sessions_dir,
+                        "sample-session",
+                        "permission-request-main",
+                    )
+                    .unwrap()
+                ),
+                normalize_permission_request_timestamp(
+                    store::permission_request_data(
+                        &sessions_dir,
+                        "sample-session",
+                        "permission-request-a",
+                    )
+                    .unwrap()
+                ),
             ),
             (
                 json!({
@@ -2243,11 +2263,13 @@ mod tests {
                     tool_name: Some("Bash".to_string()),
                     tool_input: json!({}),
                     pending: true,
+                    requested_at: Some(Utc.timestamp_opt(0, 0).unwrap()),
                 }),
                 Some(store::PermissionRequestData {
                     tool_name: Some("Write".to_string()),
                     tool_input: json!({}),
                     pending: true,
+                    requested_at: Some(Utc.timestamp_opt(0, 0).unwrap()),
                 }),
             ),
         );
@@ -2580,6 +2602,38 @@ mod tests {
                     "status": StatusCode::OK.as_u16(),
                     "body": { "ok": true },
                     "calls": [],
+                },
+                "session": normalize_session(expected),
+            }),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn mark_read_persists_read_at_for_a_waiting_session(action_context: ActionContext) {
+        let mut session = session("sample-session");
+        session.status = SessionStatus::WaitingInput;
+        action_context.save_session(&session);
+
+        let response = action_context
+            .router()
+            .oneshot(post_empty("/sessions/sample-session/read"))
+            .await
+            .unwrap();
+        let stored = action_context.load_session("sample-session");
+        let mut expected = session;
+        expected.read_at = Some(Utc::now());
+
+        assert_eq!(
+            json!({
+                "response": response_snapshot(response, &action_context).await,
+                "session": normalize_session(stored),
+            }),
+            json!({
+                "response": {
+                    "status": StatusCode::OK.as_u16(),
+                    "body": { "ok": true },
+                    "calls": [{ "kind": "sync-read-status", "paneId": "%4" }],
                 },
                 "session": normalize_session(expected),
             }),

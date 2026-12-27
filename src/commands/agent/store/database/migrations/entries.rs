@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 62] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 63] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -656,5 +656,9 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 62] = [
                         THEN json_extract(data, '$.status_after_permission')
                         ELSE json_extract(data, '$.status')
                     END = 'failed' END);",
+    ),
+    MigrationEntry::new(
+        "add_permission_request_requested_at",
+        "ALTER TABLE permission_request_decision ADD COLUMN requested_at TEXT;",
     ),
 ];

@@ -60,6 +60,7 @@ mod tests {
                 kind: None,
                 title: id.to_string(),
                 preview: None,
+                read_at: None,
                 elapsed_seconds: 0,
                 task: task.clone(),
                 repo: String::new(),

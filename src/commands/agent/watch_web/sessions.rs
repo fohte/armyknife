@@ -155,6 +155,7 @@ pub(super) struct SessionRowView {
     kind: Option<SessionKind>,
     title: String,
     preview: Option<String>,
+    read_at: Option<DateTime<Utc>>,
     elapsed_seconds: u64,
     task: Option<TqTaskView>,
     repo: String,
@@ -185,6 +186,7 @@ impl SessionRowView {
             kind: details.kind,
             title: details.title,
             preview: details.preview,
+            read_at: session.read_at,
             elapsed_seconds: details.elapsed_seconds,
             task: details.task,
             repo: details.repo,
@@ -2662,6 +2664,7 @@ mod tests {
             "kind": null,
             "title": "closed title",
             "preview": null,
+            "readAt": null,
             "elapsedSeconds": 100,
             "task": task,
             "repo": "example-org/closed-repository",
@@ -3163,6 +3166,7 @@ mod tests {
                 "kind": "Stopped",
                 "title": "child title",
                 "preview": "last message",
+                "readAt": null,
                 "elapsedSeconds": 100,
                 "task": {
                     "id": "task-id",
@@ -3338,6 +3342,7 @@ mod tests {
                         "kind": null,
                         "title": "child title",
                         "preview": "last message",
+                        "readAt": null,
                         "elapsedSeconds": 100,
                         "task": {
                             "id": "task-id",
@@ -3415,6 +3420,7 @@ mod tests {
                         "kind": "Stopped",
                         "title": "child title",
                         "preview": "last message",
+                        "readAt": null,
                         "elapsedSeconds": 100,
                         "task": {
                             "id": "task-id",
@@ -3444,6 +3450,7 @@ mod tests {
                         "kind": "Stopped",
                         "title": "Grandchild session",
                         "preview": "working on delegated task",
+                        "readAt": null,
                         "elapsedSeconds": 300,
                         "task": null,
                         "repo": "example-org/grandchild-repo",
@@ -3612,6 +3619,7 @@ mod tests {
                 "kind": details.kind,
                 "title": "child title",
                 "preview": "last message",
+                "readAt": null,
                 "updatedAt": response.updated_at,
                 "elapsedSeconds": response.elapsed_seconds,
                 "unread": details.unread,
@@ -3947,6 +3955,7 @@ mod tests {
                         "questions": [{"question": "Which fallback should appear?"}],
                     }),
                     pending: true,
+                    requested_at: None,
                 }
             }))
         });

@@ -75,6 +75,10 @@ $ cargo build
 
 If a local binary was built without the assets, the server page displays the same build instructions.
 
+## Opening a conversation marks unopened replies read
+
+When the page is visible and a conversation is shown, watch-web marks the session read if it is `unread` or has an unopened reply. An Inbox item is unopened when the session's `readAt` is missing, or when its permission request time (if recorded) or `since` is newer than `readAt`. With no Inbox items, an unread session is marked read in any category; a paused session without `readAt` is marked read only in Needs action or Done. Viewing only the content of an Inbox item does not mark its session read. A failed request is logged and retried after the conversation is shown again or the session feed changes; it does not show an Activity or toast. The session's `unread` field still means a stopped session with no read timestamp. Marking a session read from watch-web also refreshes its tmux window marker. See [tmux unread markers](tmux.md#unread-stopped-sessions) for the marker rules.
+
 ## Access through a proxy or tunnel
 
 The server remains bound to loopback. By default, requests must use a loopback `Host` such as `localhost` or `127.0.0.1`. For a proxy or tunnel, list the exact DNS hostnames it sends in `ARMYKNIFE_WATCH_WEB_ALLOWED_HOSTS`, then forward traffic to the selected loopback port:

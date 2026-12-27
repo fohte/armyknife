@@ -17,6 +17,7 @@ import { sessionHref } from '#components/use-session-opener'
 import { listInboxItems } from '#inbox-items'
 import { isInboxListHidden, showInbox } from '#session-history'
 import { useAppWorkspaceSessionCallbacks } from '#use-app-workspace-session-callbacks'
+import { useMarkSessionRead } from '#use-mark-session-read'
 import { useNavFolds } from '#use-nav-folds'
 
 function reloadPage() {
@@ -56,6 +57,7 @@ export function AppWorkspace({
     (!state.isMobile || state.showMobileConversation)
       ? state.selectedSession
       : undefined
+  useMarkSessionRead(shownSession)
   // A desktop gives an open conversation or new session form the whole width.
   const inboxHidden = !state.isMobile && isInboxListHidden(state)
   const navFolds = useNavFolds(state.sessions, openSession?.id, state.loaded)

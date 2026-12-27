@@ -17,7 +17,7 @@ pub struct MarkReadArgs {
 /// Runs the mark-read command.
 ///
 /// Resolves the Claude Code session bound to the given (or current) tmux
-/// pane and marks it as read if it is in the `Stopped` state. Intended to
+/// pane and marks it as read if it is an unread `Stopped` session. Intended to
 /// be wired into tmux's `pane-focus-in` hook so navigating to a pane in
 /// tmux clears its `✱` unread glyph regardless of the path taken (TUI's
 /// `f` key, native tmux keybindings, mouse, etc.).

@@ -47,7 +47,7 @@ let container: HTMLDivElement
 let root: Root
 let revision = 0
 // How the server answers an operation; a test replaces it to delay or fail one.
-let respondToOperation: () => Promise<Response>
+let respondToOperation: (path: string) => Promise<Response>
 let operations: { path: string; body: unknown }[]
 // What the next conversation read returns.
 let cardSeqs: readonly number[]
@@ -201,6 +201,11 @@ function mergeSession(
   }
 }
 
+const readRequest = (sessionId: string) => ({
+  path: `/api/sessions/${sessionId}/read`,
+  body: null,
+})
+
 function json(body: unknown) {
   return new Response(JSON.stringify(body), {
     headers: { 'Content-Type': 'application/json' },
@@ -260,7 +265,7 @@ const fetchMock: typeof fetch = (input, init) => {
           ? (JSON.parse(init.body) as unknown)
           : null,
     })
-    return respondToOperation()
+    return respondToOperation(url.pathname)
   }
   if (resource === 'messages') {
     return Promise.resolve(json(conversation(sessionId)))
@@ -358,6 +363,10 @@ function readScreen() {
     empty: text('.inbox-empty-message'),
     conversation: text('.conversation-pane h1'),
   }
+}
+
+function screenAndOperations() {
+  return { screen: readScreen(), operations }
 }
 
 function itemScreen(item: string, position: string | null) {
@@ -515,6 +524,15 @@ afterEach(() => {
   })
   container.remove()
   vi.unstubAllGlobals()
+})
+
+it('does not mark a session read while only its Inbox item is shown', async () => {
+  await render([session('a', [1])])
+
+  expect(screenAndOperations()).toEqual({
+    screen: itemScreen('Check a 1', '1 of 1'),
+    operations: [],
+  })
 })
 
 it('opens the first item and moves to the next one once the answered item leaves', async () => {
@@ -2327,7 +2345,7 @@ it("shows a merge pressed in another session's conversation, then moves on", asy
     merging: mergeControls('Merging…', '1 of 2'),
     merged: mergeControls('✓ Merged', '1 of 2'),
     next: itemScreen('Check p 1', '1 of 1'),
-    operations: [mergeRequest('p')],
+    operations: [readRequest('p'), mergeRequest('p')],
   })
 })
 
@@ -2346,7 +2364,7 @@ it("opens the next item after retrying another session's failure here", async ()
     failed: mergeControls('Merge failedRetry', '1 of 2'),
     next: itemScreen('Check p 1', '1 of 1'),
     // Sent from the session on screen, which unlike the other one still runs.
-    operations: [mergeRequest('p'), mergeRequest('m')],
+    operations: [readRequest('p'), mergeRequest('p'), mergeRequest('m')],
   })
 })
 
@@ -2401,7 +2419,7 @@ it('confirms a stale head retry in another conversation showing the pull request
   expect(actual()).toEqual({
     conversation: 'Session p',
     headSha: 'sample-head',
-    operations: [mergeRequest('m')],
+    operations: [mergeRequest('m'), readRequest('p')],
   })
 })
 
@@ -2413,7 +2431,7 @@ it.each([
       await confirmMerge()
       await userClick('.inbox-item-merge button')
     },
-    firstSession: 'm',
+    expectedOperations: [mergeRequest('m')],
   },
   {
     name: "started in another session's conversation",
@@ -2422,7 +2440,7 @@ it.each([
       await mergeFromOtherConversation()
       await userClick('.inbox-item-merge button')
     },
-    firstSession: 'p',
+    expectedOperations: [readRequest('p'), mergeRequest('p')],
   },
   {
     name: 'from its notification after the head moved',
@@ -2434,11 +2452,11 @@ it.each([
         element('.async-action-toast-stack .async-action-controls button'),
       )
     },
-    firstSession: 'm',
+    expectedOperations: [mergeRequest('m')],
   },
 ])(
   'confirms the retry of a stale head failure $name in place',
-  async ({ headSha, retry, firstSession }) => {
+  async ({ headSha, retry, expectedOperations }) => {
     respondToOperation = staleHead
     await render([newestMergeSession(), otherMergingSession()])
     await retry()
@@ -2451,7 +2469,7 @@ it.each([
     expect(actual()).toEqual({
       ...itemScreen(mergeTitle, '1 of 2'),
       headSha,
-      operations: [mergeRequest(firstSession)],
+      operations: expectedOperations,
     })
   },
 )
@@ -2464,6 +2482,7 @@ it.each([
     retriedScreen: itemScreen(mergeTitle, null),
     leftScreen: itemScreen('Check a 1', '1 of 1'),
     passedScreen: itemScreen('Check a 1', '2 of 2'),
+    expectedOperations: [mergeRequest('m')],
   },
   {
     name: 'the conversation',
@@ -2475,11 +2494,20 @@ it.each([
     retriedScreen: conversationScreen('Session m'),
     leftScreen: conversationScreen('Session a'),
     passedScreen: conversationScreen('Session a'),
+    expectedOperations: [mergeRequest('m'), readRequest('m'), readRequest('a')],
   },
 ])(
   'drops a notification retry on $name while the pull request cannot merge',
-  async ({ open, leave, retriedScreen, leftScreen, passedScreen }) => {
-    respondToOperation = staleHead
+  async ({
+    open,
+    leave,
+    retriedScreen,
+    leftScreen,
+    passedScreen,
+    expectedOperations,
+  }) => {
+    respondToOperation = (path) =>
+      path.endsWith('/read') ? Promise.resolve(json({ ok: true })) : staleHead()
     await render([newestMergeSession(), session('a', [1])])
     await confirmMerge()
     await open()
@@ -2509,7 +2537,7 @@ it.each([
       retried: { ...retriedScreen, dialog: null },
       left: { ...leftScreen, dialog: null },
       passed: { ...passedScreen, dialog: null },
-      operations: [mergeRequest('m')],
+      operations: expectedOperations,
     })
   },
 )
