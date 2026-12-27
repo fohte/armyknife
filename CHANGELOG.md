@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1298](https://github.com/fohte/armyknife/compare/v0.1.1297...v0.1.1298) (2026-12-27)
+
+
+### Bug Fixes
+
+* **watch-web:** close Done with to-dos for later ([#3349](https://github.com/fohte/armyknife/issues/3349)) ([ad14d20](https://github.com/fohte/armyknife/commit/ad14d20733ba47358230481e6679221971eb5fd2))
+
 ## [0.1.1297](https://github.com/fohte/armyknife/compare/v0.1.1296...v0.1.1297) (2026-12-27)
 
 
