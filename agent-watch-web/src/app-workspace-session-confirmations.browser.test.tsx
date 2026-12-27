@@ -59,6 +59,12 @@ const stillWorking =
   'It is still working too. Closing also stops the work in progress.'
 const laterBody =
   'You set it aside for later. Closing ends the session, and it leaves Later.'
+const oneTodoBody =
+  'It is waiting for you to do this to-do. Closing ends the session and withdraws it.'
+const severalTodosBody =
+  'It is waiting for you to do these to-dos. Closing ends the session and withdraws them.'
+const stoppedBody =
+  'It stopped without asking you anything. Closing ends the session.'
 const oneListed = ['Background tasks (1)', 'Run the sample benchmark4m 10s']
 const counted = ['Background tasks (1)', '', 'Subagents (1)', '']
 
@@ -92,11 +98,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function open(closing: Session, store?: SessionElapsedStore) {
+function open(closing: Session, store?: SessionElapsedStore, isMobile = false) {
   act(() => {
     const confirmation = (
       <AppWorkspaceSessionConfirmations
-        isMobile={false}
+        isMobile={isMobile}
         closeConfirmationSession={closing}
         closeConfirmationChildren={[]}
         discardConfirmation={undefined}
@@ -136,6 +142,181 @@ function dialog() {
 function requestedUrls() {
   return requests.map(({ url }) => url)
 }
+
+function todoDialog() {
+  return {
+    title: document.querySelector('.session-close-confirmation > h2')
+      ?.textContent,
+    paragraphs: texts('.session-close-confirmation > p'),
+    todoLabel: document
+      .querySelector('[aria-label="To-dos"]')
+      ?.getAttribute('aria-label'),
+    todos: texts('[aria-label="To-dos"] li'),
+    running: texts(
+      '.session-close-confirmation-running:not(.session-close-confirmation-todos) li',
+    ),
+    confirm: texts('.confirm-dialog-actions button').at(-1),
+  }
+}
+
+it('lists one waiting to-do in its own scrollable group', () => {
+  open({
+    ...idleSession,
+    kind: 'Todo',
+    waitingItems: [
+      {
+        kind: 'Todo',
+        since: '2035-01-01T00:00:00Z',
+        title: 'Write the sample summary',
+      },
+      {
+        kind: 'Question',
+        since: '2035-01-01T00:00:00Z',
+        title: 'A separate question',
+      },
+    ],
+  })
+
+  const group = document.querySelector<HTMLElement>('[aria-label="To-dos"]')
+  const title = group?.querySelector('li > span')
+  const snapshot = () => ({
+    ...todoDialog(),
+    focusable: group?.tabIndex,
+    maxHeight: group === null ? null : getComputedStyle(group).maxHeight,
+    overflowY: group === null ? null : getComputedStyle(group).overflowY,
+    titleWrap: title == null ? null : getComputedStyle(title).overflowWrap,
+    titleFlexGrow: title == null ? null : getComputedStyle(title).flexGrow,
+    titleMinWidth: title == null ? null : getComputedStyle(title).minWidth,
+  })
+  expect(snapshot()).toEqual({
+    title: 'Close before doing the to-do?',
+    paragraphs: [oneTodoBody, '↵ Close session · Esc Cancel'],
+    todoLabel: 'To-dos',
+    todos: ['Write the sample summary'],
+    running: [],
+    confirm: 'Close session',
+    focusable: 0,
+    maxHeight: '158px',
+    overflowY: 'auto',
+    titleWrap: 'anywhere',
+    titleFlexGrow: '1',
+    titleMinWidth: '0px',
+  })
+})
+
+it('keeps the to-do group scrollable within the mobile sheet height', () => {
+  open(
+    {
+      ...idleSession,
+      kind: 'Todo',
+      waitingItems: [
+        {
+          kind: 'Todo',
+          since: '2035-01-01T00:00:00Z',
+          title: 'A sample to-do title',
+        },
+      ],
+    },
+    undefined,
+    true,
+  )
+
+  const group = document.querySelector<HTMLElement>('[aria-label="To-dos"]')
+  const snapshot = () => ({
+    title: document.querySelector('.session-close-confirmation > h2')
+      ?.textContent,
+    maxHeight: group === null ? null : getComputedStyle(group).maxHeight,
+    overflowY: group === null ? null : getComputedStyle(group).overflowY,
+    focusable: group?.tabIndex,
+  })
+  expect(snapshot()).toEqual({
+    title: 'Close before doing the to-do?',
+    maxHeight: '188px',
+    overflowY: 'auto',
+    focusable: 0,
+  })
+})
+
+it('lists all waiting to-dos before the existing running work copy and list', async () => {
+  open({
+    ...idleSession,
+    kind: 'Todo',
+    activityStatus: 'working',
+    runningTaskCounts: { backgroundTasks: 1, subagents: 0 },
+    waitingItems: [
+      {
+        kind: 'Todo',
+        since: '2035-01-01T00:00:00Z',
+        title: 'Write the sample summary',
+      },
+      {
+        kind: 'Todo',
+        since: '2035-01-01T00:00:01Z',
+        title: 'Check the sample output',
+      },
+    ],
+    unlistedWaitingItems: [
+      { kind: 'Todo', since: '2035-01-01T00:00:02Z', title: 'Later work' },
+    ],
+  })
+  await respond(conversation([benchmark]))
+
+  const order = [
+    ...document.querySelectorAll(
+      '.session-close-confirmation > :is(h2, p, [aria-label="To-dos"], [aria-label="Still running"])',
+    ),
+  ].map((element) => element.textContent)
+  const snapshot = () => ({ ...todoDialog(), order })
+  expect(snapshot()).toEqual({
+    title: 'Close before doing the to-dos?',
+    paragraphs: [severalTodosBody, stillWorking, oneMore, shortcuts],
+    todoLabel: 'To-dos',
+    todos: ['Write the sample summary', 'Check the sample output'],
+    running: ['Run the sample benchmark4m 10s'],
+    confirm: 'Close session',
+    order: [
+      'Close before doing the to-dos?',
+      severalTodosBody,
+      'Write the sample summaryCheck the sample output',
+      stillWorking,
+      oneMore,
+      'Background tasks (1)Run the sample benchmark4m 10s',
+      shortcuts,
+    ],
+  })
+})
+
+it.each([
+  { name: 'a stopped request', session: { kind: 'Stopped' as const } },
+  { name: 'no request kind', session: { kind: null } },
+  {
+    name: 'a to-do kind without a listed to-do',
+    session: {
+      kind: 'Todo' as const,
+      waitingItems: [
+        { kind: 'Stopped' as const, since: '2035-01-01T00:00:00Z' },
+      ],
+      unlistedWaitingItems: [
+        {
+          kind: 'Todo' as const,
+          since: '2035-01-01T00:00:01Z',
+          title: 'Later work',
+        },
+      ],
+    },
+  },
+])('shows the stopped copy for $name', ({ session }) => {
+  open({ ...idleSession, activityStatus: 'stopped', ...session })
+
+  expect(todoDialog()).toEqual({
+    title: 'Close this session?',
+    paragraphs: [stoppedBody, shortcuts],
+    todoLabel: undefined,
+    todos: [],
+    running: [],
+    confirm: 'Close session',
+  })
+})
 
 async function respond(response: Response, requestIndex = -1) {
   const request = requests.at(requestIndex)

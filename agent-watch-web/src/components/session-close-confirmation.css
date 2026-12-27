@@ -141,6 +141,13 @@
   color: var(--aw-text-muted);
 }
 
+.session-close-confirmation-running.session-close-confirmation-todos li > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--aw-text-body);
+}
+
 .session-close-confirmation-running li.session-close-confirmation-running-bone {
   align-items: center;
   justify-content: space-between;

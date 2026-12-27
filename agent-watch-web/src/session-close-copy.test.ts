@@ -29,11 +29,18 @@ it.each([
       category: 'needs_action',
       activityStatus: 'waiting',
       kind: 'Todo',
+      waitingItems: [
+        {
+          kind: 'Todo',
+          since: '2035-01-01T00:00:00Z',
+          title: 'Write the sample summary',
+        },
+      ],
     } satisfies Session,
     expected: {
-      title: 'Close this session?',
+      title: 'Close before doing the to-do?',
       description:
-        'It is waiting for your next message. Closing ends the session.',
+        'It is waiting for you to do this to-do. Closing ends the session and withdraws it.',
       confirmLabel: 'Close session',
     },
   },
@@ -48,7 +55,26 @@ it.each([
     expected: {
       title: 'Close this session?',
       description:
-        'It is waiting for your next message. Closing ends the session.',
+        'It stopped without asking you anything. Closing ends the session.',
+      confirmLabel: 'Close session',
+    },
+  },
+  {
+    name: 'to-do sessions without a listed to-do',
+    session: {
+      ...session,
+      category: 'needs_action',
+      activityStatus: 'stopped',
+      kind: 'Todo',
+      waitingItems: [{ kind: 'Stopped', since: '2035-01-01T00:00:00Z' }],
+      unlistedWaitingItems: [
+        { kind: 'Todo', since: '2035-01-01T00:00:00Z', title: 'Later work' },
+      ],
+    } satisfies Session,
+    expected: {
+      title: 'Close this session?',
+      description:
+        'It stopped without asking you anything. Closing ends the session.',
       confirmLabel: 'Close session',
     },
   },
@@ -215,6 +241,39 @@ it.each([
       ...session,
       category: 'waiting',
       activityStatus: 'waiting',
+    } satisfies Session,
+    expected: {
+      title: 'Close this session?',
+      description:
+        'It is waiting for your next message. Closing ends the session.',
+      confirmLabel: 'Close session',
+    },
+  },
+  {
+    name: 'waiting sessions stopped on their own wait',
+    session: {
+      ...session,
+      category: 'waiting',
+      activityStatus: 'stopped',
+      kind: 'Stopped',
+    } satisfies Session,
+    expected: {
+      title: 'Close this session?',
+      description:
+        'It is waiting for your next message. Closing ends the session.',
+      confirmLabel: 'Close session',
+    },
+  },
+  {
+    name: 'done sessions with a to-do kind',
+    session: {
+      ...session,
+      category: 'done',
+      activityStatus: 'stopped',
+      kind: 'Todo',
+      waitingItems: [
+        { kind: 'Todo', since: '2035-01-01T00:00:00Z', title: 'Later work' },
+      ],
     } satisfies Session,
     expected: {
       title: 'Close this session?',
