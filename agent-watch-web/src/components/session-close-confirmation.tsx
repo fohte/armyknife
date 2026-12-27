@@ -259,9 +259,11 @@ export function SessionCloseConfirmation({
           </label>
         </fieldset>
       )}
-      <p className="session-close-confirmation-shortcuts">
-        ↵ {copy.confirmLabel} · Esc Cancel
-      </p>
+      {mobile ? null : (
+        <p className="session-close-confirmation-shortcuts">
+          ↵ {copy.confirmLabel} · Esc Cancel
+        </p>
+      )}
     </ConfirmDialog>
   )
 }

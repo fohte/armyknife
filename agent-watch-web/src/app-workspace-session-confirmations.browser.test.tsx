@@ -164,6 +164,64 @@ function todoDialog() {
   }
 }
 
+it.each([
+  { name: 'a regular close', closing: idleSession, children: [] },
+  {
+    name: 'a stop and close',
+    closing: { ...idleSession, activityStatus: 'working' as const },
+    children: [],
+  },
+  {
+    name: 'a close with child sessions',
+    closing: idleSession,
+    children: [{ ...idleSession, id: 'child-session', title: 'A child' }],
+  },
+  {
+    name: 'a Done session with a to-do left',
+    closing: {
+      ...idleSession,
+      category: 'done' as const,
+      kind: 'Todo' as const,
+      todoLaterCount: 1,
+      unlistedWaitingItems: [
+        {
+          kind: 'Todo' as const,
+          since: '2035-01-01T00:00:00Z',
+          title: 'Sample task',
+        },
+      ],
+    },
+    children: [],
+  },
+])(
+  'hides keyboard shortcuts in a mobile sheet for $name',
+  ({ closing, children }) => {
+    open(closing, undefined, true, children)
+
+    expect(texts('.session-close-confirmation-shortcuts')).toEqual([])
+  },
+)
+
+it.each([
+  {
+    name: 'a regular close',
+    closing: idleSession,
+    expected: '↵ Close session · Esc Cancel',
+  },
+  {
+    name: 'a stop and close with child sessions',
+    closing: { ...idleSession, activityStatus: 'working' as const },
+    expected: '↵ Stop and close · Esc Cancel',
+  },
+])(
+  'keeps keyboard shortcuts in the desktop confirmation for $name',
+  ({ closing, expected }) => {
+    open(closing)
+
+    expect(texts('.session-close-confirmation-shortcuts')).toEqual([expected])
+  },
+)
+
 it('lists one waiting to-do in its own scrollable group', () => {
   open({
     ...idleSession,
