@@ -2002,6 +2002,15 @@ mod tests {
     use indoc::indoc;
     use rstest::{fixture, rstest};
 
+    fn normalize_permission_request_timestamp(
+        request: Option<store::PermissionRequestData>,
+    ) -> Option<store::PermissionRequestData> {
+        request.map(|mut data| {
+            data.requested_at = data.requested_at.map(|_| Utc.timestamp_opt(0, 0).unwrap());
+            data
+        })
+    }
+
     #[test]
     fn codex_post_tool_use_routes_receipt_context() {
         assert_eq!(
@@ -2938,12 +2947,10 @@ mod tests {
             .get(MAIN_THREAD_AGENT_KEY)
             .expect("request ID should be recorded");
 
-        let request = store::permission_request_data(sessions_dir, "test-123", request_id)
-            .expect("request data should load")
-            .map(|mut data| {
-                data.requested_at = data.requested_at.map(|_| Utc.timestamp_opt(0, 0).unwrap());
-                data
-            });
+        let request = normalize_permission_request_timestamp(
+            store::permission_request_data(sessions_dir, "test-123", request_id)
+                .expect("request data should load"),
+        );
         assert_eq!(
             request,
             Some(store::PermissionRequestData {
@@ -2989,12 +2996,10 @@ mod tests {
             .get("agent-fixture")
             .expect("subagent request ID should be recorded");
 
-        let request = store::permission_request_data(sessions_dir, "test-123", request_id)
-            .expect("subagent request data should load")
-            .map(|mut data| {
-                data.requested_at = data.requested_at.map(|_| Utc.timestamp_opt(0, 0).unwrap());
-                data
-            });
+        let request = normalize_permission_request_timestamp(
+            store::permission_request_data(sessions_dir, "test-123", request_id)
+                .expect("subagent request data should load"),
+        );
         assert_eq!(
             request,
             Some(store::PermissionRequestData {
@@ -4886,19 +4891,17 @@ mod tests {
         let session = store::load_session_from(sessions_dir, "codex-lifecycle")
             .expect("load")
             .expect("session exists");
-        let request = store::permission_request_data(
-            sessions_dir,
-            "codex-lifecycle",
-            session
-                .pending_permission_request_ids
-                .get(MAIN_THREAD_AGENT_KEY)
-                .expect("Codex request should be tracked"),
-        )
-        .expect("permission data should load")
-        .map(|mut data| {
-            data.requested_at = data.requested_at.map(|_| Utc.timestamp_opt(0, 0).unwrap());
-            data
-        });
+        let request = normalize_permission_request_timestamp(
+            store::permission_request_data(
+                sessions_dir,
+                "codex-lifecycle",
+                session
+                    .pending_permission_request_ids
+                    .get(MAIN_THREAD_AGENT_KEY)
+                    .expect("Codex request should be tracked"),
+            )
+            .expect("permission data should load"),
+        );
         assert_eq!(
             (
                 session.status,
@@ -6272,7 +6275,7 @@ mod tests {
         SessionStatus::Stopped,
         true
     )]
-    #[case::permission_prompt_while_waiting(
+    #[case::answered_permission_restores_stopped_read_state(
         SessionStatus::Stopped,
         Some("agent-a"),
         &[ASK_A, Step::PermissionPrompt],

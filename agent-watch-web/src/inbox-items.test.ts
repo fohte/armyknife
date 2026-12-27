@@ -187,6 +187,20 @@ it('uses a permission request time after readAt even when since is older', () =>
   ])
 })
 
+it('does not treat an older permission request as unopened when since is newer', () => {
+  const waiting: WaitingItem = {
+    kind: 'Approve',
+    since: '2030-01-01T10:02:00.000Z',
+    requestedAt: '2030-01-01T09:59:00.000Z',
+    requestId: 'sample-request',
+  }
+  const owner = session('permission-before-read', [waiting], {
+    readAt: '2030-01-01T10:01:00.000Z',
+  })
+
+  expect(sessionUnopenedReplies(owner)).toEqual([])
+})
+
 it('gives every item its own key', () => {
   const approve: WaitingItem = { kind: 'Approve', since, tool: 'Bash' }
   const owner = session('sample', [

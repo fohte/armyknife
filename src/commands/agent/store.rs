@@ -432,8 +432,9 @@ pub(crate) fn mark_session_read_in(
     })
 }
 
-/// Marks any non-ended session as read. Overwrites an existing timestamp because
-/// watch-web compares each Inbox item's request time, or `since`, with `read_at`.
+/// Marks any non-ended session as read. Overwrites an existing timestamp so a
+/// new Inbox item remains unopened when its request time, or `since`, is newer
+/// than `read_at`.
 pub(crate) fn mark_session_read_from_web_in(
     sessions_dir: &Path,
     session_id: &str,
@@ -3000,12 +3001,12 @@ mod tests {
         }
 
         #[rstest]
-        // Only an unread Stopped session is marked read.
         #[case::unread_stopped_marked(SessionStatus::Stopped, None, true)]
         #[case::running_noop(SessionStatus::Running, None, false)]
         #[case::waiting_input_noop(SessionStatus::WaitingInput, None, false)]
         #[case::failed_noop(SessionStatus::Failed, None, false)]
         #[case::paused_noop(SessionStatus::Paused, None, false)]
+        #[case::ended_noop(SessionStatus::Ended, None, false)]
         // Existing timestamps are preserved.
         #[case::read_stopped_noop(
             SessionStatus::Stopped,
@@ -3017,7 +3018,6 @@ mod tests {
             Some(Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()),
             false,
         )]
-        #[case::ended_noop(SessionStatus::Ended, None, false)]
         fn tmux_mark_read_marks_only_unread_stopped_sessions(
             temp_session_dir: TempSessionDir,
             #[case] status: SessionStatus,

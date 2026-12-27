@@ -101,7 +101,7 @@ it('sends another mark-read when a new reply appears while the conversation stay
   ])
 })
 
-it('marks a new stopped turn read when its existing inbox item stays the same', async () => {
+it('does not resend for an existing inbox item when only updatedAt changes', async () => {
   const fetchMock = vi
     .fn<typeof fetch>()
     .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
@@ -113,9 +113,31 @@ it('marks a new stopped turn read when its existing inbox item stays the same', 
   })
   render({
     ...session,
-    unread: true,
     updatedAt: '2030-01-01T10:03:00.000Z',
   })
+
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    '/api/sessions/sample-session/read',
+  ])
+})
+
+it('marks a later unread turn read when its update time changes', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
+  vi.stubGlobal('fetch', fetchMock)
+  const unreadTurn = {
+    ...session,
+    category: 'waiting' as const,
+    unread: true,
+    waitingItems: [],
+  }
+
+  render({ ...unreadTurn, updatedAt: '2030-01-01T10:00:00.000Z' })
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+  render({ ...unreadTurn, updatedAt: '2030-01-01T10:05:00.000Z' })
   await vi.waitFor(() => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })

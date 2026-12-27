@@ -42,7 +42,7 @@ export function useMarkSessionRead(session: Session | undefined) {
     const attempted = attemptedReplies.current.get(session.id) ?? new Set()
     const replyKeys = replies.map(replyKey)
     if (replyKeys.length === 0 && session.unread) {
-      replyKeys.push('turn:unread')
+      replyKeys.push(`turn:${session.updatedAt ?? ''}`)
     }
     const newReplyKeys = replyKeys.filter((key) => !attempted.has(key))
     if (newReplyKeys.length === 0) return
