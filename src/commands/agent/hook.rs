@@ -946,6 +946,13 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     }
     let was_waiting_for_input = session.status == SessionStatus::WaitingInput;
     let had_pending_permission_requests = session.has_pending_permission_requests();
+    let permission_agent_key = input
+        .agent_id
+        .clone()
+        .unwrap_or_else(|| MAIN_THREAD_AGENT_KEY.to_string());
+    let had_permission_request_for_agent = session
+        .pending_permission_agent_ids
+        .contains(&permission_agent_key);
     let was_asking_user = session.is_current_tool_named("AskUserQuestion")
         || (input.engine == Engine::Codex
             && session.is_current_tool_named("request_user_input_async"));
@@ -988,10 +995,6 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     // `Notification` is skipped because
     // `Notification(permission_prompt)` is a status-only event for the same
     // prompt and would otherwise immediately remove the key it just inserted.
-    let permission_agent_key = input
-        .agent_id
-        .clone()
-        .unwrap_or_else(|| MAIN_THREAD_AGENT_KEY.to_string());
     let previous_permission_request_ids = session
         .pending_permission_request_ids
         .values()
@@ -1127,8 +1130,19 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     if !keep_paused && !keep_failed_after_idle_prompt && !keep_ended {
         match status {
             // A failed turn is reported even while a permission request is pending.
-            Some(SessionStatus::Failed) => session.status = SessionStatus::Failed,
+            Some(SessionStatus::Failed) => {
+                session.status = SessionStatus::Failed;
+                session.read_at = None;
+            }
             Some(SessionStatus::WaitingInput) => {
+                let new_permission_wait = match event {
+                    HookEvent::PermissionRequest => !had_permission_request_for_agent,
+                    HookEvent::Notification => !was_waiting_for_input,
+                    _ => false,
+                };
+                if new_permission_wait {
+                    session.read_at = None;
+                }
                 // The main thread asks for permission only while its turn is running.
                 let main_thread_asks =
                     event == HookEvent::PermissionRequest && input.agent_id.is_none();
@@ -6556,6 +6570,27 @@ mod tests {
         r#"{"source":"resume"}"#,
         ReadAt::Unread
     )]
+    #[case::permission_request_starts_new_wait(
+        Some(SessionStatus::Running),
+        true,
+        HookEvent::PermissionRequest,
+        r#"{"tool_name":"AskUserQuestion"}"#,
+        ReadAt::Unread
+    )]
+    #[case::plan_permission_starts_new_wait(
+        Some(SessionStatus::Running),
+        true,
+        HookEvent::PermissionRequest,
+        r#"{"tool_name":"ExitPlanMode"}"#,
+        ReadAt::Unread
+    )]
+    #[case::failed_turn_clears_read_at(
+        Some(SessionStatus::Running),
+        true,
+        HookEvent::StopFailure,
+        "{}",
+        ReadAt::Unread
+    )]
     #[case::idle_prompt_after_an_interrupt(
         Some(SessionStatus::Running),
         false,
@@ -6647,7 +6682,7 @@ mod tests {
         "{}",
         ReadAt::Kept
     )]
-    fn read_at_changes_only_on_completion_interruption_or_resume(
+    fn read_at_clears_for_new_replies_and_stays_set_after_interruption(
         #[case] initial_status: Option<SessionStatus>,
         #[case] initially_read: bool,
         #[case] event: HookEvent,
@@ -6683,6 +6718,36 @@ mod tests {
             Some(_) => ReadAt::Marked,
         };
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn duplicate_permission_notification_keeps_read_at() {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let sessions_dir = temp_dir.path();
+        let earlier = Utc::now() - chrono::TimeDelta::hours(1);
+        save_test_session(sessions_dir, "read-sess", |session| {
+            session.status = SessionStatus::WaitingInput;
+            session.read_at = Some(earlier);
+            session.pending_permission_agent_ids = set_of(&[MAIN_THREAD_AGENT_KEY]);
+        });
+        let mut input = create_test_input(None);
+        input.session_id = "read-sess".to_string();
+        input.cwd = PathBuf::from("/tmp/test");
+        input.notification_type = Some("permission_prompt".to_string());
+
+        process_hook_event_without_instruction(
+            HookEvent::Notification,
+            input,
+            sessions_dir,
+            &SideEffects::none(),
+        )
+        .expect("duplicate permission notification should succeed");
+
+        let read_at = store::load_session_from(sessions_dir, "read-sess")
+            .expect("load")
+            .expect("session exists")
+            .read_at;
+        assert_eq!(read_at, Some(earlier));
     }
 
     fn input_of_prompt(agent_id: Option<&str>, prompt_id: Option<&str>) -> HookInput {

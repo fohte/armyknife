@@ -2588,6 +2588,39 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    async fn mark_read_overwrites_read_at_for_a_waiting_session(action_context: ActionContext) {
+        let mut session = session("sample-session");
+        session.status = SessionStatus::WaitingInput;
+        session.read_at = Some(Utc.timestamp_opt(1, 0).unwrap());
+        action_context.save_session(&session);
+
+        let response = action_context
+            .router()
+            .oneshot(post_empty("/sessions/sample-session/read"))
+            .await
+            .unwrap();
+        let stored = action_context.load_session("sample-session");
+        let mut expected = session;
+        expected.read_at = Some(Utc::now());
+
+        assert_eq!(
+            json!({
+                "response": response_snapshot(response, &action_context).await,
+                "session": normalize_session(stored),
+            }),
+            json!({
+                "response": {
+                    "status": StatusCode::OK.as_u16(),
+                    "body": { "ok": true },
+                    "calls": [],
+                },
+                "session": normalize_session(expected),
+            }),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn primary_task_selection_is_persisted_and_publishes_a_revision(
         action_context: ActionContext,
     ) {

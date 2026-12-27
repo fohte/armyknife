@@ -21,6 +21,9 @@ export type InboxItemGroup = {
   items: InboxItem[]
 }
 
+type UnopenedReply =
+  { type: 'inbox-item'; item: InboxItem } | { type: 'turn'; session: Session }
+
 // Keeps an item the same object while its session does, for memoized rows.
 const itemsBySession = new WeakMap<Session, InboxItem[]>()
 
@@ -30,6 +33,25 @@ export function sessionInboxItems(session: Session): InboxItem[] {
   const items = buildInboxItems(session)
   itemsBySession.set(session, items)
   return items
+}
+
+export function sessionUnopenedReplies(session: Session): UnopenedReply[] {
+  const items = sessionInboxItems(session)
+  const readAt = timestamp(session.readAt ?? undefined)
+  if (items.length > 0) {
+    return items.flatMap((item) =>
+      session.readAt == null || timestamp(item.waiting.since) > readAt
+        ? [{ type: 'inbox-item' as const, item }]
+        : [],
+    )
+  }
+  if (
+    (session.unread || (session.isPaused && session.readAt == null)) &&
+    (session.category === 'needs_action' || session.category === 'done')
+  ) {
+    return [{ type: 'turn', session }]
+  }
+  return []
 }
 
 function buildInboxItems(session: Session): InboxItem[] {

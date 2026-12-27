@@ -416,17 +416,30 @@ pub(crate) fn touch_session_in(sessions_dir: &Path, session_id: &str) -> Result<
     database::touch_session(sessions_dir, session_id)
 }
 
-/// Atomically marks a `Stopped` session as read by setting `read_at = Some(now)`.
-/// A no-op when the session is missing, corrupted, no longer `Stopped`, or
-/// already marked read — `mark-read` only flips unread→read, never
-/// overwrites a fresh Stop.
+/// Atomically marks a session as read if it has no read timestamp yet.
+/// Used by tmux focus hooks so revisiting a pane does not rewrite the timestamp.
 pub(crate) fn mark_session_read_in(
     sessions_dir: &Path,
     session_id: &str,
     now: DateTime<Utc>,
 ) -> Result<()> {
     update_session_in(sessions_dir, session_id, |session| {
-        if session.status != SessionStatus::Stopped || session.read_at.is_some() {
+        if session.read_at.is_some() {
+            return false;
+        }
+        session.read_at = Some(now);
+        true
+    })
+}
+
+/// Marks any non-ended session as read, including sessions with an existing timestamp.
+pub(crate) fn mark_session_read_from_web_in(
+    sessions_dir: &Path,
+    session_id: &str,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    update_session_in(sessions_dir, session_id, |session| {
+        if session.status == SessionStatus::Ended {
             return false;
         }
         session.read_at = Some(now);
@@ -2986,19 +2999,26 @@ mod tests {
         }
 
         #[rstest]
-        // unread Stopped → marked read.
+        // Any unread state is marked read.
         #[case::unread_stopped_marked(SessionStatus::Stopped, None, true)]
-        // already-read Stopped → no-op (preserves the existing timestamp).
+        #[case::running_marked(SessionStatus::Running, None, true)]
+        #[case::waiting_input_marked(SessionStatus::WaitingInput, None, true)]
+        #[case::failed_marked(SessionStatus::Failed, None, true)]
+        #[case::paused_marked(SessionStatus::Paused, None, true)]
+        // Existing timestamps are preserved.
         #[case::read_stopped_noop(
             SessionStatus::Stopped,
             Some(Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()),
             false,
         )]
-        // Running session must not gain read_at.
-        #[case::running_noop(SessionStatus::Running, None, false)]
-        // Ended session is not "Stopped" and must not gain read_at.
+        #[case::read_running_noop(
+            SessionStatus::Running,
+            Some(Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()),
+            false,
+        )]
+        // Ended sessions are not marked read.
         #[case::ended_noop(SessionStatus::Ended, None, false)]
-        fn marks_only_unread_stopped(
+        fn tmux_mark_read_only_sets_missing_timestamps(
             temp_session_dir: TempSessionDir,
             #[case] status: SessionStatus,
             #[case] initial: Option<DateTime<Utc>>,
@@ -3020,6 +3040,38 @@ mod tests {
                 initial
             };
             assert_eq!(reloaded.read_at, expected);
+        }
+
+        #[rstest]
+        #[case::stopped(SessionStatus::Stopped, None)]
+        #[case::running(SessionStatus::Running, None)]
+        #[case::waiting_input(SessionStatus::WaitingInput, None)]
+        #[case::failed(SessionStatus::Failed, None)]
+        #[case::paused(SessionStatus::Paused, None)]
+        #[case::overwrites_existing_timestamp(
+            SessionStatus::WaitingInput,
+            Some(Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()),
+        )]
+        #[case::ended_is_unchanged(SessionStatus::Ended, None)]
+        fn web_mark_read_marks_any_non_ended_session(
+            temp_session_dir: TempSessionDir,
+            #[case] status: SessionStatus,
+            #[case] initial: Option<DateTime<Utc>>,
+        ) {
+            let session = make_session(status, initial);
+            save_session_to(&temp_session_dir.sessions_path, &session).expect("save");
+
+            let now = Utc.with_ymd_and_hms(2026, 6, 1, 12, 0, 0).unwrap();
+            mark_session_read_from_web_in(&temp_session_dir.sessions_path, "mark-target", now)
+                .expect("web mark-read should succeed");
+
+            let reloaded = load_session_from(&temp_session_dir.sessions_path, "mark-target")
+                .expect("load")
+                .expect("session exists");
+            assert_eq!(
+                reloaded.read_at,
+                (status != SessionStatus::Ended).then_some(now)
+            );
         }
 
         #[rstest]

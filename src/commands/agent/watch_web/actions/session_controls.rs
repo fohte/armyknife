@@ -9,6 +9,7 @@ use super::support::{
 };
 use super::{ActionState, ApiError, interrupt as turn_interrupt, restart};
 use crate::commands::agent::store;
+use crate::commands::agent::tmux_sync::{LiveTmuxStatusSyncer, TmuxStatusSyncer};
 use crate::commands::agent::types::{Engine, SessionStatus};
 
 #[derive(Serialize)]
@@ -238,8 +239,13 @@ pub(super) async fn mark_read(
 ) -> Result<Json<Success>, ApiError> {
     let session = load_session(state.clone(), id.clone()).await?;
     let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;
+    let pane_id = session.tmux_info.map(|tmux_info| tmux_info.pane_id);
     run_blocking(move || {
-        store::mark_session_read_in(&sessions_dir, &session.session_id, Utc::now())
+        store::mark_session_read_from_web_in(&sessions_dir, &session.session_id, Utc::now())?;
+        if let Some(pane_id) = pane_id {
+            LiveTmuxStatusSyncer.sync(Some(&pane_id), None, None, None, &sessions_dir);
+        }
+        Ok(())
     })
     .await?;
     Ok(Json(Success::new()))

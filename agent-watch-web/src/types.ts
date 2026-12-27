@@ -129,6 +129,7 @@ export type Session = {
   kind: SessionKind | null
   title: string
   preview: string | null
+  readAt?: string | null
   updatedAt?: string
   elapsedSeconds: number
   unread: boolean

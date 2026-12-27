@@ -5,6 +5,7 @@ import {
   inboxItemTitle,
   inboxItemWaitingSince,
   listInboxItems,
+  sessionUnopenedReplies,
 } from '#inbox-items'
 import type { InboxSort } from '#inbox-sort'
 import type { PullRequest, Session, WaitingItem } from '#types'
@@ -73,6 +74,61 @@ it('lists the items of needs action sessions except Stopped', () => {
       session: second,
       waiting: question,
     },
+  ])
+})
+
+it('returns only inbox items newer than readAt', () => {
+  const owner = session(
+    'sample',
+    [
+      { kind: 'Question', since: '2030-01-01T09:59:59.000Z' },
+      { kind: 'Approve', since: '2030-01-01T10:00:01.000Z', requestId: 'new' },
+    ],
+    { readAt: '2030-01-01T10:00:00.000Z' },
+  )
+
+  expect(
+    sessionUnopenedReplies(owner).map((reply) =>
+      reply.type === 'inbox-item'
+        ? [reply.type, reply.item.waiting.kind, reply.item.waiting.requestId]
+        : [reply.type],
+    ),
+  ).toEqual([['inbox-item', 'Approve', 'new']])
+})
+
+it('returns stopped reply only when it is unread or paused without readAt', () => {
+  const cases = [
+    session('unread-action', [], { unread: true }),
+    session('paused-done', [], { category: 'done', isPaused: true }),
+    session('waiting-unread', [], { category: 'waiting', unread: true }),
+    session('read-paused', [], {
+      category: 'done',
+      isPaused: true,
+      readAt: '2030-01-01T10:00:00.000Z',
+    }),
+  ]
+
+  expect(
+    cases.flatMap((owner) =>
+      sessionUnopenedReplies(owner).map((reply) => [owner.id, reply.type]),
+    ),
+  ).toEqual([
+    ['unread-action', 'turn'],
+    ['paused-done', 'turn'],
+  ])
+})
+
+it('keeps future-dated inbox items unopened after readAt', () => {
+  const owner = session('future-item', [], {
+    category: 'waiting',
+    pullRequests: [
+      { ...pullRequest, readyToMergeSince: '2035-01-01T00:00:00.000Z' },
+    ],
+    readAt: '2030-01-01T10:00:00.000Z',
+  })
+
+  expect(sessionUnopenedReplies(owner).map((reply) => reply.type)).toEqual([
+    'inbox-item',
   ])
 })
 
