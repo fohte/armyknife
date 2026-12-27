@@ -259,7 +259,7 @@ fn push_prompts(items: &mut Vec<WaitingItem>, context: &WaitingContext<'_>) {
     }
 }
 
-fn first_line(text: &str) -> Option<String> {
+pub(super) fn first_line(text: &str) -> Option<String> {
     text.lines()
         .map(str::trim)
         .find(|line| !line.is_empty())

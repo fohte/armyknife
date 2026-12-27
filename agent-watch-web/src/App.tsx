@@ -24,15 +24,16 @@ import {
   ReferencedItemsContext,
 } from '#referenced-items'
 import { ReferencedSessionsContext } from '#referenced-sessions'
+import { ReplyNoticeToastsProvider } from '#reply-notice-toasts'
 import { isInboxListHidden, useSessionHistory } from '#session-history'
 import { SessionOperationProvider } from '#session-operation-context'
 import type { Session } from '#types'
 import { useAppNavigationActions } from '#use-app-navigation-actions'
 import { useAppNewSession } from '#use-app-new-session'
+import { useAppPendingNavigation } from '#use-app-pending-navigation'
 import { useAppSelectedSession } from '#use-app-selected-session'
 import { useAppSessionClose } from '#use-app-session-close'
 import { useAppSessionFeed } from '#use-app-session-feed'
-import { useAppSessionNavigationEffects } from '#use-app-session-navigation-effects'
 import { useAppSessionOperations } from '#use-app-session-operations'
 import { useAppSessionProjection } from '#use-app-session-projection'
 import { useAppWindowEffects } from '#use-app-window-effects'
@@ -41,8 +42,6 @@ import { useInboxItemPane } from '#use-inbox-item-pane'
 import { useLaterDeadlineClock } from '#use-later-deadline-clock'
 import { useLaterSessionActions } from '#use-later-session-actions'
 import { useNewSession } from '#use-new-session'
-import { useOpenDraftNavigation } from '#use-open-draft-navigation'
-import { usePendingMergeRetryNavigation } from '#use-pending-merge-retry-navigation'
 import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
 import { useSessionTaskSetup } from '#use-session-task-setup'
 import { useWaitPalette } from '#use-wait-palette'
@@ -52,17 +51,19 @@ export function App() {
   return (
     // Outside the feedback provider, whose toasts and Activity link to items.
     <ReferencedItemsContext.Provider value={referencedItems}>
-      <AsyncActionFeedbackProvider>
-        <SessionOperationProvider>
-          <SessionConversationCacheProvider>
-            <ReviewDocumentStoreProvider>
-              <AgentUsageProvider>
-                <AppContent />
-              </AgentUsageProvider>
-            </ReviewDocumentStoreProvider>
-          </SessionConversationCacheProvider>
-        </SessionOperationProvider>
-      </AsyncActionFeedbackProvider>
+      <ReplyNoticeToastsProvider>
+        <AsyncActionFeedbackProvider>
+          <SessionOperationProvider>
+            <SessionConversationCacheProvider>
+              <ReviewDocumentStoreProvider>
+                <AgentUsageProvider>
+                  <AppContent />
+                </AgentUsageProvider>
+              </ReviewDocumentStoreProvider>
+            </SessionConversationCacheProvider>
+          </SessionOperationProvider>
+        </AsyncActionFeedbackProvider>
+      </ReplyNoticeToastsProvider>
     </ReferencedItemsContext.Provider>
   )
 }
@@ -339,7 +340,7 @@ function AppContent() {
       openSessionFromNavigation,
       navigate,
     })
-  useAppSessionNavigationEffects({
+  useAppPendingNavigation({
     isMobile,
     navigableSessions: inboxSort.navigableSessions,
     closableSessions: inboxItemPane.keyboard.closableSessions,
@@ -368,22 +369,12 @@ function AppContent() {
     focusComposer,
     newSessionMode,
     openNewSession,
-  })
-  usePendingMergeRetryNavigation({
-    isMobile,
-    selectedId,
-    conversationOpen,
-    newSessionMode,
     conversationReplaced: !conversationBesideList,
     shownItem:
       inboxItemPane.pane?.type === 'item' ? inboxItemPane.pane.item : null,
     sessions: sessionsWithElapsedTime,
     openSessionInInbox: openSessionFromNavigation,
-  })
-  useOpenDraftNavigation({
-    sessions: sessionsWithElapsedTime,
     setSessionTabRequest,
-    openSessionInInbox: openSessionFromNavigation,
   })
   return (
     <SessionElapsedStoreProvider store={sessionElapsedStore}>

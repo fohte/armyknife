@@ -83,7 +83,7 @@ mod views;
 use self::views::{SessionViewDetails, session_views};
 mod waiting_items;
 use self::waiting_items::{
-    WaitingContext, WaitingItem, folded_todo_waiting_items, load_permission_requests,
+    WaitingContext, WaitingItem, first_line, folded_todo_waiting_items, load_permission_requests,
     stored_waiting_items, unlisted_waiting_items, waiting_items,
 };
 mod referenced;
@@ -242,6 +242,8 @@ pub(super) struct SessionView {
     is_closed: bool,
     #[serde(skip_serializing_if = "is_false")]
     is_sweep_signaled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_reply_line: Option<String>,
     activity_status: SessionActivityStatus,
     waiting_reason: Option<String>,
     waiting_for_background_tasks: bool,
@@ -3619,6 +3621,7 @@ mod tests {
                 "kind": details.kind,
                 "title": "child title",
                 "preview": "last message",
+                "lastReplyLine": "last message",
                 "readAt": null,
                 "updatedAt": response.updated_at,
                 "elapsedSeconds": response.elapsed_seconds,
@@ -3922,6 +3925,25 @@ mod tests {
 
         let mut expected = question_inbox_response(expected_kind, None);
         expected["sessions"][0]["waitingItems"] = waiting_since_last_activity(expected_kind);
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_response_exposes_the_first_nonempty_reply_line(
+        mut source: TestSessionSource,
+    ) {
+        let reply = indoc::indoc! {"
+
+            First reply line
+            Second reply line
+        "};
+        source.sessions[0].last_message = Some(reply.to_string());
+        let mut expected = question_inbox_response("Stopped", None);
+        expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Stopped");
+        expected["sessions"][0]["preview"] = serde_json::json!(reply);
+        expected["sessions"][0]["lastReplyLine"] = serde_json::json!("First reply line");
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }

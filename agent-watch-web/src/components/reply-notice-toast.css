@@ -1,0 +1,199 @@
+.reply-notice-toast {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+  border: 1px solid var(--aw-border-control);
+  background: var(--aw-bg-popover);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 30%);
+  color: var(--aw-text-primary);
+  font-size: 13px;
+}
+.reply-notice-toast--grouped {
+  gap: 0;
+}
+.reply-notice-toast--grouped > .reply-notice-toast-heading {
+  border-bottom: 1px solid var(--aw-bg-row-hover);
+  padding: 10px 8px 10px 14px;
+}
+.reply-notice-toast--grouped h2 {
+  flex: 1;
+  border: 0;
+  padding: 0;
+}
+.reply-notice-toast-heading {
+  display: flex;
+  min-height: 24px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 0 14px;
+}
+.reply-notice-toast-kind {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  color: var(--aw-color-warning);
+  font-weight: 700;
+}
+.reply-notice-toast-kind[data-kind='Error'] {
+  color: var(--aw-color-error);
+}
+.reply-notice-toast-kind[data-kind='Replied'] {
+  color: var(--aw-text-body);
+}
+.reply-notice-toast-kind[data-kind='Replied'] svg {
+  color: var(--aw-color-success);
+}
+.reply-notice-toast-kind svg {
+  flex: none;
+}
+.reply-notice-toast-dismiss {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--aw-text-muted);
+  cursor: pointer;
+}
+.reply-notice-toast-dismiss:hover {
+  color: var(--aw-text-primary);
+}
+.reply-notice-toast-open {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  border: 0;
+  padding: 0 14px 12px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.reply-notice-toast-session {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--aw-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reply-notice-toast-detail {
+  overflow-wrap: anywhere;
+  color: var(--aw-text-body);
+}
+.reply-notice-toast-detail[data-kind='Error'] {
+  color: var(--aw-color-error);
+}
+.reply-notice-toast-detail[data-kind='Replied'] {
+  overflow: hidden;
+  color: var(--aw-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reply-notice-toast-open-label {
+  display: inline-flex;
+  min-height: 26px;
+  align-items: center;
+  justify-self: end;
+  margin-top: 4px;
+  border: 1px solid var(--aw-text-primary);
+  padding: 0 12px;
+  background: var(--aw-text-primary);
+  color: var(--aw-bg-app);
+  font-size: 12px;
+  font-weight: 700;
+}
+.reply-notice-toast h2 {
+  margin: 0;
+  border-bottom: 1px solid var(--aw-border-control);
+  padding: 10px 14px;
+  color: var(--aw-text-primary);
+  font-size: 13px;
+}
+.reply-notice-toast-rows {
+  display: flex;
+  flex-direction: column;
+}
+.reply-notice-toast-row {
+  display: grid;
+  min-width: 0;
+  min-height: 36px;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  border-bottom: 1px solid var(--aw-bg-row-hover);
+}
+.reply-notice-toast-row:last-child {
+  border-bottom: 0;
+}
+.reply-notice-toast-row-open {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  padding: 0 8px 0 14px;
+  background: transparent;
+  color: var(--aw-text-body);
+  cursor: pointer;
+  text-align: left;
+}
+.reply-notice-toast-row-open > svg {
+  flex: none;
+  color: var(--aw-color-warning);
+}
+.reply-notice-toast-row-open[data-kind='Error'] > svg {
+  color: var(--aw-color-error);
+}
+.reply-notice-toast-row-open[data-kind='Replied'] > svg {
+  color: var(--aw-color-success);
+}
+.reply-notice-toast-row-open .reply-notice-toast-kind {
+  flex: none;
+  font-weight: 400;
+}
+.reply-notice-toast-row-open .reply-notice-toast-session {
+  flex: 1;
+}
+.reply-notice-toast button:focus-visible {
+  outline: 2px solid var(--aw-text-primary);
+  outline-offset: -2px;
+}
+@media (max-width: 760px) {
+  .reply-notice-toast {
+    font-size: 14px;
+  }
+  .reply-notice-toast-heading {
+    min-height: 32px;
+    padding: 8px 8px 0 16px;
+  }
+  .reply-notice-toast-dismiss {
+    width: 36px;
+    height: 36px;
+  }
+  .reply-notice-toast-open {
+    padding: 0 16px 12px;
+  }
+  .reply-notice-toast-open-label {
+    min-height: 44px;
+  }
+  .reply-notice-toast h2 {
+    padding: 12px 16px;
+    font-size: 14px;
+  }
+  .reply-notice-toast--grouped > .reply-notice-toast-heading {
+    padding: 12px 8px 12px 16px;
+  }
+  .reply-notice-toast-row {
+    min-height: 46px;
+  }
+  .reply-notice-toast-row-open {
+    gap: 10px;
+    padding-left: 16px;
+  }
+}

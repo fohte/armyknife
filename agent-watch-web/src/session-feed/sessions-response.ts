@@ -112,6 +112,8 @@ export function isSession(value: unknown): value is Session {
     (kind === null || typeof kind === 'string') &&
     typeof value['title'] === 'string' &&
     (value['preview'] === null || typeof value['preview'] === 'string') &&
+    (value['lastReplyLine'] === undefined ||
+      typeof value['lastReplyLine'] === 'string') &&
     (value['updatedAt'] === undefined ||
       typeof value['updatedAt'] === 'string') &&
     typeof value['elapsedSeconds'] === 'number' &&

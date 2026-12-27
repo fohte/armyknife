@@ -75,6 +75,12 @@ $ cargo build
 
 If a local binary was built without the assets, the server page displays the same build instructions.
 
+## Reply toasts for starred sessions
+
+When a new unopened reply appears in a starred session that is not the shown conversation, watch-web shows a toast for eight seconds. The first session snapshot after opening the page or returning to it is used as a baseline, so replies received while the page was away do not create toasts. Existing replies do not create a toast when a session is starred or when you leave its conversation. Sessions without a starred status and sessions stopped by you do not create toasts.
+
+The toast shows one reply per session. A new reply replaces that session's toast and restarts its timer. Three overlapping sessions share one toast with a row for each session; it stays grouped until every row leaves. Opening a row opens the session conversation; a review with an open document selects that document, and a review without one opens the crit tab when it is available. If the review document or tab has closed, the conversation opens. Dismissing a toast does not mark the session read. Toasts disappear when their reply is answered, the session is unstarred or ends, or the conversation is shown.
+
 ## Opening a conversation marks unopened replies read
 
 When the page is visible and a conversation is shown, watch-web marks the session read if it is `unread` or has an unopened reply. An Inbox item is unopened when the session's `readAt` is missing, or when its permission request time (if recorded) or `since` is newer than `readAt`. With no Inbox items, an unread session is marked read in any category; a paused session without `readAt` is marked read only in Needs action or Done. Viewing only the content of an Inbox item does not mark its session read. A failed request is logged and retried after the conversation is shown again or the session feed changes; it does not show an Activity or toast. The session's `unread` field still means a stopped session with no read timestamp. Marking a session read from watch-web also refreshes its tmux window marker. See [tmux unread markers](tmux.md#unread-stopped-sessions) for the marker rules.
