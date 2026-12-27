@@ -146,8 +146,10 @@ pub(super) async fn session_views<S: SessionSource>(
             let proposal_title = unanswered_proposal_titles.get(&session.session_id);
             let todo_title = unanswered_todo_titles.get(&session.session_id);
             let folded_todo_summary = snapshot.folded_todo_summaries.get(&session.session_id);
+            let until_done_needs_action =
+                until_done_state.needs_action && !session.is_turn_running();
             let needs_action =
-                proposal_title.is_some() || todo_title.is_some() || until_done_state.needs_action;
+                proposal_title.is_some() || todo_title.is_some() || until_done_needs_action;
             let blocker_summary = summarize_task_blockers(
                 task.as_ref().map(|task| task.id.as_str()),
                 &task_metadata.blockers,
@@ -202,11 +204,12 @@ pub(super) async fn session_views<S: SessionSource>(
                 asks_since_until_done,
                 until_done_targets.is_some(),
                 state.is_some_and(|state| state.blocker_later_disabled),
+                session.is_turn_running(),
             );
             (category, category_when_not_later) = until_done::needs_action_categories(
                 category,
                 category_when_not_later,
-                until_done_state.needs_action,
+                until_done_needs_action,
             );
             let waiting = agent_is_waiting && category_when_not_later == SessionCategory::Waiting;
             let crit_url = session.crit_urls.last().cloned();

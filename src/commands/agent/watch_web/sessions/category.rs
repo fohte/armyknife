@@ -64,9 +64,14 @@ pub(super) fn category_with_blockers(
     waiting_blocker_count: usize,
     failed_blocker_count: usize,
     asks_since_until_done: bool,
+    is_turn_running: bool,
 ) -> SessionCategory {
-    let category_with_failure =
-        category_with_failed_blockers(category, waiting_blocker_count, failed_blocker_count);
+    let category_with_failure = category_with_failed_blockers(
+        category,
+        waiting_blocker_count,
+        failed_blocker_count,
+        is_turn_running,
+    );
     if category_with_failure != category {
         return category_with_failure;
     }
@@ -83,8 +88,9 @@ pub(super) fn category_with_failed_blockers(
     category: SessionCategory,
     waiting_blocker_count: usize,
     failed_blocker_count: usize,
+    is_turn_running: bool,
 ) -> SessionCategory {
-    if waiting_blocker_count == 0 && failed_blocker_count > 0 {
+    if !is_turn_running && waiting_blocker_count == 0 && failed_blocker_count > 0 {
         SessionCategory::NeedsAction
     } else {
         category
@@ -98,6 +104,7 @@ pub(super) fn categories_with_blockers(
     asks_since_until_done: bool,
     watch_web_until_done: bool,
     blocker_later_disabled: bool,
+    is_turn_running: bool,
 ) -> (SessionCategory, SessionCategory) {
     if !watch_web_until_done || blocker_later_disabled {
         return (category, category_when_not_later);
@@ -109,11 +116,13 @@ pub(super) fn categories_with_blockers(
             waiting_count,
             blocker_summary.failed_count,
             asks_since_until_done,
+            is_turn_running,
         ),
         category_with_failed_blockers(
             category_when_not_later,
             waiting_count,
             blocker_summary.failed_count,
+            is_turn_running,
         ),
     )
 }
@@ -784,6 +793,17 @@ mod tests {
         },
         (SessionCategory::NeedsAction, SessionCategory::NeedsAction)
     )]
+    #[case::watch_web_failure_does_not_interrupt_a_running_turn(
+        BlockerCategoryInput {
+            status: SessionStatus::Running,
+            waiting_blocker_count: 0,
+            failed_blocker_count: 1,
+            needs_action: false,
+            watch_web_until_done: true,
+            blocker_later_disabled: false,
+        },
+        (SessionCategory::InProgress, SessionCategory::InProgress)
+    )]
     #[case::back_now_disables_waiting_blocker_later(
         BlockerCategoryInput {
             status: SessionStatus::Running,
@@ -879,6 +899,7 @@ mod tests {
                 needs_action,
                 watch_web_until_done,
                 state.blocker_later_disabled,
+                session.is_turn_running(),
             ),
             expected,
         );

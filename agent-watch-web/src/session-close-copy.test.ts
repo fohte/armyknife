@@ -21,6 +21,27 @@ const session: Session = {
   pullRequest: null,
 }
 
+const failedUntilDoneRunningSession: Session = {
+  ...session,
+  untilDoneNeedsAction: true,
+  untilDoneResult: {
+    outcome: 'failed',
+    taskId: 'sample-task',
+    targets: [
+      {
+        id: 'sample-target',
+        kind: 'github_pull_request',
+        reference: 'sample-target',
+        title: 'Sample target',
+        url: null,
+        state: 'failed',
+      },
+    ],
+    occurredAt: '2035-01-01T00:00:00Z',
+    reason: 'Sample target failed',
+  },
+}
+
 it.each([
   {
     name: 'to-do sessions',
@@ -86,12 +107,13 @@ it.each([
     },
   },
   {
-    name: 'stopped sessions',
+    name: 'sessions stopped after a failed Later wait',
     session: {
-      ...session,
+      ...failedUntilDoneRunningSession,
       category: 'needs_action',
       activityStatus: 'stopped',
       kind: 'Stopped',
+      waitingItems: [{ kind: 'Stopped', since: '2035-01-01T00:00:00Z' }],
     } satisfies Session,
     expected: {
       title: 'Close this session?',
@@ -122,6 +144,16 @@ it.each([
   {
     name: 'working sessions',
     session,
+    expected: {
+      title: 'Stop and close this session?',
+      description:
+        'It is working now. Closing stops the work in progress and ends the session.',
+      confirmLabel: 'Stop and close',
+    },
+  },
+  {
+    name: 'sessions still working after a failed Later wait',
+    session: failedUntilDoneRunningSession,
     expected: {
       title: 'Stop and close this session?',
       description:
