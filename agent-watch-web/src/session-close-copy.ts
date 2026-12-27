@@ -5,6 +5,7 @@ export type SessionCloseCopy = {
   title: string
   description: string
   confirmLabel: string
+  childNote?: string
 }
 
 // The agent itself has stopped and only its tasks are left.
@@ -48,6 +49,38 @@ export function isWaitingForTodos(session: Session) {
 export function getSessionCloseCopy(
   session: Session,
   runningCount = countRunningTasks(session),
+  childCount = 0,
+): SessionCloseCopy {
+  if (childCount === 0) {
+    return getBaseSessionCloseCopy(session, runningCount)
+  }
+
+  if (session.category === 'done') {
+    const isSingleChild = childCount === 1
+    return {
+      title: isSingleChild
+        ? 'Close with a child session still open?'
+        : `Close with ${String(childCount)} child sessions still open?`,
+      description: isSingleChild
+        ? 'This session is done, but the session it started is still open. Close all also closes the sessions it started.'
+        : 'This session is done, but the sessions it started are still open. Close all also closes the sessions they started.',
+      confirmLabel: 'Close only this one',
+    }
+  }
+
+  return {
+    ...getBaseSessionCloseCopy(session, runningCount),
+    confirmLabel: 'Close only this one',
+    childNote:
+      childCount === 1
+        ? 'Close all also closes the sessions it started.'
+        : 'Close all also closes the sessions they started.',
+  }
+}
+
+function getBaseSessionCloseCopy(
+  session: Session,
+  runningCount: number,
 ): SessionCloseCopy {
   // Closing also stops the background tasks a waiting session left running.
   const isWaitingWithBackgroundTasks = isStoppedOnBackgroundTasks(session)

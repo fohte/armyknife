@@ -1,7 +1,5 @@
 import '#components/session-close-confirmation.css'
 
-import { useState } from 'react'
-
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
 import { ConfirmDialog } from '#components/confirm-dialog'
 import { BackgroundTaskElapsedTime } from '#components/conversation-status-band-running-work'
@@ -145,6 +143,31 @@ function RunningWork({
   )
 }
 
+function ChildSessions({ sessions }: { sessions: readonly Session[] }) {
+  return (
+    <div
+      aria-label="Child sessions"
+      className="session-close-confirmation-running session-close-confirmation-child-sessions"
+      role="group"
+      tabIndex={0}
+    >
+      <div className="session-close-confirmation-running-heading">
+        Child sessions ({String(sessions.length)})
+      </div>
+      <ul>
+        {sessions.map((child) => (
+          <li key={child.id}>
+            <span title={child.title}>{child.title}</span>
+            <span className="session-close-confirmation-child-state">
+              <SessionStateLabel session={child} />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export function SessionCloseConfirmation({
   session,
   children = [],
@@ -161,33 +184,48 @@ export function SessionCloseConfirmation({
     tasks === undefined || (isStopped && tasks.length === 0)
       ? countRunningTasks(session)
       : tasks.length
-  const copy = getSessionCloseCopy(session, runningCount)
   const showsDoneTodos = hasDoneTodosSetAsideForLater(session)
+  const copy = getSessionCloseCopy(session, runningCount, children.length)
+  const todoCopy =
+    children.length > 0 && session.category === 'done' && showsDoneTodos
+      ? getSessionCloseCopy(session, runningCount)
+      : undefined
   const todos = showsDoneTodos
     ? doneTodosSetAsideForLater(session)
     : waitingTodos(session)
   const showsWaitingTodos = isWaitingForTodos(session)
-  const [closeChildren, setCloseChildren] = useState<boolean | null>(null)
-
   return (
     <ConfirmDialog
       className="session-close-confirmation"
       title={copy.title}
       description={copy.description}
       confirmLabel={copy.confirmLabel}
-      confirmDisabled={children.length > 0 && closeChildren === null}
       confirmVariant="white"
+      secondaryAction={
+        children.length === 0
+          ? undefined
+          : {
+              label: 'Close all',
+              onClick: () => {
+                onConfirm(true)
+              },
+            }
+      }
       mobile={mobile}
       trapFocus={mobile}
       onCancel={onCancel}
       onConfirm={() => {
-        onConfirm(closeChildren === true)
+        onConfirm(false)
       }}
     >
       <div className="session-close-confirmation-session">
         <SessionStateLabel session={session} showWorkingElapsedTime />
         <strong title={session.title}>{session.title}</strong>
       </div>
+      {children.length > 0 && session.category === 'done' ? (
+        <ChildSessions sessions={children} />
+      ) : null}
+      {todoCopy === undefined ? null : <p>{todoCopy.description}</p>}
       {showsWaitingTodos || showsDoneTodos ? (
         <div
           aria-label="To-dos"
@@ -224,41 +262,12 @@ export function SessionCloseConfirmation({
           <RunningWork onRetry={onRetry} session={session} work={runningWork} />
         </>
       )}
-      {children.length === 0 ? null : (
-        <fieldset className="session-close-confirmation-children">
-          <legend>Living child sessions</legend>
-          <ul>
-            {children.map((child) => (
-              <li key={child.id}>
-                <strong title={child.title}>{child.title}</strong>
-                <span>{child.category.replaceAll('_', ' ')}</span>
-              </li>
-            ))}
-          </ul>
-          <label>
-            <input
-              checked={closeChildren === true}
-              name="session-close-children"
-              onChange={() => {
-                setCloseChildren(true)
-              }}
-              type="radio"
-            />
-            Close these sessions and their children too
-          </label>
-          <label>
-            <input
-              checked={closeChildren === false}
-              name="session-close-children"
-              onChange={() => {
-                setCloseChildren(false)
-              }}
-              type="radio"
-            />
-            Leave them running
-          </label>
-        </fieldset>
-      )}
+      {children.length > 0 && session.category !== 'done' ? (
+        <>
+          {copy.childNote === undefined ? null : <p>{copy.childNote}</p>}
+          <ChildSessions sessions={children} />
+        </>
+      ) : null}
       {mobile ? null : (
         <p className="session-close-confirmation-shortcuts">
           ↵ {copy.confirmLabel} · Esc Cancel

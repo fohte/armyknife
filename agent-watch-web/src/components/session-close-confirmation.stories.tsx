@@ -290,26 +290,60 @@ export const ProposalSessionWhileWorkingWithRunningWork: Story = {
   },
 }
 
-export const SessionWithLivingChildren: Story = {
-  name: 'The dialog lists living children and requires a choice',
-  args: {
-    children: [
-      {
-        ...session,
-        id: 'sample-child-session',
-        category: 'in_progress',
-        title: 'Review the sample workflow',
-        ancestorSessionIds: [session.id],
-      },
-      {
-        ...session,
-        id: 'sample-waiting-child',
-        category: 'needs_action',
-        title: 'Prepare the sample report',
-        ancestorSessionIds: [session.id],
-      },
-    ],
+const livingChildren = [
+  {
+    ...session,
+    id: 'sample-child-session',
+    category: 'in_progress',
+    title: 'Review the sample workflow',
+    ancestorSessionIds: [session.id],
   },
+  {
+    ...session,
+    id: 'sample-waiting-child',
+    category: 'needs_action',
+    title: 'Prepare the sample report',
+    ancestorSessionIds: [session.id],
+  },
+] satisfies readonly Session[]
+
+export const SessionWithLivingChildren: Story = {
+  name: 'The dialog offers three actions and lists every living child',
+  args: { children: livingChildren },
+}
+
+export const DoneSessionWithLivingChildren: Story = {
+  name: 'The Done dialog warns that child sessions remain open',
+  args: {
+    session: { ...session, category: 'done', activityStatus: 'stopped' },
+    children: livingChildren,
+  },
+}
+
+export const DoneSessionWithLivingChildrenAndLaterTodo: Story = {
+  name: 'The Done dialog shows child sessions above to-dos set aside for later',
+  args: {
+    session: {
+      ...session,
+      category: 'done',
+      activityStatus: 'stopped',
+      kind: 'Todo',
+      todoLaterCount: 1,
+      unlistedWaitingItems: [
+        {
+          kind: 'Todo',
+          since: '2035-01-01T00:00:00Z',
+          title: 'Write the sample summary',
+        },
+      ],
+    },
+    children: livingChildren,
+  },
+}
+
+export const DoneSessionWithLivingChildrenMobile: Story = {
+  name: 'The mobile sheet stacks actions for a Done session with living children',
+  args: { ...DoneSessionWithLivingChildren.args, mobile: true },
 }
 
 export const MobileSheet: Story = {

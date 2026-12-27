@@ -6716,10 +6716,7 @@ it.each([
     })
     await act(async () => {
       document
-        .querySelector<HTMLInputElement>('input[name="session-close-children"]')
-        ?.click()
-      document
-        .querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+        .querySelector<HTMLButtonElement>('.confirm-dialog-secondary-action')
         ?.click()
       await flushAsyncState()
     })
@@ -7043,10 +7040,7 @@ it('requires a new review when the worktree changes during discard confirmation'
   })
   await act(async () => {
     document
-      .querySelector<HTMLInputElement>('input[name="session-close-children"]')
-      ?.click()
-    document
-      .querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+      .querySelector<HTMLButtonElement>('.confirm-dialog-secondary-action')
       ?.click()
     await flushAsyncState()
   })
@@ -7232,10 +7226,7 @@ it('discards a descendant worktree when the parent uses the main checkout', asyn
   })
   await act(async () => {
     document
-      .querySelector<HTMLInputElement>('input[name="session-close-children"]')
-      ?.click()
-    document
-      .querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+      .querySelector<HTMLButtonElement>('.confirm-dialog-secondary-action')
       ?.click()
     await flushAsyncState()
   })
@@ -7752,7 +7743,7 @@ it.each([
   },
 )
 
-it('asks how to handle living children before closing a Done session', async () => {
+it('closes a Done session without closing its child when requested', async () => {
   const fetchMock = vi
     .fn<typeof fetch>()
     .mockImplementation(mockSessionActionFetch)
@@ -7783,11 +7774,7 @@ it('asks how to handle living children before closing a Done session', async () 
   const confirmation = document.querySelector<HTMLElement>(
     '.session-close-confirmation',
   )
-  const keepChildrenChoice = confirmation?.querySelectorAll<HTMLInputElement>(
-    'input[name="session-close-children"]',
-  )[1]
   await act(async () => {
-    keepChildrenChoice?.click()
     confirmation
       ?.querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
       ?.click()
@@ -7843,11 +7830,29 @@ it('dismisses non-Done close confirmation from the backdrop', () => {
 })
 
 it.each([
-  { choiceIndex: 0, closeChildren: true },
-  { choiceIndex: 1, closeChildren: false },
+  {
+    name: 'Close all',
+    action: 'close-all',
+    expectedCloseChildren: true,
+  },
+  {
+    name: 'Close only this one',
+    action: 'close-only-this-one',
+    expectedCloseChildren: false,
+  },
+  {
+    name: 'Enter',
+    action: 'enter',
+    expectedCloseChildren: false,
+  },
+  {
+    name: 'Cancel',
+    action: 'cancel',
+    expectedCloseChildren: null,
+  },
 ])(
-  'requires and submits the child close choice $closeChildren',
-  async ({ choiceIndex, closeChildren }) => {
+  'sends the requested child close behavior for $name',
+  async ({ action, expectedCloseChildren }) => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockImplementation(mockSessionActionFetch)
@@ -7907,27 +7912,40 @@ it.each([
     const confirmationSnapshot = () => ({
       children: Array.from(
         dialog.querySelectorAll(
-          '.session-close-confirmation-children > ul > li',
+          '.session-close-confirmation-child-sessions li',
         ),
-        (row) => ({
-          title: row.querySelector('strong')?.textContent ?? '',
-          status: row.querySelector('span')?.textContent ?? '',
-        }),
+        (row) => row.querySelector('span:first-child')?.textContent ?? '',
       ),
-      confirmDisabled: confirm.disabled,
+      buttons: Array.from(
+        dialog.querySelectorAll<HTMLButtonElement>(
+          '.confirm-dialog-actions button',
+        ),
+        (button) => ({ label: button.textContent, disabled: button.disabled }),
+      ),
     })
     expect(confirmationSnapshot()).toEqual({
-      children: [{ title: 'Child session', status: 'in progress' }],
-      confirmDisabled: true,
+      children: ['Child session'],
+      buttons: [
+        { label: 'Cancel', disabled: false },
+        { label: 'Close all', disabled: false },
+        { label: 'Close only this one', disabled: false },
+      ],
     })
 
-    const choices = dialog.querySelectorAll<HTMLInputElement>(
-      'input[name="session-close-children"]',
-    )
-    const choice = choices.item(choiceIndex)
     await act(async () => {
-      choice.click()
-      confirm.click()
+      if (action === 'close-all') {
+        dialog
+          .querySelector<HTMLButtonElement>('.confirm-dialog-secondary-action')
+          ?.click()
+      } else if (action === 'close-only-this-one') {
+        confirm.click()
+      } else if (action === 'enter') {
+        await userEvent.keyboard('{Enter}')
+      } else {
+        dialog
+          .querySelector<HTMLButtonElement>('.confirm-dialog-cancel')
+          ?.click()
+      }
       await flushAsyncState()
     })
 
@@ -7938,13 +7956,24 @@ it.each([
           ? (JSON.parse(init.body) as unknown)
           : null,
       )
-    expect(closeBody).toEqual([
-      {
-        keepWorktree: false,
-        stopAndClose: true,
-        closeChildren,
-      },
-    ])
+    const result = () => ({
+      closeBody,
+      confirmationOpen:
+        document.querySelector('.session-close-confirmation') !== null,
+    })
+    expect(result()).toEqual({
+      closeBody:
+        expectedCloseChildren === null
+          ? []
+          : [
+              {
+                keepWorktree: false,
+                stopAndClose: true,
+                closeChildren: expectedCloseChildren,
+              },
+            ],
+      confirmationOpen: false,
+    })
   },
 )
 
