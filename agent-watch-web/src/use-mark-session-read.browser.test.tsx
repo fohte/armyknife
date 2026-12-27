@@ -101,25 +101,62 @@ it('sends another mark-read when a new reply appears while the conversation stay
   ])
 })
 
-it('does not resend for an existing inbox item when only updatedAt changes', async () => {
-  const fetchMock = vi
-    .fn<typeof fetch>()
-    .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
-  vi.stubGlobal('fetch', fetchMock)
+it.each([
+  {
+    name: 'an inbox item',
+    initialSession: { ...session, updatedAt: '2030-01-01T09:00:00.000Z' },
+    updatedSession: { ...session, updatedAt: '2030-01-01T10:03:00.000Z' },
+  },
+  {
+    name: 'a future merge item',
+    initialSession: {
+      ...session,
+      waitingItems: [],
+      pullRequests: [
+        {
+          number: 42,
+          state: 'Open',
+          owner: 'sample-org',
+          repo: 'service',
+          readyToMergeSince: '2035-01-01T00:00:00.000Z',
+        },
+      ],
+      updatedAt: '2034-12-31T23:00:00.000Z',
+    },
+    updatedSession: {
+      ...session,
+      waitingItems: [],
+      pullRequests: [
+        {
+          number: 42,
+          state: 'Open',
+          owner: 'sample-org',
+          repo: 'service',
+          readyToMergeSince: '2035-01-01T00:00:00.000Z',
+        },
+      ],
+      updatedAt: '2034-12-31T23:05:00.000Z',
+    },
+  },
+])(
+  'does not resend for $name when only updatedAt changes',
+  async ({ initialSession, updatedSession }) => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
+    vi.stubGlobal('fetch', fetchMock)
 
-  render({ ...session, updatedAt: '2030-01-01T09:00:00.000Z' })
-  await vi.waitFor(() => {
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-  render({
-    ...session,
-    updatedAt: '2030-01-01T10:03:00.000Z',
-  })
+    render(initialSession)
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+    render(updatedSession)
 
-  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-    '/api/sessions/sample-session/read',
-  ])
-})
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/sessions/sample-session/read',
+    ])
+  },
+)
 
 it('marks a later unread turn read when its update time changes', async () => {
   const fetchMock = vi
@@ -167,7 +204,7 @@ it.each(['waiting', 'later'] as const)(
   },
 )
 
-it('does not resend for a future item when only updatedAt changes', async () => {
+it('sends again when a session is reopened before readAt updates', async () => {
   const fetchMock = vi
     .fn<typeof fetch>()
     .mockResolvedValue(new Response(JSON.stringify({ ok: true })))
@@ -185,15 +222,26 @@ it('does not resend for a future item when only updatedAt changes', async () => 
       },
     ],
   }
+  const sessionA = { ...futureMerge, id: 'session-a' }
+  const sessionB = { ...futureMerge, id: 'session-b' }
 
-  render({ ...futureMerge, updatedAt: '2034-12-31T23:00:00.000Z' })
+  render(sessionA)
   await vi.waitFor(() => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
-  render({ ...futureMerge, updatedAt: '2034-12-31T23:05:00.000Z' })
+  render(sessionB)
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+  render(sessionA)
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
 
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-    '/api/sessions/sample-session/read',
+    '/api/sessions/session-a/read',
+    '/api/sessions/session-b/read',
+    '/api/sessions/session-a/read',
   ])
 })
 

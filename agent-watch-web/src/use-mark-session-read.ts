@@ -16,8 +16,11 @@ export function useMarkSessionRead(session: Session | undefined) {
   const [pageVisible, setPageVisible] = useState(() =>
     typeof document === 'undefined' ? true : isPageVisible(document),
   )
-  const attemptedReplies = useRef(new Map<string, Set<string>>())
-  const readAtWasSet = useRef(new Map<string, boolean>())
+  const readState = useRef({
+    sessionId: undefined as string | undefined,
+    attemptedReplies: new Set<string>(),
+    readAtWasSet: false,
+  })
 
   useEffect(
     () =>
@@ -29,17 +32,32 @@ export function useMarkSessionRead(session: Session | undefined) {
   )
 
   useEffect(() => {
-    if (!pageVisible || session === undefined) return
+    if (!pageVisible || session === undefined) {
+      readState.current = {
+        sessionId: undefined,
+        attemptedReplies: new Set(),
+        readAtWasSet: false,
+      }
+      return
+    }
+
+    if (readState.current.sessionId !== session.id) {
+      readState.current = {
+        sessionId: session.id,
+        attemptedReplies: new Set(),
+        readAtWasSet: false,
+      }
+    }
 
     const hasReadAt = session.readAt != null
-    if (readAtWasSet.current.get(session.id) === true && !hasReadAt) {
-      attemptedReplies.current.delete(session.id)
+    if (readState.current.readAtWasSet && !hasReadAt) {
+      readState.current.attemptedReplies = new Set()
     }
-    readAtWasSet.current.set(session.id, hasReadAt)
+    readState.current.readAtWasSet = hasReadAt
 
     const replies = sessionUnopenedReplies(session)
     if (replies.length === 0 && !session.unread) return
-    const attempted = attemptedReplies.current.get(session.id) ?? new Set()
+    const attempted = readState.current.attemptedReplies
     const replyKeys = replies.map(replyKey)
     if (replyKeys.length === 0 && session.unread) {
       replyKeys.push(`turn:${session.updatedAt ?? ''}`)
@@ -47,7 +65,6 @@ export function useMarkSessionRead(session: Session | undefined) {
     const newReplyKeys = replyKeys.filter((key) => !attempted.has(key))
     if (newReplyKeys.length === 0) return
     for (const key of newReplyKeys) attempted.add(key)
-    attemptedReplies.current.set(session.id, attempted)
 
     void requestPostJson(
       `/api/sessions/${encodeURIComponent(session.id)}/read`,

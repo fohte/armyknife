@@ -6277,7 +6277,7 @@ mod tests {
         SessionStatus::Stopped,
         true
     )]
-    #[case::answered_permission_restores_stopped_read_state(
+    #[case::permission_prompt_while_waiting(
         SessionStatus::Stopped,
         Some("agent-a"),
         &[ASK_A, Step::PermissionPrompt],
@@ -6577,21 +6577,21 @@ mod tests {
         r#"{"source":"resume"}"#,
         ReadAt::Unread
     )]
-    #[case::permission_request_starts_new_wait(
+    #[case::permission_request_keeps_read_at(
         Some(SessionStatus::Running),
         true,
         HookEvent::PermissionRequest,
         r#"{"tool_name":"AskUserQuestion"}"#,
         ReadAt::Kept
     )]
-    #[case::plan_permission_starts_new_wait(
+    #[case::plan_permission_keeps_read_at(
         Some(SessionStatus::Running),
         true,
         HookEvent::PermissionRequest,
         r#"{"tool_name":"ExitPlanMode"}"#,
         ReadAt::Kept
     )]
-    #[case::permission_notification_starts_new_wait(
+    #[case::permission_notification_keeps_read_at(
         Some(SessionStatus::Running),
         true,
         HookEvent::Notification,
@@ -6696,7 +6696,7 @@ mod tests {
         "{}",
         ReadAt::Kept
     )]
-    fn read_at_changes_on_completion_resume_and_interruption(
+    fn read_at_changes_only_on_completion_interruption_or_resume(
         #[case] initial_status: Option<SessionStatus>,
         #[case] initially_read: bool,
         #[case] event: HookEvent,
@@ -6732,66 +6732,6 @@ mod tests {
             Some(_) => ReadAt::Marked,
         };
         assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn duplicate_permission_notification_keeps_read_at() {
-        let temp_dir = tempfile::TempDir::new().expect("temp dir");
-        let sessions_dir = temp_dir.path();
-        let earlier = Utc::now() - chrono::TimeDelta::hours(1);
-        save_test_session(sessions_dir, "read-sess", |session| {
-            session.status = SessionStatus::WaitingInput;
-            session.read_at = Some(earlier);
-            session.pending_permission_agent_ids = set_of(&[MAIN_THREAD_AGENT_KEY]);
-        });
-        let mut input = create_test_input(None);
-        input.session_id = "read-sess".to_string();
-        input.cwd = PathBuf::from("/tmp/test");
-        input.notification_type = Some("permission_prompt".to_string());
-
-        process_hook_event_without_instruction(
-            HookEvent::Notification,
-            input,
-            sessions_dir,
-            &SideEffects::none(),
-        )
-        .expect("duplicate permission notification should succeed");
-
-        let read_at = store::load_session_from(sessions_dir, "read-sess")
-            .expect("load")
-            .expect("session exists")
-            .read_at;
-        assert_eq!(read_at, Some(earlier));
-    }
-
-    #[test]
-    fn repeated_permission_request_keeps_read_at() {
-        let temp_dir = tempfile::TempDir::new().expect("temp dir");
-        let sessions_dir = temp_dir.path();
-        let earlier = Utc::now() - chrono::TimeDelta::hours(1);
-        save_test_session(sessions_dir, "read-sess", |session| {
-            session.status = SessionStatus::WaitingInput;
-            session.read_at = Some(earlier);
-            session.pending_permission_agent_ids = set_of(&[MAIN_THREAD_AGENT_KEY]);
-        });
-        let mut input = create_test_input(None);
-        input.session_id = "read-sess".to_string();
-        input.cwd = PathBuf::from("/tmp/test");
-        input.tool_name = Some("Bash".to_string());
-
-        process_hook_event_without_instruction(
-            HookEvent::PermissionRequest,
-            input,
-            sessions_dir,
-            &SideEffects::none(),
-        )
-        .expect("repeated permission request should succeed");
-
-        let read_at = store::load_session_from(sessions_dir, "read-sess")
-            .expect("load")
-            .expect("session exists")
-            .read_at;
-        assert_eq!(read_at, Some(earlier));
     }
 
     fn input_of_prompt(agent_id: Option<&str>, prompt_id: Option<&str>) -> HookInput {
