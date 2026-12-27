@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1296](https://github.com/fohte/armyknife/compare/v0.1.1295...v0.1.1296) (2026-12-27)
+
+
+### Bug Fixes
+
+* **watch-web:** match close action states to list ([#3345](https://github.com/fohte/armyknife/issues/3345)) ([edb826c](https://github.com/fohte/armyknife/commit/edb826cd9e6405367ab31d7d03e5fbc6847e2bba))
+
 ## [0.1.1295](https://github.com/fohte/armyknife/compare/v0.1.1294...v0.1.1295) (2026-12-26)
 
 
