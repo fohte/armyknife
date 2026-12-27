@@ -52,6 +52,7 @@ type ConversationPaneProps = {
   onBack?: () => void
   onOpenNavigation?: () => void
   mobileNavOpen?: boolean
+  starredSessionReplied?: boolean
   onLater?: () => void
   onClose?: () => void
   onRestartSession?: (
@@ -92,6 +93,7 @@ export function ConversationPane({
   onBack = () => undefined,
   onOpenNavigation,
   mobileNavOpen = false,
+  starredSessionReplied = false,
   onLater = () => undefined,
   onClose,
   onRestartSession,
@@ -376,6 +378,7 @@ export function ConversationPane({
       sessionInfoDotGroups={sessionInfoDotGroups}
       pullRequestListTarget={pullRequestListTarget}
       mobileNavOpen={mobileNavOpen}
+      starredSessionReplied={starredSessionReplied}
       sessionTabs={sessionTabs}
       activeSessionTabId={selectedSessionTabId}
       visitedSessionTabIds={visitedSessionTabIds}

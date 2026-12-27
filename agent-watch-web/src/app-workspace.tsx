@@ -14,7 +14,7 @@ import { ResizableColumns } from '#components/resizable-columns'
 import { RestartAllDialog } from '#components/restart-all-dialog'
 import { UpdateNotice } from '#components/update-notice'
 import { sessionHref } from '#components/use-session-opener'
-import { listInboxItems } from '#inbox-items'
+import { listInboxItems, unopenedStarredReplySessionIds } from '#inbox-items'
 import { isInboxListHidden, showInbox } from '#session-history'
 import { useAppWorkspaceSessionCallbacks } from '#use-app-workspace-session-callbacks'
 import { useMarkSessionRead } from '#use-mark-session-read'
@@ -57,6 +57,10 @@ export function AppWorkspace({
     (!state.isMobile || state.showMobileConversation)
       ? state.selectedSession
       : undefined
+  const unopenedStarredReplyIds = unopenedStarredReplySessionIds(
+    state.sessions,
+    shownSession,
+  )
   useMarkSessionRead(shownSession)
   // A desktop gives an open conversation or new session form the whole width.
   const inboxHidden = !state.isMobile && isInboxListHidden(state)
@@ -82,6 +86,7 @@ export function AppWorkspace({
     onSortChange: actions.setInboxSort,
     ...state.listSelection,
     sessions: state.inboxSessions,
+    starredSessionReplied: unopenedStarredReplyIds.size > 0,
     filterQuery: state.inboxFilterQuery,
     onFilterQueryChange: actions.setInboxFilterQuery,
     saveViewOpen: savedViews.saveViewOpen,
@@ -121,6 +126,7 @@ export function AppWorkspace({
       paletteShortcut={paletteShortcut}
       inboxItemCount={state.inboxItemCount}
       sessions={state.sessions}
+      unopenedStarredReplySessionIds={unopenedStarredReplyIds}
       openSession={openSession}
       folds={navFolds}
       onOpenInbox={() => {

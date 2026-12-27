@@ -99,6 +99,17 @@ export const Repositories: Story = {
   name: 'Sessions are grouped by repository with children indented, long-idle ones included',
 }
 
+export const UnopenedStarredReply: Story = {
+  name: 'An unopened reply lights its starred row in both lists',
+  args: {
+    sessions: sessions.map((item) =>
+      item.id === 'pump' ? { ...item, isToday: true } : item,
+    ),
+    openSession: sessions[0],
+    unopenedStarredReplySessionIds: new Set(['pump']),
+  },
+}
+
 export const Collapsed: Story = {
   name: 'A collapsed repository and a collapsed parent hide their rows',
   args: {

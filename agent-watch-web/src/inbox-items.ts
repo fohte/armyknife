@@ -55,6 +55,22 @@ export function sessionUnopenedReplies(session: Session): UnopenedReply[] {
   return []
 }
 
+export function unopenedStarredReplySessionIds(
+  sessions: readonly Session[],
+  shownSession: Session | undefined,
+): ReadonlySet<string> {
+  return new Set(
+    sessions
+      .filter(
+        (session) =>
+          session.isToday === true &&
+          session.id !== shownSession?.id &&
+          sessionUnopenedReplies(session).length > 0,
+      )
+      .map((session) => session.id),
+  )
+}
+
 function buildInboxItems(session: Session): InboxItem[] {
   if (session.isEnded === true) return []
   return [...waitingInboxItems(session), ...mergeInboxItems(session)]

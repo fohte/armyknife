@@ -54,3 +54,73 @@ it('opens new session from the Inbox header without an Activity entry', async ()
     activityButton: null,
   })
 })
+
+it('marks an unopened starred reply in the Inbox navigation button', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MobileNavigationActions
+        starredSessionReplied
+        onOpenNavigation={() => undefined}
+        onOpenPalette={() => undefined}
+      />,
+    )
+  })
+
+  const button = container.querySelector<HTMLButtonElement>(
+    '.mobile-nav-action[aria-label="Open navigation, a starred session replied"]',
+  )
+  const mark = button?.querySelector('.mobile-nav-replied')
+  const navigationMark = () => ({
+    label: button?.getAttribute('aria-label'),
+    failureMark: button?.querySelector('.mobile-nav-failure') !== null,
+    replyMark: mark !== null,
+    markColor:
+      mark === null || mark === undefined
+        ? null
+        : getComputedStyle(mark).backgroundColor,
+  })
+
+  expect(navigationMark()).toEqual({
+    label: 'Open navigation, a starred session replied',
+    failureMark: false,
+    replyMark: true,
+    markColor: 'rgb(251, 191, 36)',
+  })
+})
+
+it('gives Activity failures priority over an unopened starred reply', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MobileNavigationActions
+        activityFailed
+        starredSessionReplied
+        onOpenNavigation={() => undefined}
+        onOpenPalette={() => undefined}
+      />,
+    )
+  })
+
+  const button = container.querySelector<HTMLButtonElement>(
+    '.mobile-nav-action[aria-label="Open navigation, Activity has a failure"]',
+  )
+  const mark = button?.querySelector('.mobile-nav-failure')
+
+  const navigationMark = () => ({
+    label: button?.getAttribute('aria-label'),
+    failureMark: mark !== null,
+    replyMark: button?.querySelector('.mobile-nav-replied') !== null,
+    markColor:
+      mark === null || mark === undefined
+        ? null
+        : getComputedStyle(mark).backgroundColor,
+  })
+
+  expect(navigationMark()).toEqual({
+    label: 'Open navigation, Activity has a failure',
+    failureMark: true,
+    replyMark: false,
+    markColor: 'rgb(248, 113, 113)',
+  })
+})

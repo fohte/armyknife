@@ -97,6 +97,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     onBack,
     onOpenNavigation,
     mobileNavOpen = false,
+    starredSessionReplied = false,
     onLater,
     onClose,
     onRestartSession,
@@ -302,6 +303,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         mergeBandTarget={mergeBandTarget}
         pullRequestListTarget={pullRequestListTarget}
         activityFailed={activityFailed}
+        starredSessionReplied={starredSessionReplied}
         mobileNavOpen={mobileNavOpen}
         vibeMode={vibeMode}
         actions={actions}

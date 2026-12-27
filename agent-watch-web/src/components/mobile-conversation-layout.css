@@ -39,13 +39,21 @@
   color: var(--aw-text-body);
 }
 
-.mobile-conversation-nav-failure {
+.mobile-conversation-nav-failure,
+.mobile-conversation-nav-replied {
   position: absolute;
   top: 9px;
   right: 7px;
   width: 7px;
   height: 7px;
+}
+
+.mobile-conversation-nav-failure {
   background: var(--aw-color-error);
+}
+
+.mobile-conversation-nav-replied {
+  background: var(--aw-color-warning);
 }
 
 .conversation-pane[data-mobile='true']

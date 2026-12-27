@@ -120,6 +120,7 @@ export type ConversationPaneViewProps = {
   onBack?: () => void
   onOpenNavigation?: () => void
   mobileNavOpen?: boolean
+  starredSessionReplied?: boolean
   onLater?: () => void
   onClose?: () => void
   onRestartSession?: (
