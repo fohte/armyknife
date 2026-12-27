@@ -988,6 +988,10 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     // `Notification` is skipped because
     // `Notification(permission_prompt)` is a status-only event for the same
     // prompt and would otherwise immediately remove the key it just inserted.
+    let permission_agent_key = input
+        .agent_id
+        .clone()
+        .unwrap_or_else(|| MAIN_THREAD_AGENT_KEY.to_string());
     let previous_permission_request_ids = session
         .pending_permission_request_ids
         .values()
@@ -1123,9 +1127,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     if !keep_paused && !keep_failed_after_idle_prompt && !keep_ended {
         match status {
             // A failed turn is reported even while a permission request is pending.
-            Some(SessionStatus::Failed) => {
-                session.status = SessionStatus::Failed;
-            }
+            Some(SessionStatus::Failed) => session.status = SessionStatus::Failed,
             Some(SessionStatus::WaitingInput) => {
                 // The main thread asks for permission only while its turn is running.
                 let main_thread_asks =

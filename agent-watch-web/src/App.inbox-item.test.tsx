@@ -47,7 +47,7 @@ let container: HTMLDivElement
 let root: Root
 let revision = 0
 // How the server answers an operation; a test replaces it to delay or fail one.
-let respondToOperation: () => Promise<Response>
+let respondToOperation: (path: string) => Promise<Response>
 let operations: { path: string; body: unknown }[]
 // What the next conversation read returns.
 let cardSeqs: readonly number[]
@@ -265,7 +265,7 @@ const fetchMock: typeof fetch = (input, init) => {
           ? (JSON.parse(init.body) as unknown)
           : null,
     })
-    return respondToOperation()
+    return respondToOperation(url.pathname)
   }
   if (resource === 'messages') {
     return Promise.resolve(json(conversation(sessionId)))
@@ -2482,6 +2482,7 @@ it.each([
     retriedScreen: itemScreen(mergeTitle, null),
     leftScreen: itemScreen('Check a 1', '1 of 1'),
     passedScreen: itemScreen('Check a 1', '2 of 2'),
+    expectedOperations: [mergeRequest('m')],
   },
   {
     name: 'the conversation',
@@ -2493,11 +2494,22 @@ it.each([
     retriedScreen: conversationScreen('Session m'),
     leftScreen: conversationScreen('Session a'),
     passedScreen: conversationScreen('Session a'),
+    expectedOperations: [mergeRequest('m'), readRequest('m')],
   },
 ])(
   'drops a notification retry on $name while the pull request cannot merge',
-  async ({ open, leave, retriedScreen, leftScreen, passedScreen }) => {
-    respondToOperation = staleHead
+  async ({
+    open,
+    leave,
+    retriedScreen,
+    leftScreen,
+    passedScreen,
+    expectedOperations,
+  }) => {
+    respondToOperation = (path) =>
+      path.endsWith('/read')
+        ? Promise.resolve(new Response(null, { status: 204 }))
+        : staleHead()
     await render([newestMergeSession(), session('a', [1])])
     await confirmMerge()
     await open()
@@ -2527,7 +2539,7 @@ it.each([
       retried: { ...retriedScreen, dialog: null },
       left: { ...leftScreen, dialog: null },
       passed: { ...passedScreen, dialog: null },
-      operations: [mergeRequest('m'), readRequest('m')],
+      operations: expectedOperations,
     })
   },
 )
