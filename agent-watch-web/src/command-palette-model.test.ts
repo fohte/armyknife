@@ -174,7 +174,7 @@ it.each([
     name: 'a Done session with a to-do set aside for later',
     list: [
       {
-        ...sessions[2],
+        ...session('session-c', 'Update readme', 'done', null, 'docs'),
         todoLaterCount: 1,
       },
     ],

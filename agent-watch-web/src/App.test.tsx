@@ -7687,7 +7687,7 @@ it.each([
       })
     } else {
       act(() => {
-        dispatchKey(window, 'k', { metaKey: true })
+        dispatchKey(window, 'k', { ctrlKey: true })
       })
       const input = container.querySelector<HTMLInputElement>(
         '[aria-label="Jump to a session, tq task or project, or type > for commands"]',
