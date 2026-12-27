@@ -21,6 +21,7 @@ type NavSessionRowProps = {
   session: Session
   depth: number
   open: boolean
+  replied: boolean
   // Undefined for a row without children.
   collapsed?: boolean | undefined
   onSelectSession: (id: string) => void
@@ -33,13 +34,14 @@ const NavSessionRow = memo(function NavSessionRow({
   session,
   depth,
   open,
+  replied,
   collapsed,
   onSelectSession,
   onSetParentCollapsed,
 }: NavSessionRowProps) {
   return (
     <li
-      className={`nav-row nav-session-row${open ? ' is-open' : ''}${session.unread ? ' is-unread' : ''}`}
+      className={`nav-row nav-session-row${open ? ' is-open' : ''}${session.unread ? ' is-unread' : ''}${replied ? ' is-replied' : ''}`}
       style={depthStyle(depth)}
     >
       {collapsed === undefined ? null : (
@@ -84,6 +86,7 @@ type NavSessionListProps = {
   sessions: readonly Session[]
   // The session whose conversation is on screen.
   openSession?: Session | undefined
+  unopenedStarredReplySessionIds?: ReadonlySet<string> | undefined
   folds: NavFolds
   onSelectSession: (id: string) => void
 }
@@ -91,6 +94,7 @@ type NavSessionListProps = {
 export function NavSessionList({
   sessions,
   openSession,
+  unopenedStarredReplySessionIds = new Set(),
   folds,
   onSelectSession,
 }: NavSessionListProps) {
@@ -130,6 +134,7 @@ export function NavSessionList({
       session={session}
       depth={depth}
       open={session.id === openSession?.id}
+      replied={unopenedStarredReplySessionIds.has(session.id)}
       collapsed={collapsed}
       onSelectSession={selectSession}
       onSetParentCollapsed={setParentCollapsed}

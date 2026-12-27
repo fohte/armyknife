@@ -21,6 +21,7 @@ import { usePullRequestMerge } from '#components/use-pull-request-merge'
 import { useSessionTitleEditor } from '#components/use-session-title-editor'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { VibeModeControl } from '#components/vibe-mode-control'
+import { mobileNavigationNotice } from '#mobile-navigation-notice'
 import { vibeModeTitleMarkLabel } from '#vibe-mode'
 
 export function ConversationPaneHeader({
@@ -36,6 +37,7 @@ export function ConversationPaneHeader({
   pullRequestListTarget = null,
   worktreePathTooltipOpen,
   activityFailed = false,
+  starredSessionReplied = false,
   mobileNavOpen = false,
   mergeBandTarget = null,
   onMergeConfirmationOpenChange,
@@ -56,6 +58,10 @@ export function ConversationPaneHeader({
   workTypePending = false,
   onSelectWorkType,
 }: ConversationPaneHeaderProps) {
+  const navigationNotice = mobileNavigationNotice(
+    activityFailed,
+    starredSessionReplied,
+  )
   // Later, Close and Star act only on listed sessions, and the server refuses
   // Vibe mode for an ended one.
   const unlisted = session.isUnlisted === true
@@ -174,11 +180,7 @@ export function ConversationPaneHeader({
             <button
               className="mobile-conversation-nav-toggle cursor-pointer"
               type="button"
-              aria-label={
-                activityFailed
-                  ? 'Open navigation, Activity has a failure'
-                  : 'Open navigation'
-              }
+              aria-label={navigationNotice.label}
               aria-haspopup="dialog"
               aria-expanded={mobileNavOpen}
               onClick={onOpenNavigation}
@@ -198,12 +200,12 @@ export function ConversationPaneHeader({
                 <path d="M4 12h16" />
                 <path d="M4 19h16" />
               </svg>
-              {activityFailed ? (
+              {navigationNotice.mark === undefined ? null : (
                 <span
-                  className="mobile-conversation-nav-failure"
+                  className={`mobile-conversation-nav-${navigationNotice.mark}`}
                   aria-hidden="true"
                 />
-              ) : null}
+              )}
             </button>
           </div>
           <div className="mobile-conversation-title">

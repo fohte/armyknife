@@ -413,6 +413,7 @@ export function InboxConversationPanes({
         onSessionTreeViewStateChange={updateTreeViewState}
         refreshKey={sessionRefreshRevisions.get(selectedSession.id) ?? 0}
         isMobile={isMobile}
+        starredSessionReplied={inboxProps.starredSessionReplied ?? false}
         mobileUpdateNotice={isMobile ? mobileUpdateNotice : undefined}
         sessionInfoOpen={sessionInfoOpen}
         onToggleSessionInfo={onToggleSessionInfo}

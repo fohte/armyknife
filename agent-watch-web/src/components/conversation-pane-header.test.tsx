@@ -120,6 +120,8 @@ function renderHeader(
     onClose?: () => void
     onToggleToday?: (isToday: boolean) => void
     onOpenNavigation?: () => void
+    starredSessionReplied?: boolean
+    activityFailed?: boolean
     onToggleSessionInfo?: () => void
     mobileActionsMenuOpen?: boolean
     isToday?: boolean
@@ -146,6 +148,8 @@ function renderHeader(
           sessionInfoOpen={false}
           openInTerminalStatus={null}
           isToday={options.isToday ?? false}
+          starredSessionReplied={options.starredSessionReplied ?? false}
+          activityFailed={options.activityFailed ?? false}
           {...(options.mobileActionsMenuOpen === undefined
             ? {}
             : { mobileActionsMenuOpen: options.mobileActionsMenuOpen })}
@@ -363,6 +367,58 @@ it('opens mobile navigation from the header button', () => {
       after: ['true', 1],
     }),
   )
+})
+
+it('marks an unopened starred reply on the phone navigation button', () => {
+  renderHeader(true, vi.fn().mockResolvedValue(true), session, {
+    starredSessionReplied: true,
+  })
+
+  const button = requireElement(
+    container.querySelector<HTMLButtonElement>(
+      '.mobile-conversation-nav-toggle',
+    ),
+  )
+  const mark = button.querySelector('.mobile-conversation-nav-replied')
+
+  const navigationMark = () => ({
+    label: button.getAttribute('aria-label'),
+    replyMark: mark !== null,
+    markColor: mark === null ? null : getComputedStyle(mark).backgroundColor,
+  })
+
+  expect(navigationMark()).toEqual({
+    label: 'Open navigation, a starred session replied',
+    replyMark: true,
+    markColor: 'rgb(251, 191, 36)',
+  })
+})
+
+it('keeps Activity failure ahead of the starred reply mark', () => {
+  renderHeader(true, vi.fn().mockResolvedValue(true), session, {
+    activityFailed: true,
+    starredSessionReplied: true,
+  })
+
+  const button = requireElement(
+    container.querySelector<HTMLButtonElement>(
+      '.mobile-conversation-nav-toggle',
+    ),
+  )
+
+  const navigationMark = () => ({
+    label: button.getAttribute('aria-label'),
+    failureMark:
+      button.querySelector('.mobile-conversation-nav-failure') !== null,
+    replyMark:
+      button.querySelector('.mobile-conversation-nav-replied') !== null,
+  })
+
+  expect(navigationMark()).toEqual({
+    label: 'Open navigation, Activity has a failure',
+    failureMark: true,
+    replyMark: false,
+  })
 })
 
 it.each([

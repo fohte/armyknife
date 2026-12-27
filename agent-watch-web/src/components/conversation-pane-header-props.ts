@@ -19,6 +19,7 @@ export type ConversationPaneHeaderProps = {
   pullRequestListTarget?: HTMLElement | null
   worktreePathTooltipOpen?: boolean | undefined
   activityFailed?: boolean
+  starredSessionReplied?: boolean
   mobileNavOpen?: boolean
   mergeBandTarget?: HTMLElement | null
   onAction: (

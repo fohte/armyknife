@@ -35,9 +35,14 @@
   line-height: 1.4;
 }
 
-.nav-row.is-unread {
+.nav-row.is-unread,
+.nav-row.is-replied {
   color: var(--aw-text-primary);
   font-weight: 700;
+}
+
+.nav-row.is-replied {
+  background: #3a3212;
 }
 
 .nav-row.is-open {

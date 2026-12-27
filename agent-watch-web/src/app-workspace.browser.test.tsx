@@ -413,6 +413,75 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('shows an unopened starred reply mark on the phone in the Inbox and conversation', () => {
+  const replySession = makeSession('reply-session', 'Reply session')
+  replySession.isToday = true
+  const openSession = makeSession('open-session', 'Open session')
+  stubConversationServer([])
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+
+  const render = (selectedSession?: Session) => {
+    act(() => {
+      root?.render(
+        <WorkspaceProbe
+          sessions={[replySession, openSession]}
+          {...(selectedSession === undefined ? {} : { selectedSession })}
+          closeDoneSessions={() => Promise.resolve()}
+        />,
+      )
+    })
+  }
+  render()
+  const inboxButton =
+    container.querySelector<HTMLButtonElement>('.mobile-nav-action')
+  if (inboxButton === null) throw new Error('Expected the Inbox navigation')
+  const inboxLabel = inboxButton.getAttribute('aria-label')
+
+  render(openSession)
+  const conversationButton = container.querySelector<HTMLButtonElement>(
+    '.mobile-conversation-nav-toggle',
+  )
+  if (conversationButton === null) {
+    throw new Error('Expected the conversation navigation')
+  }
+  const conversationLabel = conversationButton.getAttribute('aria-label')
+
+  const navigationLabels = () => ({ inboxLabel, conversationLabel })
+  expect(navigationLabels()).toEqual({
+    inboxLabel: 'Open navigation, a starred session replied',
+    conversationLabel: 'Open navigation, a starred session replied',
+  })
+})
+
+it('does not light a starred reply while its desktop conversation is shown beside the Inbox', () => {
+  const shownSession = makeSession('shown-session', 'Shown session')
+  shownSession.isToday = true
+  stubConversationServer([])
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+
+  act(() => {
+    root?.render(
+      <WorkspaceProbe
+        sessions={[shownSession]}
+        selectedSession={shownSession}
+        isMobile={false}
+        closeDoneSessions={() => Promise.resolve()}
+      />,
+    )
+  })
+
+  const starredRows = () =>
+    Array.from(
+      container.querySelectorAll<HTMLElement>('.starred-nav .nav-session-row'),
+      (row) => row.className,
+    )
+  expect(starredRows()).toEqual(['nav-row nav-session-row'])
+})
+
 it('keeps unchanged inbox rows from AppWorkspace from rendering on feed updates', () => {
   container = document.createElement('div')
   document.body.append(container)

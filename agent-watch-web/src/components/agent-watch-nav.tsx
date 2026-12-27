@@ -22,6 +22,7 @@ type AgentWatchNavProps = {
   onOpenInbox: () => void
   sessions: readonly Session[]
   openSession?: Session | undefined
+  unopenedStarredReplySessionIds?: ReadonlySet<string> | undefined
   folds: NavFolds
   onSelectSession: (id: string) => void
   onOpenPalette: () => void
@@ -40,6 +41,7 @@ export function AgentWatchNav({
   onOpenInbox,
   sessions,
   openSession,
+  unopenedStarredReplySessionIds,
   folds,
   onSelectSession,
   onOpenPalette,
@@ -109,6 +111,7 @@ export function AgentWatchNav({
         <NavSessionList
           sessions={sessions}
           openSession={openSession}
+          unopenedStarredReplySessionIds={unopenedStarredReplySessionIds}
           folds={folds}
           onSelectSession={onSelectSession}
         />

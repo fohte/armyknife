@@ -176,7 +176,7 @@ export function SessionCloseConfirmation({
       description={copy.description}
       confirmLabel={copy.confirmLabel}
       confirmDisabled={children.length > 0 && closeChildren === null}
-      confirmVariant="danger"
+      confirmVariant="white"
       mobile={mobile}
       trapFocus={mobile}
       onCancel={onCancel}
@@ -259,9 +259,11 @@ export function SessionCloseConfirmation({
           </label>
         </fieldset>
       )}
-      <p className="session-close-confirmation-shortcuts">
-        ↵ {copy.confirmLabel} · Esc Cancel
-      </p>
+      {mobile ? null : (
+        <p className="session-close-confirmation-shortcuts">
+          ↵ {copy.confirmLabel} · Esc Cancel
+        </p>
+      )}
     </ConfirmDialog>
   )
 }

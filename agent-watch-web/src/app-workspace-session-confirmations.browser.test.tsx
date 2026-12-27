@@ -30,6 +30,13 @@ const idleSession: Session = {
   pullRequest: null,
 }
 
+const workingSession: Session = {
+  ...idleSession,
+  category: 'in_progress',
+  activityStatus: 'working',
+  kind: null,
+}
+
 const session: Session = {
   ...idleSession,
   runningTaskCounts: { backgroundTasks: 1, subagents: 1 },
@@ -163,6 +170,60 @@ function todoDialog() {
     confirm: texts('.confirm-dialog-actions button').at(-1),
   }
 }
+
+it.each([
+  {
+    name: 'desktop Close session',
+    closing: idleSession,
+    isMobile: false,
+    confirmLabel: 'Close session',
+  },
+  {
+    name: 'iPhone Close session',
+    closing: idleSession,
+    isMobile: true,
+    confirmLabel: 'Close session',
+  },
+  {
+    name: 'desktop Stop and close',
+    closing: workingSession,
+    isMobile: false,
+    confirmLabel: 'Stop and close',
+  },
+  {
+    name: 'iPhone Stop and close',
+    closing: workingSession,
+    isMobile: true,
+    confirmLabel: 'Stop and close',
+  },
+])(
+  '$name uses the white primary action style',
+  ({ closing, isMobile, confirmLabel }) => {
+    open(closing, undefined, isMobile)
+
+    const confirm = document.querySelector<HTMLButtonElement>(
+      '.confirm-dialog-confirm',
+    )
+    const style = confirm === null ? null : getComputedStyle(confirm)
+    expect(
+      style === null
+        ? null
+        : {
+            label: confirm?.textContent,
+            backgroundColor: style.backgroundColor,
+            borderColor: style.borderTopColor,
+            color: style.color,
+            fontWeight: style.fontWeight,
+          },
+    ).toEqual({
+      label: confirmLabel,
+      backgroundColor: 'rgb(250, 250, 250)',
+      borderColor: 'rgb(250, 250, 250)',
+      color: 'rgb(10, 10, 10)',
+      fontWeight: '700',
+    })
+  },
+)
 
 it('lists one waiting to-do in its own scrollable group', () => {
   open({
@@ -341,6 +402,76 @@ it('keeps the to-do group scrollable within the mobile sheet height', () => {
     focusable: 0,
   })
 })
+
+it.each([
+  { name: 'a regular close', closing: idleSession, children: [] },
+  {
+    name: 'a stop and close',
+    closing: {
+      ...idleSession,
+      category: 'in_progress' as const,
+      activityStatus: 'working' as const,
+      kind: null,
+    },
+    children: [],
+  },
+  {
+    name: 'a close with child sessions',
+    closing: idleSession,
+    children: [{ ...idleSession, id: 'child-session', title: 'A child' }],
+  },
+  {
+    name: 'a Done session with a to-do left',
+    closing: {
+      ...idleSession,
+      category: 'done' as const,
+      kind: 'Todo' as const,
+      todoLaterCount: 1,
+      unlistedWaitingItems: [
+        {
+          kind: 'Todo' as const,
+          since: '2035-01-01T00:00:00Z',
+          title: 'Sample task',
+        },
+      ],
+    },
+    children: [],
+  },
+])(
+  'hides keyboard shortcuts in a mobile sheet for $name',
+  ({ closing, children }) => {
+    open(closing, undefined, true, children)
+
+    expect(texts('.session-close-confirmation-shortcuts')).toEqual([])
+  },
+)
+
+it.each([
+  {
+    name: 'a regular close',
+    closing: idleSession,
+    children: [],
+    expected: '↵ Close session · Esc Cancel',
+  },
+  {
+    name: 'a stop and close with child sessions',
+    closing: {
+      ...idleSession,
+      category: 'in_progress' as const,
+      activityStatus: 'working' as const,
+      kind: null,
+    },
+    children: [{ ...idleSession, id: 'child-session', title: 'A child' }],
+    expected: '↵ Stop and close · Esc Cancel',
+  },
+])(
+  'keeps keyboard shortcuts in the desktop confirmation for $name',
+  ({ closing, children, expected }) => {
+    open(closing, undefined, false, children)
+
+    expect(texts('.session-close-confirmation-shortcuts')).toEqual([expected])
+  },
+)
 
 it('lists all waiting to-dos before the existing running work copy and list', async () => {
   open({

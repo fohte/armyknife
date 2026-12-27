@@ -882,6 +882,55 @@ it('shades the open session in both Starred and its repository', () => {
   ])
 })
 
+it('lights unopened starred replies in both lists', () => {
+  const sessions = familySessions().map((item) => ({
+    ...item,
+    isToday: true,
+  }))
+  renderNav({
+    sessions,
+    openSession: sessions[0],
+    unopenedStarredReplySessionIds: new Set(['child']),
+  })
+
+  const snapshot = (section: string) =>
+    Array.from(
+      container.querySelectorAll<HTMLElement>(`${section} .nav-session-row`),
+      (row) => ({
+        title: row.querySelector('.nav-row-title')?.textContent,
+        classes: row.className,
+        background: getComputedStyle(row).backgroundColor,
+        color: getComputedStyle(row).color,
+        fontWeight: getComputedStyle(row).fontWeight,
+      }),
+    )
+
+  const openRow = {
+    title: 'Parent',
+    classes: 'nav-row nav-session-row is-open',
+    background: 'rgb(38, 38, 38)',
+    color: 'rgb(212, 212, 216)',
+    fontWeight: '400',
+  }
+  const repliedRow = {
+    title: 'Child',
+    classes: 'nav-row nav-session-row is-replied',
+    background: 'rgb(58, 50, 18)',
+    color: 'rgb(250, 250, 250)',
+    fontWeight: '700',
+  }
+
+  const replyNoticeRows = () => ({
+    starred: snapshot('.starred-nav'),
+    repository: snapshot('.repository-nav'),
+  })
+
+  expect(replyNoticeRows()).toEqual({
+    starred: [openRow, repliedRow],
+    repository: [openRow, repliedRow],
+  })
+})
+
 it('opens the session from the space before a row without children', () => {
   const onSelectSession = vi.fn<(id: string) => void>()
   renderNav({ sessions: [baseTodaySession], onSelectSession })
