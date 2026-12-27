@@ -241,6 +241,7 @@ it('lists all waiting to-dos before the existing running work copy and list', as
   open({
     ...idleSession,
     kind: 'Todo',
+    activityStatus: 'working',
     runningTaskCounts: { backgroundTasks: 1, subagents: 0 },
     waitingItems: [
       {
@@ -268,16 +269,16 @@ it('lists all waiting to-dos before the existing running work copy and list', as
   const snapshot = () => ({ ...todoDialog(), order })
   expect(snapshot()).toEqual({
     title: 'Close before doing the to-dos?',
-    paragraphs: [severalTodosBody, oneMore, shortcuts],
+    paragraphs: [severalTodosBody, stillWorking, oneMore, shortcuts],
     todoLabel: 'To-dos',
     todos: ['Write the sample summary', 'Check the sample output'],
     running: ['Run the sample benchmark4m 10s'],
     confirm: 'Close session',
     order: [
       'Close before doing the to-dos?',
-      '✓To-doSample question',
       severalTodosBody,
       'Write the sample summaryCheck the sample output',
+      stillWorking,
       oneMore,
       'Background tasks (1)Run the sample benchmark4m 10s',
       shortcuts,
