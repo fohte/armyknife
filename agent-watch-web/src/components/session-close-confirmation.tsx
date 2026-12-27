@@ -176,11 +176,7 @@ export function SessionCloseConfirmation({
       }}
     >
       <div className="session-close-confirmation-session">
-        <SessionStateLabel
-          label={copy.state}
-          session={session}
-          showWorkingElapsedTime
-        />
+        <SessionStateLabel session={session} showWorkingElapsedTime />
         <strong title={session.title}>{session.title}</strong>
       </div>
       {/* The copy of the other states does not say that closing stops a running turn. */}

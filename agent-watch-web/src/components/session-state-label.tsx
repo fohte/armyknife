@@ -2,25 +2,25 @@ import '#components/session-row.css'
 
 import { WorkingElapsedTime } from '#components/working-elapsed-time'
 import {
+  sessionActionStatusLabel,
   sessionRowStatusClassName,
   type SessionRowStatusData,
-  sessionRowStatusLabel,
 } from '#session-row-status'
 
 export function SessionStateLabel({
   session,
-  label = sessionRowStatusLabel(session),
   showWorkingElapsedTime = false,
 }: {
   session: SessionRowStatusData & {
     elapsedSeconds?: number
     id?: string
   }
-  label?: string
   showWorkingElapsedTime?: boolean
 }) {
+  const label = sessionActionStatusLabel(session)
   const isDone = session.category === 'done'
   const isWorking = session.category === 'in_progress' && label === 'Working'
+  // A Later session's kind does not describe its current action state.
   const statusSession: SessionRowStatusData =
     session.category === 'later' ? { category: 'later', kind: null } : session
 

@@ -12,7 +12,6 @@ import {
   type LaterPreset,
   type LaterPresetTimes,
 } from '#session-navigation'
-import { sessionRowStatusLabel } from '#session-row-status'
 import type { Session } from '#types'
 
 type LaterMenuProps = {
@@ -42,7 +41,6 @@ export function LaterMenu({
 }: LaterMenuProps) {
   const menuRef = useRef<HTMLElement>(null)
   const isLater = session.category === 'later'
-  // A session set aside stays gray even when its last run failed.
   useDismissableLayer(
     !isMobile,
     (open) => {
@@ -57,10 +55,7 @@ export function LaterMenu({
         <>
           <h2>Later</h2>
           <div className="later-menu-mobile-session">
-            <SessionStateLabel
-              label={isLater ? 'Later' : sessionRowStatusLabel(session)}
-              session={session}
-            />
+            <SessionStateLabel session={session} />
             <span
               className="later-menu-mobile-session-title"
               title={session.title}

@@ -6,7 +6,6 @@ import { X } from 'lucide-react'
 
 import { MobileSheet } from '#components/mobile-sheet'
 import { SessionStateLabel } from '#components/session-state-label'
-import { getSessionCloseState } from '#session-close-copy'
 import type { Session } from '#types'
 
 type SessionRowActionsSheetProps = {
@@ -20,8 +19,6 @@ export function SessionRowActionsSheet({
   onCloseSession,
   onCancel,
 }: SessionRowActionsSheetProps) {
-  const state = getSessionCloseState(session)
-
   return (
     <MobileSheet
       className="session-row-actions-sheet"
@@ -29,7 +26,7 @@ export function SessionRowActionsSheet({
       onClose={onCancel}
     >
       <div className="session-row-actions-heading">
-        <SessionStateLabel label={state} session={session} />
+        <SessionStateLabel session={session} />
         <strong title={session.title}>{session.title}</strong>
       </div>
       <div

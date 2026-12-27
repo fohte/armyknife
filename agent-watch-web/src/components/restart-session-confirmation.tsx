@@ -3,10 +3,7 @@ import '#components/session-row.css'
 
 import { ConfirmDialog } from '#components/confirm-dialog'
 import { SessionStateLabel } from '#components/session-state-label'
-import {
-  type SessionRowStatusData,
-  sessionRowStatusLabel,
-} from '#session-row-status'
+import type { SessionRowStatusData } from '#session-row-status'
 
 type RestartSessionConfirmationProps = {
   session: SessionRowStatusData & { title: string }
@@ -21,8 +18,6 @@ export function RestartSessionConfirmation({
   onCancel,
   onConfirm,
 }: RestartSessionConfirmationProps) {
-  const statusLabel = sessionRowStatusLabel(session)
-
   return (
     <ConfirmDialog
       title="Restart this session?"
@@ -36,7 +31,7 @@ export function RestartSessionConfirmation({
       onConfirm={onConfirm}
     >
       <div className="restart-session-confirmation-session">
-        <SessionStateLabel label={statusLabel} session={session} />
+        <SessionStateLabel session={session} />
         <strong title={session.title}>{session.title}</strong>
       </div>
     </ConfirmDialog>

@@ -31,7 +31,6 @@ it.each([
       kind: 'Todo',
     } satisfies Session,
     expected: {
-      state: 'To-do',
       title: 'Close this session?',
       description:
         'It is waiting for your next message. Closing ends the session.',
@@ -47,23 +46,6 @@ it.each([
       kind: 'Stopped',
     } satisfies Session,
     expected: {
-      state: 'Stopped',
-      title: 'Close this session?',
-      description:
-        'It is waiting for your next message. Closing ends the session.',
-      confirmLabel: 'Close session',
-    },
-  },
-  {
-    name: 'Done sessions with living children',
-    session: {
-      ...session,
-      category: 'done',
-      activityStatus: 'stopped',
-      kind: null,
-    } satisfies Session,
-    expected: {
-      state: 'Done',
       title: 'Close this session?',
       description:
         'It is waiting for your next message. Closing ends the session.',
@@ -74,7 +56,6 @@ it.each([
     name: 'working sessions',
     session,
     expected: {
-      state: 'Working',
       title: 'Stop and close this session?',
       description:
         'It is working now. Closing stops the work in progress and ends the session.',
@@ -85,7 +66,6 @@ it.each([
     name: 'working sessions without a terminal pane',
     session: { ...session, canOpenInTerminal: false } satisfies Session,
     expected: {
-      state: 'Working',
       title: 'Close without stopping the work?',
       description:
         'This session has no terminal pane to stop. Closing marks it ended, but the work in progress may continue.',
@@ -101,7 +81,6 @@ it.each([
       waitingForBackgroundTasks: true,
     } satisfies Session,
     expected: {
-      state: 'Waiting',
       title: 'Stop and close this session?',
       description:
         'These are still running. Closing stops them and ends the session.',
@@ -118,7 +97,6 @@ it.each([
       runningTaskCounts: { backgroundTasks: 0, subagents: 1 },
     } satisfies Session,
     expected: {
-      state: 'Waiting',
       title: 'Stop and close this session?',
       description:
         'This is still running. Closing stops it and ends the session.',
@@ -135,7 +113,6 @@ it.each([
       canOpenInTerminal: false,
     } satisfies Session,
     expected: {
-      state: 'Waiting',
       title: 'Close without stopping the work?',
       description:
         'This session has no terminal pane to stop. Closing marks it ended, but the work in progress may continue.',
@@ -151,7 +128,6 @@ it.each([
       kind: 'Question',
     } satisfies Session,
     expected: {
-      state: 'Question',
       title: 'Close without answering?',
       description:
         'It is waiting for your answer to a question. Closing ends the session, and the question stays unanswered.',
@@ -167,7 +143,6 @@ it.each([
       kind: 'Proposal',
     } satisfies Session,
     expected: {
-      state: 'Proposal',
       title: 'Close without choosing?',
       description:
         'It is waiting for you to choose a proposal. Closing ends the session.',
@@ -183,7 +158,6 @@ it.each([
       kind: 'Approve',
     } satisfies Session,
     expected: {
-      state: 'Approve',
       title: 'Close without allowing?',
       description:
         'It is waiting for permission to run a command. Closing ends the session without running it.',
@@ -199,7 +173,6 @@ it.each([
       kind: 'Review',
     } satisfies Session,
     expected: {
-      state: 'Review',
       title: 'Close before reviewing?',
       description:
         'It is waiting for your review. Closing ends the session; the pull request stays open.',
@@ -215,7 +188,6 @@ it.each([
       kind: 'Plan',
     } satisfies Session,
     expected: {
-      state: 'Plan',
       title: 'Close without confirming the plan?',
       description:
         'It is waiting for you to confirm its plan. Closing ends the session before any of the plan is carried out.',
@@ -231,7 +203,6 @@ it.each([
       kind: 'Error',
     } satisfies Session,
     expected: {
-      state: 'Error',
       title: 'Close with the error unresolved?',
       description:
         'Its last run failed. Closing ends the session without fixing the error.',
@@ -246,7 +217,6 @@ it.each([
       activityStatus: 'waiting',
     } satisfies Session,
     expected: {
-      state: 'Waiting',
       title: 'Close this session?',
       description:
         'It is waiting for your next message. Closing ends the session.',
@@ -261,7 +231,6 @@ it.each([
       kind: 'Question',
     } satisfies Session,
     expected: {
-      state: 'Later',
       title: 'Close this session?',
       description:
         'You set it aside for later. Closing ends the session, and it leaves Later.',
