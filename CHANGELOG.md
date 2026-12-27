@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1299](https://github.com/fohte/armyknife/compare/v0.1.1298...v0.1.1299) (2026-12-27)
+
+
+### Bug Fixes
+
+* **watch-web:** mark opened conversations as read ([#3351](https://github.com/fohte/armyknife/issues/3351)) ([ea4f5a4](https://github.com/fohte/armyknife/commit/ea4f5a41adaf199d83a6b50055b552ea3335e40c))
+
 ## [0.1.1298](https://github.com/fohte/armyknife/compare/v0.1.1297...v0.1.1298) (2026-12-27)
 
 
