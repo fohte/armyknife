@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1304](https://github.com/fohte/armyknife/compare/v0.1.1303...v0.1.1304) (2026-12-27)
+
+
+### Dependencies
+
+* update rust crate toml_edit to v0.25.22 ([#3364](https://github.com/fohte/armyknife/issues/3364)) ([f752bc4](https://github.com/fohte/armyknife/commit/f752bc434b80590bf1cfa0d20163e3e5fc651ace))
+* update tokio-tracing monorepo ([#3365](https://github.com/fohte/armyknife/issues/3365)) ([a42d2e0](https://github.com/fohte/armyknife/commit/a42d2e04ead298ddca3682b68d160a62822c0031))
+
 ## [0.1.1303](https://github.com/fohte/armyknife/compare/v0.1.1302...v0.1.1303) (2026-12-27)
 
 
