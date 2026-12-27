@@ -100,7 +100,7 @@ it.each([
       .sort(
         (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
       )
-      .map((element) => element.className)
+      .map((element) => element.tagName)
     const snapshot = () => ({
       status: status?.textContent,
       markColor: mark === null ? null : getComputedStyle(mark).backgroundColor,
@@ -111,7 +111,7 @@ it.each([
       status: label,
       markColor,
       markRadius,
-      order: ['', 'restart-session-confirmation-session', ''],
+      order: ['H2', 'DIV', 'P'],
     })
   },
 )

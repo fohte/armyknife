@@ -68,8 +68,6 @@
 
 .session-row-status-check {
   color: var(--aw-text-disabled);
-  font-size: 11px;
-  line-height: 1;
 }
 
 .session-row-status.category-in_progress .session-row-status-mark,
