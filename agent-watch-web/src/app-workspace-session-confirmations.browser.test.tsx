@@ -403,6 +403,76 @@ it('keeps the to-do group scrollable within the mobile sheet height', () => {
   })
 })
 
+it.each([
+  { name: 'a regular close', closing: idleSession, children: [] },
+  {
+    name: 'a stop and close',
+    closing: {
+      ...idleSession,
+      category: 'in_progress' as const,
+      activityStatus: 'working' as const,
+      kind: null,
+    },
+    children: [],
+  },
+  {
+    name: 'a close with child sessions',
+    closing: idleSession,
+    children: [{ ...idleSession, id: 'child-session', title: 'A child' }],
+  },
+  {
+    name: 'a Done session with a to-do left',
+    closing: {
+      ...idleSession,
+      category: 'done' as const,
+      kind: 'Todo' as const,
+      todoLaterCount: 1,
+      unlistedWaitingItems: [
+        {
+          kind: 'Todo' as const,
+          since: '2035-01-01T00:00:00Z',
+          title: 'Sample task',
+        },
+      ],
+    },
+    children: [],
+  },
+])(
+  'hides keyboard shortcuts in a mobile sheet for $name',
+  ({ closing, children }) => {
+    open(closing, undefined, true, children)
+
+    expect(texts('.session-close-confirmation-shortcuts')).toEqual([])
+  },
+)
+
+it.each([
+  {
+    name: 'a regular close',
+    closing: idleSession,
+    children: [],
+    expected: '↵ Close session · Esc Cancel',
+  },
+  {
+    name: 'a stop and close with child sessions',
+    closing: {
+      ...idleSession,
+      category: 'in_progress' as const,
+      activityStatus: 'working' as const,
+      kind: null,
+    },
+    children: [{ ...idleSession, id: 'child-session', title: 'A child' }],
+    expected: '↵ Stop and close · Esc Cancel',
+  },
+])(
+  'keeps keyboard shortcuts in the desktop confirmation for $name',
+  ({ closing, children, expected }) => {
+    open(closing, undefined, false, children)
+
+    expect(texts('.session-close-confirmation-shortcuts')).toEqual([expected])
+  },
+)
+
 it('lists all waiting to-dos before the existing running work copy and list', async () => {
   open({
     ...idleSession,
