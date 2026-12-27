@@ -568,6 +568,9 @@ it('uses the close button colors on desktop', () => {
     const { left, right, top } = button.getBoundingClientRect()
     return { label: button.textContent, left, right, top }
   })
+  const actions = document.querySelector<HTMLElement>(
+    '.session-close-confirmation .confirm-dialog-actions',
+  )
   const cancel = positions.find((position) => position.label === 'Cancel')
   const closeAll = positions.find((position) => position.label === 'Close all')
   const closeOnly = positions.find(
@@ -580,12 +583,10 @@ it('uses the close button colors on desktop', () => {
       Math.max(...positions.map(({ top }) => top)) -
         Math.min(...positions.map(({ top }) => top)) <
         1,
-    cancelIsLeftmost:
+    cancelAtLeftEdge:
       cancel !== undefined &&
-      closeAll !== undefined &&
-      closeOnly !== undefined &&
-      cancel.left < closeAll.left &&
-      cancel.left < closeOnly.left,
+      actions !== null &&
+      Math.abs(cancel.left - actions.getBoundingClientRect().left) < 1,
     closeOnlyIsRightmost:
       closeAll !== undefined &&
       closeOnly !== undefined &&
@@ -613,7 +614,7 @@ it('uses the close button colors on desktop', () => {
       },
     ],
     sameRow: true,
-    cancelIsLeftmost: true,
+    cancelAtLeftEdge: true,
     closeOnlyIsRightmost: true,
   })
 })
