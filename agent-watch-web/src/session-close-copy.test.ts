@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 
 import { getSessionCloseCopy } from '#session-close-copy'
 import type { Session } from '#types'
+import { failedUntilDoneFields } from '#until-done-session-fixtures.test'
 
 const session: Session = {
   id: 'sample-session',
@@ -19,6 +20,11 @@ const session: Session = {
   parent: null,
   ancestorSessionIds: [],
   pullRequest: null,
+}
+
+const failedUntilDoneRunningSession: Session = {
+  ...session,
+  ...failedUntilDoneFields,
 }
 
 it.each([
@@ -86,12 +92,13 @@ it.each([
     },
   },
   {
-    name: 'stopped sessions',
+    name: 'sessions stopped after a failed Later wait',
     session: {
-      ...session,
+      ...failedUntilDoneRunningSession,
       category: 'needs_action',
       activityStatus: 'stopped',
       kind: 'Stopped',
+      waitingItems: [{ kind: 'Stopped', since: '2035-01-01T00:00:00Z' }],
     } satisfies Session,
     expected: {
       title: 'Close this session?',
@@ -122,6 +129,16 @@ it.each([
   {
     name: 'working sessions',
     session,
+    expected: {
+      title: 'Stop and close this session?',
+      description:
+        'It is working now. Closing stops the work in progress and ends the session.',
+      confirmLabel: 'Stop and close',
+    },
+  },
+  {
+    name: 'sessions still working after a failed Later wait',
+    session: failedUntilDoneRunningSession,
     expected: {
       title: 'Stop and close this session?',
       description:

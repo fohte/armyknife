@@ -196,6 +196,7 @@ const unitTestExcludedFiles = [
   'src/components/async-action-result-fixtures.test.tsx',
   'src/image-lightbox-state.test.ts',
   'src/command-outputs-fixtures.test.ts',
+  'src/until-done-session-fixtures.test.ts',
   'src/components/command-output-fixtures.test.ts',
   'src/components/permission-command-helpers.test.ts',
   'src/components/replace-draft-body.test.ts',

@@ -2192,9 +2192,22 @@ mod tests {
     }
 
     #[rstest]
+    #[case::running_turn(SessionStatus::Running, "in_progress", "in_progress", None, None)]
+    #[case::stopped_turn(
+        SessionStatus::Stopped,
+        "needs_action",
+        "needs_action",
+        Some("Stopped"),
+        Some("Stopped")
+    )]
     #[tokio::test]
-    async fn sessions_feed_exposes_the_persistent_until_done_failure(
+    async fn sessions_feed_only_promotes_persistent_until_done_failure_after_turn_ends(
         mut source: TestSessionSource,
+        #[case] session_status: SessionStatus,
+        #[case] category: &str,
+        #[case] category_when_not_later: &str,
+        #[case] waiting_item: Option<&str>,
+        #[case] kind: Option<&str>,
     ) {
         let target = store::WatchWebUntilDoneTarget {
             id: "https://github.com/sample-org/sample-repo/pull/18".to_owned(),
@@ -2205,8 +2218,8 @@ mod tests {
             state: "failed".to_owned(),
             condition: None,
         };
-        source.sessions[0].status = SessionStatus::Running;
-        source.all_sessions[0].status = SessionStatus::Running;
+        source.sessions[0].status = session_status;
+        source.all_sessions[0].status = session_status;
         source.web_states[0].later_until = None;
         source
             .until_done_needs_action
@@ -2222,16 +2235,16 @@ mod tests {
             },
         );
 
-        let (status, response) = sessions_response(source).await;
+        let (response_status, response) = sessions_response(source).await;
         let mut expected = expected_response(
-            "needs_action",
+            category,
             None,
             true,
             ExpectedSessionDetails {
-                kind: None,
-                category_when_not_later: "needs_action",
+                kind,
+                category_when_not_later,
                 is_paused: false,
-                unread: true,
+                unread: session_status != SessionStatus::Running,
                 crit_url: None,
             },
             ExpectedSessionResponse {
@@ -2243,8 +2256,6 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
-        expected["sessions"][0]["unread"] = serde_json::json!(false);
         expected["sessions"][0]["untilDoneNeedsAction"] = serde_json::json!(true);
         expected["sessions"][0]["untilDoneResult"] = serde_json::json!({
             "outcome": "failed",
@@ -2260,9 +2271,66 @@ mod tests {
             "occurredAt": "2023-11-14T22:13:20Z",
             "reason": "Sample change was closed without merging"
         });
-        expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Stopped");
+        if let Some(waiting_item) = waiting_item {
+            expected["sessions"][0]["waitingItems"] = waiting_since_last_activity(waiting_item);
+        }
 
-        assert_eq!((status, response), (StatusCode::OK, expected));
+        assert_eq!((response_status, response), (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[case::proposal("proposal", "Choose a sample direction", "Proposal")]
+    #[case::todo("todo", "Write a sample summary", "Todo")]
+    #[tokio::test]
+    async fn sessions_feed_keeps_pending_cards_actionable_during_persistent_until_done_failure(
+        mut source: TestSessionSource,
+        #[case] card_kind: &str,
+        #[case] title: &str,
+        #[case] expected_kind: &str,
+    ) {
+        source.sessions[0].status = SessionStatus::Running;
+        source.all_sessions[0].status = SessionStatus::Running;
+        source.web_states[0].later_until = None;
+        source
+            .until_done_needs_action
+            .insert("child-session".to_owned());
+        match card_kind {
+            "proposal" => source
+                .unanswered_proposal_titles
+                .insert("child-session".to_owned(), title.to_owned()),
+            "todo" => source
+                .unanswered_todo_titles
+                .insert("child-session".to_owned(), title.to_owned()),
+            _ => unreachable!(),
+        };
+
+        let mut expected = expected_response(
+            "needs_action",
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: Some(expected_kind),
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
+        expected["sessions"][0]["preview"] = serde_json::json!(title);
+        expected["sessions"][0]["untilDoneNeedsAction"] = serde_json::json!(true);
+        expected["sessions"][0]["waitingItems"] =
+            serde_json::json!([stored_waiting_item(expected_kind, title)]);
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
 
     #[rstest]
