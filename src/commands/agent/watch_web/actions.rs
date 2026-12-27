@@ -336,6 +336,15 @@ mod tests {
     use crate::commands::agent::claude_registry::TurnStatus;
     use crate::commands::agent::types::{MAIN_THREAD_AGENT_KEY, TmuxInfo};
 
+    fn normalize_permission_request_timestamp(
+        request: Option<store::PermissionRequestData>,
+    ) -> Option<store::PermissionRequestData> {
+        request.map(|mut data| {
+            data.requested_at = data.requested_at.map(|_| Utc.timestamp_opt(0, 0).unwrap());
+            data
+        })
+    }
+
     fn test_close_checks_inspector() -> CloseChecksInspector {
         Arc::new(|request| {
             Box::pin(async move {
@@ -2218,18 +2227,22 @@ mod tests {
                 waiter
                     .poll("sample-session", "agent-fixture-b", "permission-request-b")
                     .unwrap(),
-                store::permission_request_data(
-                    &sessions_dir,
-                    "sample-session",
-                    "permission-request-main",
-                )
-                .unwrap(),
-                store::permission_request_data(
-                    &sessions_dir,
-                    "sample-session",
-                    "permission-request-a",
-                )
-                .unwrap(),
+                normalize_permission_request_timestamp(
+                    store::permission_request_data(
+                        &sessions_dir,
+                        "sample-session",
+                        "permission-request-main",
+                    )
+                    .unwrap()
+                ),
+                normalize_permission_request_timestamp(
+                    store::permission_request_data(
+                        &sessions_dir,
+                        "sample-session",
+                        "permission-request-a",
+                    )
+                    .unwrap()
+                ),
             ),
             (
                 json!({
@@ -2250,13 +2263,13 @@ mod tests {
                     tool_name: Some("Bash".to_string()),
                     tool_input: json!({}),
                     pending: true,
-                    requested_at: None,
+                    requested_at: Some(Utc.timestamp_opt(0, 0).unwrap()),
                 }),
                 Some(store::PermissionRequestData {
                     tool_name: Some("Write".to_string()),
                     tool_input: json!({}),
                     pending: true,
-                    requested_at: None,
+                    requested_at: Some(Utc.timestamp_opt(0, 0).unwrap()),
                 }),
             ),
         );

@@ -56,7 +56,7 @@ fn request(id: &str, tool: &str, tool_input: Value) -> (String, PermissionReques
     Vec::new(),
     json!([
         { "kind": "Approve", "since": "1970-01-01T00:16:40Z", "requestedAt": "1970-01-01T00:00:00Z", "requestId": "request-a", "tool": "Bash" },
-        { "kind": "Approve", "since": "1970-01-01T00:16:40Z", "requestedAt": "1970-01-01T00:00:00Z", "requestId": "request-b" },
+        { "kind": "Approve", "since": "1970-01-01T00:16:40Z", "requestId": "request-b" },
     ]),
 )]
 #[case::plan_permission_is_not_an_approval(

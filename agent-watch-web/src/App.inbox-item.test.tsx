@@ -2494,7 +2494,7 @@ it.each([
     retriedScreen: conversationScreen('Session m'),
     leftScreen: conversationScreen('Session a'),
     passedScreen: conversationScreen('Session a'),
-    expectedOperations: [mergeRequest('m'), readRequest('m')],
+    expectedOperations: [mergeRequest('m'), readRequest('m'), readRequest('a')],
   },
 ])(
   'drops a notification retry on $name while the pull request cannot merge',
@@ -2507,9 +2507,7 @@ it.each([
     expectedOperations,
   }) => {
     respondToOperation = (path) =>
-      path.endsWith('/read')
-        ? Promise.resolve(new Response(null, { status: 204 }))
-        : staleHead()
+      path.endsWith('/read') ? Promise.resolve(json({ ok: true })) : staleHead()
     await render([newestMergeSession(), session('a', [1])])
     await confirmMerge()
     await open()
