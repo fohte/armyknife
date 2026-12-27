@@ -426,7 +426,7 @@ it('shows an unopened starred reply mark on the phone in the Inbox and conversat
       root?.render(
         <WorkspaceProbe
           sessions={[replySession, openSession]}
-          selectedSession={selectedSession}
+          {...(selectedSession === undefined ? {} : { selectedSession })}
           closeDoneSessions={() => Promise.resolve()}
         />,
       )
