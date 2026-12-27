@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1300](https://github.com/fohte/armyknife/compare/v0.1.1299...v0.1.1300) (2026-12-27)
+
+
+### Bug Fixes
+
+* **watch-web:** whiten close confirmation buttons ([#3352](https://github.com/fohte/armyknife/issues/3352)) ([04cbea6](https://github.com/fohte/armyknife/commit/04cbea67dec47e5824404bd32f41f570975d2fbf))
+
 ## [0.1.1299](https://github.com/fohte/armyknife/compare/v0.1.1298...v0.1.1299) (2026-12-27)
 
 
