@@ -4,6 +4,7 @@ import { Menu, Plus, Search } from 'lucide-react'
 
 type MobileNavigationActionsProps = {
   activityFailed?: boolean
+  starredSessionReplied?: boolean
   onOpenNavigation: () => void
   onOpenPalette: () => void
   onNewSession?: () => void
@@ -11,6 +12,7 @@ type MobileNavigationActionsProps = {
 
 export function MobileNavigationActions({
   activityFailed = false,
+  starredSessionReplied = false,
   onOpenNavigation,
   onOpenPalette,
   onNewSession = () => undefined,
@@ -21,15 +23,22 @@ export function MobileNavigationActions({
         aria-label={
           activityFailed
             ? 'Open navigation, Activity has a failure'
-            : 'Open navigation'
+            : starredSessionReplied
+              ? 'Open navigation, a starred session replied'
+              : 'Open navigation'
         }
         className="mobile-nav-action"
         onClick={onOpenNavigation}
         type="button"
       >
         <Menu aria-hidden="true" size={19} />
-        {activityFailed ? (
-          <span className="mobile-nav-failure" aria-hidden="true" />
+        {activityFailed || starredSessionReplied ? (
+          <span
+            className={
+              activityFailed ? 'mobile-nav-failure' : 'mobile-nav-replied'
+            }
+            aria-hidden="true"
+          />
         ) : null}
       </button>
       <button

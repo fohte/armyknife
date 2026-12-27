@@ -294,3 +294,13 @@ export const PhoneNavigationShowsActivityFailure: Story = {
     session: phoneSession,
   },
 }
+
+export const PhoneNavigationShowsStarredReply: Story = {
+  name: 'The phone navigation button marks an unopened starred reply',
+  args: {
+    isMobile: true,
+    isToday: true,
+    starredSessionReplied: true,
+    session: phoneSession,
+  },
+}

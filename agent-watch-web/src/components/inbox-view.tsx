@@ -70,6 +70,7 @@ type InboxViewProps = {
   onOpenNavigation?: () => void
   onOpenPalette?: () => void
   onNewSession?: () => void
+  starredSessionReplied?: boolean
   mobileUpdateNotice?: ReactNode
 }
 
@@ -111,6 +112,7 @@ export function InboxView({
   onOpenNavigation = () => undefined,
   onOpenPalette = () => undefined,
   onNewSession = () => undefined,
+  starredSessionReplied = false,
   mobileUpdateNotice,
 }: InboxViewProps) {
   const activityFailed = useHasFailedAsyncAction()
@@ -209,6 +211,7 @@ export function InboxView({
         {isMobile ? (
           <MobileNavigationActions
             activityFailed={activityFailed}
+            starredSessionReplied={starredSessionReplied}
             onOpenNavigation={onOpenNavigation}
             onOpenPalette={onOpenPalette}
             onNewSession={onNewSession}

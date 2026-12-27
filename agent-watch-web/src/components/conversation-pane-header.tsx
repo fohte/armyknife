@@ -36,6 +36,7 @@ export function ConversationPaneHeader({
   pullRequestListTarget = null,
   worktreePathTooltipOpen,
   activityFailed = false,
+  starredSessionReplied = false,
   mobileNavOpen = false,
   mergeBandTarget = null,
   onMergeConfirmationOpenChange,
@@ -177,7 +178,9 @@ export function ConversationPaneHeader({
               aria-label={
                 activityFailed
                   ? 'Open navigation, Activity has a failure'
-                  : 'Open navigation'
+                  : starredSessionReplied
+                    ? 'Open navigation, a starred session replied'
+                    : 'Open navigation'
               }
               aria-haspopup="dialog"
               aria-expanded={mobileNavOpen}
@@ -198,9 +201,13 @@ export function ConversationPaneHeader({
                 <path d="M4 12h16" />
                 <path d="M4 19h16" />
               </svg>
-              {activityFailed ? (
+              {activityFailed || starredSessionReplied ? (
                 <span
-                  className="mobile-conversation-nav-failure"
+                  className={
+                    activityFailed
+                      ? 'mobile-conversation-nav-failure'
+                      : 'mobile-conversation-nav-replied'
+                  }
                   aria-hidden="true"
                 />
               ) : null}

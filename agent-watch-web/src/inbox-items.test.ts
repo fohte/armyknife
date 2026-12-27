@@ -6,6 +6,7 @@ import {
   inboxItemWaitingSince,
   listInboxItems,
   sessionUnopenedReplies,
+  unopenedStarredReplySessionIds,
 } from '#inbox-items'
 import type { InboxSort } from '#inbox-sort'
 import type { PullRequest, Session, WaitingItem } from '#types'
@@ -199,6 +200,24 @@ it('does not treat an older permission request as unopened when since is newer',
   })
 
   expect(sessionUnopenedReplies(owner)).toEqual([])
+})
+
+it('marks unopened replies only for other starred sessions', () => {
+  const waiting: WaitingItem = { kind: 'Question', since }
+  const opened = session('opened', [waiting], { isToday: true })
+  const starredReply = session('starred-reply', [waiting], { isToday: true })
+  const readStarred = session('read-starred', [waiting], {
+    isToday: true,
+    readAt: '2030-01-01T10:00:01.000Z',
+  })
+  const unstarredReply = session('unstarred-reply', [waiting])
+
+  expect(
+    unopenedStarredReplySessionIds(
+      [opened, starredReply, readStarred, unstarredReply],
+      opened,
+    ),
+  ).toEqual(new Set(['starred-reply']))
 })
 
 it('gives every item its own key', () => {

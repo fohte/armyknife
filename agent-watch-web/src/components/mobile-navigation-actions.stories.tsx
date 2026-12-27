@@ -34,3 +34,8 @@ export const ActivityFailed: Story = {
   name: 'The navigation button is marked while Activity has a failed action',
   args: { activityFailed: true },
 }
+
+export const StarredSessionReplied: Story = {
+  name: 'The navigation button is marked while a starred session has an unopened reply',
+  args: { starredSessionReplied: true },
+}

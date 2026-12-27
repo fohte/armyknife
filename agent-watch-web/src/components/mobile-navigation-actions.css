@@ -24,11 +24,19 @@
   color: var(--aw-text-primary);
 }
 
-.mobile-nav-failure {
+.mobile-nav-failure,
+.mobile-nav-replied {
   position: absolute;
   top: 6px;
   right: 5px;
   width: 7px;
   height: 7px;
+}
+
+.mobile-nav-failure {
   background: var(--aw-color-error);
+}
+
+.mobile-nav-replied {
+  background: var(--aw-color-warning);
 }

@@ -77,6 +77,7 @@ function replaceTreeCacheEntry(
 
 type InboxConversationPanesProps = {
   inboxProps: Omit<ComponentProps<typeof InboxView>, 'isMobile'>
+  starredSessionReplied?: boolean
   sessions?: readonly Session[]
   selectedSession: Session | null | undefined
   // What stands in place of the conversation on a desktop.
@@ -116,6 +117,7 @@ type InboxConversationPanesProps = {
 
 export function InboxConversationPanes({
   inboxProps,
+  starredSessionReplied = false,
   sessions = [],
   selectedSession,
   itemPane = null,
@@ -413,6 +415,7 @@ export function InboxConversationPanes({
         onSessionTreeViewStateChange={updateTreeViewState}
         refreshKey={sessionRefreshRevisions.get(selectedSession.id) ?? 0}
         isMobile={isMobile}
+        starredSessionReplied={starredSessionReplied}
         mobileUpdateNotice={isMobile ? mobileUpdateNotice : undefined}
         sessionInfoOpen={sessionInfoOpen}
         onToggleSessionInfo={onToggleSessionInfo}
