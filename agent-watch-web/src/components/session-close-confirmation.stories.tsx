@@ -68,6 +68,56 @@ export const UnansweredTodo: Story = {
   },
 }
 
+export const DoneSessionWithLaterTodo: Story = {
+  name: 'The dialog lists the to-do set aside for later in a Done session',
+  args: {
+    session: {
+      ...session,
+      category: 'done',
+      activityStatus: 'stopped',
+      kind: 'Todo',
+      todoLaterCount: 1,
+      unlistedWaitingItems: [
+        {
+          kind: 'Todo',
+          since: '2035-01-01T00:00:00Z',
+          title: 'Write the sample summary',
+        },
+      ],
+    },
+  },
+}
+
+export const DoneSessionWithSeveralLaterTodos: Story = {
+  name: 'The dialog lists every to-do set aside for later in a Done session',
+  args: {
+    session: {
+      ...session,
+      category: 'done',
+      activityStatus: 'stopped',
+      kind: 'Todo',
+      todoLaterCount: 3,
+      unlistedWaitingItems: [
+        {
+          kind: 'Todo',
+          since: '2035-01-01T00:00:00Z',
+          title: 'Write the sample summary',
+        },
+        {
+          kind: 'Todo',
+          since: '2035-01-01T00:00:01Z',
+          title: 'Check the sample output',
+        },
+        {
+          kind: 'Todo',
+          since: '2035-01-01T00:00:02Z',
+          title: 'Review the example results',
+        },
+      ],
+    },
+  },
+}
+
 export const StoppedWithoutRequest: Story = {
   name: 'The dialog explains that the stopped session asked for nothing',
   args: {

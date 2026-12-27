@@ -6325,7 +6325,7 @@ it('lists the sessions of a selected project in the palette on a phone', async (
   })
 })
 
-it('closes each done session from the palette command', async () => {
+it('closes done sessions without later to-dos from the palette command', async () => {
   const fetchMock = vi
     .fn<typeof fetch>()
     .mockImplementation(mockSessionActionFetch)
