@@ -479,7 +479,7 @@ it('notifies a Merge item that becomes ready during an in-progress turn', () => 
   ).toEqual([
     {
       replyId:
-        'inbox-item:["merge-session","Merge","example-org","example-repo",18]:0',
+        'inbox-item:["merge-session","Merge","example-org","example-repo",18]',
       sessionId: 'merge-session',
       sessionTitle: 'Example session',
       kind: 'Merge',
