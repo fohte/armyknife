@@ -224,14 +224,6 @@ it('marks unopened replies only for other starred sessions', () => {
     isToday: true,
     unread: true,
   })
-  const mergeWithUnreadTurn = session('merge-with-unread-turn', [], {
-    category: 'done',
-    isToday: true,
-    unread: true,
-    pullRequests: [
-      { ...pullRequest, readyToMergeSince: '2030-01-01T10:00:01.000Z' },
-    ],
-  })
 
   expect(
     unopenedStarredReplySessionIds(
@@ -242,13 +234,10 @@ it('marks unopened replies only for other starred sessions', () => {
         unstarredReply,
         mergeOnly,
         starredTurn,
-        mergeWithUnreadTurn,
       ],
       opened,
     ),
-  ).toEqual(
-    new Set(['starred-reply', 'starred-turn', 'merge-with-unread-turn']),
-  )
+  ).toEqual(new Set(['starred-reply', 'merge-only', 'starred-turn']))
 })
 
 it('gives every item its own key', () => {

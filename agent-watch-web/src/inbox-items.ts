@@ -46,17 +46,13 @@ export function sessionUnopenedReplies(session: Session): UnopenedReply[] {
         : [],
     )
   }
-  if (hasUnopenedTurn(session)) {
+  if (
+    (session.unread || (session.isPaused && session.readAt == null)) &&
+    (session.category === 'needs_action' || session.category === 'done')
+  ) {
     return [{ type: 'turn', session }]
   }
   return []
-}
-
-function hasUnopenedTurn(session: Session) {
-  return (
-    (session.unread || (session.isPaused && session.readAt == null)) &&
-    (session.category === 'needs_action' || session.category === 'done')
-  )
 }
 
 export function unopenedStarredReplySessionIds(
@@ -69,24 +65,9 @@ export function unopenedStarredReplySessionIds(
         (session) =>
           session.isToday === true &&
           session.id !== shownSession?.id &&
-          hasUnopenedStarredReply(session),
+          sessionUnopenedReplies(session).length > 0,
       )
       .map((session) => session.id),
-  )
-}
-
-function hasUnopenedStarredReply(session: Session) {
-  const replies = sessionUnopenedReplies(session)
-  const hasUnopenedNonMergeReply = replies.some(
-    (reply) => reply.type === 'turn' || reply.item.waiting.kind !== 'Merge',
-  )
-  const hasUnopenedMerge = replies.some(
-    (reply) =>
-      reply.type === 'inbox-item' && reply.item.waiting.kind === 'Merge',
-  )
-
-  return (
-    hasUnopenedNonMergeReply || (hasUnopenedMerge && hasUnopenedTurn(session))
   )
 }
 

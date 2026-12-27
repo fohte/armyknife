@@ -454,6 +454,33 @@ it('shows an unopened starred reply mark on the phone in the Inbox and conversat
   })
 })
 
+it('does not light a starred reply while its desktop conversation is shown beside the Inbox', () => {
+  const shownSession = makeSession('shown-session', 'Shown session')
+  shownSession.isToday = true
+  stubConversationServer([])
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+
+  act(() => {
+    root?.render(
+      <WorkspaceProbe
+        sessions={[shownSession]}
+        selectedSession={shownSession}
+        isMobile={false}
+        closeDoneSessions={() => Promise.resolve()}
+      />,
+    )
+  })
+
+  const starredRows = () =>
+    Array.from(
+      container.querySelectorAll<HTMLElement>('.starred-nav .nav-session-row'),
+      (row) => row.className,
+    )
+  expect(starredRows()).toEqual(['nav-row nav-session-row'])
+})
+
 it('keeps unchanged inbox rows from AppWorkspace from rendering on feed updates', () => {
   container = document.createElement('div')
   document.body.append(container)

@@ -882,7 +882,7 @@ it('shades the open session in both Starred and its repository', () => {
   ])
 })
 
-it('lights unopened starred replies in both lists while keeping the open row pressed', () => {
+it('lights unopened starred replies in both lists', () => {
   const sessions = familySessions().map((item) => ({
     ...item,
     isToday: true,
