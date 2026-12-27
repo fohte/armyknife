@@ -157,7 +157,7 @@ function ChildSessions({ sessions }: { sessions: readonly Session[] }) {
       <ul>
         {sessions.map((child) => (
           <li key={child.id}>
-            <strong title={child.title}>{child.title}</strong>
+            <span title={child.title}>{child.title}</span>
             <span className="session-close-confirmation-child-state">
               <SessionStateLabel session={child} />
             </span>

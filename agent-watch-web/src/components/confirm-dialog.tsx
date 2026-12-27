@@ -10,7 +10,7 @@ type ConfirmDialogProps = {
   description?: ReactNode
   children?: ReactNode
   confirmLabel: string
-  secondaryAction?: { label: string; onClick: () => void }
+  secondaryAction?: { label: string; onClick: () => void } | undefined
   cancelLabel?: string
   pendingLabel?: string
   pending?: boolean

@@ -348,7 +348,7 @@ it.each([
   {
     name: 'one child session',
     childCount: 1,
-    childNote: 'Close all also closes the session it started.',
+    childNote: 'Close all also closes the sessions it started.',
   },
   {
     name: 'several child sessions',

@@ -313,9 +313,30 @@ export const SessionWithLivingChildren: Story = {
 }
 
 export const DoneSessionWithLivingChildren: Story = {
-  name: 'The dialog explains that closing also closes children of a Done session',
+  name: 'The Done dialog warns that child sessions remain open',
   args: {
     session: { ...session, category: 'done', activityStatus: 'stopped' },
+    children: livingChildren,
+  },
+}
+
+export const DoneSessionWithLivingChildrenAndLaterTodo: Story = {
+  name: 'The Done dialog shows child sessions above to-dos set aside for later',
+  args: {
+    session: {
+      ...session,
+      category: 'done',
+      activityStatus: 'stopped',
+      kind: 'Todo',
+      todoLaterCount: 1,
+      unlistedWaitingItems: [
+        {
+          kind: 'Todo',
+          since: '2035-01-01T00:00:00Z',
+          title: 'Write the sample summary',
+        },
+      ],
+    },
     children: livingChildren,
   },
 }

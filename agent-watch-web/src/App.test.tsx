@@ -7914,7 +7914,7 @@ it.each([
         dialog.querySelectorAll(
           '.session-close-confirmation-child-sessions li',
         ),
-        (row) => row.querySelector('strong')?.textContent ?? '',
+        (row) => row.querySelector('span:first-child')?.textContent ?? '',
       ),
       buttons: Array.from(
         dialog.querySelectorAll<HTMLButtonElement>(
@@ -7940,7 +7940,6 @@ it.each([
       } else if (action === 'close-only-this-one') {
         confirm.click()
       } else if (action === 'enter') {
-        confirm.focus()
         await userEvent.keyboard('{Enter}')
       } else {
         dialog
@@ -7957,17 +7956,24 @@ it.each([
           ? (JSON.parse(init.body) as unknown)
           : null,
       )
-    expect(closeBody).toEqual(
-      expectedCloseChildren === null
-        ? []
-        : [
-            {
-              keepWorktree: false,
-              stopAndClose: true,
-              closeChildren: expectedCloseChildren,
-            },
-          ],
-    )
+    const result = () => ({
+      closeBody,
+      confirmationOpen:
+        document.querySelector('.session-close-confirmation') !== null,
+    })
+    expect(result()).toEqual({
+      closeBody:
+        expectedCloseChildren === null
+          ? []
+          : [
+              {
+                keepWorktree: false,
+                stopAndClose: true,
+                closeChildren: expectedCloseChildren,
+              },
+            ],
+      confirmationOpen: false,
+    })
   },
 )
 

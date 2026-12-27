@@ -73,7 +73,7 @@ export function getSessionCloseCopy(
     confirmLabel: 'Close only this one',
     childNote:
       childCount === 1
-        ? 'Close all also closes the session it started.'
+        ? 'Close all also closes the sessions it started.'
         : 'Close all also closes the sessions they started.',
   }
 }

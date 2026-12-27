@@ -142,19 +142,6 @@
   color: var(--aw-text-muted);
 }
 
-.session-close-confirmation-child-sessions li {
-  align-items: center;
-}
-
-.session-close-confirmation-child-sessions li > strong {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--aw-text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .session-close-confirmation-child-state {
   flex: none;
 }
