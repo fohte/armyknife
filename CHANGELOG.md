@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1301](https://github.com/fohte/armyknife/compare/v0.1.1300...v0.1.1301) (2026-12-27)
+
+
+### Features
+
+* **watch-web:** mark unopened Starred replies ([#3356](https://github.com/fohte/armyknife/issues/3356)) ([1d86b2f](https://github.com/fohte/armyknife/commit/1d86b2ff3ee7397b4898df191883d1c69c7afac8))
+* **watch-web:** offer child close choices ([#3357](https://github.com/fohte/armyknife/issues/3357)) ([1dc474a](https://github.com/fohte/armyknife/commit/1dc474ab38e6f6ffa5ff8e356b7683241338978b))
+
 ## [0.1.1300](https://github.com/fohte/armyknife/compare/v0.1.1299...v0.1.1300) (2026-12-27)
 
 
