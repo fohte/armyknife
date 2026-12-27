@@ -49,6 +49,37 @@ export const QuestionSession: Story = {
   },
 }
 
+export const UnansweredTodo: Story = {
+  name: 'The dialog lists the to-do the session is waiting for',
+  args: {
+    session: {
+      ...session,
+      category: 'needs_action',
+      activityStatus: 'waiting',
+      kind: 'Todo',
+      waitingItems: [
+        {
+          kind: 'Todo',
+          since: '2035-01-01T00:00:00Z',
+          title: 'Write the sample summary',
+        },
+      ],
+    },
+  },
+}
+
+export const StoppedWithoutRequest: Story = {
+  name: 'The dialog explains that the stopped session asked for nothing',
+  args: {
+    session: {
+      ...session,
+      category: 'needs_action',
+      activityStatus: 'stopped',
+      kind: 'Stopped',
+    },
+  },
+}
+
 const stoppedSession: Session = {
   ...session,
   category: 'waiting',
@@ -78,6 +109,32 @@ const tasks: BackgroundTask[] = [
     kind: 'subagent',
   },
 ]
+
+export const SeveralUnansweredTodos: Story = {
+  name: 'The dialog lists every to-do and the running work below them',
+  args: {
+    session: {
+      ...session,
+      category: 'needs_action',
+      activityStatus: 'waiting',
+      kind: 'Todo',
+      runningTaskCounts: { backgroundTasks: 1, subagents: 0 },
+      waitingItems: [
+        {
+          kind: 'Todo',
+          since: '2035-01-01T00:00:00Z',
+          title: 'Write the sample summary',
+        },
+        {
+          kind: 'Todo',
+          since: '2035-01-01T00:00:01Z',
+          title: 'Check the sample output',
+        },
+      ],
+    },
+    runningWork: { status: 'loaded', tasks: tasks.slice(0, 1), loadedAt: null },
+  },
+}
 
 export const RunningWorkLoading: Story = {
   name: 'The dialog shows counted placeholder rows while the running work loads',

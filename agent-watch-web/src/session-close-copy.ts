@@ -27,6 +27,14 @@ export function waitingTodos(session: Session) {
   return (session.waitingItems ?? []).filter((item) => item.kind === 'Todo')
 }
 
+export function isWaitingForTodos(session: Session) {
+  return (
+    session.category === 'needs_action' &&
+    session.kind === 'Todo' &&
+    (session.waitingItems ?? []).some((item) => item.kind === 'Todo')
+  )
+}
+
 export function getSessionCloseCopy(
   session: Session,
   runningCount = countRunningTasks(session),
@@ -67,33 +75,32 @@ export function getSessionCloseCopy(
     }
   }
 
-  if (session.category === 'needs_action') {
+  if (isWaitingForTodos(session)) {
     const todos = waitingTodos(session)
-    if (session.kind === 'Todo' && todos.length > 0) {
-      return {
-        title:
-          todos.length === 1
-            ? 'Close before doing the to-do?'
-            : 'Close before doing the to-dos?',
-        description:
-          todos.length === 1
-            ? 'It is waiting for you to do this to-do. Closing ends the session and withdraws it.'
-            : 'It is waiting for you to do these to-dos. Closing ends the session and withdraws them.',
-        confirmLabel: 'Close session',
-      }
+    return {
+      title:
+        todos.length === 1
+          ? 'Close before doing the to-do?'
+          : 'Close before doing the to-dos?',
+      description:
+        todos.length === 1
+          ? 'It is waiting for you to do this to-do. Closing ends the session and withdraws it.'
+          : 'It is waiting for you to do these to-dos. Closing ends the session and withdraws them.',
+      confirmLabel: 'Close session',
     }
+  }
 
-    if (
-      session.kind === 'Stopped' ||
+  if (
+    session.category === 'needs_action' &&
+    (session.kind === 'Stopped' ||
       session.kind === null ||
-      session.kind === 'Todo'
-    ) {
-      return {
-        title: 'Close this session?',
-        description:
-          'It stopped without asking you anything. Closing ends the session.',
-        confirmLabel: 'Close session',
-      }
+      session.kind === 'Todo')
+  ) {
+    return {
+      title: 'Close this session?',
+      description:
+        'It stopped without asking you anything. Closing ends the session.',
+      confirmLabel: 'Close session',
     }
   }
 

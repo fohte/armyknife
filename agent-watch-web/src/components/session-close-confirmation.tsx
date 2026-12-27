@@ -11,6 +11,7 @@ import {
   countRunningTasks,
   getSessionCloseCopy,
   isStoppedOnBackgroundTasks,
+  isWaitingForTodos,
   waitingTodos,
 } from '#session-close-copy'
 import type { BackgroundTask, Session } from '#types'
@@ -160,10 +161,7 @@ export function SessionCloseConfirmation({
       : tasks.length
   const copy = getSessionCloseCopy(session, runningCount)
   const todos = waitingTodos(session)
-  const isWaitingForTodos =
-    session.category === 'needs_action' &&
-    session.kind === 'Todo' &&
-    todos.length > 0
+  const showsWaitingTodos = isWaitingForTodos(session)
   const [closeChildren, setCloseChildren] = useState<boolean | null>(null)
 
   return (
@@ -185,8 +183,7 @@ export function SessionCloseConfirmation({
         <SessionStateLabel session={session} showWorkingElapsedTime />
         <strong title={session.title}>{session.title}</strong>
       </div>
-      {/* The copy of the other states does not say that closing stops a running turn. */}
-      {isWaitingForTodos ? (
+      {showsWaitingTodos ? (
         <div
           aria-label="To-dos"
           className="session-close-confirmation-running session-close-confirmation-todos"
@@ -202,6 +199,7 @@ export function SessionCloseConfirmation({
           </ul>
         </div>
       ) : null}
+      {/* The copy of the other states does not say that closing stops a running turn. */}
       {session.category !== 'in_progress' &&
       session.activityStatus === 'working' &&
       session.canOpenInTerminal !== false ? (

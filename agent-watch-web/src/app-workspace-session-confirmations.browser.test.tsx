@@ -185,6 +185,8 @@ it('lists one waiting to-do in its own scrollable group', () => {
     maxHeight: group === null ? null : getComputedStyle(group).maxHeight,
     overflowY: group === null ? null : getComputedStyle(group).overflowY,
     titleWrap: title == null ? null : getComputedStyle(title).overflowWrap,
+    titleFlexGrow: title == null ? null : getComputedStyle(title).flexGrow,
+    titleMinWidth: title == null ? null : getComputedStyle(title).minWidth,
   })
   expect(snapshot()).toEqual({
     title: 'Close before doing the to-do?',
@@ -197,6 +199,8 @@ it('lists one waiting to-do in its own scrollable group', () => {
     maxHeight: '158px',
     overflowY: 'auto',
     titleWrap: 'anywhere',
+    titleFlexGrow: '1',
+    titleMinWidth: '0px',
   })
 })
 
@@ -282,34 +286,36 @@ it('lists all waiting to-dos before the existing running work copy and list', as
 })
 
 it.each([
-  { kind: 'Stopped' as const },
-  { kind: null },
+  { name: 'a stopped request', session: { kind: 'Stopped' as const } },
+  { name: 'no request kind', session: { kind: null } },
   {
-    kind: 'Todo' as const,
-    waitingItems: [{ kind: 'Stopped' as const, since: '2035-01-01T00:00:00Z' }],
-    unlistedWaitingItems: [
-      {
-        kind: 'Todo' as const,
-        since: '2035-01-01T00:00:01Z',
-        title: 'Later work',
-      },
-    ],
+    name: 'a to-do kind without a listed to-do',
+    session: {
+      kind: 'Todo' as const,
+      waitingItems: [
+        { kind: 'Stopped' as const, since: '2035-01-01T00:00:00Z' },
+      ],
+      unlistedWaitingItems: [
+        {
+          kind: 'Todo' as const,
+          since: '2035-01-01T00:00:01Z',
+          title: 'Later work',
+        },
+      ],
+    },
   },
-])(
-  'shows the stopped copy when needs-action kind is $kind',
-  ({ kind, ...fields }) => {
-    open({ ...idleSession, kind, activityStatus: 'stopped', ...fields })
+])('shows the stopped copy for $name', ({ session }) => {
+  open({ ...idleSession, activityStatus: 'stopped', ...session })
 
-    expect(todoDialog()).toEqual({
-      title: 'Close this session?',
-      paragraphs: [stoppedBody, shortcuts],
-      todoLabel: undefined,
-      todos: [],
-      running: [],
-      confirm: 'Close session',
-    })
-  },
-)
+  expect(todoDialog()).toEqual({
+    title: 'Close this session?',
+    paragraphs: [stoppedBody, shortcuts],
+    todoLabel: undefined,
+    todos: [],
+    running: [],
+    confirm: 'Close session',
+  })
+})
 
 async function respond(response: Response, requestIndex = -1) {
   const request = requests.at(requestIndex)
