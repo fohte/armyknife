@@ -47,6 +47,7 @@ it.each([
       ...failedUntilDoneRunningSession,
       category: 'needs_action',
       activityStatus: 'stopped',
+      kind: 'Stopped',
       waitingItems: [{ kind: 'Stopped', since: '2035-01-01T00:00:00Z' }],
     } satisfies Session,
     expected: 'Stopped',
