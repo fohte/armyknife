@@ -64,6 +64,12 @@ export const Question: Story = {
   name: 'The question toast shows its item title.',
 }
 
+export const QuestionOnIPhone: Story = {
+  name: 'The question toast fills its Open button on iPhone.',
+  args: { entries: [question] },
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+}
+
 export const Approve: Story = {
   name: 'The approval toast uses the approval icon.',
   args: {
@@ -135,7 +141,7 @@ export const Error: Story = {
 }
 
 export const Merge: Story = {
-  name: 'The merge toast uses the fallback kind icon.',
+  name: 'The merge toast uses the merge icon.',
   args: {
     entries: [
       entry('example-merge-session', 'Merge', 'The example update is ready.'),

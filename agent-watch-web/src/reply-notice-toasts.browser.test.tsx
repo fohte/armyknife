@@ -2,6 +2,7 @@ import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { ReplyNoticeToast } from '#components/reply-notice-toast'
 import {
   ReplyNoticeToastsProvider,
   useReplyNoticeToasts,
@@ -87,6 +88,19 @@ function Probe({
           })) ?? [],
         )}
       </output>
+      <div
+        className="async-action-toast-stack"
+        data-testid="toast-stack"
+        tabIndex={-1}
+      >
+        <ReplyNoticeToast
+          entries={toasts?.state.entries ?? []}
+          grouped={toasts?.state.grouped ?? false}
+          onDismiss={(sessionId) => toasts?.dismiss(sessionId)}
+          onDismissAll={() => toasts?.dismissAll()}
+          onOpen={(current) => toasts?.open(current)}
+        />
+      </div>
     </>
   )
 }
@@ -113,6 +127,27 @@ function click(action: string) {
 
 function stateText() {
   return container.querySelector('[data-testid="notice-state"]')?.textContent
+}
+
+function clickToastButton(label: string) {
+  const button = container.querySelector<HTMLButtonElement>(
+    `button[aria-label="${label}"]`,
+  )
+  if (button === null) throw new Error(`Missing toast button for ${label}`)
+  act(() => {
+    button.click()
+  })
+}
+
+function focusAndClickToastButton(label: string) {
+  const button = container.querySelector<HTMLButtonElement>(
+    `button[aria-label="${label}"]`,
+  )
+  if (button === null) throw new Error(`Missing toast button for ${label}`)
+  button.focus()
+  act(() => {
+    button.click()
+  })
 }
 
 beforeEach(() => {
@@ -178,25 +213,115 @@ it('resets a session timer when its notice is replaced', () => {
   expect(stateText()).toEqual('[]')
 })
 
-it('opens a notice through its registered handler and removes the toast', () => {
+it('opens a notice through the visible button and removes the toast', () => {
   const current = notice('first', 'First reply')
   const onOpen = vi.fn()
   render([current], onOpen)
   click('notify')
-  click('open')
+  clickToastButton('Open Question reply from Session first: First reply')
 
   expect(onOpen.mock.calls).toEqual([[current]])
   expect(stateText()).toEqual('[]')
 })
 
-it('dismisses one notice or all notices', () => {
+it('opens a grouped row and keeps the group when one row is dismissed', () => {
+  const first = notice('first', 'First reply')
+  const second = notice('second', 'Second reply')
+  const third = notice('third', 'Third reply')
+  const onOpen = vi.fn()
+  render([first, second, third], onOpen)
+  click('notify')
+
+  clickToastButton('Open Question reply from Session second')
+
+  expect(onOpen.mock.calls).toEqual([[second]])
+  expect(stateText()).toEqual(
+    '[{"sessionId":"third","kind":"Question","detail":"Third reply"},{"sessionId":"first","kind":"Question","detail":"First reply"}]',
+  )
+  expect(
+    container
+      .querySelector('.reply-notice-toast--grouped')
+      ?.getAttribute('aria-label'),
+  ).toEqual('2 sessions replied')
+})
+
+it('dismisses one notice or all notices through the visible buttons', () => {
   render([notice('first', 'First reply'), notice('second', 'Second reply')])
   click('notify')
-  click('dismiss-first')
+  clickToastButton('Dismiss reply from Session first')
 
   expect(stateText()).toEqual(
     '[{"sessionId":"second","kind":"Question","detail":"Second reply"}]',
   )
-  click('dismiss-all')
+  render([
+    notice('first', 'First reply'),
+    notice('second', 'Second reply'),
+    notice('third', 'Third reply'),
+  ])
+  click('notify')
+  clickToastButton('Dismiss replies from all sessions')
+  expect(stateText()).toEqual('[]')
+})
+
+it('returns focus to the toast stack when its focused notice is dismissed', async () => {
+  render([notice('first', 'First reply')])
+  click('notify')
+  focusAndClickToastButton('Dismiss reply from Session first')
+
+  await Promise.resolve()
+  expect(document.activeElement).toEqual(
+    container.querySelector('[data-testid="toast-stack"]'),
+  )
+})
+
+it('expires a grouped toast eight seconds after the latest reply', () => {
+  vi.useFakeTimers()
+  const current = [notice('first', 'First reply')]
+  const onOpen = vi.fn()
+  render(current, onOpen)
+  click('notify')
+
+  act(() => {
+    vi.advanceTimersByTime(3_000)
+  })
+  render([notice('second', 'Second reply')], onOpen)
+  click('notify')
+  act(() => {
+    vi.advanceTimersByTime(3_000)
+  })
+  render(
+    [
+      notice('third', 'Third reply'),
+      notice('second', 'Second reply'),
+      notice('first', 'First reply'),
+    ],
+    onOpen,
+  )
+  click('notify')
+
+  act(() => {
+    vi.advanceTimersByTime(4_000)
+  })
+  render([notice('first', 'Newest reply', 'inbox-item:first-new')], onOpen)
+  click('notify')
+  expect(stateText()).toEqual(
+    '[{"sessionId":"first","kind":"Question","detail":"Newest reply"},{"sessionId":"third","kind":"Question","detail":"Third reply"},{"sessionId":"second","kind":"Question","detail":"Second reply"}]',
+  )
+
+  act(() => {
+    vi.advanceTimersByTime(7_999)
+  })
+  expect(
+    container
+      .querySelector('.reply-notice-toast--grouped')
+      ?.getAttribute('aria-label'),
+  ).toEqual('3 sessions replied')
+  expect(stateText()).toEqual(
+    '[{"sessionId":"third","kind":"Question","detail":"Third reply"},{"sessionId":"second","kind":"Question","detail":"Second reply"},{"sessionId":"first","kind":"Question","detail":"First reply"}]',
+  )
+
+  act(() => {
+    vi.advanceTimersByTime(1)
+  })
   expect(stateText()).toEqual('[]')
 })

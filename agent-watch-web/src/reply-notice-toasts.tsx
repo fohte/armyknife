@@ -42,46 +42,105 @@ export function ReplyNoticeToastsProvider({
   children: ReactNode
 }) {
   const [state, setState] = useState<ReplyToastState>(emptyReplyToastState)
-  const timers = useRef(
-    new Map<string, { handle: ReturnType<typeof setTimeout>; token: symbol }>(),
-  )
+  const stateRef = useRef(state)
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const groupTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const openHandler = useRef<ReplyNoticeOpenHandler | null>(null)
 
-  const dismiss = useCallback((sessionId: string) => {
+  const updateState = useCallback(
+    (update: (current: ReplyToastState) => ReplyToastState) => {
+      const next = update(stateRef.current)
+      stateRef.current = next
+      setState(next)
+      return next
+    },
+    [],
+  )
+
+  const clearSessionTimer = useCallback((sessionId: string) => {
     const timer = timers.current.get(sessionId)
-    if (timer !== undefined) clearTimeout(timer.handle)
+    if (timer !== undefined) clearTimeout(timer)
     timers.current.delete(sessionId)
-    setState((current) => dismissReplyToast(current, sessionId))
   }, [])
+
+  const clearAllSessionTimers = useCallback(() => {
+    for (const timer of timers.current.values()) clearTimeout(timer)
+    timers.current.clear()
+  }, [])
+
+  const clearGroupTimer = useCallback(() => {
+    if (groupTimer.current !== null) clearTimeout(groupTimer.current)
+    groupTimer.current = null
+  }, [])
+
+  const dismiss = useCallback(
+    (sessionId: string) => {
+      clearSessionTimer(sessionId)
+      const next = updateState((current) =>
+        dismissReplyToast(current, sessionId),
+      )
+      if (next.entries.length === 0) clearGroupTimer()
+    },
+    [clearGroupTimer, clearSessionTimer, updateState],
+  )
 
   const dismissAll = useCallback(() => {
-    for (const { handle } of timers.current.values()) clearTimeout(handle)
-    timers.current.clear()
-    setState(dismissAllReplyToasts)
-  }, [])
+    clearAllSessionTimers()
+    clearGroupTimer()
+    updateState(dismissAllReplyToasts)
+  }, [clearAllSessionTimers, clearGroupTimer, updateState])
 
-  const notify = useCallback((notices: readonly ReplyNotice[]) => {
-    if (notices.length === 0) return
-    for (const notice of notices) {
-      const sessionId = notice.sessionId
-      const previous = timers.current.get(sessionId)
-      if (previous !== undefined) clearTimeout(previous.handle)
-      const token = Symbol(sessionId)
+  const scheduleSessionTimer = useCallback(
+    (sessionId: string) => {
+      clearSessionTimer(sessionId)
       const handle = setTimeout(() => {
-        if (timers.current.get(sessionId)?.token !== token) return
+        if (timers.current.get(sessionId) !== handle) return
         timers.current.delete(sessionId)
-        setState((current) => dismissReplyToast(current, sessionId))
+        updateState((current) => dismissReplyToast(current, sessionId))
       }, REPLY_TOAST_AUTO_DISMISS_MS)
-      timers.current.set(sessionId, { handle, token })
-    }
-    setState((current) =>
-      notices.reduce((next, notice) => upsertReplyToast(next, notice), current),
-    )
-  }, [])
+      timers.current.set(sessionId, handle)
+    },
+    [clearSessionTimer, updateState],
+  )
 
-  const reconcile = useCallback((activeReplyIds: ActiveReplyNoticeIds) => {
-    setState((current) => reconcileReplyToasts(current, activeReplyIds))
-  }, [])
+  const scheduleGroupTimer = useCallback(() => {
+    clearGroupTimer()
+    clearAllSessionTimers()
+    const handle = setTimeout(() => {
+      if (groupTimer.current !== handle) return
+      groupTimer.current = null
+      updateState(() => emptyReplyToastState)
+    }, REPLY_TOAST_AUTO_DISMISS_MS)
+    groupTimer.current = handle
+  }, [clearAllSessionTimers, clearGroupTimer, updateState])
+
+  const notify = useCallback(
+    (notices: readonly ReplyNotice[]) => {
+      if (notices.length === 0) return
+      const next = updateState((current) =>
+        notices.reduce(
+          (updated, notice) => upsertReplyToast(updated, notice),
+          current,
+        ),
+      )
+      if (next.grouped) {
+        scheduleGroupTimer()
+        return
+      }
+      for (const notice of notices) scheduleSessionTimer(notice.sessionId)
+    },
+    [scheduleGroupTimer, scheduleSessionTimer, updateState],
+  )
+
+  const reconcile = useCallback(
+    (activeReplyIds: ActiveReplyNoticeIds) => {
+      const next = updateState((current) =>
+        reconcileReplyToasts(current, activeReplyIds),
+      )
+      if (next.entries.length === 0) clearGroupTimer()
+    },
+    [clearGroupTimer, updateState],
+  )
 
   const open = useCallback(
     (notice: ReplyNotice) => {
@@ -100,22 +159,21 @@ export function ReplyNoticeToastsProvider({
 
   useEffect(
     () => () => {
-      for (const { handle } of timers.current.values()) clearTimeout(handle)
-      timers.current.clear()
+      clearAllSessionTimers()
+      clearGroupTimer()
     },
-    [],
+    [clearAllSessionTimers, clearGroupTimer],
   )
 
   useEffect(() => {
     const visibleSessionIds = new Set(
       state.entries.map(({ notice }) => notice.sessionId),
     )
-    for (const [sessionId, timer] of timers.current) {
+    for (const sessionId of timers.current.keys()) {
       if (visibleSessionIds.has(sessionId)) continue
-      clearTimeout(timer.handle)
-      timers.current.delete(sessionId)
+      clearSessionTimer(sessionId)
     }
-  }, [state.entries])
+  }, [clearSessionTimer, state.entries])
 
   const value = useMemo(
     () => ({

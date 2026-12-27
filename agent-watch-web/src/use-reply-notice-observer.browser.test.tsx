@@ -2,6 +2,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { ReplyNoticeToast } from '#components/reply-notice-toast'
+import type { SessionTabReference } from '#components/session-view-tabs'
 import {
   ReplyNoticeToastsProvider,
   useReplyNoticeToasts,
@@ -48,11 +50,13 @@ function Probe({
   snapshotRevision,
   sessions,
   openSession,
+  setSessionTabRequest,
 }: {
   loaded: boolean
   snapshotRevision: number
   sessions: readonly Session[]
   openSession: (sessionId: string) => void
+  setSessionTabRequest: (request: SessionTabReference) => void
 }) {
   const toasts = useReplyNoticeToasts()
   useReplyNoticeObserver({
@@ -61,19 +65,30 @@ function Probe({
     sessions,
     shownSession: undefined,
     openSession,
-    setSessionTabRequest: () => undefined,
+    setSessionTabRequest,
   })
 
   return (
-    <output data-testid="notice-state">
-      {JSON.stringify(
-        toasts?.state.entries.map(({ notice }) => ({
-          sessionId: notice.sessionId,
-          replyId: notice.replyId,
-          detail: notice.detail,
-        })) ?? [],
-      )}
-    </output>
+    <>
+      <output data-testid="notice-state">
+        {JSON.stringify(
+          toasts?.state.entries.map(({ notice }) => ({
+            sessionId: notice.sessionId,
+            replyId: notice.replyId,
+            detail: notice.detail,
+          })) ?? [],
+        )}
+      </output>
+      <div className="async-action-toast-stack" tabIndex={-1}>
+        <ReplyNoticeToast
+          entries={toasts?.state.entries ?? []}
+          grouped={toasts?.state.grouped ?? false}
+          onDismiss={(sessionId) => toasts?.dismiss(sessionId)}
+          onDismissAll={() => toasts?.dismissAll()}
+          onOpen={(notice) => toasts?.open(notice)}
+        />
+      </div>
+    </>
   )
 }
 
@@ -82,6 +97,7 @@ function render(
   snapshotRevision: number,
   sessions: readonly Session[],
   openSession = vi.fn(),
+  setSessionTabRequest = vi.fn(),
 ) {
   act(() => {
     root?.render(
@@ -91,6 +107,7 @@ function render(
           openSession={openSession}
           sessions={sessions}
           snapshotRevision={snapshotRevision}
+          setSessionTabRequest={setSessionTabRequest}
         />
       </ReplyNoticeToastsProvider>,
     )
@@ -99,6 +116,16 @@ function render(
 
 function stateText() {
   return container.querySelector('[data-testid="notice-state"]')?.textContent
+}
+
+function clickToastButton(label: string) {
+  const button = container.querySelector<HTMLButtonElement>(
+    `button[aria-label="${label}"]`,
+  )
+  if (button === null) throw new Error(`Missing toast button for ${label}`)
+  act(() => {
+    button.click()
+  })
 }
 
 function setVisibility(state: DocumentVisibilityState) {
@@ -181,4 +208,51 @@ it('allows a new reply after an unchanged first response on resume', () => {
     },
   ])
   expect(stateText()).toEqual(expected)
+})
+
+it('sets a review tab before opening the session from its toast', () => {
+  const events: Array<
+    | { type: 'tab'; request: SessionTabReference }
+    | { type: 'session'; sessionId: string }
+  > = []
+  const setSessionTabRequest = (request: SessionTabReference) => {
+    events.push({ type: 'tab', request })
+  }
+  const openSession = (sessionId: string) => {
+    events.push({ type: 'session', sessionId })
+  }
+  const reviewDocumentId = 'example-review-document'
+  const reviewSession: Session = {
+    ...session([
+      {
+        kind: 'Review',
+        since: '2030-01-01T10:00:01.000Z',
+        title: 'Review the example update',
+        document: {
+          id: reviewDocumentId,
+          kind: 'pr_draft',
+          target: {},
+        },
+      },
+    ]),
+    reviewDocumentIds: [reviewDocumentId],
+  }
+
+  render(true, 1, [session()], openSession, setSessionTabRequest)
+  render(true, 2, [reviewSession], openSession, setSessionTabRequest)
+  clickToastButton(
+    'Open Review reply from Example session: Review the example update',
+  )
+
+  expect(events).toEqual([
+    {
+      type: 'tab',
+      request: {
+        sessionId: 'example-session',
+        tabId: 'review-document',
+        documentId: reviewDocumentId,
+      },
+    },
+    { type: 'session', sessionId: 'example-session' },
+  ])
 })

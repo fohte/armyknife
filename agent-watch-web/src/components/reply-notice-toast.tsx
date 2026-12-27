@@ -1,8 +1,9 @@
 import '#components/reply-notice-toast.css'
 
-import { Check, X } from 'lucide-react'
+import { Check, GitMerge, X } from 'lucide-react'
 import { Fragment } from 'react'
 
+import { keepFocusOnRemoval } from '#components/keep-focus-on-removal'
 import type { ReplyNotice, ReplyToastEntry } from '#reply-notices'
 import { sessionKindIcon } from '#session-kind-label'
 
@@ -14,10 +15,22 @@ type ReplyNoticeToastProps = {
   onDismissAll: () => void
 }
 
-function ReplyNoticeIcon({ kind }: { kind: string }) {
-  if (kind === 'Replied') return <Check aria-hidden="true" size={14} />
-  const Icon = sessionKindIcon(kind)
-  return <Icon aria-hidden="true" size={14} />
+function ReplyNoticeIcon({
+  kind,
+  size = 14,
+  className,
+}: {
+  kind: string
+  size?: number
+  className?: string
+}) {
+  const Icon =
+    kind === 'Replied'
+      ? Check
+      : kind === 'Merge'
+        ? GitMerge
+        : sessionKindIcon(kind)
+  return <Icon aria-hidden="true" className={className} size={size} />
 }
 
 function dismissLabel(sessionTitle: string) {
@@ -44,14 +57,21 @@ export function ReplyNoticeToast({
         className="reply-notice-toast reply-notice-toast--grouped"
       >
         <div className="reply-notice-toast-heading">
-          <h2>{sessionCountLabel(entries.length)}</h2>
+          <div className="reply-notice-toast-group-title">
+            <ReplyNoticeIcon
+              className="reply-notice-toast-group-icon"
+              kind="Question"
+            />
+            <h2>{sessionCountLabel(entries.length)}</h2>
+          </div>
           <button
             aria-label="Dismiss replies from all sessions"
             className="reply-notice-toast-dismiss"
+            ref={keepFocusOnRemoval}
             type="button"
             onClick={onDismissAll}
           >
-            <X aria-hidden="true" size={14} />
+            <X aria-hidden="true" size={13} />
           </button>
         </div>
         <div
@@ -69,12 +89,16 @@ export function ReplyNoticeToast({
                 aria-label={`Open ${notice.kind} reply from ${notice.sessionTitle}`}
                 className="reply-notice-toast-row-open"
                 data-kind={notice.kind}
+                ref={keepFocusOnRemoval}
                 type="button"
                 onClick={() => {
                   onOpen(notice)
                 }}
               >
-                <ReplyNoticeIcon kind={notice.iconKind} />
+                <ReplyNoticeIcon
+                  className="reply-notice-toast-row-icon"
+                  kind={notice.iconKind}
+                />
                 <span
                   className="reply-notice-toast-kind"
                   data-kind={notice.kind}
@@ -88,55 +112,52 @@ export function ReplyNoticeToast({
             </div>
           ))}
         </div>
+        <span aria-hidden="true" className="reply-notice-toast-progress" />
       </section>
     )
   }
 
   return (
     <Fragment>
-      {[...entries].reverse().map(({ notice }) => (
+      {entries.map(({ notice }) => (
         <article
           aria-label={`${notice.kind} reply from ${notice.sessionTitle}`}
           className="reply-notice-toast"
           key={notice.sessionId}
         >
-          <div className="reply-notice-toast-heading">
-            <span className="reply-notice-toast-kind" data-kind={notice.kind}>
-              <ReplyNoticeIcon kind={notice.iconKind} />
-              {notice.kind}
-            </span>
-            <button
-              aria-label={dismissLabel(notice.sessionTitle)}
-              className="reply-notice-toast-dismiss"
-              type="button"
-              onClick={() => {
-                onDismiss(notice.sessionId)
-              }}
-            >
-              <X aria-hidden="true" size={14} />
-            </button>
-          </div>
+          <span className="reply-notice-toast-icon" data-kind={notice.kind}>
+            <ReplyNoticeIcon kind={notice.iconKind} size={16} />
+          </span>
           <button
             aria-label={`Open ${notice.kind} reply from ${notice.sessionTitle}${notice.detail === null ? '' : `: ${notice.detail}`}`}
             className="reply-notice-toast-open"
+            ref={keepFocusOnRemoval}
             type="button"
             onClick={() => {
               onOpen(notice)
             }}
           >
+            <strong className="reply-notice-toast-kind">{notice.kind}</strong>
             <span className="reply-notice-toast-session">
               {notice.sessionTitle}
             </span>
             {notice.detail === null || notice.detail === '' ? null : (
-              <span
-                className="reply-notice-toast-detail"
-                data-kind={notice.kind}
-              >
-                {notice.detail}
-              </span>
+              <span className="reply-notice-toast-detail">{notice.detail}</span>
             )}
             <span className="reply-notice-toast-open-label">Open</span>
           </button>
+          <button
+            aria-label={dismissLabel(notice.sessionTitle)}
+            className="reply-notice-toast-dismiss"
+            ref={keepFocusOnRemoval}
+            type="button"
+            onClick={() => {
+              onDismiss(notice.sessionId)
+            }}
+          >
+            <X aria-hidden="true" size={13} />
+          </button>
+          <span aria-hidden="true" className="reply-notice-toast-progress" />
         </article>
       ))}
     </Fragment>

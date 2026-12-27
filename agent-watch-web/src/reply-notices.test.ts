@@ -7,6 +7,7 @@ import {
   observeReplyNotices,
   reconcileReplyToasts,
   type ReplyNotice,
+  type ReplyNoticeSnapshot,
   type ReplyToastState,
   upsertReplyToast,
 } from '#reply-notices'
@@ -15,6 +16,26 @@ import type { Session, WaitingItem } from '#types'
 
 const firstSince = '2030-01-01T10:00:00.000Z'
 const laterSince = '2030-01-01T10:00:01.000Z'
+
+type ReplySnapshotEntry = readonly [
+  sessionId: string,
+  replyIds: readonly string[],
+  readAt?: string | null,
+]
+
+function replySnapshot(
+  entries: readonly ReplySnapshotEntry[],
+): ReplyNoticeSnapshot {
+  return new Map(
+    entries.map(([sessionId, replyIds, readAt]) => [
+      sessionId,
+      {
+        replyIds: new Set(replyIds),
+        readAt: readAt == null ? null : Date.parse(readAt),
+      },
+    ]),
+  )
+}
 
 function session(
   id: string,
@@ -46,6 +67,14 @@ function question(seq: number, since = firstSince): WaitingItem {
   return { kind: 'Question', since, seq, title: `Question ${String(seq)}` }
 }
 
+function review(since = firstSince): WaitingItem {
+  return { kind: 'Review', since, title: 'crit review' }
+}
+
+function error(since = firstSince): WaitingItem {
+  return { kind: 'Error', since, title: 'Turn failed' }
+}
+
 function notice(
   sessionId: string,
   replyId = `inbox-item:${sessionId}`,
@@ -65,11 +94,8 @@ it('uses the first loaded session snapshot as a baseline', () => {
   const current = [session('sample-session', [question(1)])]
 
   expect(observeReplyNotices(null, current, null, true)).toEqual({
-    snapshot: new Map([
-      [
-        'sample-session',
-        new Set(['inbox-item:["sample-session","Question",1]:0']),
-      ],
+    snapshot: replySnapshot([
+      ['sample-session', ['inbox-item:["sample-session","Question",1]:0']],
     ]),
     activeReplyIds: new Map([
       [
@@ -96,11 +122,8 @@ it('uses the first snapshot after returning to the page as a baseline', () => {
       true,
     ),
   ).toEqual({
-    snapshot: new Map([
-      [
-        'sample-session',
-        new Set(['inbox-item:["sample-session","Question",1]:0']),
-      ],
+    snapshot: replySnapshot([
+      ['sample-session', ['inbox-item:["sample-session","Question",1]:0']],
     ]),
     activeReplyIds: new Map([
       [
@@ -120,7 +143,7 @@ it('does not notify an item that returns from Later', () => {
   ).snapshot
   const later = observeReplyNotices(
     first,
-    [session('sample-session', [], { category: 'later' })],
+    [session('sample-session', [question(1)], { category: 'later' })],
     null,
   ).snapshot
 
@@ -131,11 +154,8 @@ it('does not notify an item that returns from Later', () => {
       null,
     ),
   ).toEqual({
-    snapshot: new Map([
-      [
-        'sample-session',
-        new Set(['inbox-item:["sample-session","Question",1]:0']),
-      ],
+    snapshot: replySnapshot([
+      ['sample-session', ['inbox-item:["sample-session","Question",1]:0']],
     ]),
     activeReplyIds: new Map([
       [
@@ -149,14 +169,11 @@ it('does not notify an item that returns from Later', () => {
 
 it('notifies a new starred inbox item with its item title', () => {
   const current = [session('sample-session', [question(1)])]
-  const previous = new Map([['sample-session', new Set<string>()]])
+  const previous = replySnapshot([['sample-session', []]])
 
   expect(observeReplyNotices(previous, current, null)).toEqual({
-    snapshot: new Map([
-      [
-        'sample-session',
-        new Set(['inbox-item:["sample-session","Question",1]:0']),
-      ],
+    snapshot: replySnapshot([
+      ['sample-session', ['inbox-item:["sample-session","Question",1]:0']],
     ]),
     activeReplyIds: new Map([
       [
@@ -191,11 +208,8 @@ it('does not notify again when an existing item gets a newer timestamp', () => {
   ]
 
   expect(observeReplyNotices(previous, current, null)).toEqual({
-    snapshot: new Map([
-      [
-        'sample-session',
-        new Set(['inbox-item:["sample-session","Question",1]:0']),
-      ],
+    snapshot: replySnapshot([
+      ['sample-session', ['inbox-item:["sample-session","Question",1]:0']],
     ]),
     activeReplyIds: new Map([
       [
@@ -221,11 +235,8 @@ it('does not notify an old reply when its session is starred later', () => {
       null,
     ),
   ).toEqual({
-    snapshot: new Map([
-      [
-        'sample-session',
-        new Set(['inbox-item:["sample-session","Question",1]:0']),
-      ],
+    snapshot: replySnapshot([
+      ['sample-session', ['inbox-item:["sample-session","Question",1]:0']],
     ]),
     activeReplyIds: new Map([
       [
@@ -246,11 +257,8 @@ it('records a reply while its conversation is shown', () => {
   const current = [session('sample-session', [question(1)])]
 
   expect(observeReplyNotices(previous, current, 'sample-session')).toEqual({
-    snapshot: new Map([
-      [
-        'sample-session',
-        new Set(['inbox-item:["sample-session","Question",1]:0']),
-      ],
+    snapshot: replySnapshot([
+      ['sample-session', ['inbox-item:["sample-session","Question",1]:0']],
     ]),
     activeReplyIds: new Map(),
     newNotices: [],
@@ -267,11 +275,8 @@ it('does not notify a reply observed while its conversation was shown', () => {
   const shown = observeReplyNotices(previous, current, 'sample-session')
 
   expect(observeReplyNotices(shown.snapshot, current, null)).toEqual({
-    snapshot: new Map([
-      [
-        'sample-session',
-        new Set(['inbox-item:["sample-session","Question",1]:0']),
-      ],
+    snapshot: replySnapshot([
+      ['sample-session', ['inbox-item:["sample-session","Question",1]:0']],
     ]),
     activeReplyIds: new Map([
       [
@@ -298,7 +303,7 @@ it('only treats a turn as new when that session did not already have a turn', ()
   }
 
   expect(observeReplyNotices(previous, [updatedTurn], null)).toEqual({
-    snapshot: new Map([['sample-session', new Set(['turn:sample-session'])]]),
+    snapshot: replySnapshot([['sample-session', ['turn:sample-session']]]),
     activeReplyIds: new Map([
       ['sample-session', new Set(['turn:sample-session'])],
     ]),
@@ -321,14 +326,14 @@ it('uses the newest newly added item in each session', () => {
   ]
 
   expect(observeReplyNotices(previous, current, null)).toEqual({
-    snapshot: new Map([
+    snapshot: replySnapshot([
       [
         'sample-session',
-        new Set([
+        [
           'inbox-item:["sample-session","Question",1]:0',
           'inbox-item:["sample-session","Question",2]:0',
           'inbox-item:["sample-session","Question",3]:0',
-        ]),
+        ],
       ],
     ]),
     activeReplyIds: new Map([
@@ -355,6 +360,152 @@ it('uses the newest newly added item in each session', () => {
   })
 })
 
+it('notifies a Review created during an in-progress turn', () => {
+  const waiting = {
+    kind: 'Review',
+    since: firstSince,
+    title: 'Review draft',
+    document: {
+      id: 'review-document',
+      kind: 'pr_draft',
+      target: { title: 'Review draft' },
+    },
+  } satisfies WaitingItem
+  const previous = observeReplyNotices(
+    null,
+    [session('review-session', [waiting], { category: 'in_progress' })],
+    null,
+  ).snapshot
+
+  expect(
+    observeReplyNotices(previous, [session('review-session', [waiting])], null)
+      .newNotices,
+  ).toEqual([
+    {
+      replyId: 'inbox-item:["review-session","Review","review-document"]:0',
+      sessionId: 'review-session',
+      sessionTitle: 'Example session',
+      kind: 'Review',
+      iconKind: 'Review',
+      detail: 'Review draft',
+      documentId: 'review-document',
+      sortAt: Date.parse(firstSince),
+    },
+  ])
+})
+
+it('notifies a crit Review after its in-progress unlisted wait enters Inbox', () => {
+  const critReview = review()
+  const previous = observeReplyNotices(
+    null,
+    [
+      session('crit-session', [], {
+        category: 'in_progress',
+        unlistedWaitingItems: [critReview],
+      }),
+    ],
+    null,
+  ).snapshot
+
+  expect(
+    observeReplyNotices(previous, [session('crit-session', [critReview])], null)
+      .newNotices,
+  ).toEqual([
+    {
+      replyId: 'inbox-item:["crit-session","Review",null]:0',
+      sessionId: 'crit-session',
+      sessionTitle: 'Example session',
+      kind: 'Review',
+      iconKind: 'Review',
+      detail: 'crit review',
+      sortAt: Date.parse(firstSince),
+    },
+  ])
+})
+
+it('notifies a Merge item that becomes ready during an in-progress turn', () => {
+  const pendingPullRequest = {
+    number: 18,
+    state: 'Open',
+    owner: 'example-org',
+    repo: 'example-repo',
+  } as const
+  const previous = observeReplyNotices(
+    null,
+    [
+      session('merge-session', [], {
+        category: 'in_progress',
+        pullRequests: [pendingPullRequest],
+      }),
+    ],
+    null,
+  ).snapshot
+
+  expect(
+    observeReplyNotices(
+      previous,
+      [
+        session('merge-session', [], {
+          pullRequests: [
+            { ...pendingPullRequest, readyToMergeSince: laterSince },
+          ],
+        }),
+      ],
+      null,
+    ).newNotices,
+  ).toEqual([
+    {
+      replyId:
+        'inbox-item:["merge-session","Merge","example-org","example-repo",18]:0',
+      sessionId: 'merge-session',
+      sessionTitle: 'Example session',
+      kind: 'Merge',
+      iconKind: 'Merge',
+      detail: 'PR #18',
+      sortAt: Date.parse(laterSince),
+    },
+  ])
+})
+
+it.each([
+  { label: 'Error', item: error },
+  { label: 'crit Review', item: review },
+])('notifies a second $label with the same inbox key', ({ item }) => {
+  const initial = observeReplyNotices(
+    null,
+    [session('repeat-session')],
+    null,
+  ).snapshot
+  const first = observeReplyNotices(
+    initial,
+    [session('repeat-session', [item()])],
+    null,
+  ).snapshot
+  const inProgress = observeReplyNotices(
+    first,
+    [session('repeat-session', [], { category: 'in_progress' })],
+    null,
+  ).snapshot
+
+  expect(
+    observeReplyNotices(
+      inProgress,
+      [session('repeat-session', [item(laterSince)])],
+      null,
+    ).newNotices,
+  ).toEqual([
+    {
+      replyId: `inbox-item:["repeat-session","${item().kind}",null]:0`,
+      sessionId: 'repeat-session',
+      sessionTitle: 'Example session',
+      kind: item().kind,
+      iconKind: item().kind,
+      detail: item(laterSince).title ?? null,
+      sortAt: Date.parse(laterSince),
+    },
+  ])
+})
+
 it('returns the reply-only line without using the session preview', () => {
   const current = [
     session('sample-session', [], {
@@ -367,13 +518,9 @@ it('returns the reply-only line without using the session preview', () => {
   ]
 
   expect(
-    observeReplyNotices(
-      new Map([['sample-session', new Set()]]),
-      current,
-      null,
-    ),
+    observeReplyNotices(replySnapshot([['sample-session', []]]), current, null),
   ).toEqual({
-    snapshot: new Map([['sample-session', new Set(['turn:sample-session'])]]),
+    snapshot: replySnapshot([['sample-session', ['turn:sample-session']]]),
     activeReplyIds: new Map([
       ['sample-session', new Set(['turn:sample-session'])],
     ]),
@@ -391,10 +538,115 @@ it('returns the reply-only line without using the session preview', () => {
   })
 })
 
+it('notifies a reply-only turn while an already-read inbox item remains', () => {
+  const previous = observeReplyNotices(
+    null,
+    [session('sample-session', [question(1)], { readAt: laterSince })],
+    null,
+  ).snapshot
+  const current = [
+    session('sample-session', [question(1)], {
+      readAt: laterSince,
+      unread: true,
+      lastReplyLine: 'A reply arrived',
+      updatedAt: laterSince,
+    }),
+  ]
+
+  const observation = observeReplyNotices(previous, current, null)
+  const repeated = observeReplyNotices(observation.snapshot, current, null)
+
+  expect(observation.newNotices).toEqual([
+    {
+      replyId: 'turn:sample-session',
+      sessionId: 'sample-session',
+      sessionTitle: 'Example session',
+      kind: 'Replied',
+      iconKind: 'Replied',
+      detail: 'A reply arrived',
+      sortAt: Date.parse(laterSince),
+    },
+  ])
+  expect(repeated.newNotices).toEqual([])
+  expect(repeated.activeReplyIds).toEqual(
+    new Map([['sample-session', new Set(['turn:sample-session'])]]),
+  )
+})
+
+it('does not notify Replied when the only change is that its old item disappeared', () => {
+  const previous = observeReplyNotices(
+    null,
+    [session('sample-session', [question(1)], { unread: true })],
+    null,
+  ).snapshot
+
+  expect(
+    observeReplyNotices(
+      previous,
+      [session('sample-session', [], { category: 'done', unread: true })],
+      null,
+    ).newNotices,
+  ).toEqual([])
+})
+
+it('does not stack Replied after a new item in the same turn', () => {
+  const todo: WaitingItem = {
+    kind: 'Todo',
+    since: firstSince,
+    requestedAt: laterSince,
+    title: 'Add a test',
+  }
+  const previous = observeReplyNotices(
+    null,
+    [
+      session('sample-session', [todo], {
+        category: 'in_progress',
+        readAt: firstSince,
+      }),
+    ],
+    null,
+  ).snapshot
+  const current = session('sample-session', [todo], {
+    readAt: firstSince,
+    unread: true,
+    updatedAt: laterSince,
+  })
+  const observation = observeReplyNotices(previous, [current], null)
+
+  expect(observation.newNotices).toEqual([
+    {
+      replyId: 'inbox-item:["sample-session","Todo",null]:0',
+      sessionId: 'sample-session',
+      sessionTitle: 'Example session',
+      kind: 'To-do',
+      iconKind: 'Todo',
+      detail: 'Add a test',
+      sortAt: Date.parse(firstSince),
+    },
+  ])
+  expect(
+    observeReplyNotices(
+      observation.snapshot,
+      [{ ...current, readAt: null }],
+      null,
+    ).newNotices,
+  ).toEqual([])
+})
+
+it('does not notify Replied when an item remains but readAt was never observed', () => {
+  const existing = session('sample-session', [question(1)])
+  const previous = observeReplyNotices(null, [existing], null).snapshot
+
+  expect(
+    observeReplyNotices(previous, [{ ...existing, unread: true }], null)
+      .newNotices,
+  ).toEqual([])
+})
+
 it('does not notify sessions without a star or sessions that ended', () => {
-  const previous = new Map([
-    ['unstarred-session', new Set<string>()],
-    ['ended-session', new Set<string>()],
+  const previous = replySnapshot([
+    ['unstarred-session', []],
+    ['ended-session', []],
   ])
 
   expect(
@@ -402,23 +654,30 @@ it('does not notify sessions without a star or sessions that ended', () => {
       previous,
       [
         session('unstarred-session', [question(1)], { isToday: false }),
+        session('unstarred-turn', [], {
+          category: 'done',
+          unread: true,
+          isToday: false,
+        }),
         session('ended-session', [question(1)], { isEnded: true }),
         session('interrupted-session', [], {
           category: 'waiting',
           isPaused: true,
-          unread: true,
+          unread: false,
+          readAt: laterSince,
         }),
       ],
       null,
     ),
   ).toEqual({
-    snapshot: new Map([
+    snapshot: replySnapshot([
       [
         'unstarred-session',
-        new Set(['inbox-item:["unstarred-session","Question",1]:0']),
+        ['inbox-item:["unstarred-session","Question",1]:0'],
       ],
-      ['ended-session', new Set()],
-      ['interrupted-session', new Set()],
+      ['unstarred-turn', ['turn:unstarred-turn']],
+      ['ended-session', []],
+      ['interrupted-session', [], laterSince],
     ]),
     activeReplyIds: new Map(),
     newNotices: [],
@@ -446,6 +705,14 @@ it.each([
     current: session('sample-session', [question(1)]),
     shownSessionId: 'sample-session',
   },
+  {
+    label: 'shown reply-only turn',
+    current: session('sample-session', [], {
+      category: 'done',
+      unread: true,
+    }),
+    shownSessionId: 'sample-session',
+  },
 ])(
   'removes a toast when its reply is $label',
   ({ current, shownSessionId }) => {
@@ -461,11 +728,8 @@ it.each([
       grouped: false,
     }
     const observation = observeReplyNotices(
-      new Map([
-        [
-          'sample-session',
-          new Set(['inbox-item:["sample-session","Question",1]:0']),
-        ],
+      replySnapshot([
+        ['sample-session', ['inbox-item:["sample-session","Question",1]:0']],
       ]),
       [current],
       shownSessionId,
