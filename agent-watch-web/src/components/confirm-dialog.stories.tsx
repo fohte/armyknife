@@ -5,10 +5,10 @@ import { ConfirmDialog } from '#components/confirm-dialog'
 const meta = {
   component: ConfirmDialog,
   args: {
-    title: 'Close without answering?',
+    title: 'Discard this session?',
     description:
-      'It is waiting for your answer to a question. Closing ends the session, and the question stays unanswered.',
-    confirmLabel: 'Close session',
+      'Discarding this session removes it from the current workspace.',
+    confirmLabel: 'Discard and close',
     confirmVariant: 'danger',
     onCancel: () => undefined,
     onConfirm: () => undefined,
@@ -20,6 +20,17 @@ type Story = StoryObj<typeof meta>
 
 export const DestructiveAction: Story = {
   name: 'The dialog highlights a destructive action',
+}
+
+export const WhiteAction: Story = {
+  name: 'The dialog uses a white primary action for closing a session',
+  args: {
+    title: 'Close without answering?',
+    description:
+      'It is waiting for an answer. Closing ends the session, and the question stays unanswered.',
+    confirmLabel: 'Close session',
+    confirmVariant: 'white',
+  },
 }
 
 export const MobileSheet: Story = {
