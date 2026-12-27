@@ -2,6 +2,8 @@ import {
   inboxItemTitle,
   inboxItemWaitingSince,
   inboxKindLabel,
+  isStarredSessionNotShown,
+  sessionHasUnopenedTurn,
   sessionInboxItems,
   sessionKnownInboxItemKeys,
   sessionUnopenedReplies,
@@ -22,6 +24,7 @@ export type ReplyNotice = {
 
 type SessionReplyNoticeSnapshot = {
   replyIds: ReadonlySet<string>
+  turnItemReplyIds: ReadonlySet<string>
   readAt: number | null
 }
 export type ReplyNoticeSnapshot = ReadonlyMap<
@@ -47,6 +50,8 @@ export type ReplyToastState = {
 
 export const REPLY_TOAST_AUTO_DISMISS_MS = 8_000
 
+const INBOX_ITEM_REPLY_ID_PREFIX = 'inbox-item:'
+
 export const emptyReplyToastState: ReplyToastState = {
   entries: [],
   grouped: false,
@@ -58,13 +63,6 @@ function timestamp(value: string | null | undefined): number | null {
   return Number.isNaN(parsed) ? null : parsed
 }
 
-function hasUnopenedTurn(session: Session) {
-  return (
-    (session.unread || (session.isPaused && session.readAt == null)) &&
-    (session.category === 'needs_action' || session.category === 'done')
-  )
-}
-
 function latestReadAt(previous: number | null, current: number | null) {
   if (previous == null) return current
   if (current == null) return previous
@@ -72,7 +70,7 @@ function latestReadAt(previous: number | null, current: number | null) {
 }
 
 function inboxItemReplyId(key: string) {
-  return `inbox-item:${key}`
+  return `${INBOX_ITEM_REPLY_ID_PREFIX}${key}`
 }
 
 function turnReplyId(sessionId: string) {
@@ -84,8 +82,8 @@ function replyId(
   reply: ReturnType<typeof sessionUnopenedReplies>[number],
 ) {
   return reply.type === 'turn'
-    ? `turn:${session.id}`
-    : `inbox-item:${reply.item.key}`
+    ? turnReplyId(session.id)
+    : inboxItemReplyId(reply.item.key)
 }
 
 function replyNotice(
@@ -143,25 +141,42 @@ export function observeReplyNotices(
     const replyIds = new Set(
       currentItems.map(({ key }) => inboxItemReplyId(key)),
     )
+    const turnItemReplyIds = new Set(
+      [...(previousSession?.turnItemReplyIds ?? [])].filter((id) => {
+        if (!id.startsWith(INBOX_ITEM_REPLY_ID_PREFIX)) return false
+        return knownItemKeys.has(id.slice(INBOX_ITEM_REPLY_ID_PREFIX.length))
+      }),
+    )
+    // Keep hidden items until they disappear; an absent key can be reused for a later request.
     for (const previousId of previousSession?.replyIds ?? []) {
-      if (!previousId.startsWith('inbox-item:')) continue
-      const key = previousId.slice('inbox-item:'.length)
+      if (!previousId.startsWith(INBOX_ITEM_REPLY_ID_PREFIX)) continue
+      const key = previousId.slice(INBOX_ITEM_REPLY_ID_PREFIX.length)
       if (knownItemKeys.has(key)) replyIds.add(previousId)
     }
     // Inbox items can hide an independently unread turn from sessionUnopenedReplies.
-    const hasTurn = hasUnopenedTurn(session)
+    const hasTurn = sessionHasUnopenedTurn(session)
     const currentReadAt = timestamp(session.readAt)
     const savedReadAt = latestReadAt(
       previousSession?.readAt ?? null,
       currentReadAt,
     )
     if (hasTurn) replyIds.add(turnReplyId(session.id))
-    snapshot.set(session.id, { replyIds, readAt: savedReadAt })
+    const previousHadTurn =
+      previousSession?.replyIds.has(turnReplyId(session.id)) === true
+    const newTurn = hasTurn && !previousHadTurn
 
     const isStarredReplySession =
-      activeSessionIds.has(session.id) ||
-      (hasTurn && session.isToday === true && session.id !== shownSession?.id)
-    if (!isStarredReplySession || session.isEnded === true) continue
+      isStarredSessionNotShown(session, shownSession) &&
+      (activeSessionIds.has(session.id) || hasTurn)
+    if (!isStarredReplySession || session.isEnded === true) {
+      if (newTurn) turnItemReplyIds.clear()
+      snapshot.set(session.id, {
+        replyIds,
+        turnItemReplyIds,
+        readAt: savedReadAt,
+      })
+      continue
+    }
 
     const activeIds = new Set(
       replies
@@ -180,16 +195,15 @@ export function observeReplyNotices(
       newItemNotices.push(replyNotice(session, reply))
     }
 
-    const previousHadTurn =
-      previousSession?.replyIds.has(turnReplyId(session.id)) === true
-    const newTurn = hasTurn && !previousHadTurn
+    // Only an item toasted during this work span can suppress its matching Replied notice.
     const shouldSuppressTurn =
       currentItems.length > 0 &&
       (savedReadAt === null ||
         currentItems.some(
-          ({ waiting }) =>
+          ({ key, waiting }) =>
+            turnItemReplyIds.has(inboxItemReplyId(key)) &&
             (timestamp(waiting.requestedAt ?? waiting.since) ?? 0) >
-            savedReadAt,
+              savedReadAt,
         ))
     const newNotices = [...newItemNotices]
     if (newNotices.length === 0 && newTurn && !shouldSuppressTurn) {
@@ -200,6 +214,18 @@ export function observeReplyNotices(
         }),
       )
     }
+
+    if (newTurn) turnItemReplyIds.clear()
+    if (!suppressNewNotices && !newTurn) {
+      for (const itemNotice of newItemNotices) {
+        turnItemReplyIds.add(itemNotice.replyId)
+      }
+    }
+    snapshot.set(session.id, {
+      replyIds,
+      turnItemReplyIds,
+      readAt: savedReadAt,
+    })
 
     for (const candidate of newNotices) {
       const newest = newestNewNoticeBySession.get(session.id)

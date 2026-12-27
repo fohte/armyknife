@@ -79,6 +79,13 @@ function Probe({
       >
         Dismiss all
       </button>
+      <button
+        data-action="reconcile-empty"
+        onClick={() => toasts?.reconcile(new Map())}
+        type="button"
+      >
+        Reconcile empty
+      </button>
       <output data-testid="notice-state">
         {JSON.stringify(
           toasts?.state.entries.map(({ notice: current }) => ({
@@ -129,22 +136,12 @@ function stateText() {
   return container.querySelector('[data-testid="notice-state"]')?.textContent
 }
 
-function clickToastButton(label: string) {
+function clickToastButton(label: string, focus = false) {
   const button = container.querySelector<HTMLButtonElement>(
     `button[aria-label="${label}"]`,
   )
   if (button === null) throw new Error(`Missing toast button for ${label}`)
-  act(() => {
-    button.click()
-  })
-}
-
-function focusAndClickToastButton(label: string) {
-  const button = container.querySelector<HTMLButtonElement>(
-    `button[aria-label="${label}"]`,
-  )
-  if (button === null) throw new Error(`Missing toast button for ${label}`)
-  button.focus()
+  if (focus) button.focus()
   act(() => {
     button.click()
   })
@@ -266,7 +263,7 @@ it('dismisses one notice or all notices through the visible buttons', () => {
 it('returns focus to the toast stack when its focused notice is dismissed', async () => {
   render([notice('first', 'First reply')])
   click('notify')
-  focusAndClickToastButton('Dismiss reply from Session first')
+  clickToastButton('Dismiss reply from Session first', true)
 
   await Promise.resolve()
   expect(document.activeElement).toEqual(
@@ -289,14 +286,7 @@ it('expires a grouped toast eight seconds after the latest reply', () => {
   act(() => {
     vi.advanceTimersByTime(3_000)
   })
-  render(
-    [
-      notice('third', 'Third reply'),
-      notice('second', 'Second reply'),
-      notice('first', 'First reply'),
-    ],
-    onOpen,
-  )
+  render([notice('third', 'Third reply')], onOpen)
   click('notify')
 
   act(() => {
@@ -317,11 +307,38 @@ it('expires a grouped toast eight seconds after the latest reply', () => {
       ?.getAttribute('aria-label'),
   ).toEqual('3 sessions replied')
   expect(stateText()).toEqual(
-    '[{"sessionId":"third","kind":"Question","detail":"Third reply"},{"sessionId":"second","kind":"Question","detail":"Second reply"},{"sessionId":"first","kind":"Question","detail":"First reply"}]',
+    '[{"sessionId":"first","kind":"Question","detail":"Newest reply"},{"sessionId":"third","kind":"Question","detail":"Third reply"},{"sessionId":"second","kind":"Question","detail":"Second reply"}]',
   )
 
   act(() => {
     vi.advanceTimersByTime(1)
+  })
+  expect(stateText()).toEqual('[]')
+})
+
+it('cancels the grouped timer when reconciliation removes every row', () => {
+  vi.useFakeTimers()
+  render([
+    notice('first', 'First reply'),
+    notice('second', 'Second reply'),
+    notice('third', 'Third reply'),
+  ])
+  click('notify')
+  act(() => {
+    vi.advanceTimersByTime(1_000)
+  })
+  click('reconcile-empty')
+  render([notice('fresh', 'Fresh reply')])
+  click('notify')
+
+  act(() => {
+    vi.advanceTimersByTime(7_000)
+  })
+  expect(stateText()).toEqual(
+    '[{"sessionId":"fresh","kind":"Question","detail":"Fresh reply"}]',
+  )
+  act(() => {
+    vi.advanceTimersByTime(1_000)
   })
   expect(stateText()).toEqual('[]')
 })

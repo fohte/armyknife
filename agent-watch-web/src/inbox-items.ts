@@ -46,13 +46,24 @@ export function sessionUnopenedReplies(session: Session): UnopenedReply[] {
         : [],
     )
   }
-  if (
-    (session.unread || (session.isPaused && session.readAt == null)) &&
-    (session.category === 'needs_action' || session.category === 'done')
-  ) {
+  if (sessionHasUnopenedTurn(session)) {
     return [{ type: 'turn', session }]
   }
   return []
+}
+
+export function sessionHasUnopenedTurn(session: Session) {
+  return (
+    (session.unread || (session.isPaused && session.readAt == null)) &&
+    (session.category === 'needs_action' || session.category === 'done')
+  )
+}
+
+export function isStarredSessionNotShown(
+  session: Session,
+  shownSession: Session | undefined,
+) {
+  return session.isToday === true && session.id !== shownSession?.id
 }
 
 export function sessionKnownInboxItemKeys(session: Session): string[] {
@@ -75,8 +86,7 @@ export function unopenedStarredReplySessionIds(
     sessions
       .filter(
         (session) =>
-          session.isToday === true &&
-          session.id !== shownSession?.id &&
+          isStarredSessionNotShown(session, shownSession) &&
           sessionUnopenedReplies(session).length > 0,
       )
       .map((session) => session.id),

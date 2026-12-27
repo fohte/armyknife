@@ -6,7 +6,6 @@
   grid-template-columns: 16px minmax(0, 1fr) 22px;
   column-gap: 10px;
   align-items: start;
-  overflow: hidden;
   padding: 12px 10px 12px 14px;
   border: 1px solid var(--aw-border-control);
   background: var(--aw-bg-popover);
@@ -149,7 +148,7 @@
   color: var(--aw-text-primary);
 }
 
-.reply-notice-toast-progress {
+.reply-notice-toast-auto-dismiss-bar {
   position: absolute;
   right: 0;
   bottom: 0;

@@ -112,7 +112,10 @@ export function ReplyNoticeToast({
             </div>
           ))}
         </div>
-        <span aria-hidden="true" className="reply-notice-toast-progress" />
+        <span
+          aria-hidden="true"
+          className="reply-notice-toast-auto-dismiss-bar"
+        />
       </section>
     )
   }
@@ -157,7 +160,10 @@ export function ReplyNoticeToast({
           >
             <X aria-hidden="true" size={13} />
           </button>
-          <span aria-hidden="true" className="reply-notice-toast-progress" />
+          <span
+            aria-hidden="true"
+            className="reply-notice-toast-auto-dismiss-bar"
+          />
         </article>
       ))}
     </Fragment>
