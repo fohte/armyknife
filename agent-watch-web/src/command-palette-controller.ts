@@ -11,7 +11,7 @@ import {
 import { getCommandPaletteShortcut } from '#command-palette-shortcut'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import { clearSessionAttachments } from '#components/use-composer-message'
-import { isLivingDirectChildOf } from '#session-child-state'
+import { closesWithoutAsking } from '#session-child-state'
 import { type HistoryMode, type SessionHistoryState } from '#session-history'
 import { createSessionNavigationActions } from '#session-navigation-actions'
 import {
@@ -125,11 +125,7 @@ export function useCommandPaletteController({
       const seenSessionIds = new Set<string>()
       const newDoneSessions = sessionsToClose.filter((session) => {
         if (
-          session.category !== 'done' ||
-          (session.todoLaterCount ?? 0) > 0 ||
-          sessions.some((candidate) =>
-            isLivingDirectChildOf(candidate, session.id),
-          ) ||
+          !closesWithoutAsking(session, sessions) ||
           pendingCloseSessionIds.current.has(session.id) ||
           seenSessionIds.has(session.id)
         ) {

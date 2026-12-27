@@ -171,6 +171,21 @@ it.each([
     ],
   },
   {
+    name: 'a Done session with a to-do set aside for later',
+    list: [
+      {
+        ...session('session-c', 'Update readme', 'done', null, 'docs'),
+        todoLaterCount: 1,
+      },
+    ],
+    openSessionId: 'session-c',
+    query: '>close',
+    expected: [
+      'Close this session: Update readme · Done · Asks before closing',
+      closeAllDone,
+    ],
+  },
+  {
     name: 'an ended session',
     list: sessions.map((item) => ({ ...item, isEnded: true })),
     openSessionId: 'session-a',

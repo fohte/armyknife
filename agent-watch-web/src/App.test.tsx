@@ -6325,7 +6325,7 @@ it('lists the sessions of a selected project in the palette on a phone', async (
   })
 })
 
-it('closes each done session from the palette command', async () => {
+it('closes done sessions without later to-dos from the palette command', async () => {
   const fetchMock = vi
     .fn<typeof fetch>()
     .mockImplementation(mockSessionActionFetch)
@@ -6337,6 +6337,14 @@ it('closes each done session from the palette command', async () => {
       session('session-active', 'Active session', 'needs_action'),
       session('session-done-a', 'First finished session', 'done'),
       session('session-done-b', 'Second finished session', 'done'),
+      {
+        ...session(
+          'session-done-with-todos',
+          'Finished session with later work',
+          'done',
+        ),
+        todoLaterCount: 1,
+      },
     ],
   })
   act(() => {
@@ -7559,6 +7567,190 @@ it('closes the selected Done session with E without confirmation', async () => {
     .filter((url) => url.endsWith('/close'))
   expect(closeUrls).toEqual(['/api/sessions/session-done/close'])
 })
+
+it.each([
+  {
+    entry: 'the header Close button',
+    action: 'header' as const,
+    todoLaterCount: 1,
+    expectedTitle: 'Close with a to-do left?',
+    expectedDescription:
+      'You set this to-do aside for later. Closing ends the session and withdraws it.',
+    expectedTodos: ['First task'],
+  },
+  {
+    entry: 'the E shortcut',
+    action: 'shortcut' as const,
+    todoLaterCount: 1,
+    expectedTitle: 'Close with a to-do left?',
+    expectedDescription:
+      'You set this to-do aside for later. Closing ends the session and withdraws it.',
+    expectedTodos: ['First task'],
+  },
+  {
+    entry: 'the command palette',
+    action: 'palette' as const,
+    todoLaterCount: 1,
+    expectedTitle: 'Close with a to-do left?',
+    expectedDescription:
+      'You set this to-do aside for later. Closing ends the session and withdraws it.',
+    expectedTodos: ['First task'],
+  },
+  {
+    entry: 'the header Close button',
+    action: 'header' as const,
+    todoLaterCount: 3,
+    expectedTitle: 'Close with 3 to-dos left?',
+    expectedDescription:
+      'You set these to-dos aside for later. Closing ends the session and withdraws them.',
+    expectedTodos: ['First task', 'Second task', 'Third task'],
+  },
+  {
+    entry: 'the E shortcut',
+    action: 'shortcut' as const,
+    todoLaterCount: 3,
+    expectedTitle: 'Close with 3 to-dos left?',
+    expectedDescription:
+      'You set these to-dos aside for later. Closing ends the session and withdraws them.',
+    expectedTodos: ['First task', 'Second task', 'Third task'],
+  },
+  {
+    entry: 'the command palette',
+    action: 'palette' as const,
+    todoLaterCount: 3,
+    expectedTitle: 'Close with 3 to-dos left?',
+    expectedDescription:
+      'You set these to-dos aside for later. Closing ends the session and withdraws them.',
+    expectedTodos: ['First task', 'Second task', 'Third task'],
+  },
+])(
+  '$entry confirms closing a Done session with $todoLaterCount later to-dos',
+  async ({
+    action,
+    todoLaterCount,
+    expectedTitle,
+    expectedDescription,
+    expectedTodos,
+  }) => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(mockSessionActionFetch)
+    vi.stubGlobal('fetch', fetchMock)
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [
+        {
+          ...session('session-done-with-todos', 'Finished session', 'done'),
+          kind: 'Todo',
+          todoLaterCount,
+          unlistedWaitingItems: [
+            {
+              kind: 'Todo',
+              since: '2035-01-01T00:00:00Z',
+              title: 'First task',
+            },
+            {
+              kind: 'Review',
+              since: '2035-01-01T00:00:01Z',
+              title: 'Review item',
+            },
+            ...(todoLaterCount === 3
+              ? [
+                  {
+                    kind: 'Todo' as const,
+                    since: '2035-01-01T00:00:02Z',
+                    title: 'Second task',
+                  },
+                  {
+                    kind: 'Todo' as const,
+                    since: '2035-01-01T00:00:03Z',
+                    title: 'Third task',
+                  },
+                ]
+              : []),
+          ],
+        },
+      ],
+    })
+    clickButton('.done-toggle')
+    clickButton('[data-session-row]')
+    await act(async () => {
+      await flushAsyncState()
+    })
+
+    if (action === 'header') {
+      clickButton('.conversation-close')
+    } else if (action === 'shortcut') {
+      act(() => {
+        dispatchKey(window, 'e')
+      })
+    } else {
+      act(() => {
+        dispatchKey(window, 'k', { ctrlKey: true })
+      })
+      const input = container.querySelector<HTMLInputElement>(
+        '[aria-label="Jump to a session, tq task or project, or type > for commands"]',
+      )
+      if (input === null) throw new Error('Palette input was not rendered')
+      await act(async () => {
+        await userEvent.type(input, '>Close this session')
+        await userEvent.keyboard('{Enter}')
+        await flushAsyncState()
+      })
+    }
+
+    const dialog = document.querySelector<HTMLElement>(
+      '.session-close-confirmation',
+    )
+    expect(
+      dialog === null
+        ? null
+        : {
+            title: dialog.querySelector('h2')?.textContent,
+            description: dialog.querySelector('.confirm-dialog > p')
+              ?.textContent,
+            todos: [...dialog.querySelectorAll('[aria-label="To-dos"] li')].map(
+              (item) => item.textContent,
+            ),
+            confirmLabel: dialog.querySelector('.confirm-dialog-confirm')
+              ?.textContent,
+          },
+    ).toEqual({
+      title: expectedTitle,
+      description: expectedDescription,
+      todos: expectedTodos,
+      confirmLabel: 'Close session',
+    })
+    expect(
+      fetchMock.mock.calls
+        .map(([request]) => requestUrl(request))
+        .filter((url) => url.endsWith('/close')),
+    ).toEqual([])
+
+    await act(async () => {
+      dialog
+        ?.querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+        ?.click()
+      await flushAsyncState()
+    })
+    expect(
+      fetchMock.mock.calls
+        .filter(([request]) =>
+          requestUrl(request).endsWith(
+            '/sessions/session-done-with-todos/close',
+          ),
+        )
+        .map(([, init]) =>
+          typeof init?.body === 'string'
+            ? (JSON.parse(init.body) as unknown)
+            : null,
+        ),
+    ).toEqual([
+      { keepWorktree: false, stopAndClose: true, closeChildren: false },
+    ])
+  },
+)
 
 it('asks how to handle living children before closing a Done session', async () => {
   const fetchMock = vi

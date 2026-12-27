@@ -45,6 +45,47 @@ it.each([
     },
   },
   {
+    name: 'Done sessions with one to-do set aside for later',
+    session: {
+      ...session,
+      category: 'done',
+      activityStatus: 'stopped',
+      kind: 'Todo',
+      todoLaterCount: 1,
+      unlistedWaitingItems: [
+        { kind: 'Todo', since: '2035-01-01T00:00:00Z', title: 'Sample task' },
+      ],
+    } satisfies Session,
+    expected: {
+      title: 'Close with a to-do left?',
+      description:
+        'You set this to-do aside for later. Closing ends the session and withdraws it.',
+      confirmLabel: 'Close session',
+    },
+  },
+  {
+    name: 'Done sessions with multiple to-dos set aside for later',
+    session: {
+      ...session,
+      category: 'done',
+      activityStatus: 'stopped',
+      kind: 'Todo',
+      todoLaterCount: 3,
+      unlistedWaitingItems: [
+        { kind: 'Todo', since: '2035-01-01T00:00:00Z', title: 'First task' },
+        { kind: 'Review', since: '2035-01-01T00:00:01Z', title: 'Review item' },
+        { kind: 'Todo', since: '2035-01-01T00:00:02Z', title: 'Second task' },
+        { kind: 'Todo', since: '2035-01-01T00:00:03Z', title: 'Third task' },
+      ],
+    } satisfies Session,
+    expected: {
+      title: 'Close with 3 to-dos left?',
+      description:
+        'You set these to-dos aside for later. Closing ends the session and withdraws them.',
+      confirmLabel: 'Close session',
+    },
+  },
+  {
     name: 'stopped sessions',
     session: {
       ...session,

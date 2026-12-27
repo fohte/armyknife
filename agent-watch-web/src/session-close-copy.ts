@@ -27,6 +27,16 @@ export function waitingTodos(session: Session) {
   return (session.waitingItems ?? []).filter((item) => item.kind === 'Todo')
 }
 
+export function doneTodosSetAsideForLater(session: Session) {
+  return (session.unlistedWaitingItems ?? []).filter(
+    (item) => item.kind === 'Todo',
+  )
+}
+
+export function hasDoneTodosSetAsideForLater(session: Session) {
+  return session.category === 'done' && (session.todoLaterCount ?? 0) > 0
+}
+
 export function isWaitingForTodos(session: Session) {
   return (
     session.category === 'needs_action' &&
@@ -71,6 +81,21 @@ export function getSessionCloseCopy(
       title: 'Close this session?',
       description:
         'You set it aside for later. Closing ends the session, and it leaves Later.',
+      confirmLabel: 'Close session',
+    }
+  }
+
+  if (hasDoneTodosSetAsideForLater(session)) {
+    const todoCount = session.todoLaterCount ?? 0
+    return {
+      title:
+        todoCount === 1
+          ? 'Close with a to-do left?'
+          : `Close with ${String(todoCount)} to-dos left?`,
+      description:
+        todoCount === 1
+          ? 'You set this to-do aside for later. Closing ends the session and withdraws it.'
+          : 'You set these to-dos aside for later. Closing ends the session and withdraws them.',
       confirmLabel: 'Close session',
     }
   }

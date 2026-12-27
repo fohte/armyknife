@@ -98,13 +98,18 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function open(closing: Session, store?: SessionElapsedStore, isMobile = false) {
+function open(
+  closing: Session,
+  store?: SessionElapsedStore,
+  isMobile = false,
+  children: readonly Session[] = [],
+) {
   act(() => {
     const confirmation = (
       <AppWorkspaceSessionConfirmations
         isMobile={isMobile}
         closeConfirmationSession={closing}
-        closeConfirmationChildren={[]}
+        closeConfirmationChildren={children}
         discardConfirmation={undefined}
         onCancelClose={() => undefined}
         onConfirmClose={() => undefined}
@@ -202,6 +207,106 @@ it('lists one waiting to-do in its own scrollable group', () => {
     titleFlexGrow: '1',
     titleMinWidth: '0px',
   })
+})
+
+it.each([
+  {
+    name: 'one to-do',
+    count: 1,
+    todos: ['First task'],
+    title: 'Close with a to-do left?',
+    description:
+      'You set this to-do aside for later. Closing ends the session and withdraws it.',
+  },
+  {
+    name: 'multiple to-dos',
+    count: 3,
+    todos: ['First task', 'Second task', 'Third task'],
+    title: 'Close with 3 to-dos left?',
+    description:
+      'You set these to-dos aside for later. Closing ends the session and withdraws them.',
+  },
+])(
+  'lists $name set aside in a Done session',
+  ({ count, todos, title, description }) => {
+    open({
+      ...idleSession,
+      category: 'done',
+      kind: 'Todo',
+      todoLaterCount: count,
+      unlistedWaitingItems: [
+        { kind: 'Todo', since: '2035-01-01T00:00:00Z', title: 'First task' },
+        ...(count === 3
+          ? [
+              {
+                kind: 'Review' as const,
+                since: '2035-01-01T00:00:01Z',
+                title: 'Review item',
+              },
+              {
+                kind: 'Todo' as const,
+                since: '2035-01-01T00:00:02Z',
+                title: 'Second task',
+              },
+              {
+                kind: 'Todo' as const,
+                since: '2035-01-01T00:00:03Z',
+                title: 'Third task',
+              },
+            ]
+          : [
+              {
+                kind: 'Review' as const,
+                since: '2035-01-01T00:00:01Z',
+                title: 'Review item',
+              },
+            ]),
+      ],
+    })
+
+    expect(todoDialog()).toEqual({
+      title,
+      paragraphs: [description, shortcuts],
+      todoLabel: 'To-dos',
+      todos,
+      running: [],
+      confirm: 'Close session',
+    })
+  },
+)
+
+it('shows later to-dos above the existing child choice', () => {
+  open(
+    {
+      ...idleSession,
+      category: 'done',
+      kind: 'Todo',
+      todoLaterCount: 1,
+      unlistedWaitingItems: [
+        { kind: 'Todo', since: '2035-01-01T00:00:00Z', title: 'First task' },
+      ],
+    },
+    undefined,
+    false,
+    [{ ...idleSession, id: 'child-session', title: 'Child session' }],
+  )
+
+  const order = [
+    ...document.querySelectorAll(
+      '.session-close-confirmation > :is(h2, p, [aria-label="To-dos"], .session-close-confirmation-children)',
+    ),
+  ].map((element) =>
+    element.matches('.session-close-confirmation-shortcuts')
+      ? element.textContent
+      : element.className || element.textContent,
+  )
+  expect(order).toEqual([
+    'Close with a to-do left?',
+    'You set this to-do aside for later. Closing ends the session and withdraws it.',
+    'session-close-confirmation-running session-close-confirmation-todos',
+    'session-close-confirmation-children',
+    '↵ Close session · Esc Cancel',
+  ])
 })
 
 it('keeps the to-do group scrollable within the mobile sheet height', () => {
