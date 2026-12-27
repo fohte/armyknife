@@ -194,15 +194,12 @@ export function SessionCloseConfirmation({
     ? doneTodosSetAsideForLater(session)
     : waitingTodos(session)
   const showsWaitingTodos = isWaitingForTodos(session)
-  const confirmLabel =
-    children.length > 0 ? 'Close only this one' : copy.confirmLabel
-
   return (
     <ConfirmDialog
       className="session-close-confirmation"
       title={copy.title}
       description={copy.description}
-      confirmLabel={confirmLabel}
+      confirmLabel={copy.confirmLabel}
       confirmVariant="white"
       secondaryAction={
         children.length === 0
@@ -267,17 +264,13 @@ export function SessionCloseConfirmation({
       )}
       {children.length > 0 && session.category !== 'done' ? (
         <>
-          <p>
-            {children.length === 1
-              ? 'Close all also closes the session it started.'
-              : 'Close all also closes the sessions they started.'}
-          </p>
+          {copy.childNote === undefined ? null : <p>{copy.childNote}</p>}
           <ChildSessions sessions={children} />
         </>
       ) : null}
       {mobile ? null : (
         <p className="session-close-confirmation-shortcuts">
-          ↵ {confirmLabel} · Esc Cancel
+          ↵ {copy.confirmLabel} · Esc Cancel
         </p>
       )}
     </ConfirmDialog>

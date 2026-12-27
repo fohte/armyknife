@@ -524,7 +524,7 @@ it.each([
   },
 )
 
-it('uses the close button colors and stacks the three iPhone actions', () => {
+it('uses the close button colors on desktop', () => {
   const child = { ...idleSession, id: 'child-session', title: 'A child' }
   open(workingSession, undefined, false, [child])
 
@@ -540,7 +540,7 @@ it('uses the close button colors and stacks the three iPhone actions', () => {
       borderColor: style.borderTopColor,
       backgroundColor: style.backgroundColor,
       color: style.color,
-      order: style.order,
+      marginRight: style.marginRight,
     }
   })
   expect(desktop).toEqual([
@@ -549,15 +549,43 @@ it('uses the close button colors and stacks the three iPhone actions', () => {
       borderColor: 'rgb(42, 42, 42)',
       backgroundColor: 'rgba(0, 0, 0, 0)',
       color: 'rgb(212, 212, 216)',
-      order: '0',
+      marginRight: 'auto',
     },
     {
       label: 'Close all',
       borderColor: 'rgb(63, 63, 70)',
       backgroundColor: 'rgba(0, 0, 0, 0)',
       color: 'rgb(250, 250, 250)',
-      order: '0',
+      marginRight: '0px',
     },
+    {
+      label: 'Close only this one',
+      borderColor: 'rgb(250, 250, 250)',
+      backgroundColor: 'rgb(250, 250, 250)',
+      color: 'rgb(10, 10, 10)',
+      marginRight: '0px',
+    },
+  ])
+})
+
+it('stacks the three iPhone actions and uses the sheet button colors', () => {
+  const child = { ...idleSession, id: 'child-session', title: 'A child' }
+  open(workingSession, undefined, true, [child])
+  const snapshot = () =>
+    Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        '.confirm-dialog-actions button',
+      ),
+    )
+      .map((button) => ({
+        label: button.textContent,
+        borderColor: getComputedStyle(button).borderTopColor,
+        backgroundColor: getComputedStyle(button).backgroundColor,
+        color: getComputedStyle(button).color,
+        order: getComputedStyle(button).order,
+      }))
+      .sort((left, right) => Number(left.order) - Number(right.order))
+  expect(snapshot()).toEqual([
     {
       label: 'Close only this one',
       borderColor: 'rgb(250, 250, 250)',
@@ -565,49 +593,21 @@ it('uses the close button colors and stacks the three iPhone actions', () => {
       color: 'rgb(10, 10, 10)',
       order: '0',
     },
+    {
+      label: 'Close all',
+      borderColor: 'rgb(63, 63, 70)',
+      backgroundColor: 'rgba(0, 0, 0, 0)',
+      color: 'rgb(250, 250, 250)',
+      order: '1',
+    },
+    {
+      label: 'Cancel',
+      borderColor: 'rgb(63, 63, 70)',
+      backgroundColor: 'rgba(0, 0, 0, 0)',
+      color: 'rgb(250, 250, 250)',
+      order: '2',
+    },
   ])
-
-  open(workingSession, undefined, true, [child])
-  const mobileButtons = Array.from(
-    document.querySelectorAll<HTMLButtonElement>(
-      '.confirm-dialog-actions button',
-    ),
-  )
-    .map((button) => ({
-      label: button.textContent,
-      order: getComputedStyle(button).order,
-    }))
-    .sort((left, right) => Number(left.order) - Number(right.order))
-  expect(mobileButtons).toEqual([
-    { label: 'Close only this one', order: '0' },
-    { label: 'Close all', order: '1' },
-    { label: 'Cancel', order: '2' },
-  ])
-
-  const mobileCloseAll = mobileButtons.find(
-    ({ label }) => label === 'Close all',
-  )
-  const closeAllButton = Array.from(
-    document.querySelectorAll<HTMLButtonElement>(
-      '.confirm-dialog-actions button',
-    ),
-  ).find((button) => button.textContent === 'Close all')
-  if (mobileCloseAll === undefined || closeAllButton === undefined) {
-    throw new Error('Expected the mobile Close all action')
-  }
-  const closeAllStyle = getComputedStyle(closeAllButton)
-  const closeAllSnapshot = () => ({
-    order: mobileCloseAll.order,
-    borderColor: closeAllStyle.borderTopColor,
-    backgroundColor: closeAllStyle.backgroundColor,
-    color: closeAllStyle.color,
-  })
-  expect(closeAllSnapshot()).toEqual({
-    order: '1',
-    borderColor: 'rgb(63, 63, 70)',
-    backgroundColor: 'rgba(0, 0, 0, 0)',
-    color: 'rgb(250, 250, 250)',
-  })
 })
 
 it('keeps the to-do group scrollable within the mobile sheet height', () => {

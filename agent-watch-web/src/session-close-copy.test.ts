@@ -348,6 +348,30 @@ it.each([
   {
     name: 'one child session',
     childCount: 1,
+    childNote: 'Close all also closes the session it started.',
+  },
+  {
+    name: 'several child sessions',
+    childCount: 2,
+    childNote: 'Close all also closes the sessions they started.',
+  },
+])(
+  'keeps the state copy and adds the child note for $name',
+  ({ childCount, childNote }) => {
+    expect(getSessionCloseCopy(session, undefined, childCount)).toEqual({
+      title: 'Stop and close this session?',
+      description:
+        'It is working now. Closing stops the work in progress and ends the session.',
+      confirmLabel: 'Close only this one',
+      childNote,
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'one child session',
+    childCount: 1,
     expected: {
       title: 'Close with a child session still open?',
       description:

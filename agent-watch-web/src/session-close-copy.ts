@@ -5,6 +5,7 @@ export type SessionCloseCopy = {
   title: string
   description: string
   confirmLabel: string
+  childNote?: string
 }
 
 // The agent itself has stopped and only its tasks are left.
@@ -50,7 +51,11 @@ export function getSessionCloseCopy(
   runningCount = countRunningTasks(session),
   childCount = 0,
 ): SessionCloseCopy {
-  if (session.category === 'done' && childCount > 0) {
+  if (childCount === 0) {
+    return getBaseSessionCloseCopy(session, runningCount)
+  }
+
+  if (session.category === 'done') {
     const isSingleChild = childCount === 1
     return {
       title: isSingleChild
@@ -63,6 +68,20 @@ export function getSessionCloseCopy(
     }
   }
 
+  return {
+    ...getBaseSessionCloseCopy(session, runningCount),
+    confirmLabel: 'Close only this one',
+    childNote:
+      childCount === 1
+        ? 'Close all also closes the session it started.'
+        : 'Close all also closes the sessions they started.',
+  }
+}
+
+function getBaseSessionCloseCopy(
+  session: Session,
+  runningCount: number,
+): SessionCloseCopy {
   // Closing also stops the background tasks a waiting session left running.
   const isWaitingWithBackgroundTasks = isStoppedOnBackgroundTasks(session)
   if (isWaitingWithBackgroundTasks && session.canOpenInTerminal !== false) {
