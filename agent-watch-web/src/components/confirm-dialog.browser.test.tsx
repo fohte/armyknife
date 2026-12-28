@@ -1,9 +1,19 @@
-import { act } from 'react'
+import '#index.css'
+
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
 
 import { ConfirmDialog } from '#components/confirm-dialog'
+import { PullRequestMergeConfirmation } from '#components/pull-request-merge-confirmation'
+import { RestartAllDialog } from '#components/restart-all-dialog'
+import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
+import { SessionCloseConfirmation } from '#components/session-close-confirmation'
+import { SessionDiscardConfirmation } from '#components/session-discard-confirmation'
+import { VibePanel } from '#components/vibe-panel'
+import type { RestartAllDialogState } from '#restart-all-types'
+import type { Session } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -143,3 +153,166 @@ it('activates the cancel action when Enter is pressed on the cancel button', asy
     confirmCalls: 0,
   })
 })
+
+const session: Session = {
+  id: 'sample-session',
+  category: 'done',
+  isPaused: false,
+  kind: null,
+  title: 'Sample session',
+  preview: null,
+  elapsedSeconds: 0,
+  unread: false,
+  task: null,
+  repo: 'sample-repo',
+  project: 'sample-project',
+  parent: null,
+  ancestorSessionIds: [],
+  pullRequest: null,
+}
+
+const restartAllState: RestartAllDialogState = {
+  kind: 'confirm',
+  mode: 'immediate',
+  engine: 'all',
+  preview: {
+    targets: [{ sessionId: session.id, engine: 'claude' }],
+    stopped: [],
+    excluded: [],
+    unknown: [],
+  },
+}
+
+const confirmationCases: {
+  name: string
+  actionButtonCount: number
+  render: (mobile: boolean) => ReactNode
+}[] = [
+  {
+    name: 'merge',
+    actionButtonCount: 2,
+    render: (mobile) => (
+      <PullRequestMergeConfirmation
+        number={123}
+        repository="sample/repo"
+        headSha="abc1234"
+        merging={false}
+        mobile={mobile}
+        onCancel={() => undefined}
+        onConfirm={() => undefined}
+      />
+    ),
+  },
+  {
+    name: 'restart',
+    actionButtonCount: 2,
+    render: (mobile) => (
+      <RestartSessionConfirmation
+        session={{
+          category: 'in_progress',
+          kind: null,
+          title: 'Sample session',
+        }}
+        mobile={mobile}
+        onCancel={() => undefined}
+        onConfirm={() => undefined}
+      />
+    ),
+  },
+  {
+    name: 'restart all',
+    actionButtonCount: 2,
+    render: (mobile) => (
+      <RestartAllDialog
+        state={restartAllState}
+        mobile={mobile}
+        onCancel={() => undefined}
+        onConfirm={() => undefined}
+        onEngineChange={() => undefined}
+        onUpdateToLatestModelChange={() => undefined}
+      />
+    ),
+  },
+  {
+    name: 'close',
+    actionButtonCount: 3,
+    render: (mobile) => (
+      <SessionCloseConfirmation
+        session={session}
+        children={[{ ...session, id: 'sample-child-session' }]}
+        runningWork={{ status: 'failed' }}
+        mobile={mobile}
+        onCancel={() => undefined}
+        onConfirm={() => undefined}
+      />
+    ),
+  },
+  {
+    name: 'discard changes',
+    actionButtonCount: 2,
+    render: (mobile) => (
+      <SessionDiscardConfirmation
+        sessionName="Sample session"
+        worktrees={[
+          {
+            sessionId: session.id,
+            sessionName: 'Sample worktree',
+            branchName: 'feature/sample-work',
+            worktreePath: '/workspace/sample-work',
+            changes: Array.from({ length: 6 }, (_, index) => ({
+              status: 'M' as const,
+              path: `src/sample-file-${String(index + 1)}.ts`,
+            })),
+            commits: [],
+          },
+        ]}
+        mobile={mobile}
+        onCancel={() => undefined}
+        onDiscard={() => undefined}
+      />
+    ),
+  },
+  {
+    name: 'vibe mode',
+    actionButtonCount: 2,
+    render: (mobile) => (
+      <VibePanel
+        mode={{ mode: 'disabled' }}
+        repo="sample-repo"
+        isMobile={mobile}
+        onClose={() => undefined}
+        onChange={() => undefined}
+      />
+    ),
+  },
+]
+
+it.each(confirmationCases)(
+  'uses the expected action button heights for the $name confirmation',
+  async ({ actionButtonCount, render }) => {
+    const { innerWidth, innerHeight } = window
+    onTestFinished(() => page.viewport(innerWidth, innerHeight))
+
+    const heights = { pc: [] as number[], iphone: [] as number[] }
+    for (const viewport of [
+      { name: 'pc' as const, width: 1280, mobile: false },
+      { name: 'iphone' as const, width: 390, mobile: true },
+    ]) {
+      await page.viewport(viewport.width, 844)
+      act(() => {
+        root?.render(render(viewport.mobile))
+      })
+      heights[viewport.name] = Array.from(
+        document.querySelectorAll<HTMLButtonElement>(
+          '.confirm-dialog-actions button',
+        ),
+        (button) => button.getBoundingClientRect().height,
+      )
+    }
+
+    expect(heights).toEqual({
+      pc: Array.from({ length: actionButtonCount }, () => 26),
+      iphone: Array.from({ length: actionButtonCount }, () => 44),
+    })
+  },
+)

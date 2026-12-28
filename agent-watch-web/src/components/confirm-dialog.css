@@ -42,7 +42,7 @@
 }
 
 .confirm-dialog-actions button {
-  min-height: 32px;
+  min-height: 26px;
   padding: 0 10px;
   border: 1px solid var(--aw-border-control, var(--aw-border-row));
   border-radius: var(--aw-radius, 4px);
