@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.1307](https://github.com/fohte/armyknife/compare/v0.1.1306...v0.1.1307) (2026-12-28)
+
+
+### Bug Fixes
+
+* **release:** create tags on release PR merges ([#3379](https://github.com/fohte/armyknife/issues/3379)) ([53ea28e](https://github.com/fohte/armyknife/commit/53ea28eec5fa9d414c2bcc420c9155ac30058976))
+* **watch-web:** align confirmation button heights ([#3375](https://github.com/fohte/armyknife/issues/3375)) ([42391a8](https://github.com/fohte/armyknife/commit/42391a8e53f0a8723f7f90890f2d0d1dfdc22c92))
+* **watch-web:** remove yellow reply backgrounds ([#3376](https://github.com/fohte/armyknife/issues/3376)) ([f0fde15](https://github.com/fohte/armyknife/commit/f0fde15b08f74eed2e247fc0ad855b6d753f805d))
+
+
+### Dependencies
+
+* update dependency playwright to v1.66.1 ([#3373](https://github.com/fohte/armyknife/issues/3373)) ([8d1a0e1](https://github.com/fohte/armyknife/commit/8d1a0e1543c8d99321f9b1bda3581bd630ca9a51))
+* update dependency shiki to v4.6.2 ([#3377](https://github.com/fohte/armyknife/issues/3377)) ([c461a39](https://github.com/fohte/armyknife/commit/c461a39674210f464e250bf6ab3cc423f70efb44))
+
 ## [0.1.1306](https://github.com/fohte/armyknife/compare/v0.1.1305...v0.1.1306) (2026-12-28)
 
 
