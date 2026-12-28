@@ -45,6 +45,7 @@ type AppWorkspaceState = {
   inboxSessions: readonly Session[]
   sessionRefreshRevisions: ReadonlyMap<string, number>
   sessionsReceivedAt: number
+  sessionsSnapshotRevision: number
   loaded: boolean
   error: string | null
   inboxFilterQuery: string

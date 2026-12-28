@@ -130,6 +130,7 @@ export type Session = {
   kind: SessionKind | null
   title: string
   preview: string | null
+  lastReplyLine?: string
   readAt?: string | null
   updatedAt?: string
   elapsedSeconds: number

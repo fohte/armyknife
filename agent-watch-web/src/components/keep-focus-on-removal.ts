@@ -8,7 +8,7 @@ export function keepFocusOnRemoval(element: HTMLElement | null) {
   if (element === null) return undefined
   // Both are looked up now, while the element is still on the page.
   const item = element.closest(
-    '.syntax-code-block-toolbar, .syntax-code-block-container, .command-frame, .async-action-item',
+    '.syntax-code-block-toolbar, .syntax-code-block-container, .command-frame, .async-action-item, .reply-notice-toast',
   )
   const holder = item?.parentElement?.closest<HTMLElement>('[tabindex="-1"]')
   return () => {

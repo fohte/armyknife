@@ -19,6 +19,7 @@ import { isInboxListHidden, showInbox } from '#session-history'
 import { useAppWorkspaceSessionCallbacks } from '#use-app-workspace-session-callbacks'
 import { useMarkSessionRead } from '#use-mark-session-read'
 import { useNavFolds } from '#use-nav-folds'
+import { useReplyNoticeObserver } from '#use-reply-notice-observer'
 
 function reloadPage() {
   window.location.reload()
@@ -62,6 +63,14 @@ export function AppWorkspace({
     shownSession,
   )
   useMarkSessionRead(shownSession)
+  useReplyNoticeObserver({
+    loaded: state.loaded,
+    snapshotRevision: state.sessionsSnapshotRevision,
+    sessions: state.sessions,
+    shownSession,
+    openSession: actions.openSessionFromNavigation,
+    setSessionTabRequest: actions.setSessionTabRequest,
+  })
   // A desktop gives an open conversation or new session form the whole width.
   const inboxHidden = !state.isMobile && isInboxListHidden(state)
   const navFolds = useNavFolds(state.sessions, openSession?.id, state.loaded)

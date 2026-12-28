@@ -6,6 +6,20 @@ use serde_json::{Value, json};
 use super::*;
 use crate::commands::agent::types::SessionStatus;
 
+#[rstest]
+#[case::first_nonempty_line(indoc! {"
+    First reply line
+    Second reply line
+"}, Some("First reply line"))]
+#[case::trims_line("  First reply line  ", Some("First reply line"))]
+#[case::no_nonempty_line("   ", None)]
+fn first_line_returns_the_first_nonempty_trimmed_line(
+    #[case] reply: &str,
+    #[case] expected: Option<&str>,
+) {
+    assert_eq!(first_line(reply).as_deref(), expected);
+}
+
 fn session(pending: &[(&str, &str)], last_message: Option<&str>) -> Session {
     let mut session: Session = serde_json::from_value(json!({
         "session_id": "fixture-session",

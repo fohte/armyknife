@@ -4,6 +4,8 @@ import { useEffect } from 'react'
 
 import { type AsyncAction, formatAsyncActionTime } from '#async-action-feedback'
 import { AsyncActionItem } from '#components/async-action-item'
+import { ReplyNoticeToast } from '#components/reply-notice-toast'
+import { useReplyNoticeToasts } from '#reply-notice-toasts'
 
 type AsyncActionFeedbackHostProps = {
   actions: readonly AsyncAction[]
@@ -50,6 +52,7 @@ export function AsyncActionFeedbackHost({
   openDraftConflict = () => undefined,
   openDraft = () => undefined,
 }: AsyncActionFeedbackHostProps) {
+  const replyToasts = useReplyNoticeToasts()
   const ordered = [...actions].sort(
     (left, right) => right.createdAt - left.createdAt,
   )
@@ -137,6 +140,15 @@ export function AsyncActionFeedbackHost({
             />
           )
         })}
+        {replyToasts === null ? null : (
+          <ReplyNoticeToast
+            entries={replyToasts.state.entries}
+            grouped={replyToasts.state.grouped}
+            onOpen={replyToasts.open}
+            onDismiss={replyToasts.dismiss}
+            onDismissAll={replyToasts.dismissAll}
+          />
+        )}
       </div>
       {activityOpen ? (
         <div
