@@ -295,39 +295,26 @@ it.each(confirmationCases)(
     const { innerWidth, innerHeight } = window
     onTestFinished(() => page.viewport(innerWidth, innerHeight))
 
-    const heights = {
-      pc: [] as number[],
-      iphone: [] as number[],
-      additionalMobile: [] as number[][],
-    }
-    for (const viewport of [
-      { name: 'pc' as const, width: 1280, mobile: false },
-      { name: 'iphone' as const, width: 390, mobile: true },
-    ]) {
-      await page.viewport(viewport.width, 844)
+    const measure = async (width: number, mobile: boolean) => {
+      await page.viewport(width, 844)
       act(() => {
-        root?.render(render(viewport.mobile))
+        root?.render(render(mobile))
       })
-      heights[viewport.name] = Array.from(
+      return Array.from(
         document.querySelectorAll<HTMLButtonElement>(
           '.confirm-dialog-actions button',
         ),
         (button) => button.getBoundingClientRect().height,
       )
     }
+
+    const heights = {
+      pc: await measure(1280, false),
+      iphone: await measure(390, true),
+      additionalMobile: [] as number[][],
+    }
     for (const width of additionalMobileWidths ?? []) {
-      await page.viewport(width, 844)
-      act(() => {
-        root?.render(render(true))
-      })
-      heights.additionalMobile.push(
-        Array.from(
-          document.querySelectorAll<HTMLButtonElement>(
-            '.confirm-dialog-actions button',
-          ),
-          (button) => button.getBoundingClientRect().height,
-        ),
-      )
+      heights.additionalMobile.push(await measure(width, true))
     }
 
     expect(heights).toEqual({
