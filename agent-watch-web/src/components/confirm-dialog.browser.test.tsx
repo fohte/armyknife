@@ -186,6 +186,7 @@ const restartAllState: RestartAllDialogState = {
 const confirmationCases: {
   name: string
   actionButtonCount: number
+  additionalMobileWidths?: readonly number[]
   render: (mobile: boolean) => ReactNode
 }[] = [
   {
@@ -250,6 +251,7 @@ const confirmationCases: {
   {
     name: 'discard changes',
     actionButtonCount: 2,
+    additionalMobileWidths: [760],
     render: (mobile) => (
       <SessionDiscardConfirmation
         sessionName="Sample session"
@@ -289,11 +291,15 @@ const confirmationCases: {
 
 it.each(confirmationCases)(
   'uses the expected action button heights for the $name confirmation',
-  async ({ actionButtonCount, render }) => {
+  async ({ actionButtonCount, additionalMobileWidths, render }) => {
     const { innerWidth, innerHeight } = window
     onTestFinished(() => page.viewport(innerWidth, innerHeight))
 
-    const heights = { pc: [] as number[], iphone: [] as number[] }
+    const heights = {
+      pc: [] as number[],
+      iphone: [] as number[],
+      additionalMobile: [] as number[][],
+    }
     for (const viewport of [
       { name: 'pc' as const, width: 1280, mobile: false },
       { name: 'iphone' as const, width: 390, mobile: true },
@@ -309,10 +315,28 @@ it.each(confirmationCases)(
         (button) => button.getBoundingClientRect().height,
       )
     }
+    for (const width of additionalMobileWidths ?? []) {
+      await page.viewport(width, 844)
+      act(() => {
+        root?.render(render(true))
+      })
+      heights.additionalMobile.push(
+        Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            '.confirm-dialog-actions button',
+          ),
+          (button) => button.getBoundingClientRect().height,
+        ),
+      )
+    }
 
     expect(heights).toEqual({
       pc: Array.from({ length: actionButtonCount }, () => 26),
       iphone: Array.from({ length: actionButtonCount }, () => 44),
+      additionalMobile: Array.from(
+        { length: additionalMobileWidths?.length ?? 0 },
+        () => Array.from({ length: actionButtonCount }, () => 44),
+      ),
     })
   },
 )
