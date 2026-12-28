@@ -115,34 +115,16 @@ jobs:
             "repos/$GITHUB_REPOSITORY/contents/.github/scripts/ensure-release-tag.sh?ref=$GITHUB_SHA" \
             > "$TAG_HELPER"
           RELEASE_TAG=$(bash "$TAG_HELPER" "$RELEASE_SHA")
-
-          EXPECTED_RELEASE_ASSETS=(
-            "armyknife-aarch64-apple-darwin.tar.gz"
-            "armyknife-x86_64-unknown-linux-gnu.tar.gz"
-            "armyknife-aarch64-unknown-linux-gnu.tar.gz"
-          )
+          RELEASE_VERSION=${RELEASE_TAG#v}
           RELEASE_CREATED=true
           if RELEASE_JSON=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG"); then
             RELEASE_CREATED=false
-            for ASSET_NAME in "${EXPECTED_RELEASE_ASSETS[@]}"; do
-              if ! echo "$RELEASE_JSON" | jq -e --arg name "$ASSET_NAME" \
-                'any(.assets[]?; .name == $name)' >/dev/null; then
-                RELEASE_CREATED=true
-              fi
-            done
-
-            if [[ "$RELEASE_CREATED" == "true" ]]; then
-              # The build matrix uploads every target, so partial assets would collide with retries.
-              for ASSET_NAME in "${EXPECTED_RELEASE_ASSETS[@]}"; do
-                ASSET_ID=$(echo "$RELEASE_JSON" | jq -r \
-                  --arg name "$ASSET_NAME" '.assets[]? | select(.name == $name) | .id')
-                if [[ -n "$ASSET_ID" ]]; then
-                  gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID" >/dev/null
-                fi
-              done
-              echo "Cleared partial build assets from existing release $RELEASE_TAG for retry"
+            RELEASE_ASSET_COUNT=$(echo "$RELEASE_JSON" | jq '[.assets[]?] | length')
+            if [[ "$RELEASE_ASSET_COUNT" == "0" ]]; then
+              RELEASE_CREATED=true
+              echo "GitHub release $RELEASE_TAG has no build assets"
             else
-              echo "GitHub release $RELEASE_TAG already has all build assets"
+              echo "GitHub release $RELEASE_TAG already has build assets"
             fi
           else
             CHANGELOG=$(gh api \
@@ -383,30 +365,20 @@ jobs:
           PR_JSON: ${{ steps.release.outputs.pr }}
         run: |
           PR_NUMBER=$(echo "$PR_JSON" | jq -r '.number')
-          PR_STATE=$(gh pr view "$PR_NUMBER" --json state --jq .state -R "${{ github.repository }}")
-          if [[ "$PR_STATE" == "CLOSED" ]]; then
-            echo "Release PR was closed without being merged"
-            exit 1
-          fi
-
-          if [[ "$PR_STATE" != "MERGED" ]]; then
-            # Try --auto first (enables auto-merge when CI is pending/required)
-            # If PR is already in clean or unstable status, --auto cannot be enabled
-            # and required checks have passed, so fall back to direct merge.
-            if OUTPUT=$(gh pr merge "$PR_NUMBER" --squash --auto -R "${{ github.repository }}" 2>&1); then
-              echo "$OUTPUT"
-              echo "Auto-merge enabled successfully"
-            elif echo "$OUTPUT" | grep -Eq "(clean|unstable) status"; then
-              echo "$OUTPUT"
-              echo "PR is ready to merge, merging directly"
-              gh pr merge "$PR_NUMBER" --squash -R "${{ github.repository }}"
-            else
-              echo "$OUTPUT"
-              echo "Auto-merge failed with unexpected error"
-              exit 1
-            fi
+          # Try --auto first (enables auto-merge when CI is pending/required)
+          # If PR is already in clean or unstable status, --auto cannot be enabled
+          # and required checks have passed, so fall back to direct merge.
+          if OUTPUT=$(gh pr merge "$PR_NUMBER" --squash --auto -R "${{ github.repository }}" 2>&1); then
+            echo "$OUTPUT"
+            echo "Auto-merge enabled successfully"
+          elif echo "$OUTPUT" | grep -Eq "(clean|unstable) status"; then
+            echo "$OUTPUT"
+            echo "PR is ready to merge, merging directly"
+            gh pr merge "$PR_NUMBER" --squash -R "${{ github.repository }}"
           else
-            echo "Release PR is already merged"
+            echo "$OUTPUT"
+            echo "Auto-merge failed with unexpected error"
+            exit 1
           fi
 
           # Keep the merge inside the serialized job so the next run cannot
