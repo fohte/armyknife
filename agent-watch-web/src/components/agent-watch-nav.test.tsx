@@ -882,7 +882,7 @@ it('shades the open session in both Starred and its repository', () => {
   ])
 })
 
-it('lights unopened starred replies in both lists', () => {
+it('bolds unopened starred replies in both lists', () => {
   const sessions = familySessions().map((item) => ({
     ...item,
     isToday: true,
@@ -915,7 +915,7 @@ it('lights unopened starred replies in both lists', () => {
   const repliedRow = {
     title: 'Child',
     classes: 'nav-row nav-session-row is-replied',
-    background: 'rgb(58, 50, 18)',
+    background: 'rgba(0, 0, 0, 0)',
     color: 'rgb(250, 250, 250)',
     fontWeight: '700',
   }

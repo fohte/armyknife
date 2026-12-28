@@ -455,7 +455,7 @@ it('shows an unopened starred reply mark on the phone in the Inbox and conversat
   })
 })
 
-it('does not light a starred reply while its desktop conversation is shown beside the Inbox', () => {
+it('does not bold a starred session while its desktop conversation is shown beside the Inbox', () => {
   const shownSession = makeSession('shown-session', 'Shown session')
   shownSession.isToday = true
   stubConversationServer([])
