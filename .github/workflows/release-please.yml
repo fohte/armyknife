@@ -33,8 +33,8 @@ jobs:
       actions: read
       id-token: write
     outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
+      release_created: ${{ steps.publish-release.outputs.release_created || steps.release.outputs.release_created }}
+      tag_name: ${{ steps.publish-release.outputs.tag_name || steps.release.outputs.tag_name }}
     steps:
       - name: Verify Test job succeeded
         id: test
@@ -88,14 +88,111 @@ jobs:
           TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           PULL_REQUESTS=$(gh api "repos/${{ github.repository }}/commits/$TESTED_SHA/pulls?per_page=100")
-          if echo "$PULL_REQUESTS" | jq -e --arg sha "$TESTED_SHA" --arg branch "$TARGET_BRANCH" \
-            'any(.[]; .merge_commit_sha == $sha and .merged_at != null and .base.ref == $branch and any(.labels[]; .name == "autorelease: pending"))' >/dev/null; then
+          RELEASE_PR=$(echo "$PULL_REQUESTS" | jq -c --arg sha "$TESTED_SHA" --arg branch "$TARGET_BRANCH" \
+            '[.[] | select(.merge_commit_sha == $sha and .merged_at != null and .base.ref == $branch and any(.labels[]; .name == "autorelease: pending" or .name == "autorelease: tagged"))] | first // empty')
+          if [[ -n "$RELEASE_PR" ]]; then
             echo "is_release_commit=true" >> "$GITHUB_OUTPUT"
+            echo "release_pr_number=$(echo "$RELEASE_PR" | jq -r '.number')" >> "$GITHUB_OUTPUT"
             echo "The tested commit is a merged release PR commit"
             exit 0
           fi
 
           echo "is_release_commit=false" >> "$GITHUB_OUTPUT"
+
+      - name: Publish tested release
+        id: publish-release
+        if: >-
+          steps.test.outputs.test_workflow_succeeded == 'true' &&
+          steps.test.outputs.test_job_succeeded == 'true' &&
+          steps.release-commit.outputs.is_release_commit == 'true'
+        env:
+          GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
+          PR_NUMBER: ${{ steps.release-commit.outputs.release_pr_number }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          MANIFEST_CONTENT=$(gh api \
+            "repos/$GITHUB_REPOSITORY/contents/.release-please-manifest.json?ref=$RELEASE_SHA" \
+            --jq .content)
+          RELEASE_VERSION=$(echo "$MANIFEST_CONTENT" | base64 --decode | jq -r '."."')
+          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release version '$RELEASE_VERSION' in manifest at $RELEASE_SHA"
+            exit 1
+          fi
+
+          RELEASE_TAG="v$RELEASE_VERSION"
+          TAG_REFS=$(gh api \
+            "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG")
+          EXISTING_TAG_OBJECT=$(echo "$TAG_REFS" | jq -c \
+            --arg ref "refs/tags/$RELEASE_TAG" \
+            '[.[] | select(.ref == $ref) | .object] | first // empty')
+          if [[ -n "$EXISTING_TAG_OBJECT" ]]; then
+            EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.type')
+            EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.sha')
+            while [[ "$EXISTING_TAG_TYPE" == "tag" ]]; do
+              EXISTING_TAG_OBJECT=$(gh api \
+                "repos/$GITHUB_REPOSITORY/git/tags/$EXISTING_TAG_SHA")
+              EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.type')
+              EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.sha')
+            done
+
+            if [[ "$EXISTING_TAG_TYPE" != "commit" || "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
+              echo "::error::Tag $RELEASE_TAG resolves to $EXISTING_TAG_TYPE $EXISTING_TAG_SHA instead of release commit $RELEASE_SHA"
+              exit 1
+            fi
+            echo "Tag $RELEASE_TAG already points to release commit $RELEASE_SHA"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$RELEASE_TAG" \
+              -f "sha=$RELEASE_SHA" >/dev/null
+            echo "Created tag $RELEASE_TAG on release commit $RELEASE_SHA"
+          fi
+
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "GitHub release $RELEASE_TAG already exists"
+          else
+            CHANGELOG=$(gh api \
+              -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$RELEASE_SHA")
+            RELEASE_NOTES=$(printf '%s\n' "$CHANGELOG" | awk '
+              /^## \[[0-9]/ {
+                if (found) exit
+                found = 1
+              }
+              found { print }
+            ')
+            RELEASE_NOTES_HEADING=${RELEASE_NOTES%%$'\n'*}
+            if [[ -z "$RELEASE_NOTES" || "$RELEASE_NOTES_HEADING" != "## [$RELEASE_VERSION]"* ]]; then
+              echo "::error::Could not extract the changelog section for release $RELEASE_TAG from $RELEASE_SHA"
+              exit 1
+            fi
+
+            gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f "tag_name=$RELEASE_TAG" \
+              -f "name=$RELEASE_TAG" \
+              -f "body=$RELEASE_NOTES" \
+              -F draft=false \
+              -F prerelease=false >/dev/null
+            echo "Created GitHub release $RELEASE_TAG"
+          fi
+
+          CURRENT_LABELS=$(gh pr view "$PR_NUMBER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json labels \
+            --jq '[.labels[].name]')
+          if ! echo "$CURRENT_LABELS" | jq -e 'index("autorelease: tagged") != null' >/dev/null; then
+            gh pr edit "$PR_NUMBER" \
+              --repo "$GITHUB_REPOSITORY" \
+              --add-label "autorelease: tagged"
+          fi
+          if echo "$CURRENT_LABELS" | jq -e 'index("autorelease: pending") != null' >/dev/null; then
+            gh pr edit "$PR_NUMBER" \
+              --repo "$GITHUB_REPOSITORY" \
+              --remove-label "autorelease: pending"
+          fi
+
+          echo "release_created=true" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Published release $RELEASE_TAG and marked release PR $PR_NUMBER as tagged"
 
       - name: Abandon failed pending release commits
         id: release-recovery
@@ -278,9 +375,7 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           # HEAD may contain a merged release PR whose own Test has not passed yet.
-          skip-github-release: >-
-            ${{ steps.test.outputs.test_workflow_succeeded != 'true' ||
-            steps.release-commit.outputs.is_release_commit != 'true' }}
+          skip-github-release: true
           # Runs for later commits skip while a release is pending, so the release commit run
           # also opens the PR when HEAD has moved past that commit and passed Test.
           skip-github-pull-request: >-
@@ -320,20 +415,30 @@ jobs:
           PR_JSON: ${{ steps.release.outputs.pr }}
         run: |
           PR_NUMBER=$(echo "$PR_JSON" | jq -r '.number')
-          # Try --auto first (enables auto-merge when CI is pending/required)
-          # If PR is already in clean or unstable status, --auto cannot be enabled
-          # and required checks have passed, so fall back to direct merge.
-          if OUTPUT=$(gh pr merge "$PR_NUMBER" --squash --auto -R "${{ github.repository }}" 2>&1); then
-            echo "$OUTPUT"
-            echo "Auto-merge enabled successfully"
-          elif echo "$OUTPUT" | grep -Eq "(clean|unstable) status"; then
-            echo "$OUTPUT"
-            echo "PR is ready to merge, merging directly"
-            gh pr merge "$PR_NUMBER" --squash -R "${{ github.repository }}"
-          else
-            echo "$OUTPUT"
-            echo "Auto-merge failed with unexpected error"
+          PR_STATE=$(gh pr view "$PR_NUMBER" --json state --jq .state -R "${{ github.repository }}")
+          if [[ "$PR_STATE" == "CLOSED" ]]; then
+            echo "Release PR was closed without being merged"
             exit 1
+          fi
+
+          if [[ "$PR_STATE" != "MERGED" ]]; then
+            # Try --auto first (enables auto-merge when CI is pending/required)
+            # If PR is already in clean or unstable status, --auto cannot be enabled
+            # and required checks have passed, so fall back to direct merge.
+            if OUTPUT=$(gh pr merge "$PR_NUMBER" --squash --auto -R "${{ github.repository }}" 2>&1); then
+              echo "$OUTPUT"
+              echo "Auto-merge enabled successfully"
+            elif echo "$OUTPUT" | grep -Eq "(clean|unstable) status"; then
+              echo "$OUTPUT"
+              echo "PR is ready to merge, merging directly"
+              gh pr merge "$PR_NUMBER" --squash -R "${{ github.repository }}"
+            else
+              echo "$OUTPUT"
+              echo "Auto-merge failed with unexpected error"
+              exit 1
+            fi
+          else
+            echo "Release PR is already merged"
           fi
 
           # Keep the merge inside the serialized job so the next run cannot
@@ -341,7 +446,50 @@ jobs:
           for ((attempt = 1; attempt <= 90; attempt++)); do
             PR_STATE=$(gh pr view "$PR_NUMBER" --json state --jq .state -R "${{ github.repository }}")
             if [[ "$PR_STATE" == "MERGED" ]]; then
-              echo "Release PR merged successfully"
+              RELEASE_SHA=$(gh pr view "$PR_NUMBER" --json mergeCommit --jq '.mergeCommit.oid // empty' -R "${{ github.repository }}")
+              if [[ -z "$RELEASE_SHA" ]]; then
+                echo "::error::Merged release PR $PR_NUMBER has no merge commit"
+                exit 1
+              fi
+
+              MANIFEST_CONTENT=$(gh api \
+                "repos/${{ github.repository }}/contents/.release-please-manifest.json?ref=$RELEASE_SHA" \
+                --jq .content)
+              RELEASE_VERSION=$(echo "$MANIFEST_CONTENT" | base64 --decode | jq -r '."."')
+              if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+                echo "::error::Invalid release version '$RELEASE_VERSION' in manifest at $RELEASE_SHA"
+                exit 1
+              fi
+
+              RELEASE_TAG="v$RELEASE_VERSION"
+              TAG_REFS=$(gh api \
+                "repos/${{ github.repository }}/git/matching-refs/tags/$RELEASE_TAG")
+              EXISTING_TAG_OBJECT=$(echo "$TAG_REFS" | jq -c \
+                --arg ref "refs/tags/$RELEASE_TAG" \
+                '[.[] | select(.ref == $ref) | .object] | first // empty')
+              if [[ -n "$EXISTING_TAG_OBJECT" ]]; then
+                EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.type')
+                EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.sha')
+                while [[ "$EXISTING_TAG_TYPE" == "tag" ]]; do
+                  EXISTING_TAG_OBJECT=$(gh api \
+                    "repos/${{ github.repository }}/git/tags/$EXISTING_TAG_SHA")
+                  EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.type')
+                  EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.sha')
+                done
+
+                if [[ "$EXISTING_TAG_TYPE" != "commit" || "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
+                  echo "::error::Tag $RELEASE_TAG resolves to $EXISTING_TAG_TYPE $EXISTING_TAG_SHA instead of merged release commit $RELEASE_SHA"
+                  exit 1
+                fi
+                echo "Tag $RELEASE_TAG already points to merged release commit $RELEASE_SHA"
+              else
+                gh api -X POST "repos/${{ github.repository }}/git/refs" \
+                  -f "ref=refs/tags/$RELEASE_TAG" \
+                  -f "sha=$RELEASE_SHA" >/dev/null
+                echo "Created tag $RELEASE_TAG on merged release commit $RELEASE_SHA"
+              fi
+
+              echo "Release PR merged and tag $RELEASE_TAG is available"
               exit 0
             fi
             if [[ "$PR_STATE" == "CLOSED" ]]; then
