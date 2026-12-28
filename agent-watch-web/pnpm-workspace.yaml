@@ -16,3 +16,7 @@ minimumReleaseAgeExclude:
   - '@fohte/*'
   # Renovate security update: vite@8.3.3
   - vite@8.3.3
+
+# Remove once stable @vitest/browser fixes stale WebSocket waiters: https://github.com/vitest-dev/vitest/pull/12304
+patchedDependencies:
+  '@vitest/browser@5.1.2': patches/@vitest__browser@5.1.2.patch
