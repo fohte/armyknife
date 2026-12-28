@@ -100,7 +100,7 @@ export const Repositories: Story = {
 }
 
 export const UnopenedStarredReply: Story = {
-  name: 'An unopened reply lights its starred row in both lists',
+  name: 'An unopened reply has a bold title in both lists',
   args: {
     sessions: sessions.map((item) =>
       item.id === 'pump' ? { ...item, isToday: true } : item,

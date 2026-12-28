@@ -41,10 +41,6 @@
   font-weight: 700;
 }
 
-.nav-row.is-replied {
-  background: #3a3212;
-}
-
 .nav-row.is-open {
   background: var(--aw-bg-pressed);
 }
