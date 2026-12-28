@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1306](https://github.com/fohte/armyknife/compare/v0.1.1305...v0.1.1306) (2026-12-28)
+
+
+### Features
+
+* **watch-web:** toast Starred session replies ([#3372](https://github.com/fohte/armyknife/issues/3372)) ([69b9820](https://github.com/fohte/armyknife/commit/69b982079aadbd23a858410258b98a431432e050))
+
 ## [0.1.1305](https://github.com/fohte/armyknife/compare/v0.1.1304...v0.1.1305) (2026-12-27)
 
 
