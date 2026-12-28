@@ -33,8 +33,8 @@ jobs:
       actions: read
       id-token: write
     outputs:
-      release_created: ${{ steps.publish-release.outputs.release_created || steps.release.outputs.release_created }}
-      tag_name: ${{ steps.publish-release.outputs.tag_name || steps.release.outputs.tag_name }}
+      release_created: ${{ steps.publish-release.outputs.release_created || 'false' }}
+      tag_name: ${{ steps.publish-release.outputs.tag_name }}
     steps:
       - name: Verify Test job succeeded
         id: test
@@ -110,45 +110,40 @@ jobs:
           PR_NUMBER: ${{ steps.release-commit.outputs.release_pr_number }}
           RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          MANIFEST_CONTENT=$(gh api \
-            "repos/$GITHUB_REPOSITORY/contents/.release-please-manifest.json?ref=$RELEASE_SHA" \
-            --jq .content)
-          RELEASE_VERSION=$(echo "$MANIFEST_CONTENT" | base64 --decode | jq -r '."."')
-          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid release version '$RELEASE_VERSION' in manifest at $RELEASE_SHA"
-            exit 1
-          fi
+          TAG_HELPER="$RUNNER_TEMP/ensure-release-tag.sh"
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/scripts/ensure-release-tag.sh?ref=$GITHUB_SHA" \
+            > "$TAG_HELPER"
+          RELEASE_TAG=$(bash "$TAG_HELPER" "$RELEASE_SHA")
 
-          RELEASE_TAG="v$RELEASE_VERSION"
-          TAG_REFS=$(gh api \
-            "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG")
-          EXISTING_TAG_OBJECT=$(echo "$TAG_REFS" | jq -c \
-            --arg ref "refs/tags/$RELEASE_TAG" \
-            '[.[] | select(.ref == $ref) | .object] | first // empty')
-          if [[ -n "$EXISTING_TAG_OBJECT" ]]; then
-            EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.type')
-            EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.sha')
-            while [[ "$EXISTING_TAG_TYPE" == "tag" ]]; do
-              EXISTING_TAG_OBJECT=$(gh api \
-                "repos/$GITHUB_REPOSITORY/git/tags/$EXISTING_TAG_SHA")
-              EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.type')
-              EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.sha')
+          EXPECTED_RELEASE_ASSETS=(
+            "armyknife-aarch64-apple-darwin.tar.gz"
+            "armyknife-x86_64-unknown-linux-gnu.tar.gz"
+            "armyknife-aarch64-unknown-linux-gnu.tar.gz"
+          )
+          RELEASE_CREATED=true
+          if RELEASE_JSON=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG"); then
+            RELEASE_CREATED=false
+            for ASSET_NAME in "${EXPECTED_RELEASE_ASSETS[@]}"; do
+              if ! echo "$RELEASE_JSON" | jq -e --arg name "$ASSET_NAME" \
+                'any(.assets[]?; .name == $name)' >/dev/null; then
+                RELEASE_CREATED=true
+              fi
             done
 
-            if [[ "$EXISTING_TAG_TYPE" != "commit" || "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
-              echo "::error::Tag $RELEASE_TAG resolves to $EXISTING_TAG_TYPE $EXISTING_TAG_SHA instead of release commit $RELEASE_SHA"
-              exit 1
+            if [[ "$RELEASE_CREATED" == "true" ]]; then
+              # The build matrix uploads every target, so partial assets would collide with retries.
+              for ASSET_NAME in "${EXPECTED_RELEASE_ASSETS[@]}"; do
+                ASSET_ID=$(echo "$RELEASE_JSON" | jq -r \
+                  --arg name "$ASSET_NAME" '.assets[]? | select(.name == $name) | .id')
+                if [[ -n "$ASSET_ID" ]]; then
+                  gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID" >/dev/null
+                fi
+              done
+              echo "Cleared partial build assets from existing release $RELEASE_TAG for retry"
+            else
+              echo "GitHub release $RELEASE_TAG already has all build assets"
             fi
-            echo "Tag $RELEASE_TAG already points to release commit $RELEASE_SHA"
-          else
-            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
-              -f "ref=refs/tags/$RELEASE_TAG" \
-              -f "sha=$RELEASE_SHA" >/dev/null
-            echo "Created tag $RELEASE_TAG on release commit $RELEASE_SHA"
-          fi
-
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "GitHub release $RELEASE_TAG already exists"
           else
             CHANGELOG=$(gh api \
               -H 'Accept: application/vnd.github.raw+json' \
@@ -190,7 +185,7 @@ jobs:
               --remove-label "autorelease: pending"
           fi
 
-          echo "release_created=true" >> "$GITHUB_OUTPUT"
+          echo "release_created=$RELEASE_CREATED" >> "$GITHUB_OUTPUT"
           echo "tag_name=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "Published release $RELEASE_TAG and marked release PR $PR_NUMBER as tagged"
 
@@ -214,6 +209,7 @@ jobs:
             --label "autorelease: pending" \
             --limit 100 \
             --json number,mergeCommit)
+          TAG_HELPER=""
 
           while IFS= read -r PR; do
             PR_NUMBER=$(echo "$PR" | jq -r '.number')
@@ -269,42 +265,14 @@ jobs:
             fi
 
             # Preserve the failed version as a changelog boundary without publishing it as a release.
-            MANIFEST_CONTENT=$(gh api \
-              "repos/$GITHUB_REPOSITORY/contents/.release-please-manifest.json?ref=$RELEASE_SHA" \
-              --jq .content)
-            RELEASE_VERSION=$(echo "$MANIFEST_CONTENT" | base64 --decode | jq -r '."."')
-            if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
-              echo "::error::Invalid release version '$RELEASE_VERSION' in manifest at $RELEASE_SHA"
-              exit 1
+            if [[ -z "$TAG_HELPER" ]]; then
+              TAG_HELPER="$RUNNER_TEMP/ensure-release-tag.sh"
+              gh api -H 'Accept: application/vnd.github.raw+json' \
+                "repos/$GITHUB_REPOSITORY/contents/.github/scripts/ensure-release-tag.sh?ref=$GITHUB_SHA" \
+                > "$TAG_HELPER"
             fi
-
-            RELEASE_TAG="v$RELEASE_VERSION"
-            TAG_REFS=$(gh api \
-              "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG")
-            EXISTING_TAG_OBJECT=$(echo "$TAG_REFS" | jq -c \
-              --arg ref "refs/tags/$RELEASE_TAG" \
-              '[.[] | select(.ref == $ref) | .object] | first // empty')
-            if [[ -n "$EXISTING_TAG_OBJECT" ]]; then
-              EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.type')
-              EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.sha')
-              while [[ "$EXISTING_TAG_TYPE" == "tag" ]]; do
-                EXISTING_TAG_OBJECT=$(gh api \
-                  "repos/$GITHUB_REPOSITORY/git/tags/$EXISTING_TAG_SHA")
-                EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.type')
-                EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.sha')
-              done
-
-              if [[ "$EXISTING_TAG_TYPE" != "commit" || "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
-                echo "::error::Tag $RELEASE_TAG resolves to $EXISTING_TAG_TYPE $EXISTING_TAG_SHA instead of failed release commit $RELEASE_SHA"
-                exit 1
-              fi
-              echo "Tag $RELEASE_TAG already points to failed release commit $RELEASE_SHA"
-            else
-              gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
-                -f "ref=refs/tags/$RELEASE_TAG" \
-                -f "sha=$RELEASE_SHA" >/dev/null
-              echo "Created tag $RELEASE_TAG on failed release commit $RELEASE_SHA without creating a GitHub release"
-            fi
+            RELEASE_TAG=$(bash "$TAG_HELPER" "$RELEASE_SHA")
+            echo "Ensured tag $RELEASE_TAG for failed release commit $RELEASE_SHA without creating a GitHub release"
 
             gh pr edit "$PR_NUMBER" \
               --repo "$GITHUB_REPOSITORY" \
@@ -374,7 +342,7 @@ jobs:
           token: ${{ steps.octo-sts.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-          # HEAD may contain a merged release PR whose own Test has not passed yet.
+          # The dedicated step publishes the tested tag; release-please's target_commitish can require workflow write access.
           skip-github-release: true
           # Runs for later commits skip while a release is pending, so the release commit run
           # also opens the PR when HEAD has moved past that commit and passed Test.
@@ -452,42 +420,12 @@ jobs:
                 exit 1
               fi
 
-              MANIFEST_CONTENT=$(gh api \
-                "repos/${{ github.repository }}/contents/.release-please-manifest.json?ref=$RELEASE_SHA" \
-                --jq .content)
-              RELEASE_VERSION=$(echo "$MANIFEST_CONTENT" | base64 --decode | jq -r '."."')
-              if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
-                echo "::error::Invalid release version '$RELEASE_VERSION' in manifest at $RELEASE_SHA"
-                exit 1
-              fi
-
-              RELEASE_TAG="v$RELEASE_VERSION"
-              TAG_REFS=$(gh api \
-                "repos/${{ github.repository }}/git/matching-refs/tags/$RELEASE_TAG")
-              EXISTING_TAG_OBJECT=$(echo "$TAG_REFS" | jq -c \
-                --arg ref "refs/tags/$RELEASE_TAG" \
-                '[.[] | select(.ref == $ref) | .object] | first // empty')
-              if [[ -n "$EXISTING_TAG_OBJECT" ]]; then
-                EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.type')
-                EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.sha')
-                while [[ "$EXISTING_TAG_TYPE" == "tag" ]]; do
-                  EXISTING_TAG_OBJECT=$(gh api \
-                    "repos/${{ github.repository }}/git/tags/$EXISTING_TAG_SHA")
-                  EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.type')
-                  EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.sha')
-                done
-
-                if [[ "$EXISTING_TAG_TYPE" != "commit" || "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
-                  echo "::error::Tag $RELEASE_TAG resolves to $EXISTING_TAG_TYPE $EXISTING_TAG_SHA instead of merged release commit $RELEASE_SHA"
-                  exit 1
-                fi
-                echo "Tag $RELEASE_TAG already points to merged release commit $RELEASE_SHA"
-              else
-                gh api -X POST "repos/${{ github.repository }}/git/refs" \
-                  -f "ref=refs/tags/$RELEASE_TAG" \
-                  -f "sha=$RELEASE_SHA" >/dev/null
-                echo "Created tag $RELEASE_TAG on merged release commit $RELEASE_SHA"
-              fi
+              # Create the tag before the branch advances so later release creation can omit target_commitish.
+              TAG_HELPER="$RUNNER_TEMP/ensure-release-tag.sh"
+              gh api -H 'Accept: application/vnd.github.raw+json' \
+                "repos/${{ github.repository }}/contents/.github/scripts/ensure-release-tag.sh?ref=$GITHUB_SHA" \
+                > "$TAG_HELPER"
+              RELEASE_TAG=$(bash "$TAG_HELPER" "$RELEASE_SHA")
 
               echo "Release PR merged and tag $RELEASE_TAG is available"
               exit 0
