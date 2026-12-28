@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1308](https://github.com/fohte/armyknife/compare/v0.1.1307...v0.1.1308) (2026-12-28)
+
+
+### Dependencies
+
+* update dependency playwright to v1.66.1 ([#3380](https://github.com/fohte/armyknife/issues/3380)) ([fc6d77e](https://github.com/fohte/armyknife/commit/fc6d77e39e4e0c5b7fa3799373e22eabb7ca24ff))
+
 ## [0.1.1307](https://github.com/fohte/armyknife/compare/v0.1.1306...v0.1.1307) (2026-12-28)
 
 
