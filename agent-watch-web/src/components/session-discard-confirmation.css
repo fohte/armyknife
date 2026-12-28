@@ -200,7 +200,6 @@
 }
 
 .session-discard-confirmation .confirm-dialog-actions button {
-  min-height: 26px;
   padding: 0 12px;
   font-size: 12px;
 }
@@ -270,8 +269,7 @@
   }
 
   .session-discard-confirmation--mobile
-    .session-discard-confirmation__show-more,
-  .session-discard-confirmation--mobile .confirm-dialog-actions button {
+    .session-discard-confirmation__show-more {
     min-height: 44px;
   }
 

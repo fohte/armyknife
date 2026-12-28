@@ -25,7 +25,6 @@
 }
 
 .vibe-panel .confirm-dialog-actions button {
-  min-height: 26px;
   padding: 0 10px;
   border-color: var(--aw-border);
   border-radius: 0;
