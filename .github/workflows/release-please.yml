@@ -119,12 +119,16 @@ jobs:
           RELEASE_CREATED=true
           if RELEASE_JSON=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG"); then
             RELEASE_CREATED=false
+            # Rebuild only when there are no assets: the matrix uploads every target without --clobber,
+            # so a rebuild would collide with any asset already uploaded.
             RELEASE_ASSET_COUNT=$(echo "$RELEASE_JSON" | jq '[.assets[]?] | length')
             if [[ "$RELEASE_ASSET_COUNT" == "0" ]]; then
               RELEASE_CREATED=true
               echo "GitHub release $RELEASE_TAG has no build assets"
             else
-              echo "GitHub release $RELEASE_TAG already has build assets"
+              RELEASE_ASSET_NAMES=$(echo "$RELEASE_JSON" | jq -r '[.assets[]?.name] | join(", ")')
+              echo "GitHub release $RELEASE_TAG already has $RELEASE_ASSET_COUNT build asset(s): $RELEASE_ASSET_NAMES"
+              echo "Re-run failed build jobs to upload any missing targets"
             fi
           else
             CHANGELOG=$(gh api \
