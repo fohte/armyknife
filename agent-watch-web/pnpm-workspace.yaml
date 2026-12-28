@@ -17,6 +17,6 @@ minimumReleaseAgeExclude:
   # Renovate security update: vite@8.3.3
   - vite@8.3.3
 
-# Remove when upgrading to a stable Vitest release that includes the reconnect fix.
+# Remove once stable @vitest/browser fixes stale WebSocket waiters: https://github.com/vitest-dev/vitest/pull/12304
 patchedDependencies:
   '@vitest/browser@5.1.2': patches/@vitest__browser@5.1.2.patch
