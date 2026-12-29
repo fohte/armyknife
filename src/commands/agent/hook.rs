@@ -1274,7 +1274,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
             session_lock.complete_latest_model_update()?;
         }
         if should_skip_time_only_tool_use_save(event, saved_session.as_ref(), &session, now) {
-            session_lock.save_without_session_write(&session)?;
+            session_lock.commit_without_session_write()?;
         } else {
             session_lock.save(&session)?;
         }
@@ -4188,124 +4188,76 @@ mod tests {
         );
     }
 
+    #[derive(Debug, Clone, Copy)]
+    struct HookSaveCase {
+        event: HookEvent,
+        age_seconds: i64,
+        tool_name: Option<&'static str>,
+        expected_revision_delta: i64,
+        expected_timestamp_advanced: bool,
+    }
+
     #[rstest]
-    #[case::pre_tool_use(HookEvent::PreToolUse)]
-    #[case::post_tool_use(HookEvent::PostToolUse)]
-    fn time_only_tool_hooks_do_not_advance_revision_within_threshold(#[case] event: HookEvent) {
-        let temp_dir = tempfile::TempDir::new().expect("session directory should be created");
-        let sessions_dir = temp_dir.path();
-        let saved_at = Utc::now() - TimeDelta::seconds(10);
-        save_test_session(sessions_dir, "time-only-session", |session| {
+    #[case::pre_tool_use_recent(HookSaveCase {
+        event: HookEvent::PreToolUse,
+        age_seconds: 10,
+        tool_name: None,
+        expected_revision_delta: 0,
+        expected_timestamp_advanced: false,
+    })]
+    #[case::post_tool_use_recent(HookSaveCase {
+        event: HookEvent::PostToolUse,
+        age_seconds: 10,
+        tool_name: None,
+        expected_revision_delta: 0,
+        expected_timestamp_advanced: false,
+    })]
+    #[case::pre_tool_use_stale(HookSaveCase {
+        event: HookEvent::PreToolUse,
+        age_seconds: 31,
+        tool_name: None,
+        expected_revision_delta: 1,
+        expected_timestamp_advanced: true,
+    })]
+    #[case::post_tool_use_stale(HookSaveCase {
+        event: HookEvent::PostToolUse,
+        age_seconds: 31,
+        tool_name: None,
+        expected_revision_delta: 1,
+        expected_timestamp_advanced: true,
+    })]
+    #[case::tool_state_changed(HookSaveCase {
+        event: HookEvent::PreToolUse,
+        age_seconds: 10,
+        tool_name: Some("FictionalTool"),
+        expected_revision_delta: 1,
+        expected_timestamp_advanced: true,
+    })]
+    #[case::non_tool_event(HookSaveCase {
+        event: HookEvent::Notification,
+        age_seconds: 10,
+        tool_name: None,
+        expected_revision_delta: 1,
+        expected_timestamp_advanced: true,
+    })]
+    fn hook_saves_session_updates_according_to_event_and_age(
+        #[case] case: HookSaveCase,
+        hook_status_sessions_dir: tempfile::TempDir,
+    ) {
+        let session_id = "fixture-session";
+        let sessions_dir = hook_status_sessions_dir.path();
+        let saved_at = Utc::now() - TimeDelta::seconds(case.age_seconds);
+        save_test_session(sessions_dir, session_id, |session| {
             session.updated_at = saved_at;
         });
         let revision_before = store::session_store_revision_from(sessions_dir)
             .expect("session store revision should load");
+        let mut input = create_test_input_with_session_and_source(session_id, None, None);
+        input.tool_name = case.tool_name.map(str::to_owned);
 
         process_hook_event_without_instruction(
-            event,
-            create_test_input_with_session_and_source("time-only-session", None, None),
-            sessions_dir,
-            &SideEffects::none(),
-        )
-        .expect("tool hook should succeed");
-
-        let revision_after = store::session_store_revision_from(sessions_dir)
-            .expect("session store revision should load");
-        let updated_at_after = store::load_session_from(sessions_dir, "time-only-session")
-            .expect("session should load")
-            .expect("session should exist")
-            .updated_at;
-
-        assert_eq!(
-            (revision_after, updated_at_after),
-            (revision_before, saved_at)
-        );
-    }
-
-    #[rstest]
-    #[case::pre_tool_use(HookEvent::PreToolUse)]
-    #[case::post_tool_use(HookEvent::PostToolUse)]
-    fn time_only_tool_hooks_advance_revision_after_threshold(#[case] event: HookEvent) {
-        let temp_dir = tempfile::TempDir::new().expect("session directory should be created");
-        let sessions_dir = temp_dir.path();
-        let saved_at = Utc::now() - TimeDelta::seconds(31);
-        save_test_session(sessions_dir, "stale-session", |session| {
-            session.updated_at = saved_at;
-        });
-        let revision_before = store::session_store_revision_from(sessions_dir)
-            .expect("session store revision should load");
-
-        process_hook_event_without_instruction(
-            event,
-            create_test_input_with_session_and_source("stale-session", None, None),
-            sessions_dir,
-            &SideEffects::none(),
-        )
-        .expect("tool hook should succeed");
-
-        let revision_after = store::session_store_revision_from(sessions_dir)
-            .expect("session store revision should load");
-        let updated_at_after = store::load_session_from(sessions_dir, "stale-session")
-            .expect("session should load")
-            .expect("session should exist")
-            .updated_at;
-
-        assert_eq!(
-            (
-                revision_after - revision_before,
-                updated_at_after > saved_at
-            ),
-            (1, true)
-        );
-    }
-
-    #[test]
-    fn tool_hook_saves_other_session_changes_within_threshold() {
-        let temp_dir = tempfile::TempDir::new().expect("session directory should be created");
-        let sessions_dir = temp_dir.path();
-        save_test_session(sessions_dir, "changed-session", |session| {
-            session.updated_at = Utc::now() - TimeDelta::seconds(10);
-        });
-        let revision_before = store::session_store_revision_from(sessions_dir)
-            .expect("session store revision should load");
-        let mut input = create_test_input_with_session_and_source("changed-session", None, None);
-        input.tool_name = Some("FictionalTool".to_string());
-
-        process_hook_event_without_instruction(
-            HookEvent::PreToolUse,
+            case.event,
             input,
-            sessions_dir,
-            &SideEffects::none(),
-        )
-        .expect("tool hook should succeed");
-
-        let revision_after = store::session_store_revision_from(sessions_dir)
-            .expect("session store revision should load");
-        let current_tool_name = store::load_session_from(sessions_dir, "changed-session")
-            .expect("session should load")
-            .expect("session should exist")
-            .current_tool_name;
-
-        assert_eq!(
-            (revision_after - revision_before, current_tool_name),
-            (1, Some("FictionalTool".to_string()))
-        );
-    }
-
-    #[test]
-    fn non_tool_event_saves_timestamp_only_session_within_threshold() {
-        let temp_dir = tempfile::TempDir::new().expect("session directory should be created");
-        let sessions_dir = temp_dir.path();
-        let saved_at = Utc::now() - TimeDelta::seconds(10);
-        save_test_session(sessions_dir, "lifecycle-session", |session| {
-            session.updated_at = saved_at;
-        });
-        let revision_before = store::session_store_revision_from(sessions_dir)
-            .expect("session store revision should load");
-
-        process_hook_event_without_instruction(
-            HookEvent::Notification,
-            create_test_input_with_session_and_source("lifecycle-session", None, None),
             sessions_dir,
             &SideEffects::none(),
         )
@@ -4313,7 +4265,7 @@ mod tests {
 
         let revision_after = store::session_store_revision_from(sessions_dir)
             .expect("session store revision should load");
-        let updated_at_after = store::load_session_from(sessions_dir, "lifecycle-session")
+        let updated_at_after = store::load_session_from(sessions_dir, session_id)
             .expect("session should load")
             .expect("session should exist")
             .updated_at;
@@ -4321,9 +4273,12 @@ mod tests {
         assert_eq!(
             (
                 revision_after - revision_before,
-                updated_at_after > saved_at
+                updated_at_after > saved_at,
             ),
-            (1, true)
+            (
+                case.expected_revision_delta,
+                case.expected_timestamp_advanced,
+            )
         );
     }
 

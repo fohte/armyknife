@@ -391,24 +391,23 @@ impl SessionLock {
     }
 
     pub(crate) fn save(&self, session: &Session) -> Result<()> {
-        self.save_with_session_write(session, true)
-    }
-
-    pub(crate) fn save_without_session_write(&self, session: &Session) -> Result<()> {
-        self.save_with_session_write(session, false)
-    }
-
-    fn save_with_session_write(&self, session: &Session, write_session_row: bool) -> Result<()> {
         ensure!(
             session.session_id == self.session_id,
             "session ID cannot change while its store lock is held"
         );
         self.ensure_transaction()?;
-        if write_session_row {
-            write_session(&self.connection, session)?;
-        }
+        write_session(&self.connection, session)?;
+        self.commit_pending_state(true)
+    }
+
+    pub(crate) fn commit_without_session_write(&self) -> Result<()> {
+        self.ensure_transaction()?;
+        self.commit_pending_state(false)
+    }
+
+    fn commit_pending_state(&self, session_row_written: bool) -> Result<()> {
         let compacting_changed = self.apply_pending_watch_web_compacting()?;
-        if !write_session_row && compacting_changed {
+        if !session_row_written && compacting_changed {
             bump_session_revision(&self.connection, &self.session_id)?;
         }
         self.connection.execute_batch("COMMIT")?;
