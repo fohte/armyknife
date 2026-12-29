@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::{DateTime, TimeZone, Utc};
@@ -61,6 +62,11 @@ fn at(hour: u32) -> DateTime<Utc> {
 
 fn save_wait(sessions_dir: &Path, target: &str) {
     save_session_wait(sessions_dir, "fixture-session", target, Some(at(0)), &[]);
+}
+
+async fn poll_from(sessions_dir: &Path, enrichment: &SessionEnrichmentCache) -> Option<bool> {
+    let read_store = store::WatchWebReadStore::open(sessions_dir);
+    poll(&read_store, enrichment).await
 }
 
 fn save_session_wait(
@@ -152,7 +158,7 @@ async fn poll_counts_changes_requested_after_the_wait_was_registered(
         Arc::default(),
     );
 
-    poll(sessions_dir.path(), &enrichment).await;
+    poll_from(sessions_dir.path(), &enrichment).await;
 
     assert_eq!(
         enrichment.approvals(),
@@ -287,7 +293,7 @@ async fn poll_records_the_state_of_a_waited_approval(
     save_wait(sessions_dir.path(), TARGET);
     let enrichment = enrichment(answer, Arc::default());
 
-    let settled = poll(sessions_dir.path(), &enrichment).await;
+    let settled = poll_from(sessions_dir.path(), &enrichment).await;
 
     assert_eq!(
         (settled, enrichment.approvals()),
@@ -313,7 +319,7 @@ async fn poll_keeps_the_known_title_when_the_lookup_fails(sessions_dir: TempDir)
     );
     enrichment.seed_approvals("sample-task", vec![known.clone()]);
 
-    poll(sessions_dir.path(), &enrichment).await;
+    poll_from(sessions_dir.path(), &enrichment).await;
 
     assert_eq!(
         enrichment.approvals(),
@@ -349,7 +355,7 @@ async fn poll_ignores_the_wait_of_a_closed_session(sessions_dir: TempDir) {
     let calls = Arc::new(AtomicUsize::new(0));
     let enrichment = enrichment(Some(approved_pull_request()), calls.clone());
 
-    let settled = poll(sessions_dir.path(), &enrichment).await;
+    let settled = poll_from(sessions_dir.path(), &enrichment).await;
 
     assert_eq!((settled, calls.load(Ordering::SeqCst)), (None, 0));
 }
@@ -368,7 +374,7 @@ async fn an_idle_poller_finds_a_wait_added_later(
     let store_events = store_watched.then_some(store_events);
     let (_shutdown_sender, shutdown) = watch::channel(false);
     let poller = tokio::spawn(run_poller(
-        sessions_dir.path().to_owned(),
+        store::WatchWebReadStore::open(sessions_dir.path()),
         enrichment(Some(approved_pull_request()), Arc::default()),
         wakeup,
         receiver,
@@ -411,7 +417,7 @@ async fn poll_asks_about_a_merge_wait_only_on_the_sessions_own_pull_request(
     let calls = Arc::new(AtomicUsize::new(0));
     let enrichment = enrichment(Some(changes_requested_pull_request(at(2))), calls.clone());
 
-    let actual = poll(sessions_dir.path(), &enrichment).await;
+    let actual = poll_from(sessions_dir.path(), &enrichment).await;
 
     // What the until-done worker reads to end the wait.
     let states = (lookups > 0)

@@ -64,6 +64,7 @@ async fn process_with(
 ) -> anyhow::Result<bool> {
     super::super::restart_when_idle::process_pending(
         sessions_dir(context),
+        store::WatchWebReadStore::open(&sessions_dir(context)),
         context.runtime.clone(),
         resume_pending.clone(),
         session_action_locks,

@@ -51,16 +51,18 @@ pub(super) async fn load_state_or_default<S: super::SessionSource>(
     }
 }
 
-pub(super) async fn load_state(session_ids: &[String]) -> Result<UntilDoneState> {
-    let sessions_dir = store::sessions_dir()?;
+pub(super) async fn load_state(
+    read_store: store::WatchWebReadStore,
+    session_ids: &[String],
+) -> Result<UntilDoneState> {
     let session_ids = session_ids.to_vec();
     tokio::task::spawn_blocking(move || {
-        let results = store::watch_web_latest_until_done_results_from(&sessions_dir, &session_ids)?;
+        let results = read_store.watch_web_latest_until_done_results(&session_ids)?;
         let results = results.into_iter().collect();
-        let needs_action =
-            store::watch_web_until_done_needs_action_from(&sessions_dir, &session_ids)?
-                .into_iter()
-                .collect();
+        let needs_action = read_store
+            .watch_web_until_done_needs_action(&session_ids)?
+            .into_iter()
+            .collect();
         Ok(UntilDoneState {
             results,
             needs_action,

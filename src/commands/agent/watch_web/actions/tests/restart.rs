@@ -61,6 +61,7 @@ fn set_pending_restart(context: &ActionContext, pending: bool) {
 async fn process_pending_restart(context: &ActionContext) -> anyhow::Result<()> {
     super::super::restart_when_idle::process_pending(
         context.temp_dir.path().join("sessions"),
+        store::WatchWebReadStore::open(&context.temp_dir.path().join("sessions")),
         context.runtime.clone(),
         super::super::resume::PendingSessionResumes::new(context.resume_updates.clone()),
         context.session_action_locks.clone(),

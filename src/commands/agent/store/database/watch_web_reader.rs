@@ -109,6 +109,31 @@ impl WatchWebReadStore {
         })
     }
 
+    pub(crate) fn pending_watch_web_restart_when_idle_session_ids(&self) -> Result<Vec<String>> {
+        self.connection
+            .with(super::web_state::pending_watch_web_restart_when_idle_session_ids_from_connection)
+    }
+
+    pub(crate) fn pending_held_prompt_session_ids(&self) -> Result<Vec<String>> {
+        self.connection
+            .with(super::held_prompts::pending_session_ids_from_connection)
+    }
+
+    pub(crate) fn watch_web_restart_when_idle(&self, session_id: &str) -> Result<bool> {
+        self.connection.with(|connection| {
+            super::web_state::watch_web_restart_when_idle_from_connection(connection, session_id)
+        })
+    }
+
+    pub(crate) fn watch_web_queued_prompts_for_delivery(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<super::WatchWebQueuedPrompt>> {
+        self.connection.with(|connection| {
+            super::queued_prompts::query_queued_prompts(connection, session_id, false)
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn unanswered_agent_proposal_bodies(
         &self,
@@ -214,6 +239,31 @@ impl WatchWebReadStore {
     pub(crate) fn watch_web_until_done_waits(&self) -> Result<Vec<super::WatchWebUntilDoneWait>> {
         self.connection
             .with(super::until_done::watch_web_until_done_waits_from_connection)
+    }
+
+    pub(crate) fn watch_web_latest_until_done_results(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Vec<(String, super::WatchWebUntilDoneResult)>> {
+        self.connection.with(|connection| {
+            super::until_done::watch_web_until_done_results_with_latest_only_from_connection(
+                connection,
+                session_ids,
+                true,
+            )
+        })
+    }
+
+    pub(crate) fn watch_web_until_done_needs_action(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Vec<String>> {
+        self.connection.with(|connection| {
+            super::until_done::watch_web_until_done_needs_action_from_connection(
+                connection,
+                session_ids,
+            )
+        })
     }
 
     /// Includes cancelled messages: the conversation hides what the transcript keeps of them.

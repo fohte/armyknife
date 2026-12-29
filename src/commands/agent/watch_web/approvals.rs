@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
-use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -198,9 +197,13 @@ pub(super) fn in_request_order<T>(targets: &[String], approvals: Vec<T>, others:
 
 /// Refreshes what is known about the pull requests being waited for, and returns
 /// whether any wait on GitHub has settled, or `None` when there is none.
-async fn poll(sessions_dir: &Path, enrichment: &SessionEnrichmentCache) -> Option<bool> {
+async fn poll(
+    read_store: &store::WatchWebReadStore,
+    enrichment: &SessionEnrichmentCache,
+) -> Option<bool> {
     let seeds = enrichment.approval_seeds();
-    let Some((waits, waiting_sessions)) = super::until_done::load_waits(sessions_dir).await else {
+    let Some((waits, waiting_sessions)) = super::until_done::load_waits(read_store.clone()).await
+    else {
         // Not knowing is no reason to stop asking.
         return Some(false);
     };
@@ -275,7 +278,7 @@ async fn poll(sessions_dir: &Path, enrichment: &SessionEnrichmentCache) -> Optio
 /// poll that finds a settled target, not only the first: the until-done worker
 /// skips a wait whose tq metadata is stale, and nothing else would retry it.
 pub(super) async fn run_poller(
-    sessions_dir: std::path::PathBuf,
+    read_store: store::WatchWebReadStore,
     enrichment: SessionEnrichmentCache,
     wakeup: mpsc::Sender<()>,
     mut store_events: broadcast::Receiver<()>,
@@ -284,7 +287,7 @@ pub(super) async fn run_poller(
     // The channel is closed from the start when the store cannot be watched.
     let mut store_watched = true;
     while !*shutdown.borrow() {
-        let settled = poll(&sessions_dir, &enrichment).await;
+        let settled = poll(&read_store, &enrichment).await;
         if settled == Some(true) {
             let _ = wakeup.try_send(());
         }

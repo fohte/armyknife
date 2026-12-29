@@ -92,6 +92,7 @@ pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
 }
 
 pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
+    read_store: store::WatchWebReadStore,
     message_loaders: RouteLoaders,
     resume_pending: PendingSessionResumes,
     pull_request_cache: SessionEnrichmentCache,
@@ -101,6 +102,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
     restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Router {
     router_with_state(ActionState {
+        read_store,
         sessions_dir: None,
         attachment_dir: None,
         runtime: Arc::new(LiveActionRuntime),
@@ -266,6 +268,7 @@ fn router_with_state(state: ActionState) -> Router {
 
 #[derive(Clone)]
 struct ActionState {
+    read_store: store::WatchWebReadStore,
     sessions_dir: Option<PathBuf>,
     attachment_dir: Option<PathBuf>,
     runtime: Arc<dyn ActionRuntime>,
@@ -1055,6 +1058,7 @@ mod tests {
         ) -> Router {
             let (process_is_alive, current_peer_pid) = self.process_resolvers();
             router_with_state(ActionState {
+                read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
@@ -1088,6 +1092,7 @@ mod tests {
             let permission_denied_locks = PermissionDeniedLocks::default();
             let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
+                read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
@@ -1137,6 +1142,7 @@ mod tests {
             let repo_identity = self.repo_identity.clone();
             let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
+                read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),

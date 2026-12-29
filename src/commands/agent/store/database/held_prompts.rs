@@ -349,6 +349,12 @@ pub(crate) fn pending_session_ids(sessions_dir: &Path) -> Result<Vec<String>> {
         return Ok(Vec::new());
     }
     let connection = open_connection(sessions_dir)?;
+    pending_session_ids_from_connection(&connection)
+}
+
+pub(super) fn pending_session_ids_from_connection(
+    connection: &rusqlite::Connection,
+) -> Result<Vec<String>> {
     let mut statement = connection.prepare(
         "SELECT DISTINCT session_id FROM watch_web_queued_prompt
          WHERE hold_state IN ('held', 'delivering')",

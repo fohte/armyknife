@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, ErrorCode};
 
-pub(super) type ConnectionOpener = fn(&Path) -> Result<Connection>;
+pub(super) type ConnectionOpener = Arc<dyn Fn(&Path) -> Result<Connection> + Send + Sync>;
 
 #[derive(Clone)]
 pub(super) struct ConnectionSlot {
@@ -14,11 +14,14 @@ pub(super) struct ConnectionSlot {
 }
 
 impl ConnectionSlot {
-    pub(super) fn new(sessions_dir: &Path, open_connection: ConnectionOpener) -> Self {
+    pub(super) fn new(
+        sessions_dir: &Path,
+        open_connection: impl Fn(&Path) -> Result<Connection> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             sessions_dir: Arc::new(sessions_dir.to_path_buf()),
             connection: Arc::new(Mutex::new(None)),
-            open_connection,
+            open_connection: Arc::new(open_connection),
         }
     }
 
@@ -65,6 +68,8 @@ fn connection_must_be_reopened(error: &anyhow::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use anyhow::Result;
     use rstest::rstest;
@@ -112,6 +117,35 @@ mod tests {
             },
             None,
         )
+    }
+
+    #[test]
+    fn clones_reuse_one_opened_connection() {
+        let open_count = Arc::new(AtomicUsize::new(0));
+        let opener_count = Arc::clone(&open_count);
+        let slot = ConnectionSlot::new(Path::new("fixture"), move |path| {
+            opener_count.fetch_add(1, Ordering::SeqCst);
+            open_test_connection(path)
+        });
+        let cloned_slot = slot.clone();
+        slot.with(|connection| {
+            connection.execute_batch("CREATE TEMP TABLE connection_marker (id INTEGER)")?;
+            Ok(())
+        })
+        .expect("first read should open connection");
+        let marker_count = cloned_slot
+            .with(|connection| {
+                connection
+                    .query_row(
+                        "SELECT COUNT(*) FROM sqlite_temp_master WHERE name = 'connection_marker'",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .map_err(Into::into)
+            })
+            .expect("cloned slot should use the opened connection");
+
+        assert_eq!((marker_count, open_count.load(Ordering::SeqCst)), (1, 1));
     }
 
     #[rstest]

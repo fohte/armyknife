@@ -15,6 +15,10 @@ pub(crate) use completion::{
     watch_web_latest_until_done_results, watch_web_until_done_needs_action,
     watch_web_until_done_results,
 };
+pub(super) use completion::{
+    watch_web_until_done_needs_action_from_connection,
+    watch_web_until_done_results_with_latest_only_from_connection,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
