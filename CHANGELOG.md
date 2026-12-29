@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1314](https://github.com/fohte/armyknife/compare/v0.1.1313...v0.1.1314) (2026-12-29)
+
+
+### Features
+
+* **agent-watch-web:** show elapsed time and a typical duration estimate while compacting ([#3402](https://github.com/fohte/armyknife/issues/3402)) ([5a893c5](https://github.com/fohte/armyknife/commit/5a893c5170cadb5841d4ae22e36e633ed9c4ce74))
+
 ## [0.1.1313](https://github.com/fohte/armyknife/compare/v0.1.1312...v0.1.1313) (2026-12-29)
 
 
