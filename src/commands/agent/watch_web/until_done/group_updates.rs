@@ -202,7 +202,8 @@ mod tests {
             (
                 store::watch_web_until_done_results_from(sessions_dir.path(), &session_ids)
                     .expect("failure results should load"),
-                store::watch_web_until_done_needs_action_from(sessions_dir.path(), &session_ids)
+                store::WatchWebReadStore::open(sessions_dir.path())
+                    .watch_web_until_done_needs_action(&session_ids)
                     .expect("needs-action sessions should load"),
             ),
             (

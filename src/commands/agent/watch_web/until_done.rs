@@ -832,7 +832,8 @@ mod tests {
         sessions_dir: &Path,
         session_id: &str,
     ) -> Option<store::WatchWebUntilDoneResult> {
-        store::watch_web_latest_until_done_results_from(sessions_dir, &[session_id.to_owned()])
+        store::WatchWebReadStore::open(sessions_dir)
+            .watch_web_latest_until_done_results(&[session_id.to_owned()])
             .expect("until-done results should load")
             .into_iter()
             .next()
@@ -1254,11 +1255,9 @@ mod tests {
 
         let actual = (
             normalize_result_time(latest_result(temp_sessions_dir.path(), "sample-session")),
-            store::watch_web_until_done_needs_action_from(
-                temp_sessions_dir.path(),
-                &["sample-session".to_owned()],
-            )
-            .expect("needs-action sessions should load"),
+            store::WatchWebReadStore::open(temp_sessions_dir.path())
+                .watch_web_until_done_needs_action(&["sample-session".to_owned()])
+                .expect("needs-action sessions should load"),
             store::WatchWebReadStore::open(temp_sessions_dir.path())
                 .watch_web_until_done_waits()
                 .expect("waits should load"),

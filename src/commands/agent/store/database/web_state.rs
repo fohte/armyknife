@@ -749,11 +749,9 @@ mod tests {
         lock.save(&session).expect("session should save");
 
         assert_eq!(
-            crate::commands::agent::store::watch_web_until_done_needs_action_from(
-                dir,
-                std::slice::from_ref(&session.session_id),
-            )
-            .expect("needs-action state should load"),
+            crate::commands::agent::store::WatchWebReadStore::open(dir)
+                .watch_web_until_done_needs_action(std::slice::from_ref(&session.session_id))
+                .expect("needs-action state should load"),
             Vec::<String>::new(),
         );
     }

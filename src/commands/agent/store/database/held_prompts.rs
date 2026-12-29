@@ -343,15 +343,6 @@ pub(crate) fn mark_undelivered(sessions_dir: &Path, session_id: &str, id: i64) -
     Ok(())
 }
 
-/// Sessions with a message still to deliver or to settle.
-pub(crate) fn pending_session_ids(sessions_dir: &Path) -> Result<Vec<String>> {
-    if !sessions_dir.exists() {
-        return Ok(Vec::new());
-    }
-    let connection = open_connection(sessions_dir)?;
-    pending_session_ids_from_connection(&connection)
-}
-
 pub(super) fn pending_session_ids_from_connection(
     connection: &rusqlite::Connection,
 ) -> Result<Vec<String>> {

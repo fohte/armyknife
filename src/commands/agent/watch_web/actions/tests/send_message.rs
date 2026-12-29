@@ -187,11 +187,9 @@ async fn send_message_clears_until_done_wait_after_delivery(action_context: Acti
     assert_eq!(
         (
             response.status(),
-            store::watch_web_until_done_needs_action_from(
-                &sessions_dir,
-                &["sample-session".to_owned()],
-            )
-            .unwrap(),
+            store::WatchWebReadStore::open(&sessions_dir)
+                .watch_web_until_done_needs_action(&["sample-session".to_owned()])
+                .unwrap(),
             cleared_wait,
         ),
         (StatusCode::OK, Vec::new(), Some((None, None, None, None))),

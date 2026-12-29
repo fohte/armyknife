@@ -162,11 +162,9 @@ mod tests {
                 WatchWebReadStore::open(sessions_dir.path())
                     .watch_web_until_done_waits()
                     .expect("waits should load"),
-                watch_web_until_done_needs_action(
-                    sessions_dir.path(),
-                    std::slice::from_ref(&session.session_id),
-                )
-                .expect("needs-action state should load"),
+                WatchWebReadStore::open(sessions_dir.path())
+                    .watch_web_until_done_needs_action(std::slice::from_ref(&session.session_id,))
+                    .expect("needs-action state should load"),
             ),
             (Vec::new(), Vec::new()),
         );

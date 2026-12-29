@@ -56,6 +56,10 @@ pub(in crate::commands::agent::watch_web) fn spawn_restart_when_idle(
     ));
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the worker's event and execution dependencies explicit"
+)]
 async fn run(
     sessions_dir: PathBuf,
     read_store: store::WatchWebReadStore,
@@ -148,6 +152,10 @@ async fn process_all(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep action and retry dependencies explicit at the worker boundary"
+)]
 pub(in crate::commands::agent::watch_web) async fn process_pending(
     sessions_dir: PathBuf,
     read_store: store::WatchWebReadStore,
@@ -676,7 +684,9 @@ mod tests {
         worker.await.unwrap();
 
         assert_eq!(
-            held_prompts::pending_session_ids(&sessions_dir).unwrap(),
+            store::WatchWebReadStore::open(&sessions_dir)
+                .pending_held_prompt_session_ids()
+                .unwrap(),
             Vec::<String>::new(),
         );
     }

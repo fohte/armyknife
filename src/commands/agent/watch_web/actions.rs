@@ -91,6 +91,10 @@ pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
     Arc::new(LiveActionRuntime)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the restart worker dependencies explicit when building the router"
+)]
 pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
     read_store: store::WatchWebReadStore,
     message_loaders: RouteLoaders,
