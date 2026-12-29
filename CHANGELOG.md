@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1315](https://github.com/fohte/armyknife/compare/v0.1.1314...v0.1.1315) (2026-12-29)
+
+
+### Performance Improvements
+
+* **watch-web:** skip unchanged session reloads ([#3404](https://github.com/fohte/armyknife/issues/3404)) ([b751ba7](https://github.com/fohte/armyknife/commit/b751ba79d28d8adbd6a9e25803281a1708c177f4))
+
 ## [0.1.1314](https://github.com/fohte/armyknife/compare/v0.1.1313...v0.1.1314) (2026-12-29)
 
 
