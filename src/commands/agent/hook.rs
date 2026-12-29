@@ -32,7 +32,6 @@ use super::types::{
 use crate::infra::process::has_codex_exec_ancestor;
 use crate::infra::tmux;
 use crate::shared::cache;
-use crate::shared::config::Config;
 use crate::shared::env_var::{EnvVars, parse_ancestor_session_ids};
 use crate::shared::log::short_run_id;
 
@@ -4709,7 +4708,7 @@ mod tests {
         let TqArchiveContext {
             temp_dir,
             archived_calls,
-            mut side_effects,
+            side_effects,
             session_end_cards,
         } = tq_archive_context;
         let sessions_dir = temp_dir.path();

@@ -125,7 +125,8 @@ mod tests {
 
     #[tokio::test]
     async fn get_config_value_routes_escaped_unknown_paths_to_stderr() {
-        let config = Config::default();
+        let mut config = Config::default();
+        config.editor.editor_command = "sample-editor".to_string();
         let unknown_paths = vec!["editor.\u{1b}[2J".to_string()];
         let mut stderr = Vec::new();
         let mut stdout = Vec::new();
@@ -143,7 +144,7 @@ mod tests {
         assert_eq!(
             (stdout, stderr),
             (
-                b"nvim\n".to_vec(),
+                b"sample-editor\n".to_vec(),
                 b"Warning: ignoring unknown configuration keys: editor.\\u{1b}[2J\n".to_vec(),
             ),
         );
