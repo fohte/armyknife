@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1309](https://github.com/fohte/armyknife/compare/v0.1.1308...v0.1.1309) (2026-12-29)
+
+
+### Dependencies
+
+* update dependency @codemirror/view to v6.44.4 ([#3386](https://github.com/fohte/armyknife/issues/3386)) ([3b419a1](https://github.com/fohte/armyknife/commit/3b419a18f291cb6cef783976346c090439f0df3f))
+
 ## [0.1.1308](https://github.com/fohte/armyknife/compare/v0.1.1307...v0.1.1308) (2026-12-28)
 
 
