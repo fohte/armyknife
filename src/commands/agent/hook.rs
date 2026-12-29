@@ -140,6 +140,15 @@ pub fn run(args: &HookArgs) -> Result<()> {
         return write_stop_response(args.engine, event, None, &mut io::stdout().lock());
     }
 
+    if is_codex_desktop_hook(
+        args.engine,
+        env::var("CODEX_INTERNAL_ORIGINATOR_OVERRIDE")
+            .ok()
+            .as_deref(),
+    ) {
+        return write_stop_response(args.engine, event, None, &mut io::stdout().lock());
+    }
+
     if args.engine == Engine::Codex && has_codex_exec_ancestor(std::process::id()) {
         return write_stop_response(args.engine, event, None, &mut io::stdout().lock());
     }
@@ -1482,6 +1491,10 @@ fn is_headless_entrypoint(entrypoint: Option<&str>) -> bool {
     entrypoint.is_some_and(|v| v.starts_with(HEADLESS_ENTRYPOINT_PREFIX))
 }
 
+fn is_codex_desktop_hook(engine: Engine, originator_override: Option<&str>) -> bool {
+    engine == Engine::Codex && originator_override == Some("Codex Desktop")
+}
+
 /// Reads raw content from stdin.
 fn read_raw_stdin() -> Result<String> {
     let mut content = String::new();
@@ -2069,6 +2082,7 @@ mod tests {
 
         let home_dir = tempfile::TempDir::new().expect("home directory should be created");
         let sessions_dir = tempfile::TempDir::new().expect("sessions directory should be created");
+        // Parallel hook tests can refresh the same session-env path under HOME.
         let temp_home_name = home_dir
             .path()
             .file_name()
@@ -4197,6 +4211,19 @@ mod tests {
     #[case::unset(None, false)]
     fn test_is_headless_entrypoint(#[case] entrypoint: Option<&str>, #[case] expected: bool) {
         assert_eq!(is_headless_entrypoint(entrypoint), expected);
+    }
+
+    #[rstest]
+    #[case::codex_desktop(Engine::Codex, Some("Codex Desktop"), true)]
+    #[case::missing_originator(Engine::Codex, None, false)]
+    #[case::different_originator(Engine::Codex, Some("codex"), false)]
+    #[case::claude(Engine::Claude, Some("Codex Desktop"), false)]
+    fn test_is_codex_desktop_hook(
+        #[case] engine: Engine,
+        #[case] originator_override: Option<&str>,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(is_codex_desktop_hook(engine, originator_override), expected);
     }
 
     #[rstest]

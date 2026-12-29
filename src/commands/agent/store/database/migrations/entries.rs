@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 64] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 65] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -697,5 +697,38 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 64] = [
                     SET compacting_started_at = NULL
                     WHERE session_id = NEW.session_id;
             END;",
+    ),
+    MigrationEntry::new(
+        "remove_codex_desktop_sessions",
+        "CREATE TEMP TABLE codex_desktop_sessions_to_delete AS
+            SELECT session_id FROM sessions
+            WHERE CASE WHEN json_valid(data) THEN
+                json_extract(data, '$.engine') = 'codex'
+                AND json_extract(data, '$.tmux_info') IS NULL
+                AND json_extract(data, '$.launch_id') IS NULL
+                AND json_extract(data, '$.label') IS NULL
+                AND json_type(data, '$.ancestor_session_ids') = 'array'
+                AND json_array_length(data, '$.ancestor_session_ids') = 0
+                AND NOT EXISTS (
+                    SELECT 1 FROM agent_todo
+                    WHERE agent_todo.session_id = sessions.session_id
+                        AND agent_todo.completed_at IS NULL
+                )
+            END;
+        UPDATE session_store_meta
+            SET value = CAST(value AS INTEGER) + 1
+            WHERE key = 'revision'
+                AND EXISTS (SELECT 1 FROM codex_desktop_sessions_to_delete);
+        DELETE FROM watch_web_session_state
+            WHERE session_id IN (SELECT session_id FROM codex_desktop_sessions_to_delete);
+        DELETE FROM watch_web_queued_prompt
+            WHERE session_id IN (SELECT session_id FROM codex_desktop_sessions_to_delete);
+        DELETE FROM watch_web_peer_out_message
+            WHERE from_session_id IN (SELECT session_id FROM codex_desktop_sessions_to_delete);
+        DELETE FROM agent_decision
+            WHERE session_id IN (SELECT session_id FROM codex_desktop_sessions_to_delete);
+        DELETE FROM sessions
+            WHERE session_id IN (SELECT session_id FROM codex_desktop_sessions_to_delete);
+        DROP TABLE codex_desktop_sessions_to_delete;",
     ),
 ];

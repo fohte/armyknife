@@ -339,12 +339,12 @@ it.each<{
     name: 'the tool to approve',
     waiting: { kind: 'Approve', tool: 'Bash' },
     preview: 'The change is ready.',
-    expected: 'Bash の実行',
+    expected: 'Run Bash',
   },
   {
     name: 'an approval of an unknown tool',
     waiting: { kind: 'Approve' },
-    expected: 'ツールの実行',
+    expected: 'Run a tool',
   },
   {
     name: 'the first line of the preview',
@@ -385,7 +385,7 @@ it.each<{
 }>([
   {
     name: 'crit without a pull request',
-    expected: 'crit のレビュー',
+    expected: 'Review in crit',
   },
   {
     name: 'crit of a pull request',

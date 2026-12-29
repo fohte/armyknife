@@ -206,7 +206,7 @@ it.each([
     name: 'the child that sent the item',
     cards: [],
     sessions: [childReview],
-    line: `|Review|crit のレビュー|From ${childReview.title}|Show ▴`,
+    line: `|Review|Review in crit|From ${childReview.title}|Show ▴`,
   },
 ])('names on the closed line $name', ({ cards, sessions, line }) => {
   render({ cards, sessions })

@@ -91,7 +91,7 @@ it('renders markdown images with the shared conversation image treatment', () =>
 
 it('shows unavailable for an unmapped local image by default', () => {
   expect(renderMessage('![](/Users/guest/screenshot.png)')).toBe(
-    '<div class="markdown-message"><p><span class="markdown-image-unavailable">表示できません: /Users/guest/screenshot.png</span></p></div>',
+    '<div class="markdown-message"><p><span class="markdown-image-unavailable">Cannot display: /Users/guest/screenshot.png</span></p></div>',
   )
 })
 
@@ -144,7 +144,7 @@ it.each([
   ],
 ])('shows unavailable local images when %s', (_name, markdown, src) => {
   expect(renderMessage(markdown, undefined, {}, true)).toBe(
-    `<div class="markdown-message"><p><span class="markdown-image-unavailable">表示できません: ${src}</span></p></div>`,
+    `<div class="markdown-message"><p><span class="markdown-image-unavailable">Cannot display: ${src}</span></p></div>`,
   )
 })
 
@@ -154,7 +154,7 @@ it('shows an unavailable message for an ineligible assistant image', () => {
       '/tmp/fixture.txt': null,
     }),
   ).toBe(
-    '<div class="markdown-message"><p><span class="markdown-image-unavailable">表示できません: /tmp/fixture.txt</span></p></div>',
+    '<div class="markdown-message"><p><span class="markdown-image-unavailable">Cannot display: /tmp/fixture.txt</span></p></div>',
   )
 })
 
@@ -163,19 +163,19 @@ it.each([
     'a matched unavailable path',
     { '/tmp/画像 samples/final image.png': null },
     '/tmp/画像 samples/final image.png',
-    '<div class="markdown-message"><p><span class="markdown-image-unavailable">表示できません: /tmp/画像 samples/final image.png</span></p></div>',
+    '<div class="markdown-message"><p><span class="markdown-image-unavailable">Cannot display: /tmp/画像 samples/final image.png</span></p></div>',
   ],
   [
     'an unmatched path',
     {},
     '/tmp/画像 samples/final image.png',
-    '<div class="markdown-message"><p><span class="markdown-image-unavailable">表示できません: /tmp/画像 samples/final image.png</span></p></div>',
+    '<div class="markdown-message"><p><span class="markdown-image-unavailable">Cannot display: /tmp/画像 samples/final image.png</span></p></div>',
   ],
   [
     'a matched path containing a literal percent sequence',
     { '/tmp/fixture%20name.png': null },
     '/tmp/fixture%20name.png',
-    '<div class="markdown-message"><p><span class="markdown-image-unavailable">表示できません: /tmp/fixture%20name.png</span></p></div>',
+    '<div class="markdown-message"><p><span class="markdown-image-unavailable">Cannot display: /tmp/fixture%20name.png</span></p></div>',
   ],
 ])('shows the original path for %s', (_name, imageSources, path, expected) => {
   expect(renderMessage(`![](<${path}>)`, undefined, imageSources, true)).toBe(

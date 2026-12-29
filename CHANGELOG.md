@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.1.1312](https://github.com/fohte/armyknife/compare/v0.1.1311...v0.1.1312) (2026-12-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show UI messages in English ([#3395](https://github.com/fohte/armyknife/issues/3395)) ([1798b2b](https://github.com/fohte/armyknife/commit/1798b2b56dabb3e82113b32ff58320933400ec03))
+
+## [0.1.1311](https://github.com/fohte/armyknife/compare/v0.1.1310...v0.1.1311) (2026-12-29)
+
+
+### Bug Fixes
+
+* **config:** report invalid Codicons in doctor ([#3393](https://github.com/fohte/armyknife/issues/3393)) ([b97a55e](https://github.com/fohte/armyknife/commit/b97a55ebc0bcb1ebd9789e53d617e0c635ca7fc6))
+
+
+### Performance Improvements
+
+* **agent:** skip timestamp-only tool hook saves ([#3394](https://github.com/fohte/armyknife/issues/3394)) ([fb0be98](https://github.com/fohte/armyknife/commit/fb0be982e7fc997e1a759a8659537bc55768b4db))
+
 ## [0.1.1310](https://github.com/fohte/armyknife/compare/v0.1.1309...v0.1.1310) (2026-12-29)
 
 

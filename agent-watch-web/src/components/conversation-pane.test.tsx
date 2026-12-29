@@ -11779,9 +11779,9 @@ it('shows peer images and files once a message is opened', () => {
     items: [
       {
         className: 'chat-peer-message chat-peer-message-to',
-        text: 'ToBuild verificationPlease check the fictional output.▾Please check the fictional output.画像はもうありません',
+        text: 'ToBuild verificationPlease check the fictional output.▾Please check the fictional output.Image no longer available',
         imageSources: [],
-        unavailableImageText: '画像はもうありません',
+        unavailableImageText: 'Image no longer available',
         fileNames: [],
       },
       {

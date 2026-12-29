@@ -200,7 +200,7 @@ function reviewTitle(session: Session, waiting: WaitingItem) {
   const { document } = waiting
   if (document === undefined) {
     return session.pullRequest === null
-      ? 'crit のレビュー'
+      ? 'Review in crit'
       : pullRequestTitle(session.pullRequest)
   }
   const { repository, pullRequestNumber, title } = document.target
@@ -227,9 +227,7 @@ function reviewTitle(session: Session, waiting: WaitingItem) {
 export function inboxItemTitle({ session, waiting }: InboxItem) {
   if (waiting.title !== undefined) return waiting.title
   if (waiting.kind === 'Approve') {
-    return waiting.tool === undefined
-      ? 'ツールの実行'
-      : `${waiting.tool} の実行`
+    return waiting.tool === undefined ? 'Run a tool' : `Run ${waiting.tool}`
   }
   if (waiting.kind === 'Review') return reviewTitle(session, waiting)
   const preview = session.preview?.split(/\r?\n/u)[0]?.trim()

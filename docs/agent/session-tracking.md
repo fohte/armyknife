@@ -119,6 +119,8 @@ Claude Code provides `CLAUDE_ENV_FILE` only during `SessionStart`. The `SessionS
 
 Add the supported events to Codex's `hooks.json`. Pass `--engine codex` to every command so armyknife does not interpret the event as a Claude Code hook.
 
+armyknife does not record sessions for hooks invoked by Codex Desktop, so those sessions do not appear in `a agent watch` or watch-web.
+
 | Codex event         | Command                                                |
 | ------------------- | ------------------------------------------------------ |
 | `SessionStart`      | `a agent hook event session-start --engine codex`      |

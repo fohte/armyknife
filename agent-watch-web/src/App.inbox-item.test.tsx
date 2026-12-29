@@ -602,7 +602,7 @@ it.each([
   {
     name: 'a review still waiting while its session resumed',
     before: reviewSession(false),
-    title: 'crit のレビュー',
+    title: 'Review in crit',
   },
   {
     name: 'a to-do folded while it is open',

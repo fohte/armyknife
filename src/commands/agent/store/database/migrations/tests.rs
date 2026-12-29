@@ -2305,3 +2305,154 @@ fn corrects_the_engine_of_misrecorded_codex_sessions(mut database_fixture: Datab
         ],
     );
 }
+
+#[rstest]
+fn removes_codex_desktop_sessions_and_their_watch_web_state(mut database_fixture: DatabaseFixture) {
+    let connection = &mut database_fixture.connection;
+    let migration_index = MIGRATION_ENTRIES
+        .iter()
+        .position(|migration| migration.name == "remove_codex_desktop_sessions")
+        .expect("Codex Desktop migration");
+    migrate_named_entries(connection, &MIGRATION_ENTRIES[..migration_index])
+        .expect("previous schema");
+    connection
+        .execute_batch(indoc! {r#"
+            INSERT INTO sessions (session_id, data, rev) VALUES
+                ('codex-ended',
+                    '{"engine":"codex","tmux_info":null,"launch_id":null,"label":null,"ancestor_session_ids":[],"status":"ended"}', 0),
+                ('codex-active',
+                    '{"engine":"codex","tmux_info":null,"launch_id":null,"label":null,"ancestor_session_ids":[],"status":"waiting_input"}', 0),
+                ('codex-pending-todo',
+                    '{"engine":"codex","tmux_info":null,"launch_id":null,"label":null,"ancestor_session_ids":[]}', 0),
+                ('codex-completed-todo',
+                    '{"engine":"codex","tmux_info":null,"launch_id":null,"label":null,"ancestor_session_ids":[]}', 0),
+                ('codex-pane',
+                    '{"engine":"codex","tmux_info":{"pane_id":"fixture-pane"},"launch_id":null,"label":null,"ancestor_session_ids":[]}', 0),
+                ('codex-launch',
+                    '{"engine":"codex","tmux_info":null,"launch_id":"fixture-launch","label":null,"ancestor_session_ids":[]}', 0),
+                ('codex-label',
+                    '{"engine":"codex","tmux_info":null,"launch_id":null,"label":"fixture-label","ancestor_session_ids":[]}', 0),
+                ('codex-parent',
+                    '{"engine":"codex","tmux_info":null,"launch_id":null,"label":null,"ancestor_session_ids":["fixture-parent"]}', 0),
+                ('codex-missing-ancestors',
+                    '{"engine":"codex","tmux_info":null,"launch_id":null,"label":null}', 0),
+                ('claude-session',
+                    '{"engine":"claude","tmux_info":null,"launch_id":null,"label":null,"ancestor_session_ids":[]}', 0),
+                ('broken-session', 'not-json', 0);
+            UPDATE session_store_meta SET value = '8' WHERE key = 'revision';
+            INSERT INTO watch_web_session_state (session_id) VALUES
+                ('codex-ended'), ('codex-completed-todo'), ('codex-pending-todo'), ('codex-pane');
+            INSERT INTO watch_web_queued_prompt (session_id, content, sent_at) VALUES
+                ('codex-ended', 'remove', 'fixture-time'),
+                ('codex-completed-todo', 'remove', 'fixture-time'),
+                ('codex-pending-todo', 'keep', 'fixture-time'),
+                ('codex-pane', 'keep', 'fixture-time');
+            INSERT INTO watch_web_peer_out_message
+                (from_session_id, to_session_id, content, sent_at) VALUES
+                ('codex-ended', 'fixture-target', 'remove', 'fixture-time'),
+                ('codex-completed-todo', 'fixture-target', 'remove', 'fixture-time'),
+                ('codex-pending-todo', 'fixture-target', 'keep', 'fixture-time'),
+                ('codex-pane', 'fixture-target', 'keep', 'fixture-time');
+            INSERT INTO agent_decision
+                (session_id, seq, title, why, considered, easy_to_change, created_at) VALUES
+                ('codex-ended', 1, 'remove', 'fixture', '[]', 'yes', 'fixture-time'),
+                ('codex-completed-todo', 1, 'remove', 'fixture', '[]', 'yes', 'fixture-time'),
+                ('codex-pending-todo', 1, 'keep', 'fixture', '[]', 'yes', 'fixture-time'),
+                ('codex-pane', 1, 'keep', 'fixture', '[]', 'yes', 'fixture-time');
+            INSERT INTO agent_todo (session_id, seq, title, created_at, completed_at) VALUES
+                ('codex-pending-todo', 1, 'keep', 'fixture-time', NULL),
+                ('codex-completed-todo', 1, 'remove', 'fixture-time', 'fixture-time');
+        "#})
+        .expect("sessions and related state");
+
+    migrate_if_needed(connection).expect("migration");
+
+    let read_values = |sql: &str| {
+        connection
+            .prepare(sql)
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()
+            })
+            .expect("migration output should be queryable")
+    };
+    let actual = (
+        read_values("SELECT session_id FROM sessions ORDER BY session_id"),
+        read_values("SELECT value FROM session_store_meta WHERE key = 'revision'"),
+        read_values("SELECT session_id FROM watch_web_session_state ORDER BY session_id"),
+        read_values(
+            "SELECT session_id || ':' || content FROM watch_web_queued_prompt ORDER BY session_id",
+        ),
+        read_values(
+            "SELECT from_session_id || ':' || content FROM watch_web_peer_out_message ORDER BY from_session_id",
+        ),
+        read_values("SELECT session_id || ':' || title FROM agent_decision ORDER BY session_id"),
+        read_values(
+            "SELECT session_id || ':' || COALESCE(completed_at, 'incomplete')
+             FROM agent_todo ORDER BY session_id",
+        ),
+    );
+    assert_eq!(
+        actual,
+        (
+            vec![
+                "broken-session".to_string(),
+                "claude-session".to_string(),
+                "codex-label".to_string(),
+                "codex-launch".to_string(),
+                "codex-missing-ancestors".to_string(),
+                "codex-pane".to_string(),
+                "codex-parent".to_string(),
+                "codex-pending-todo".to_string(),
+            ],
+            vec!["9".to_string()],
+            vec!["codex-pane".to_string(), "codex-pending-todo".to_string()],
+            vec![
+                "codex-pane:keep".to_string(),
+                "codex-pending-todo:keep".to_string(),
+            ],
+            vec![
+                "codex-pane:keep".to_string(),
+                "codex-pending-todo:keep".to_string(),
+            ],
+            vec![
+                "codex-pane:keep".to_string(),
+                "codex-pending-todo:keep".to_string(),
+            ],
+            vec!["codex-pending-todo:incomplete".to_string()],
+        ),
+    );
+}
+
+#[rstest]
+fn preserves_revision_when_no_codex_desktop_session_exists(mut database_fixture: DatabaseFixture) {
+    let connection = &mut database_fixture.connection;
+    let migration_index = MIGRATION_ENTRIES
+        .iter()
+        .position(|migration| migration.name == "remove_codex_desktop_sessions")
+        .expect("Codex Desktop migration");
+    migrate_named_entries(connection, &MIGRATION_ENTRIES[..migration_index])
+        .expect("previous schema");
+    connection
+        .execute_batch(indoc! {r#"
+            INSERT INTO sessions (session_id, data, rev) VALUES
+                ('codex-pane',
+                    '{"engine":"codex","tmux_info":{"pane_id":"fixture-pane"},"launch_id":null,"label":null,"ancestor_session_ids":[]}', 0);
+            UPDATE session_store_meta SET value = '8' WHERE key = 'revision';
+        "#})
+        .expect("sessions");
+
+    migrate_if_needed(connection).expect("migration");
+
+    let actual = connection
+        .query_row(
+            "SELECT session_store_meta.value, sessions.session_id
+             FROM session_store_meta CROSS JOIN sessions
+             WHERE session_store_meta.key = 'revision'",
+            [],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .expect("revision and session should remain queryable");
+    assert_eq!(actual, ("8".to_string(), "codex-pane".to_string()));
+}
