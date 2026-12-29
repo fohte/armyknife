@@ -2222,6 +2222,10 @@ fn removes_codex_desktop_sessions_and_their_watch_web_state(mut database_fixture
                     '{"engine":"codex","tmux_info":null,"launch_id":null,"label":null,"ancestor_session_ids":[],"status":"ended"}', 0),
                 ('codex-active',
                     '{"engine":"codex","tmux_info":null,"launch_id":null,"label":null,"ancestor_session_ids":[],"status":"waiting_input"}', 0),
+                ('codex-pending-todo',
+                    '{"engine":"codex","tmux_info":null,"launch_id":null,"label":null,"ancestor_session_ids":[]}', 0),
+                ('codex-completed-todo',
+                    '{"engine":"codex","tmux_info":null,"launch_id":null,"label":null,"ancestor_session_ids":[]}', 0),
                 ('codex-pane',
                     '{"engine":"codex","tmux_info":{"pane_id":"fixture-pane"},"launch_id":null,"label":null,"ancestor_session_ids":[]}', 0),
                 ('codex-launch',
@@ -2237,18 +2241,27 @@ fn removes_codex_desktop_sessions_and_their_watch_web_state(mut database_fixture
                 ('broken-session', 'not-json', 0);
             UPDATE session_store_meta SET value = '8' WHERE key = 'revision';
             INSERT INTO watch_web_session_state (session_id) VALUES
-                ('codex-ended'), ('codex-pane');
+                ('codex-ended'), ('codex-completed-todo'), ('codex-pending-todo'), ('codex-pane');
             INSERT INTO watch_web_queued_prompt (session_id, content, sent_at) VALUES
                 ('codex-ended', 'remove', 'fixture-time'),
+                ('codex-completed-todo', 'remove', 'fixture-time'),
+                ('codex-pending-todo', 'keep', 'fixture-time'),
                 ('codex-pane', 'keep', 'fixture-time');
             INSERT INTO watch_web_peer_out_message
                 (from_session_id, to_session_id, content, sent_at) VALUES
                 ('codex-ended', 'fixture-target', 'remove', 'fixture-time'),
+                ('codex-completed-todo', 'fixture-target', 'remove', 'fixture-time'),
+                ('codex-pending-todo', 'fixture-target', 'keep', 'fixture-time'),
                 ('codex-pane', 'fixture-target', 'keep', 'fixture-time');
             INSERT INTO agent_decision
                 (session_id, seq, title, why, considered, easy_to_change, created_at) VALUES
                 ('codex-ended', 1, 'remove', 'fixture', '[]', 'yes', 'fixture-time'),
+                ('codex-completed-todo', 1, 'remove', 'fixture', '[]', 'yes', 'fixture-time'),
+                ('codex-pending-todo', 1, 'keep', 'fixture', '[]', 'yes', 'fixture-time'),
                 ('codex-pane', 1, 'keep', 'fixture', '[]', 'yes', 'fixture-time');
+            INSERT INTO agent_todo (session_id, seq, title, created_at, completed_at) VALUES
+                ('codex-pending-todo', 1, 'keep', 'fixture-time', NULL),
+                ('codex-completed-todo', 1, 'remove', 'fixture-time', 'fixture-time');
         "#})
         .expect("sessions and related state");
 
@@ -2275,6 +2288,10 @@ fn removes_codex_desktop_sessions_and_their_watch_web_state(mut database_fixture
             "SELECT from_session_id || ':' || content FROM watch_web_peer_out_message ORDER BY from_session_id",
         ),
         read_values("SELECT session_id || ':' || title FROM agent_decision ORDER BY session_id"),
+        read_values(
+            "SELECT session_id || ':' || COALESCE(completed_at, 'incomplete')
+             FROM agent_todo ORDER BY session_id",
+        ),
     );
     assert_eq!(
         actual,
@@ -2287,12 +2304,23 @@ fn removes_codex_desktop_sessions_and_their_watch_web_state(mut database_fixture
                 "codex-missing-ancestors".to_string(),
                 "codex-pane".to_string(),
                 "codex-parent".to_string(),
+                "codex-pending-todo".to_string(),
             ],
             vec!["9".to_string()],
-            vec!["codex-pane".to_string()],
-            vec!["codex-pane:keep".to_string()],
-            vec!["codex-pane:keep".to_string()],
-            vec!["codex-pane:keep".to_string()],
+            vec!["codex-pane".to_string(), "codex-pending-todo".to_string()],
+            vec![
+                "codex-pane:keep".to_string(),
+                "codex-pending-todo:keep".to_string(),
+            ],
+            vec![
+                "codex-pane:keep".to_string(),
+                "codex-pending-todo:keep".to_string(),
+            ],
+            vec![
+                "codex-pane:keep".to_string(),
+                "codex-pending-todo:keep".to_string(),
+            ],
+            vec!["codex-pending-todo:incomplete".to_string()],
         ),
     );
 }
