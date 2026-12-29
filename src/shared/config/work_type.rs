@@ -68,8 +68,8 @@ impl schemars::JsonSchema for CodiconName {
     }
 }
 
-/// Warns about icon names that cannot be drawn. Such markers are treated as having no icon.
-pub(super) fn log_unknown_icon_names(config: &Config) {
+/// Returns icon names that cannot be drawn with the paths of their settings.
+pub(crate) fn unknown_codicon_names(config: &Config) -> Vec<(String, String)> {
     let agent = &config.agent;
     let global = agent
         .work_types
@@ -92,16 +92,10 @@ pub(super) fn log_unknown_icon_names(config: &Config) {
         .chain(per_repo)
         .chain(markers)
         .filter(|(_, icon)| codicon_glyph(icon).is_none())
-        .map(|(path, icon)| format!("{path}: {icon:?}"))
+        .map(|(path, icon)| (path, icon.clone()))
         .collect::<Vec<_>>();
-    if !unknown_icons.is_empty() {
-        unknown_icons.sort_unstable();
-        tracing::warn!(
-            event = "config.codicon.unknown",
-            unknown_icons = %unknown_icons.join(", "),
-            "Ignoring unknown Codicon names"
-        );
-    }
+    unknown_icons.sort_unstable();
+    unknown_icons
 }
 
 /// A terminal color accepted for an agent watch marker.

@@ -66,6 +66,7 @@ pub use launch_profile::{
 pub use profile_override::AgentProfileTypeOverride;
 #[cfg(feature = "schema-gen")]
 pub use schema::generate_schema;
+pub(crate) use work_type::unknown_codicon_names;
 pub use work_type::{
     AgentWorkTypeColor, AgentWorkTypeConfig, AgentWorkTypeMarkerConfig, AgentWorkTypeNamedColor,
     codicon_glyph,
@@ -2148,31 +2149,31 @@ mod tests {
     }
 
     #[test]
-    fn load_config_from_dir_warns_about_icon_names_that_cannot_be_drawn() {
+    fn load_config_from_dir_does_not_warn_about_icon_names_that_cannot_be_drawn() {
         let dir = TempDir::new().unwrap();
         fs::write(
             dir.path().join("config.yaml"),
             indoc! {"
                 agent:
                   work_types:
-                    sample-known:
-                      icon: code
+                    sample-workflow:
+                      icon: sample-workflow-glyph
                       color: cyan
-                    sample-missing:
-                      icon: sample-icon
+                    sample-other:
+                      icon: sample-other-glyph
                       color: cyan
                   work_type_fallback:
-                    icon: ◇
+                    icon: sample-fallback-glyph
                     color: cyan
                   vibe_marker:
-                    icon: symbol_color
+                    icon: sample-vibe-glyph
                     color: cyan
                 repos:
                   sample-org/sample-repo:
                     agent:
                       work_types:
                         sample-role:
-                          icon: R
+                          icon: sample-repo-glyph
                           color: red
             "},
         )
@@ -2183,17 +2184,7 @@ mod tests {
                 load_config_from_dir(dir.path())
             });
 
-        assert_eq!(
-            (config.is_ok(), warnings),
-            (
-                true,
-                vec![serde_json::json!({
-                    "event": "config.codicon.unknown",
-                    "message": "Ignoring unknown Codicon names",
-                    "unknown_icons": "agent.vibe_marker.icon: \"symbol_color\", agent.work_type_fallback.icon: \"◇\", agent.work_types.sample-missing.icon: \"sample-icon\", repos.sample-org/sample-repo.agent.work_types.sample-role.icon: \"R\"",
-                })],
-            )
-        );
+        assert_eq!((config.is_ok(), warnings), (true, Vec::new()));
     }
 
     #[test]
