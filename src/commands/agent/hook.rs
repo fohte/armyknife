@@ -2081,7 +2081,7 @@ mod tests {
             TestClaudeConfigDir::Default | TestClaudeConfigDir::Empty => &default_config_dir,
             TestClaudeConfigDir::Custom => &custom_config_dir,
         };
-        let session_env_dir = config_root.join("session-env").join(session_id);
+        let session_env_dir = config_root.join("session-env").join(&session_id);
         let old_time = SystemTime::now() - Duration::from_secs(60 * 60 * 24);
         if create_session_env {
             fs::create_dir_all(&session_env_dir).expect("session env should be created");
