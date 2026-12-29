@@ -187,6 +187,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn unknown_codicon_names_omit_drawable_names() {
+        let mut config = Config::default();
+        let known_name = CODICONS.first().map(|&(name, _)| name.to_owned()).unwrap();
+        config.agent.work_types.insert(
+            "sample-known".to_owned(),
+            AgentWorkTypeConfig {
+                icon: known_name,
+                color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
+                nav_label: None,
+                persistent: false,
+            },
+        );
+
+        assert_eq!(unknown_codicon_names(&config), Vec::new());
+    }
+
     #[rstest]
     #[case::omitted(
         indoc! {"

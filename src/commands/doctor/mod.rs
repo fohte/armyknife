@@ -225,6 +225,9 @@ mod tests {
               work_type_fallback:
                 icon: sample-fallback
                 color: dark_gray
+              vibe_marker:
+                icon: sample-vibe-glyph
+                color: magenta
             repos:
               sample-owner/sample-project:
                 agent:
@@ -233,11 +236,12 @@ mod tests {
                       icon: sample-repo-glyph
                       color: red
         "}).unwrap(),
-        concat!(
-            "! Unknown Codicon at agent.work_type_fallback.icon: \"sample-fallback\" (no icon will be drawn)\n",
-            "! Unknown Codicon at agent.work_types.sample-workflow.icon: \"sample-glyph\" (no icon will be drawn)\n",
-            "! Unknown Codicon at repos.sample-owner/sample-project.agent.work_types.sample-role.icon: \"sample-repo-glyph\" (no icon will be drawn)\n",
-        )
+        indoc! {r#"
+            ! Unknown Codicon at agent.vibe_marker.icon: "sample-vibe-glyph" (no icon will be drawn)
+            ! Unknown Codicon at agent.work_type_fallback.icon: "sample-fallback" (no icon will be drawn)
+            ! Unknown Codicon at agent.work_types.sample-workflow.icon: "sample-glyph" (no icon will be drawn)
+            ! Unknown Codicon at repos.sample-owner/sample-project.agent.work_types.sample-role.icon: "sample-repo-glyph" (no icon will be drawn)
+        "#}
     )]
     fn writes_unknown_codicon_lines(#[case] config: Config, #[case] expected: &str) {
         let mut output = Vec::new();
