@@ -592,6 +592,7 @@ mod tests {
         for candidate in &sessions {
             save(&sessions_dir_path, candidate);
         }
+        // The revision index orders rows differently here, so this catches a missing rowid sort.
         let mut updated_first = sessions[0].clone();
         updated_first.last_message = Some("fixture updated message".to_owned());
         save(&sessions_dir_path, &updated_first);

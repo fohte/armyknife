@@ -14,14 +14,6 @@ const SESSION_REVISIONS_QUERY: &str = "SELECT sessions.rowid, sessions.session_i
         WHERE session_replacement.session_id = sessions.session_id
     )";
 
-const ALL_SESSION_ROWS_QUERY: &str = "SELECT sessions.session_id, sessions.data, sessions.rev
-    FROM sessions
-    WHERE NOT EXISTS (
-        SELECT 1 FROM session_replacement
-        WHERE session_replacement.session_id = sessions.session_id
-    )
-    ORDER BY sessions.rowid";
-
 const CHANGED_SESSION_ROWS_QUERY: &str = "SELECT sessions.session_id, sessions.data, sessions.rev
     FROM sessions
     WHERE sessions.rev > ?1
@@ -141,8 +133,11 @@ impl SessionListCache {
 
 fn session_revisions(connection: &Connection) -> Result<Vec<(String, i64)>> {
     let mut statement = connection.prepare(SESSION_REVISIONS_QUERY)?;
-    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get(1)?, row.get(2)?))
+    })?;
     let mut revisions = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    // SQL rowid ordering forces a table scan even when the covering revision index is available.
     revisions.sort_unstable_by_key(|(rowid, _, _)| *rowid);
     Ok(revisions
         .into_iter()
@@ -151,7 +146,15 @@ fn session_revisions(connection: &Connection) -> Result<Vec<(String, i64)>> {
 }
 
 fn all_session_rows(connection: &Connection) -> Result<Vec<(String, String, i64)>> {
-    let mut statement = connection.prepare(ALL_SESSION_ROWS_QUERY)?;
+    let mut statement = connection.prepare(
+        "SELECT sessions.session_id, sessions.data, sessions.rev
+         FROM sessions
+         WHERE NOT EXISTS (
+             SELECT 1 FROM session_replacement
+             WHERE session_replacement.session_id = sessions.session_id
+         )
+         ORDER BY sessions.rowid",
+    )?;
     let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
