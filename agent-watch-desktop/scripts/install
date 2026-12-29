@@ -28,7 +28,7 @@ for candidate in "$package_dir"/release/mac*/"$app_name"; do
   fi
 done
 if [[ -z "$built_app" ]]; then
-  echo "ビルドした $app_name が release/ に見つかりません" >&2
+  echo "Built $app_name was not found in release/" >&2
   exit 1
 fi
 
@@ -45,7 +45,7 @@ if [[ -e "$backup" ]]; then
 fi
 
 if pgrep -x 'Agent Watch' > /dev/null; then
-  osascript -e 'display notification "新しいバージョンをインストールしました。Agent Watch を終了して開き直してください。" with title "Agent Watch"' || true
+  osascript -e 'display notification "A new version is installed. Quit and reopen Agent Watch." with title "Agent Watch"' || true
 fi
 
 echo "Installed $destination"

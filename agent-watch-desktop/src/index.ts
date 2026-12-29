@@ -20,10 +20,10 @@ const targetResult = resolveWatchTarget(process.env.AGENT_WATCH_URL)
 const appName = 'Agent Watch'
 const retryIntervalMs = 3000
 const waitingPage = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>
-<html lang="ja">
+<html lang="en">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Agent Watch に接続中</title>
+  <title>Connecting to Agent Watch</title>
   <style>
     body { display: grid; min-height: 100vh; margin: 0; place-items: center; color: #e5e7eb; background: #111827; font: 15px -apple-system, BlinkMacSystemFont, sans-serif; }
     main { max-width: 34rem; padding: 2rem; }
@@ -32,9 +32,9 @@ const waitingPage = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctyp
     p { line-height: 1.7; color: #9ca3af; }
   </style>
   <main>
-    <h1>watch-web に接続できません</h1>
-    <p>サーバーの起動を確認しています。接続できると自動で表示します。</p>
-    <p>サーバーが停止している場合は、ターミナルで <code>a agent watch-web --no-open</code> を実行してください。</p>
+    <h1>Cannot connect to watch-web</h1>
+    <p>Waiting for the server. watch-web opens here once it responds.</p>
+    <p>If the server has stopped, run <code>a agent watch-web --no-open</code> in a terminal.</p>
   </main>
 </html>`)}`
 
@@ -226,9 +226,12 @@ const configureWebContents = (contents: Electron.WebContents) => {
       const options = {
         type: 'warning' as const,
         title: appName,
-        message: '送信していないメッセージがあります',
-        detail: '破棄して続行しますか',
-        buttons: ['編集を続ける', isQuitting ? '破棄して終了' : '破棄して続行'],
+        message: 'You have an unsent message',
+        detail: 'Discard it and continue?',
+        buttons: [
+          'Keep editing',
+          isQuitting ? 'Discard and quit' : 'Discard and continue',
+        ],
         defaultId: 0,
         cancelId: 0,
       }
