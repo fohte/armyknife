@@ -64,6 +64,7 @@ pub(super) async fn hold(
 fn process_if_idle(state: &ActionState, sessions_dir: PathBuf, session_id: String) {
     tokio::spawn(restart_when_idle::process_pending(
         sessions_dir,
+        state.read_store.clone(),
         state.runtime.clone(),
         state.resume_pending.clone(),
         state.session_action_locks.clone(),

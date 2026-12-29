@@ -112,8 +112,7 @@ pub(crate) use until_done::{
     WatchWebUntilDoneWait, claim_watch_web_until_done_delivery_id, clear_watch_web_until_done_wait,
     finish_watch_web_until_done, lock_watch_web_until_done_delivery,
     lock_watch_web_until_done_task, mark_watch_web_until_done_delivery_sent,
-    set_watch_web_until_done_needs_action, watch_web_latest_until_done_results,
-    watch_web_until_done_delivery_sent_at, watch_web_until_done_needs_action,
+    set_watch_web_until_done_needs_action, watch_web_until_done_delivery_sent_at,
     watch_web_until_done_results, watch_web_until_done_wait_matches,
 };
 pub(crate) use watch_web_reader::{IncompleteAgentTodo, UnansweredProposalRow, WatchWebReadStore};

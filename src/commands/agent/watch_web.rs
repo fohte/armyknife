@@ -190,24 +190,20 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
     events: E,
     shutdown: watch::Receiver<bool>,
     cache: SessionEnrichmentCache,
+    read_store: store::WatchWebReadStore,
     session_store_events: broadcast::Receiver<()>,
     resume_pending: actions::PendingSessionResumes,
     session_action_locks: actions::SessionActionLocks,
 ) {
     let runtime = actions::live_until_done_runtime();
     let (approval_wakeup, approval_wakeups) = mpsc::channel(1);
-    match store::sessions_dir() {
-        Ok(sessions_dir) => {
-            tokio::spawn(approvals::run_poller(
-                sessions_dir,
-                cache.clone(),
-                approval_wakeup,
-                session_store_events.resubscribe(),
-                shutdown.clone(),
-            ));
-        }
-        Err(error) => tracing::warn!(%error, "failed to locate sessions for approval waits"),
-    }
+    tokio::spawn(approvals::run_poller(
+        read_store.clone(),
+        cache.clone(),
+        approval_wakeup,
+        session_store_events.resubscribe(),
+        shutdown.clone(),
+    ));
     forward_tq_events_with_handler(
         events,
         approval_wakeups,
@@ -218,8 +214,10 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
         session_action_locks,
         move |cache, session_store_events, resume_pending, session_action_locks| {
             let runtime = Arc::clone(&runtime);
+            let read_store = read_store.clone();
             async move {
                 until_done::handle_waits(
+                    read_store,
                     &cache,
                     session_store_events,
                     resume_pending,
@@ -630,6 +628,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         ));
         actions::spawn_restart_when_idle(
             sessions_dir,
+            read_store.clone(),
             session_store_events.resubscribe(),
             output_shutdown_signal.clone(),
             resume_pending.clone(),
@@ -642,6 +641,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             tq_events,
             output_shutdown_signal.clone(),
             session_enrichment.clone(),
+            read_store.clone(),
             until_done_session_store_events,
             resume_pending.clone(),
             session_action_locks.clone(),
@@ -650,6 +650,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let events_command_runs = command_runs.clone();
     let api = Router::new()
         .merge(actions::router_with_restart_dependencies(
+            read_store.clone(),
             loaders.clone(),
             resume_pending,
             session_enrichment.clone(),

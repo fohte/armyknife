@@ -78,7 +78,7 @@ mod tests {
     use crate::commands::agent::store::database::web_state::test_support::{session, temp_dir};
     use crate::commands::agent::store::database::{
         open_connection, save_session, set_watch_web_later_after_until_done,
-        set_watch_web_until_done_needs_action, watch_web_until_done_needs_action,
+        set_watch_web_until_done_needs_action,
     };
 
     #[test]
@@ -162,11 +162,9 @@ mod tests {
                 WatchWebReadStore::open(sessions_dir.path())
                     .watch_web_until_done_waits()
                     .expect("waits should load"),
-                watch_web_until_done_needs_action(
-                    sessions_dir.path(),
-                    std::slice::from_ref(&session.session_id),
-                )
-                .expect("needs-action state should load"),
+                WatchWebReadStore::open(sessions_dir.path())
+                    .watch_web_until_done_needs_action(std::slice::from_ref(&session.session_id,))
+                    .expect("needs-action state should load"),
             ),
             (Vec::new(), Vec::new()),
         );

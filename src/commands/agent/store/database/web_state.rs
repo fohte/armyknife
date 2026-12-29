@@ -15,6 +15,10 @@ pub(crate) use restart_when_idle::{
     cancel_watch_web_restart_when_idle, pending_watch_web_restart_when_idle_session_ids,
     set_watch_web_restart_when_idle, watch_web_restart_when_idle,
 };
+pub(super) use restart_when_idle::{
+    pending_watch_web_restart_when_idle_session_ids_from_connection,
+    watch_web_restart_when_idle_from_connection,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WatchWebSessionState {
@@ -745,11 +749,9 @@ mod tests {
         lock.save(&session).expect("session should save");
 
         assert_eq!(
-            crate::commands::agent::store::watch_web_until_done_needs_action_from(
-                dir,
-                std::slice::from_ref(&session.session_id),
-            )
-            .expect("needs-action state should load"),
+            crate::commands::agent::store::WatchWebReadStore::open(dir)
+                .watch_web_until_done_needs_action(std::slice::from_ref(&session.session_id))
+                .expect("needs-action state should load"),
             Vec::<String>::new(),
         );
     }
