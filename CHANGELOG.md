@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1313](https://github.com/fohte/armyknife/compare/v0.1.1312...v0.1.1313) (2026-12-29)
+
+
+### Bug Fixes
+
+* **agent:** skip Codex Desktop session recording ([#3399](https://github.com/fohte/armyknife/issues/3399)) ([10a8144](https://github.com/fohte/armyknife/commit/10a81444ce79854c7e3115e595b42e984066a8fa))
+
+
+### Performance Improvements
+
+* **agent/watch-web:** reuse DB connections ([#3400](https://github.com/fohte/armyknife/issues/3400)) ([18a172e](https://github.com/fohte/armyknife/commit/18a172e4bbb60b203f4c881124aec962858f867e))
+
 ## [0.1.1312](https://github.com/fohte/armyknife/compare/v0.1.1311...v0.1.1312) (2026-12-29)
 
 
