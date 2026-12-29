@@ -15,7 +15,7 @@ pub(crate) fn pending_watch_web_restart_when_idle_session_ids(
     pending_watch_web_restart_when_idle_session_ids_from_connection(&connection)
 }
 
-pub(super) fn pending_watch_web_restart_when_idle_session_ids_from_connection(
+pub(in crate::commands::agent::store::database) fn pending_watch_web_restart_when_idle_session_ids_from_connection(
     connection: &Connection,
 ) -> Result<Vec<String>> {
     let mut statement = connection
@@ -34,7 +34,7 @@ pub(crate) fn watch_web_restart_when_idle(sessions_dir: &Path, session_id: &str)
     watch_web_restart_when_idle_from_connection(&connection, session_id)
 }
 
-pub(super) fn watch_web_restart_when_idle_from_connection(
+pub(in crate::commands::agent::store::database) fn watch_web_restart_when_idle_from_connection(
     connection: &Connection,
     session_id: &str,
 ) -> Result<bool> {

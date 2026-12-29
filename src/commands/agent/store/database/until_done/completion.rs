@@ -170,7 +170,7 @@ fn watch_web_until_done_results_with_latest_only(
     )
 }
 
-pub(super) fn watch_web_until_done_results_with_latest_only_from_connection(
+pub(in crate::commands::agent::store::database) fn watch_web_until_done_results_with_latest_only_from_connection(
     connection: &Connection,
     session_ids: &[String],
     latest_only: bool,
@@ -297,7 +297,7 @@ pub(crate) fn watch_web_until_done_needs_action(
     watch_web_until_done_needs_action_from_connection(&connection, session_ids)
 }
 
-pub(super) fn watch_web_until_done_needs_action_from_connection(
+pub(in crate::commands::agent::store::database) fn watch_web_until_done_needs_action_from_connection(
     connection: &Connection,
     session_ids: &[String],
 ) -> Result<Vec<String>> {

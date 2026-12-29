@@ -432,7 +432,15 @@ pub(super) fn write_shown(
 
 /// Whether held messages wait for a turn to run: one was just delivered, or the turn failed.
 pub(crate) fn awaiting_turn(sessions_dir: &Path, session_id: &str) -> Result<bool> {
-    Ok(connection(sessions_dir, session_id)?.query_row(
+    awaiting_turn_from_connection(&connection(sessions_dir, session_id)?, session_id)
+}
+
+pub(super) fn awaiting_turn_from_connection(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<bool> {
+    validate_session_id(session_id)?;
+    Ok(connection.query_row(
         "SELECT EXISTS(
              SELECT 1 FROM watch_web_queued_prompt
              WHERE session_id = ?1 AND awaiting_turn = 1

@@ -214,9 +214,10 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
         session_action_locks,
         move |cache, session_store_events, resume_pending, session_action_locks| {
             let runtime = Arc::clone(&runtime);
+            let read_store = read_store.clone();
             async move {
                 until_done::handle_waits(
-                    read_store.clone(),
+                    read_store,
                     &cache,
                     session_store_events,
                     resume_pending,

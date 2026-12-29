@@ -125,6 +125,21 @@ impl WatchWebReadStore {
         })
     }
 
+    pub(crate) fn watch_web_session_start_generation(&self, session_id: &str) -> Result<i64> {
+        self.connection.with(|connection| {
+            super::validate_session_id(session_id)?;
+            super::web_state::watch_web_session_start_generation_in_transaction(
+                connection, session_id,
+            )
+        })
+    }
+
+    pub(crate) fn held_prompts_awaiting_turn(&self, session_id: &str) -> Result<bool> {
+        self.connection.with(|connection| {
+            super::held_prompts::awaiting_turn_from_connection(connection, session_id)
+        })
+    }
+
     pub(crate) fn watch_web_queued_prompts_for_delivery(
         &self,
         session_id: &str,

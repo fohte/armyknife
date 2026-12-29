@@ -790,6 +790,35 @@ mod tests {
         (runtime, metadata_source(blocker_state))
     }
 
+    #[tokio::test]
+    async fn load_waits_reuses_the_connection_after_sessions_dir_is_moved() {
+        let temp_dir = TempDir::new().expect("temporary directory should be created");
+        let sessions_dir = temp_dir.path().join("sessions");
+        std::fs::create_dir(&sessions_dir).expect("sessions directory should be created");
+        let session = session("sample-session", SessionStatus::Running, false);
+        let target = "https://github.com/sample/project/pull/3";
+        save_wait(&sessions_dir, &session, "sample-task", target);
+
+        let expected = (
+            vec![store::WatchWebUntilDoneWait {
+                session_id: session.session_id.clone(),
+                task_id: "sample-task".to_owned(),
+                targets: vec![target.to_owned()],
+                registered_at: Some(session.updated_at),
+            }],
+            vec![session],
+        );
+        let read_store = store::WatchWebReadStore::open(&sessions_dir);
+        let first = load_waits(read_store.clone()).await;
+
+        let moved_sessions_dir = temp_dir.path().join("moved-sessions");
+        std::fs::rename(&sessions_dir, &moved_sessions_dir)
+            .expect("sessions directory should move while its database is open");
+        let second = load_waits(read_store).await;
+
+        assert_eq!((first, second), (Some(expected.clone()), Some(expected)));
+    }
+
     fn normalize_result_time(
         result: Option<store::WatchWebUntilDoneResult>,
     ) -> Option<store::WatchWebUntilDoneResult> {
