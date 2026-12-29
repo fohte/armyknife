@@ -2067,7 +2067,8 @@ mod tests {
 
         let home_dir = tempfile::TempDir::new().expect("home directory should be created");
         let sessions_dir = tempfile::TempDir::new().expect("sessions directory should be created");
-        let session_id = "fixture-session";
+        // Parallel hook tests can refresh the same session-env path under HOME.
+        let session_id = "hook-refreshes-only-existing-claude-session-env";
         let default_config_dir = home_dir.path().join(".claude");
         let custom_config_dir = home_dir.path().join("custom-claude");
         let config_root = match config_dir_kind {
