@@ -1,4 +1,3 @@
-use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
@@ -408,6 +407,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Borrow;
     use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
     use std::path::{Path, PathBuf};
     use std::pin::Pin;
