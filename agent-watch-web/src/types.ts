@@ -125,7 +125,8 @@ export type Session = {
   waitingForBackgroundTasks?: boolean
   // Absent when nothing is running.
   runningTaskCounts?: { backgroundTasks: number; subagents: number }
-  isCompacting?: boolean
+  compactingStartedAt?: string
+  compactionEstimateSeconds?: number
   categoryWhenNotLater?: SessionCategory
   kind: SessionKind | null
   title: string

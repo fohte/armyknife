@@ -93,7 +93,7 @@ fn end_session_if_unchanged(
         return Ok((false, None));
     }
     if current_session.engine == Engine::Claude {
-        store::set_watch_web_compacting(sessions_dir, &expected_session.session_id, false)?;
+        store::clear_watch_web_compaction(sessions_dir, &expected_session.session_id)?;
     }
 
     let mut matched = false;
@@ -130,7 +130,7 @@ pub(super) fn mark_session_ended_after_close_in(
         return Ok(());
     };
     if current_session.engine == Engine::Claude {
-        store::set_watch_web_compacting(sessions_dir, session_id, false)?;
+        store::clear_watch_web_compaction(sessions_dir, session_id)?;
     }
     store::mark_session_closed_from(sessions_dir, session_id)?;
 
@@ -239,8 +239,7 @@ pub(super) fn claude_session_end_hook_in(
     };
     // Checked after the cleanup, which a failure here must not skip because
     // `SessionEnd` is not delivered again.
-    let compacting_cleared =
-        store::set_watch_web_compacting(sessions_dir, &session.session_id, false);
+    let compacting_cleared = store::clear_watch_web_compaction(sessions_dir, &session.session_id);
     if ended {
         finish_ended_session(&session.session_id, &session, sessions_dir, side_effects);
     } else {
@@ -506,6 +505,13 @@ mod tests {
         }
     }
 
+    fn start_compaction(sessions_dir: &Path, session: &Session) {
+        let lock = store::lock_session_for_update(sessions_dir, &session.session_id)
+            .expect("session lock should open");
+        lock.queue_watch_web_compaction_started(Utc::now());
+        lock.save(session).expect("compaction should start");
+    }
+
     fn recording_side_effects() -> RecordingSideEffects {
         let archived = Arc::new(Mutex::new(Vec::new()));
         let synced = Arc::new(Mutex::new(Vec::new()));
@@ -520,17 +526,17 @@ mod tests {
         }
     }
 
-    fn compacting_state(sessions_dir: &Path, session_id: &str) -> Option<bool> {
+    fn compacting_state(sessions_dir: &Path, session_id: &str) -> Option<(bool, bool)> {
         rusqlite::Connection::open(sessions_dir.join("sessions.db"))
             .expect("open session database")
             .query_row(
-                "SELECT is_compacting FROM watch_web_session_state WHERE session_id = ?1",
+                "SELECT COALESCE(is_compacting, 0), compacting_started_at IS NOT NULL
+                 FROM watch_web_session_state WHERE session_id = ?1",
                 [session_id],
-                |row| row.get::<_, Option<bool>>(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .expect("load compacting state")
-            .flatten()
     }
 
     /// Makes every later attempt to clear the compacting state fail.
@@ -562,8 +568,7 @@ mod tests {
         let existing = session(Engine::Claude, SessionStatus::Stopped, false);
         store::save_session_to(temp_dir.path(), &existing).expect("save session");
         session_end_cards.add_to(temp_dir.path(), "thread-one");
-        store::set_watch_web_compacting(temp_dir.path(), "thread-one", true)
-            .expect("stale compacting state should be set");
+        start_compaction(temp_dir.path(), &existing);
         fail_compacting_reset(temp_dir.path());
 
         let result = claude_session_end_hook_in(
@@ -1007,8 +1012,7 @@ mod tests {
         paused.ancestor_session_ids = vec!["fixture-parent-session".to_string()];
         store::save_session_to(temp_dir.path(), &paused).expect("save session");
         if engine == Engine::Claude {
-            store::set_watch_web_compacting(temp_dir.path(), "thread-one", true)
-                .expect("compacting state should be set");
+            start_compaction(temp_dir.path(), &paused);
         }
 
         mark_session_ended_after_close_in("thread-one", temp_dir.path(), &sinks.side_effects)
@@ -1040,7 +1044,7 @@ mod tests {
                 false,
                 None,
                 std::collections::HashSet::from(["thread-one".to_string()]),
-                (engine == Engine::Claude).then_some(false),
+                (engine == Engine::Claude).then_some((false, false)),
                 vec![(
                     "thread-one".to_string(),
                     vec!["fixture-parent-session".to_string()],
@@ -1307,13 +1311,9 @@ mod tests {
         let LifecycleTestContext {
             temp_dir, sinks, ..
         } = lifecycle_test_context;
-        store::save_session_to(
-            temp_dir.path(),
-            &session(Engine::Claude, SessionStatus::Paused, false),
-        )
-        .expect("save paused session");
-        store::set_watch_web_compacting(temp_dir.path(), "thread-one", true)
-            .expect("stale compacting state should be set");
+        let paused = session(Engine::Claude, SessionStatus::Paused, false);
+        store::save_session_to(temp_dir.path(), &paused).expect("save paused session");
+        start_compaction(temp_dir.path(), &paused);
         let connection = fail_compacting_reset(temp_dir.path());
 
         let failed_close =
@@ -1345,9 +1345,9 @@ mod tests {
             (
                 true,
                 SessionStatus::Paused,
-                Some(true),
+                Some((true, true)),
                 SessionStatus::Ended,
-                Some(false),
+                Some((false, false)),
                 vec!["thread-one".to_string()],
                 vec![(
                     Some("%42".to_string()),

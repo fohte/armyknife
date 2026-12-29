@@ -279,7 +279,10 @@ pub(super) struct SessionView {
     #[serde(skip_serializing_if = "Option::is_none")]
     waiting_for_blocker_count: Option<usize>,
     is_today: bool,
-    is_compacting: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compacting_started_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compaction_estimate_seconds: Option<u64>,
     #[serde(skip_serializing_if = "is_false")]
     restart_when_idle: bool,
     #[serde(skip_serializing_if = "is_zero")]
@@ -1546,7 +1549,8 @@ mod tests {
                 until_done_targets: None,
                 until_done_registered_at: None,
                 is_today: true,
-                is_compacting: false,
+                compacting_started_at: None,
+                compaction_estimate_seconds: None,
                 restart_when_idle: false,
                 primary_task_id: None,
             }],
@@ -2760,7 +2764,6 @@ mod tests {
             "isWaitingForCritReview": false,
             "laterUntil": null,
             "isToday": false,
-            "isCompacting": false,
         }]);
         // Set apart to keep `json!` under the macro recursion limit.
         expected[0]["vibeMode"] = serde_json::json!({ "mode": "repo_disabled" });
@@ -3727,7 +3730,6 @@ mod tests {
                 "laterUntil": later_until,
                 "untilDone": { "waiting": false, "targets": [] },
                 "isToday": is_today,
-                "isCompacting": false,
                 "critUrl": details.crit_url,
                 "isWaitingForCritReview": false
             }]
@@ -4669,11 +4671,21 @@ mod tests {
     }
 
     #[rstest]
+    #[case::with_estimate(Some(100))]
+    #[case::without_estimate(None)]
     #[tokio::test]
-    async fn sessions_route_includes_compacting_state(mut source: TestSessionSource) {
+    async fn sessions_route_includes_compacting_state(
+        mut source: TestSessionSource,
+        #[case] estimate_seconds: Option<u64>,
+    ) {
         source.sessions[0].status = SessionStatus::Running;
         source.web_states[0].later_until = None;
-        source.web_states[0].is_compacting = true;
+        source.web_states[0].compacting_started_at = Some(
+            DateTime::parse_from_rfc3339("1970-01-01T00:16:20Z")
+                .expect("fixture timestamp is valid")
+                .with_timezone(&Utc),
+        );
+        source.web_states[0].compaction_estimate_seconds = estimate_seconds;
 
         let actual = sessions_response(source).await;
         let mut expected = expected_response(
@@ -4696,7 +4708,11 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        expected["sessions"][0]["isCompacting"] = serde_json::json!(true);
+        expected["sessions"][0]["compactingStartedAt"] = serde_json::json!("1970-01-01T00:16:20Z");
+        if let Some(estimate_seconds) = estimate_seconds {
+            expected["sessions"][0]["compactionEstimateSeconds"] =
+                serde_json::json!(estimate_seconds);
+        }
 
         assert_eq!(actual, (StatusCode::OK, expected));
     }

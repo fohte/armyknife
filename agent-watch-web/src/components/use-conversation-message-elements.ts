@@ -31,7 +31,7 @@ export type UseConversationMessageElementsOptions = {
   sessionCategory: Session['category']
   isTurnRunning?: boolean
   sessionId?: string
-  isCompacting: boolean
+  compactingStartedAt: string | undefined
   sessionEngine: Session['engine']
   actions: SessionActions | null
   actionsReady: boolean
@@ -187,7 +187,7 @@ export function useConversationMessageElements({
   sessionCategory,
   isTurnRunning = false,
   sessionId,
-  isCompacting,
+  compactingStartedAt,
   sessionEngine,
   actions,
   actionsReady,
@@ -216,7 +216,7 @@ export function useConversationMessageElements({
     const conversationMessages = getVisibleConversationMessageEntries(
       messages,
       sessionCategory,
-      isCompacting,
+      compactingStartedAt,
     )
     const keyOccurrences = new Map<string, number>()
     const hiddenPendingCardKeySet = new Set(hiddenPendingCardKeys)
@@ -373,7 +373,7 @@ export function useConversationMessageElements({
   }, [
     actions,
     actionsReady,
-    isCompacting,
+    compactingStartedAt,
     isMobile,
     isSessionResuming,
     isSessionEnded,

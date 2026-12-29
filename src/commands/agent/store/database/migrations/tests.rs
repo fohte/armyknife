@@ -626,6 +626,106 @@ fn tracks_new_database_migrations_by_name(database_fixture: DatabaseFixture) {
 }
 
 #[rstest]
+fn backfills_compaction_start_for_sessions_that_were_already_compacting(
+    mut database_fixture: DatabaseFixture,
+) {
+    let connection = &mut database_fixture.connection;
+    let applied = MIGRATION_ENTRIES
+        .iter()
+        .position(|migration| migration.name == "add_permission_request_requested_at")
+        .expect("previous migration should exist");
+    migrate_named_entries(connection, &MIGRATION_ENTRIES[..=applied])
+        .expect("previous schema should migrate");
+    connection
+        .execute_batch(indoc! {r#"
+            INSERT INTO sessions (session_id, data, rev) VALUES
+                ('active-fixture', '{}', 0),
+                ('inactive-fixture', '{}', 0);
+            INSERT INTO watch_web_session_state (session_id, is_compacting) VALUES
+                ('active-fixture', 1),
+                ('inactive-fixture', 0);
+        "#})
+        .expect("sessions should save");
+
+    migrate_if_needed(connection).expect("compaction progress migration should apply");
+
+    let state = connection
+        .prepare(
+            "SELECT session_id, is_compacting, compacting_started_at
+             FROM watch_web_session_state ORDER BY session_id",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<bool>>(1)?.unwrap_or(false),
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .expect("compaction state should load")
+        .into_iter()
+        .map(|(session_id, is_compacting, started_at)| {
+            (session_id, is_compacting, started_at.is_some())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        state,
+        vec![
+            ("active-fixture".to_owned(), true, true),
+            ("inactive-fixture".to_owned(), false, false),
+        ],
+    );
+}
+
+#[rstest]
+fn legacy_flag_updates_keep_compaction_start_synchronized(mut database_fixture: DatabaseFixture) {
+    let connection = &mut database_fixture.connection;
+    migrate_if_needed(connection).expect("current schema should migrate");
+    let mut states = Vec::new();
+    connection
+        .execute_batch(indoc! {r#"
+            INSERT INTO sessions (session_id, data, rev) VALUES ('rollback-fixture', '{}', 0);
+            INSERT INTO watch_web_session_state
+                (session_id, is_compacting, compacting_started_at)
+            VALUES ('rollback-fixture', 1, NULL);
+        "#})
+        .expect("legacy compacting state should save");
+    states.push(legacy_compaction_state(connection));
+    connection
+        .execute(
+            "UPDATE watch_web_session_state SET is_compacting = 0
+             WHERE session_id = 'rollback-fixture'",
+            [],
+        )
+        .expect("legacy compacting state should clear");
+    states.push(legacy_compaction_state(connection));
+    connection
+        .execute(
+            "UPDATE watch_web_session_state SET is_compacting = 1
+             WHERE session_id = 'rollback-fixture'",
+            [],
+        )
+        .expect("legacy compacting state should restart");
+    states.push(legacy_compaction_state(connection));
+
+    assert_eq!(states, vec![(true, true), (false, false), (true, true)]);
+}
+
+fn legacy_compaction_state(connection: &Connection) -> (bool, bool) {
+    connection
+        .query_row(
+            "SELECT is_compacting, compacting_started_at IS NOT NULL
+             FROM watch_web_session_state WHERE session_id = 'rollback-fixture'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("compaction state should load")
+}
+
+#[rstest]
 fn opens_each_user_version_from_zero_through_forty_seven(
     database_fixture: DatabaseFixture,
     #[values(
