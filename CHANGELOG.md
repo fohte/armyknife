@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1317](https://github.com/fohte/armyknife/compare/v0.1.1316...v0.1.1317) (2026-12-29)
+
+
+### Performance Improvements
+
+* **watch-web:** reduce session list reads ([#3408](https://github.com/fohte/armyknife/issues/3408)) ([abf6c14](https://github.com/fohte/armyknife/commit/abf6c1479569aeb39f1b6e553ae87206fdacae88))
+
 ## [0.1.1316](https://github.com/fohte/armyknife/compare/v0.1.1315...v0.1.1316) (2026-12-29)
 
 
