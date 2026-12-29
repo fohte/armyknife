@@ -67,7 +67,7 @@ impl SessionListCache {
                 || revision < cached_revision
                 || current_revisions
                     .iter()
-                    .any(|(_, session_id, session_revision)| {
+                    .any(|(session_id, session_revision)| {
                         self.entries
                             .get(session_id)
                             .is_none_or(|entry| entry.revision != *session_revision)
@@ -89,10 +89,10 @@ impl SessionListCache {
         let mut next_entries = HashMap::with_capacity(current_revisions.len());
         let session_ids = current_revisions
             .iter()
-            .map(|(_, session_id, _)| session_id.clone())
+            .map(|(session_id, _)| session_id.clone())
             .collect();
 
-        for (_, session_id, row_revision) in current_revisions {
+        for (session_id, row_revision) in current_revisions {
             let entry = if let Some((data, read_revision)) = rows_by_id.get(&session_id) {
                 ensure!(
                     *read_revision == row_revision,
@@ -139,12 +139,15 @@ impl SessionListCache {
     }
 }
 
-fn session_revisions(connection: &Connection) -> Result<Vec<(i64, String, i64)>> {
+fn session_revisions(connection: &Connection) -> Result<Vec<(String, i64)>> {
     let mut statement = connection.prepare(SESSION_REVISIONS_QUERY)?;
     let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
     let mut revisions = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     revisions.sort_unstable_by_key(|(rowid, _, _)| *rowid);
-    Ok(revisions)
+    Ok(revisions
+        .into_iter()
+        .map(|(_, session_id, revision)| (session_id, revision))
+        .collect())
 }
 
 fn all_session_rows(connection: &Connection) -> Result<Vec<(String, String, i64)>> {
@@ -168,60 +171,37 @@ fn changed_session_rows(
 
 #[cfg(test)]
 mod tests {
-    use rstest::{fixture, rstest};
     use rusqlite::Connection;
 
-    use super::{CHANGED_SESSION_ROWS_QUERY, SESSION_REVISIONS_QUERY, session_access_plan};
+    use super::{CHANGED_SESSION_ROWS_QUERY, SESSION_REVISIONS_QUERY};
 
-    #[fixture]
-    fn session_connection() -> Connection {
-        let connection = Connection::open_in_memory().expect("in-memory database should open");
-        connection
-            .execute_batch(
-                "CREATE TABLE sessions (
-                    session_id TEXT PRIMARY KEY,
-                    data TEXT NOT NULL,
-                    rev INTEGER NOT NULL
-                );
-                CREATE TABLE session_replacement (
-                    session_id TEXT PRIMARY KEY,
-                    replaced_by_session_id TEXT NOT NULL
-                );
-                CREATE INDEX sessions_rev_session_id ON sessions (rev, session_id);",
-            )
-            .expect("session schema should be created");
-        connection
-    }
-
-    #[rstest]
-    fn session_revision_queries_use_the_revision_index_without_reading_session_data(
-        session_connection: Connection,
-    ) {
-        for revision in 0..16 {
-            session_connection
-                .execute(
-                    "INSERT INTO sessions (session_id, data, rev) VALUES (?1, ?2, ?3)",
-                    (
-                        format!("fixture-session-{revision}"),
-                        "fixture session payload",
-                        revision,
-                    ),
-                )
-                .expect("fixture session should be inserted");
-        }
+    #[test]
+    fn session_revision_queries_use_the_revision_index_without_reading_session_data() {
+        let sessions_dir = tempfile::tempdir().expect("temporary sessions directory should exist");
+        let connection =
+            crate::commands::agent::store::database::open_connection(sessions_dir.path())
+                .expect("session database should open");
 
         let actual = (
-            session_access_plan(&session_connection, SESSION_REVISIONS_QUERY, None)
+            session_access_plan(&connection, SESSION_REVISIONS_QUERY, None)
                 .expect("session revision plan should be available"),
-            session_access_plan(&session_connection, CHANGED_SESSION_ROWS_QUERY, Some(7))
+            session_access_plan(&connection, CHANGED_SESSION_ROWS_QUERY, Some(7))
                 .expect("changed session plan should be available"),
         );
 
         assert_eq!(
             actual,
             (
-                vec!["SCAN sessions USING COVERING INDEX sessions_rev_session_id".to_owned()],
-                vec!["SEARCH sessions USING INDEX sessions_rev_session_id (rev>?)".to_owned()],
+                vec![
+                    "SCAN sessions USING COVERING INDEX sessions_rev_session_id".to_owned(),
+                    "CORRELATED SCALAR SUBQUERY 1".to_owned(),
+                    "SEARCH session_replacement USING COVERING INDEX sqlite_autoindex_session_replacement_1 (session_id=?)".to_owned(),
+                ],
+                vec![
+                    "SEARCH sessions USING INDEX sessions_rev_session_id (rev>?)".to_owned(),
+                    "CORRELATED SCALAR SUBQUERY 1".to_owned(),
+                    "SEARCH session_replacement USING COVERING INDEX sqlite_autoindex_session_replacement_1 (session_id=?)".to_owned(),
+                ],
             ),
         );
     }
@@ -240,11 +220,6 @@ mod tests {
                 .query_map([], |row| row.get::<_, String>(3))?
                 .collect::<rusqlite::Result<Vec<_>>>()?,
         };
-        Ok(details
-            .into_iter()
-            .filter(|detail| {
-                detail.starts_with("SCAN sessions") || detail.starts_with("SEARCH sessions")
-            })
-            .collect())
+        Ok(details)
     }
 }

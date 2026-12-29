@@ -592,6 +592,9 @@ mod tests {
         for candidate in &sessions {
             save(&sessions_dir_path, candidate);
         }
+        let mut updated_first = sessions[0].clone();
+        updated_first.last_message = Some("fixture updated message".to_owned());
+        save(&sessions_dir_path, &updated_first);
         let reader = WatchWebReadStore::open(&sessions_dir_path);
 
         let actual = owned_sessions(&reader)
