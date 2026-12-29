@@ -221,6 +221,9 @@ async fn process_restart_all(
             .collect::<HashSet<_>>();
         let mut by_id = HashMap::with_capacity(requested_session_ids.len());
         for session_id in requested_session_ids {
+            if store::validate_session_id(&session_id).is_err() {
+                continue;
+            }
             if let Some(session) = read_store.load_session(&session_id)? {
                 by_id.insert(session_id, session);
             }

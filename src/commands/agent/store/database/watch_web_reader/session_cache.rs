@@ -56,23 +56,7 @@ impl SessionListCache {
             all_session_rows(&transaction)?
         } else {
             let cached_revision = self.revision.unwrap_or_default();
-            let changed_rows = changed_session_rows(&transaction, cached_revision)?;
-            let changed_ids = changed_rows
-                .iter()
-                .map(|(session_id, _, _)| session_id.clone())
-                .collect::<std::collections::HashSet<_>>();
-            let all_changed_rows_present =
-                current_revisions.iter().all(|(session_id, row_revision)| {
-                    self.entries
-                        .get(session_id)
-                        .is_some_and(|entry| entry.revision == *row_revision)
-                        || changed_ids.contains(session_id)
-                });
-            if all_changed_rows_present {
-                changed_rows
-            } else {
-                all_session_rows(&transaction)?
-            }
+            changed_session_rows(&transaction, cached_revision)?
         };
 
         let rows_by_id = rows

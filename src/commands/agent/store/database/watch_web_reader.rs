@@ -552,7 +552,6 @@ mod tests {
         ] {
             save(&sessions_dir_path, candidate);
         }
-        // Invalid unchanged data makes any accidental session-row reload observable.
         database::open_connection(&sessions_dir_path)
             .expect("session database should open")
             .execute(
@@ -667,14 +666,28 @@ mod tests {
                 save(&sessions_dir_path, &updated);
                 let _ = owned_sessions(&reader);
                 updated.last_message = Some("updated after rollback".to_owned());
-                save(&sessions_dir_path, &updated);
-                database::open_connection(&sessions_dir_path)
-                    .expect("session database should open")
+                let data = database::serialize_session(&updated)
+                    .expect("updated session should serialize");
+                let mut connection = database::open_connection(&sessions_dir_path)
+                    .expect("session database should open");
+                let transaction = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .expect("session change transaction should begin");
+                transaction
+                    .execute(
+                        "UPDATE sessions SET data = ?1 WHERE session_id = ?2",
+                        rusqlite::params![data, stopped.session_id],
+                    )
+                    .expect("session data should change without a row revision");
+                transaction
                     .execute(
                         "UPDATE session_store_meta SET value = ?1 WHERE key = 'revision'",
                         [initial_revision],
                     )
                     .expect("session store revision should roll back");
+                transaction
+                    .commit()
+                    .expect("session change transaction should commit");
             }
             CacheMutation::Undecodable => {
                 let mut connection = database::open_connection(&sessions_dir_path)
@@ -738,6 +751,7 @@ mod tests {
             .find(|session| session.session_id == ended.session_id)
             .expect("ended session should be in the initial list");
 
+        // Corrupted without bumping `rev`, so reloading this row would drop the session.
         database::open_connection(&sessions_dir_path)
             .expect("session database should open")
             .execute(
@@ -789,5 +803,44 @@ mod tests {
                 Some("changed fixture message".to_owned())
             ),
         );
+    }
+
+    #[rstest]
+    fn reloads_cached_sessions_when_the_connection_generation_changes(sessions_dir: TempDir) {
+        let sessions_dir_path = sessions_dir.path().join("sessions");
+        let initial = session(
+            "fixture-session-maple",
+            "stopped",
+            "2026-01-03T00:00:00Z",
+            false,
+            None,
+        );
+        save(&sessions_dir_path, &initial);
+        let connection =
+            database::open_connection(&sessions_dir_path).expect("session database should open");
+        let mut cache = SessionListCache::default();
+        let _ = cache
+            .list_all_sessions(&connection, 1)
+            .expect("initial sessions should load");
+
+        let mut updated = initial.clone();
+        updated.last_message = Some("updated fixture message".to_owned());
+        let data = database::serialize_session(&updated).expect("updated session should serialize");
+        database::open_connection(&sessions_dir_path)
+            .expect("session database should open")
+            .execute(
+                "UPDATE sessions SET data = ?1 WHERE session_id = ?2",
+                rusqlite::params![data, initial.session_id],
+            )
+            .expect("session data should change without a revision update");
+
+        let actual = cache
+            .list_all_sessions(&connection, 2)
+            .expect("reopened connection should reload sessions")
+            .into_iter()
+            .map(|session| session.as_ref().clone())
+            .collect::<Vec<_>>();
+
+        assert_eq!(actual, vec![updated]);
     }
 }

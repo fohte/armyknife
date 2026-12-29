@@ -49,27 +49,6 @@ pub(crate) fn include_pending_status_with_cleanup(
     }
 }
 
-/// Returns how many registry tasks are pending. An unreadable registry counts as one.
-pub(crate) fn include_pending_status_in(
-    session: &mut Session,
-    tasks_root: &std::path::Path,
-) -> usize {
-    let count = pending_task_count_in(&session.session_id, tasks_root);
-    match count {
-        Ok(count) => {
-            if count > 0 {
-                mark_pending_status(session);
-            }
-            count
-        }
-        Err(error) => {
-            warn_pending_status_registry_error(&session.session_id, &error);
-            mark_pending_status(session);
-            1
-        }
-    }
-}
-
 pub(crate) fn pending_task_count_in(
     session_id: &str,
     tasks_root: &std::path::Path,
@@ -182,7 +161,7 @@ mod tests {
         }))
         .expect("synthetic Codex session should deserialize");
 
-        include_pending_status_in(&mut session, tasks_root.path());
+        include_pending_status_in_with_cleanup(&mut session, tasks_root.path(), true);
 
         assert_eq!(
             (session.status, session.display_status()),

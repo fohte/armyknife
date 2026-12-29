@@ -594,8 +594,8 @@ mod tests {
     impl ActionRuntime for FakeRuntime {
         fn include_pending_status(&self, session: &mut Session) {
             if let Some(tasks_root) = self.tasks_root.lock().unwrap().as_deref() {
-                crate::commands::agent::session_status::include_pending_status_in(
-                    session, tasks_root,
+                crate::commands::agent::session_status::include_pending_status_in_with_cleanup(
+                    session, tasks_root, true,
                 );
             }
             self.finish_status_check(session);

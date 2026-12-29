@@ -118,7 +118,7 @@ pub(super) async fn session_tree<S: SessionSource>(
                     .any(|ancestor_id| ancestor_id == &root_id)
         })
         .filter(|session| session.status != SessionStatus::Ended)
-        .map(|session| session.session().clone())
+        .map(|session| session.as_ref().clone())
         .collect::<Vec<_>>();
     let tree_session_ids = tree_sessions
         .iter()

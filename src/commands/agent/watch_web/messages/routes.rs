@@ -56,22 +56,6 @@ pub(super) type RepoIdentityLoader = Arc<dyn Fn(&Path) -> Option<(String, String
 pub(super) type VibeConfigLoader = Arc<dyn Fn() -> crate::shared::config::Config + Send + Sync>;
 type SkillListingCache = Arc<Mutex<HashMap<String, CachedSkillListing>>>;
 
-pub(in crate::commands::agent::watch_web) trait IntoSharedSession {
-    fn into_shared_session(self) -> Arc<Session>;
-}
-
-impl IntoSharedSession for Session {
-    fn into_shared_session(self) -> Arc<Session> {
-        Arc::new(self)
-    }
-}
-
-impl IntoSharedSession for Arc<Session> {
-    fn into_shared_session(self) -> Arc<Session> {
-        self
-    }
-}
-
 struct CachedSkillListing {
     fingerprint: String,
     listing: Option<Vec<super::SkillSuggestion>>,
@@ -297,18 +281,11 @@ impl RouteLoaders {
         self
     }
 
-    pub(in crate::commands::agent::watch_web) fn with_session_list_loader<S: IntoSharedSession>(
+    pub(in crate::commands::agent::watch_web) fn with_session_list_loader(
         mut self,
-        load_sessions: impl Fn() -> Result<Vec<S>> + Send + Sync + 'static,
+        load_sessions: impl Fn() -> Result<Vec<Arc<Session>>> + Send + Sync + 'static,
     ) -> Self {
-        self.session_list = Arc::new(move || {
-            load_sessions().map(|sessions| {
-                sessions
-                    .into_iter()
-                    .map(IntoSharedSession::into_shared_session)
-                    .collect()
-            })
-        });
+        self.session_list = Arc::new(load_sessions);
         self
     }
 

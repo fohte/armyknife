@@ -1,4 +1,3 @@
-use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -89,6 +88,8 @@ use self::waiting_items::{
 };
 mod referenced;
 pub(super) use self::referenced::ReferencedSessions;
+mod pending_status;
+use self::pending_status::include_pending_status_for_snapshot;
 
 pub(super) fn cached_session_display_name(session: &Session) -> String {
     session_display_name(title_cache(), session)
@@ -329,8 +330,8 @@ struct SessionsResponse {
 
 pub(super) struct SessionSnapshot {
     revision: i64,
-    sessions: Vec<SessionRef>,
-    all_sessions: Vec<SessionRef>,
+    sessions: Vec<Arc<Session>>,
+    all_sessions: Vec<Arc<Session>>,
     closed_session_ids: HashSet<String>,
     web_states: Vec<store::WatchWebSessionState>,
     title_by_id: HashMap<String, String>,
@@ -349,51 +350,6 @@ pub(super) struct SessionSnapshot {
     agent_config: AgentConfig,
     vibe_config: Arc<Config>,
     vibe_ancestor_loader: VibeAncestorLoader,
-}
-
-#[derive(Clone)]
-pub(super) struct SessionRef(Arc<Session>);
-
-impl SessionRef {
-    fn session(&self) -> &Session {
-        &self.0
-    }
-
-    fn session_mut(&mut self) -> &mut Session {
-        Arc::make_mut(&mut self.0)
-    }
-}
-
-impl From<Session> for SessionRef {
-    fn from(session: Session) -> Self {
-        Self(Arc::new(session))
-    }
-}
-
-impl From<Arc<Session>> for SessionRef {
-    fn from(session: Arc<Session>) -> Self {
-        Self(session)
-    }
-}
-
-impl Borrow<Session> for SessionRef {
-    fn borrow(&self) -> &Session {
-        self.session()
-    }
-}
-
-impl std::ops::Deref for SessionRef {
-    type Target = Session;
-
-    fn deref(&self) -> &Self::Target {
-        self.session()
-    }
-}
-
-impl std::ops::DerefMut for SessionRef {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.session_mut()
-    }
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -765,7 +721,7 @@ async fn list_sessions<S: SessionSource>(
     );
     let response_sessions = response_session_refs
         .iter()
-        .map(|session| session.session().clone())
+        .map(|session| session.as_ref().clone())
         .collect::<Vec<_>>();
     let until_done_state = until_done::load_state_or_default(&source, &response_sessions).await;
     let (task_metadata, _fresh_blocker_task_ids) = source
@@ -811,11 +767,7 @@ async fn list_sessions<S: SessionSource>(
 }
 
 fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<SessionSnapshot> {
-    let mut all_sessions = read_store
-        .list_all_sessions()?
-        .into_iter()
-        .map(SessionRef::from)
-        .collect::<Vec<_>>();
+    let mut all_sessions = read_store.list_all_sessions()?;
     let registry_task_counts = match bg_tasks::tasks_dir() {
         Ok(tasks_root) => include_pending_status_for_snapshot(&mut all_sessions, &tasks_root),
         Err(error) => all_sessions
@@ -827,7 +779,7 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
                     .pending_bg_task_ids
                     .contains(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER)
                 {
-                    session_status::mark_pending_status(session.session_mut());
+                    session_status::mark_pending_status(Arc::make_mut(session));
                 }
                 (session_id, 1)
             })
@@ -954,91 +906,15 @@ fn build_pending_card_revisions(
 }
 
 /// Returns the registry task counts of the sessions that have pending markers.
-fn include_pending_status_for_snapshot<S: SnapshotSession>(
-    sessions: &mut [S],
-    tasks_root: &std::path::Path,
-) -> HashMap<String, usize> {
-    let session_ids = sessions
-        .iter()
-        .map(|session| session.session().session_id.as_str())
-        .collect::<Vec<_>>();
-    match bg_tasks::pending_marker_sessions_in(tasks_root, &session_ids) {
-        Ok(pending_sessions) => sessions
-            .iter_mut()
-            .filter(|session| pending_sessions.contains(&session.session().session_id))
-            .map(|session| include_pending_status_for_session(session, tasks_root))
-            .collect(),
-        Err(error) => {
-            tracing::warn!(
-                event = "agent.watch_web.pending_marker_scan_failed",
-                error = %error,
-                "failed to scan pending task markers; falling back to per-session checks"
-            );
-            sessions
-                .iter_mut()
-                .map(|session| include_pending_status_for_session(session, tasks_root))
-                .collect()
-        }
-    }
-}
-
-fn include_pending_status_for_session<S: SnapshotSession>(
-    session: &mut S,
-    tasks_root: &std::path::Path,
-) -> (String, usize) {
-    let session_id = session.session().session_id.clone();
-    let count = match session_status::pending_task_count_in(&session_id, tasks_root) {
-        Ok(count) => count,
-        Err(error) => {
-            session_status::warn_pending_status_registry_error(&session_id, &error);
-            1
-        }
-    };
-    if count > 0
-        && !session
-            .session()
-            .pending_bg_task_ids
-            .contains(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER)
-    {
-        session_status::mark_pending_status(session.session_mut());
-    }
-    (session_id, count)
-}
-
-trait SnapshotSession: Borrow<Session> {
-    fn session(&self) -> &Session;
-    fn session_mut(&mut self) -> &mut Session;
-}
-
-impl SnapshotSession for Session {
-    fn session(&self) -> &Session {
-        self
-    }
-
-    fn session_mut(&mut self) -> &mut Session {
-        self
-    }
-}
-
-impl SnapshotSession for SessionRef {
-    fn session(&self) -> &Session {
-        &self.0
-    }
-
-    fn session_mut(&mut self) -> &mut Session {
-        Arc::make_mut(&mut self.0)
-    }
-}
-
-fn session_tree_related_ids<S: SnapshotSession + Clone>(sessions: &[S]) -> HashSet<String> {
+fn session_tree_related_ids(sessions: &[Arc<Session>]) -> HashSet<String> {
     let tree_sessions = sessions
         .iter()
-        .filter(|session| session.session().status != SessionStatus::Ended)
+        .filter(|session| session.status != SessionStatus::Ended)
         .cloned()
         .collect::<Vec<_>>();
     let tree_session_ids = tree_sessions
         .iter()
-        .map(|session| session.session().session_id.as_str())
+        .map(|session| session.session_id.as_str())
         .collect::<HashSet<_>>();
     let parent_ids = tree::session_parent_ids(&tree_sessions, &tree_session_ids);
 
@@ -1179,8 +1055,9 @@ mod tests {
             .expect("task marker should serialize"),
         )
         .expect("task marker should be written");
-        let mut sessions = vec![session(SessionStatus::Stopped)];
-        sessions[0].session_id = session_id.to_owned();
+        let mut pending_session = session(SessionStatus::Stopped);
+        pending_session.session_id = session_id.to_owned();
+        let mut sessions = vec![Arc::new(pending_session)];
 
         include_pending_status_for_snapshot(&mut sessions, tasks_root.path());
 
@@ -1215,8 +1092,9 @@ mod tests {
             )
             .expect("task marker should be written");
         }
-        let mut sessions = vec![session(SessionStatus::Stopped)];
-        sessions[0].session_id = session_id.to_owned();
+        let mut pending_session = session(SessionStatus::Stopped);
+        pending_session.session_id = session_id.to_owned();
+        let mut sessions = vec![Arc::new(pending_session)];
 
         let counts = include_pending_status_for_snapshot(&mut sessions, tasks_root.path());
 
@@ -1229,7 +1107,7 @@ mod tests {
         let mut session = session(SessionStatus::Stopped);
         session.session_id = "fixture-session-without-pending-task".to_owned();
         session.read_at = Some(session.updated_at);
-        let mut sessions = vec![session];
+        let mut sessions = vec![Arc::new(session)];
 
         include_pending_status_for_snapshot(&mut sessions, tasks_root.path());
 
@@ -1331,18 +1209,8 @@ mod tests {
             );
             Ok(SessionSnapshot {
                 revision,
-                sessions: self
-                    .sessions
-                    .iter()
-                    .cloned()
-                    .map(SessionRef::from)
-                    .collect(),
-                all_sessions: self
-                    .all_sessions
-                    .iter()
-                    .cloned()
-                    .map(SessionRef::from)
-                    .collect(),
+                sessions: self.sessions.iter().cloned().map(Arc::new).collect(),
+                all_sessions: self.all_sessions.iter().cloned().map(Arc::new).collect(),
                 closed_session_ids: self.closed_session_ids.clone(),
                 web_states: self.web_states.clone(),
                 title_by_id: self.title_by_id.clone(),

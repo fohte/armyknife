@@ -15,15 +15,14 @@ use crate::commands::agent::watch_web::session_state::{
 
 pub(super) async fn active_sibling_session_ids(
     state: &SessionStateStore,
-    sessions_dir: &Path,
     task_id: &str,
     selected_session_id: &str,
 ) -> Result<Vec<String>, LaterError> {
-    let sessions_dir = sessions_dir.to_owned();
-    let read_store = state.read_store.clone();
+    let Some(read_store) = state.read_store.clone() else {
+        tracing::error!("watch-web session state is missing its shared session reader");
+        return Err(LaterError::new(StatusCode::INTERNAL_SERVER_ERROR));
+    };
     let (sessions, states, closed_session_ids) = tokio::task::spawn_blocking(move || {
-        let read_store =
-            read_store.unwrap_or_else(|| store::WatchWebReadStore::open(&sessions_dir));
         Ok::<_, anyhow::Error>((
             read_store.list_all_sessions()?,
             read_store.watch_web_session_states()?,

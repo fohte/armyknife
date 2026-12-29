@@ -99,7 +99,12 @@ pub(super) fn router(
     })
 }
 
-fn router_with_store(store: SessionStateStore) -> Router {
+fn router_with_store(mut store: SessionStateStore) -> Router {
+    if store.read_store.is_none()
+        && let Some(sessions_dir) = store.sessions_dir.as_deref()
+    {
+        store.read_store = Some(store::WatchWebReadStore::open(sessions_dir));
+    }
     Router::new()
         .route("/sessions/later-options", get(later_options))
         .route("/sessions/{id}/later", post(set_later))
