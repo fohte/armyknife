@@ -8,7 +8,7 @@ strip = "symbols"
 
 [package]
 name = "armyknife"
-version = "0.1.1309"
+version = "0.1.1310"
 edition = "2024"
 build = "build.rs"
 authors = ["Hayato Kawai <fohte.hk@gmail.com>"]
@@ -62,7 +62,6 @@ shlex = "=2.0.1"
 similar = "=3.2.1"
 tempfile = "=3.27.0"
 termimad = "=0.35.5"
-toml_edit = "=0.25.22"
 thiserror = "=2.0.21"
 unicode-width = "=0.2.3"
 indicatif = "=0.18.6"

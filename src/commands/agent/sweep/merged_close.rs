@@ -7,7 +7,6 @@ use super::super::session_status::list_sessions_with_bg_run_status_with_cleanup;
 use super::super::types::Session;
 use crate::infra::git::{GitRepo, github_owner_and_repo};
 use crate::infra::github::{BranchPrQuery, GitHubClient, PrInfo, PrState};
-use crate::infra::notification::{Notification, merge_icon};
 use crate::shared::config::{AgentConfig, AgentStatusState};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,22 +100,6 @@ pub(super) async fn close_merged_sessions_with_session_reader(
         |args| async move { super::super::close::run(&args).await },
     );
     let closed = closed.await;
-
-    let icon = if closed.is_empty() {
-        None
-    } else {
-        merge_icon::ensure_icon().await
-    };
-    for candidate in &closed {
-        let notification = build_notification(candidate, icon.as_deref());
-        if let Err(error) = crate::infra::notification::send(&notification) {
-            tracing::warn!(
-                event = "agent.sweep.merge_notification_failed",
-                session = %candidate.session_id,
-                error = %error,
-            );
-        }
-    }
 
     Ok(MergedCheck {
         closed: closed.len(),
@@ -281,39 +264,6 @@ fn close_args(session_id: &str) -> super::super::close::CloseArgs {
     }
 }
 
-pub(super) fn build_notification(
-    candidate: &MergedSession,
-    icon_path: Option<&std::path::Path>,
-) -> Notification {
-    let title = sanitize_title(&candidate.pr.title);
-    let mut notification = Notification::new(
-        "tmux PR merge succeeded",
-        format!(
-            "PR #{} ({title}) was merged and the agent session was closed.",
-            candidate.pr.number,
-        ),
-    )
-    .with_subtitle(format!("PR #{} {title}", candidate.pr.number));
-    if let Some(icon_path) = icon_path {
-        notification = notification.with_app_icon(icon_path.to_string_lossy());
-    }
-    notification
-}
-
-fn sanitize_title(title: &str) -> String {
-    title
-        .chars()
-        .map(|character| {
-            if matches!(character, '\r' | '\n') {
-                ' '
-            } else {
-                character
-            }
-        })
-        .filter(|character| !character.is_control())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -321,13 +271,11 @@ mod tests {
     use std::path::PathBuf;
 
     use chrono::{DateTime, Utc};
-    use indoc::indoc;
     use rstest::rstest;
 
     use super::super::super::types::SessionStatus;
     use super::*;
     use crate::infra::github::PrState;
-    use crate::infra::notification::Notification;
     use crate::shared::config::{AgentStatusConfig, AgentStatusState};
 
     fn make_session(id: &str, status: SessionStatus) -> Session {
@@ -744,54 +692,6 @@ mod tests {
         .await;
 
         assert_eq!((calls.into_inner(), closed), (vec![], vec![]));
-    }
-
-    #[rstest]
-    #[case::without_icon(
-        None,
-        Notification::new(
-            "tmux PR merge succeeded",
-            "PR #15 (A merged change) was merged and the agent session was closed.",
-        )
-        .with_subtitle("PR #15 A merged change"),
-    )]
-    #[case::with_icon(
-        Some("/tmp/merge-icon.png"),
-        Notification::new(
-            "tmux PR merge succeeded",
-            "PR #15 (A merged change) was merged and the agent session was closed.",
-        )
-        .with_subtitle("PR #15 A merged change")
-        .with_app_icon("/tmp/merge-icon.png"),
-    )]
-    fn notification_cases(#[case] icon_path: Option<&str>, #[case] expected: Notification) {
-        let candidate = MergedSession {
-            session_id: "sample-session".to_string(),
-            branch: "sample-branch".to_string(),
-            pr: PrInfo {
-                number: 15,
-                title: "A merged change".to_string(),
-                state: PrState::Merged,
-                url: "https://github.com/owner/repo/pull/15".to_string(),
-                merged_at: None,
-            },
-        };
-        assert_eq!(
-            build_notification(&candidate, icon_path.map(std::path::Path::new),),
-            expected,
-        );
-    }
-
-    #[rstest]
-    #[case::single_line("A merged change", "A merged change")]
-    #[case::multiline(
-        indoc! {"
-            A merged
-            change"},
-        "A merged change"
-    )]
-    fn sanitizes_notification_title(#[case] input: &str, #[case] expected: &str) {
-        assert_eq!(sanitize_title(input), expected);
     }
 
     #[rstest]

@@ -62,7 +62,7 @@ pub enum Commands {
     /// Generate a branch name from a description using AI
     NameBranch(NameBranchArgs),
 
-    /// Check availability and versions of external tools armyknife depends on
+    /// Check availability and versions of external tools armyknife depends on and report undrawable Codicon names
     Doctor(DoctorArgs),
 
     /// Update to the latest version

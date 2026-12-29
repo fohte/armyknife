@@ -29,11 +29,9 @@ use super::types::{
     ChildLaunchPermission, Engine, HookEvent, HookInput, MAIN_THREAD_AGENT_KEY, Session,
     SessionPrContext, SessionStatus, TmuxInfo,
 };
-use crate::infra::notification::{Notification, NotificationAction};
 use crate::infra::process::has_codex_exec_ancestor;
 use crate::infra::tmux;
 use crate::shared::cache;
-use crate::shared::config::Config;
 use crate::shared::env_var::{EnvVars, parse_ancestor_session_ids};
 use crate::shared::log::short_run_id;
 
@@ -45,7 +43,6 @@ mod delegated_question;
 mod latest_model_update_tests;
 mod pane_binding;
 mod pane_takeover;
-pub(super) mod permission_notification;
 mod permission_request;
 mod permission_retry;
 mod persistent_skill;
@@ -82,6 +79,7 @@ use self::process::{
 };
 use self::process::{
     process_hook_event_impl_with_env_and_config_cache, process_hook_event_with_config_cache,
+    should_skip_time_only_tool_use_save,
 };
 
 /// Delay between retries when waiting for transcript to be updated.
@@ -906,6 +904,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         })?;
     let session_lock = initialized.lock;
     let existing_session = initialized.existing_session;
+    let saved_session = existing_session.clone();
     let (pr_context, work_type_pinned) = initialized.captured.unwrap_or_default();
     let mut session = existing_session.unwrap_or_else(|| {
         new_session_record(
@@ -1273,7 +1272,11 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         {
             session_lock.complete_latest_model_update()?;
         }
-        session_lock.save(&session)?;
+        if should_skip_time_only_tool_use_save(event, saved_session.as_ref(), &session, now) {
+            session_lock.commit_without_session_write()?;
+        } else {
+            session_lock.save(&session)?;
+        }
     }
     remember_persistent_skill_session(&config_cache, &session);
     drop(session_lock);
@@ -1406,44 +1409,6 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         tmux_work_types,
         sessions_dir,
     );
-
-    // Remove stale notifications on every event that reaches here, except
-    // Notification events.  Notification(permission_prompt) is a status-only
-    // event for the same permission ask; clearing the group there would erase
-    // the permission notification before the user sees it.
-    // SessionEnd never reaches here (early return above). Also skipped
-    // while any agent still has a pending permission wait, so a sibling
-    // agent's event doesn't erase a still-relevant permission notification.
-    if stop_block_reason.is_none()
-        && !matches!(event, HookEvent::Notification)
-        && !session.has_pending_permission_requests()
-    {
-        side_effects.remove_notification_group(&input.session_id);
-    }
-
-    // Send notification if applicable (errors are logged but don't fail the hook).
-    if stop_block_reason.is_none() && side_effects.notifications {
-        let config = cached_hook_config(&config_cache);
-        if should_notify(event, session.has_pending_bg_tasks(), config) {
-            #[cfg(test)]
-            side_effects.send_notification(event);
-            #[cfg(not(test))]
-            if event == HookEvent::PermissionRequest {
-                let message = permission_notification_message(&input);
-                permission_notification::spawn(&session, &permission_agent_key, &message);
-            } else {
-                send_notification(event, &input, &session, config);
-            }
-        } else if event == HookEvent::Stop && session.has_pending_bg_tasks() {
-            tracing::info!(
-                event = "agent.notification.skipped",
-                session = %session.session_id,
-                reason = "bg_task_pending",
-                pending_bg_tasks = session.pending_bg_task_ids.len(),
-                pending_agent_tasks = session.pending_agent_task_ids.len(),
-            );
-        }
-    }
 
     if unreported_stop::can_check_stop(event, stop_block_reason.is_some())
         || event == HookEvent::StopFailure
@@ -1680,35 +1645,6 @@ fn format_current_tool(input: &HookInput) -> Option<String> {
     Some(regex_replace_all!(r"\x1b\[[0-9;]*[A-Za-z]", &result, |_| "").to_string())
 }
 
-/// Formats a permission request message showing what tool and action is being requested.
-/// Returns format like "Bash: cargo test" or "Edit: src/main.rs" or just "Bash".
-fn format_permission_request_message(input: &HookInput) -> Option<String> {
-    let tool_name = input.tool_name.as_deref()?;
-
-    let detail = input.tool_input.as_ref().and_then(|ti| {
-        // Try command (Bash), then file_path (Read/Write/Edit), then pattern (Grep/Glob)
-        ti.command
-            .as_deref()
-            .or(ti.file_path.as_deref())
-            .or(ti.pattern.as_deref())
-    });
-
-    let result = match detail {
-        Some(d) => {
-            let truncated = truncate_string(d, 80);
-            format!("{}: {}", tool_name, truncated)
-        }
-        None => tool_name.to_string(),
-    };
-
-    // Strip ANSI escape sequences
-    Some(regex_replace_all!(r"\x1b\[[0-9;]*[A-Za-z]", &result, |_| "").to_string())
-}
-
-fn permission_notification_message(input: &HookInput) -> String {
-    format_permission_request_message(input).unwrap_or_else(|| "Permission required".to_string())
-}
-
 /// Reads the last assistant message from the transcript, retrying if it hasn't changed.
 ///
 /// Claude Code may not have written the latest response to the transcript .jsonl file
@@ -1825,173 +1761,6 @@ fn determine_status(event: HookEvent, input: &HookInput) -> Option<SessionStatus
     }
 }
 
-/// Checks if notifications are enabled via environment variable.
-fn is_notification_enabled(config: &Config) -> bool {
-    crate::shared::notification_policy::is_enabled(
-        config.notification.enabled,
-        EnvVars::load().cc_notify.as_deref(),
-    )
-}
-
-/// Determines if a notification should be sent for the given event.
-fn should_notify(event: HookEvent, has_pending_bg_tasks: bool, config: &Config) -> bool {
-    is_notification_enabled(config) && is_notifiable_event(event, has_pending_bg_tasks)
-}
-
-/// Checks if the event type warrants a notification.
-/// Uses PermissionRequest for permission notifications (has tool details),
-/// skips Notification/permission_prompt to avoid duplicates.
-///
-/// A `Stop` with a pending background task (see `Session::has_pending_bg_tasks`)
-/// is synthetic -- Claude's main loop went idle but the user's turn hasn't
-/// actually arrived yet -- so it's suppressed to avoid a notification per
-/// finished subagent/bg shell instead of one when the session is truly idle.
-/// `PermissionRequest` remains notifiable because it carries the tool details.
-/// Both engines route it through a delayed worker because another handler can
-/// resolve the request before the engine shows the user approval UI.
-///
-/// Accepted trade-off: a bg shell that never exits (e.g. a dev server)
-/// keeps `has_pending_bg_tasks` true for as long as it runs, suppressing
-/// every Stop notification for that session until the process ends --
-/// consistent with how `display_status`, `auto_pause`, and `auto_compact`
-/// all treat the same field.
-fn is_notifiable_event(event: HookEvent, has_pending_bg_tasks: bool) -> bool {
-    match event {
-        HookEvent::Stop => !has_pending_bg_tasks,
-        HookEvent::PermissionRequest => true,
-        _ => false,
-    }
-}
-
-/// Sends a notification for the given event.
-/// Errors are printed to stderr but don't fail the hook.
-#[cfg(not(test))]
-fn send_notification(event: HookEvent, input: &HookInput, session: &Session, config: &Config) {
-    let notification = build_notification(event, input, session, config);
-
-    // Print notification errors to stderr without failing the hook
-    if let Err(e) = crate::infra::notification::send(&notification) {
-        eprintln!("[armyknife] warning: failed to send notification: {e}");
-    }
-}
-
-/// Truncates a string to the specified maximum length.
-/// If truncated, appends "..." to indicate truncation.
-fn truncate_string(s: &str, max_len: usize) -> String {
-    if s.chars().count() <= max_len {
-        s.to_string()
-    } else {
-        let truncated: String = s.chars().take(max_len.saturating_sub(3)).collect();
-        format!("{}...", truncated)
-    }
-}
-
-/// Builds a notification for the given event.
-fn build_notification(
-    event: HookEvent,
-    input: &HookInput,
-    session: &Session,
-    config: &Config,
-) -> Notification {
-    // Message: for permission requests, show tool details (e.g., "Bash: cargo test").
-    // For stop events, use last_message if available.
-    let message = match event {
-        HookEvent::PermissionRequest => permission_notification_message(input),
-        // Falls back on `session.status` rather than `event` so the body
-        // never contradicts the title above: a `Stop` with a still-pending
-        // bg task reports `Running`, not `Stopped` (see
-        // `Session::has_pending_bg_tasks`), and `keep_paused` can likewise
-        // hold `session.status` at `Paused` through a `Stop` event.
-        _ => session
-            .last_message
-            .as_ref()
-            .map(|m| truncate_string(m, 100))
-            .unwrap_or_else(|| match session.status {
-                SessionStatus::Stopped => "Session stopped".to_string(),
-                SessionStatus::Failed => "Session failed".to_string(),
-                _ => "Notification".to_string(),
-            }),
-    };
-
-    build_notification_with_message(message, session, config)
-}
-
-fn build_notification_with_message(
-    message: String,
-    session: &Session,
-    config: &Config,
-) -> Notification {
-    let (emoji, status_label) = match session.status {
-        SessionStatus::WaitingInput => ("\u{23f3}", "Waiting"),
-        SessionStatus::Stopped => ("\u{23f9}", "Stopped"),
-        SessionStatus::Failed => ("\u{274c}", "Failed"),
-        SessionStatus::Running => ("\u{25b6}\u{fe0f}", "Running"),
-        SessionStatus::Paused => ("\u{23f8}", "Paused"),
-        SessionStatus::Ended => ("\u{1f3c1}", "Ended"),
-    };
-    let engine_label = match session.engine {
-        Engine::Claude => "Claude Code",
-        Engine::Codex => "Codex",
-    };
-    let title = format!("{} {} - {}", emoji, engine_label, status_label);
-
-    let subtitle = build_subtitle(session);
-
-    let mut notification = Notification::new(&title, message);
-
-    // Set group ID to session ID for notification management (replace/remove)
-    notification = notification.with_group(&session.session_id);
-
-    // Set app icon for visual identification
-    if let Some(icon_path) = crate::infra::notification::icon::ensure_icon()
-        && let Some(path_str) = icon_path.to_str()
-    {
-        notification = notification.with_app_icon(path_str);
-    }
-
-    // Use configured sound; empty string means silent
-    if !config.notification.sound.is_empty() {
-        notification = notification.with_sound(&config.notification.sound);
-    }
-
-    if let Some(subtitle) = subtitle {
-        notification = notification.with_subtitle(subtitle);
-    }
-
-    // Add click action to focus tmux pane via `a agent focus` + app focus
-    if session.tmux_info.is_some() {
-        let session_id = shlex::try_quote(&session.session_id)
-            .unwrap_or_else(|_| session.session_id.clone().into());
-        let focus_cmd = config.editor.focus_app_command();
-        let command = format!("a agent focus {session_id}; {focus_cmd}");
-        notification = notification.with_action(NotificationAction::new(command));
-    }
-
-    notification
-}
-
-/// Builds the subtitle for a notification.
-/// Format: "session:window | タイトル" or just "session:window" if no title.
-fn build_subtitle(session: &Session) -> Option<String> {
-    let tmux_info = session.tmux_info.as_ref()?;
-    let tmux_part = format!("{}:{}", tmux_info.session_name, tmux_info.window_name);
-
-    // Get session title: label (armyknife) > Claude Code session title
-    // (custom-title > ai-title > first user prompt)
-    let session_title = session
-        .label
-        .clone()
-        .or_else(|| claude_sessions::get_session_title(&session.cwd, &session.session_id));
-
-    // Build full subtitle first, then truncate once to avoid double-truncation issues
-    let subtitle = match session_title {
-        Some(title) if !title.is_empty() => format!("{} | {}", tmux_part, title),
-        _ => tmux_part,
-    };
-
-    Some(truncate_string(&subtitle, 50))
-}
-
 #[cfg(test)]
 mod tests {
     use super::side_effects::PaneBindingOperations;
@@ -2002,7 +1771,7 @@ mod tests {
     use crate::commands::agent::types::{
         AgentStatus, PersistentSkillState, TMUX_SESSION_OPTION, WebUiRegistration,
     };
-    use chrono::TimeZone;
+    use chrono::{TimeDelta, TimeZone};
     use indoc::indoc;
     use rstest::{fixture, rstest};
 
@@ -4200,6 +3969,10 @@ mod tests {
         compacting_hook_sessions_dir: tempfile::TempDir,
     ) {
         let sessions_dir = compacting_hook_sessions_dir.path();
+        let updated_at_before = store::load_session_from(sessions_dir, "test-123")
+            .expect("session should load")
+            .expect("session should exist")
+            .updated_at;
         let revision_before = store::session_store_revision_from(sessions_dir)
             .expect("session store revision should load");
 
@@ -4217,10 +3990,112 @@ mod tests {
             .expect("watch-web state should load")
             .first()
             .map(|state| state.compacting_started_at.is_some());
+        let updated_at_after = store::load_session_from(sessions_dir, "test-123")
+            .expect("session should load")
+            .expect("session should exist")
+            .updated_at;
 
         assert_eq!(
-            (revision_after - revision_before, compacting_state),
-            (1, Some(false))
+            (
+                revision_after - revision_before,
+                compacting_state,
+                updated_at_after == updated_at_before,
+            ),
+            (1, Some(false), true),
+        );
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    struct HookSaveCase {
+        event: HookEvent,
+        age_seconds: i64,
+        tool_name: Option<&'static str>,
+        expected_revision_delta: i64,
+        expected_timestamp_advanced: bool,
+    }
+
+    #[rstest]
+    #[case::pre_tool_use_recent(HookSaveCase {
+        event: HookEvent::PreToolUse,
+        age_seconds: 10,
+        tool_name: None,
+        expected_revision_delta: 0,
+        expected_timestamp_advanced: false,
+    })]
+    #[case::post_tool_use_recent(HookSaveCase {
+        event: HookEvent::PostToolUse,
+        age_seconds: 10,
+        tool_name: None,
+        expected_revision_delta: 0,
+        expected_timestamp_advanced: false,
+    })]
+    #[case::pre_tool_use_stale(HookSaveCase {
+        event: HookEvent::PreToolUse,
+        age_seconds: 31,
+        tool_name: None,
+        expected_revision_delta: 1,
+        expected_timestamp_advanced: true,
+    })]
+    #[case::post_tool_use_stale(HookSaveCase {
+        event: HookEvent::PostToolUse,
+        age_seconds: 31,
+        tool_name: None,
+        expected_revision_delta: 1,
+        expected_timestamp_advanced: true,
+    })]
+    #[case::tool_state_changed(HookSaveCase {
+        event: HookEvent::PreToolUse,
+        age_seconds: 10,
+        tool_name: Some("FictionalTool"),
+        expected_revision_delta: 1,
+        expected_timestamp_advanced: true,
+    })]
+    #[case::non_tool_event(HookSaveCase {
+        event: HookEvent::Notification,
+        age_seconds: 10,
+        tool_name: None,
+        expected_revision_delta: 1,
+        expected_timestamp_advanced: true,
+    })]
+    fn hook_saves_session_updates_according_to_event_and_age(
+        #[case] case: HookSaveCase,
+        hook_status_sessions_dir: tempfile::TempDir,
+    ) {
+        let session_id = "fixture-session";
+        let sessions_dir = hook_status_sessions_dir.path();
+        let saved_at = Utc::now() - TimeDelta::seconds(case.age_seconds);
+        save_test_session(sessions_dir, session_id, |session| {
+            session.updated_at = saved_at;
+        });
+        let revision_before = store::session_store_revision_from(sessions_dir)
+            .expect("session store revision should load");
+        let mut input = create_test_input_with_session_and_source(session_id, None, None);
+        input.tool_name = case.tool_name.map(str::to_owned);
+
+        process_hook_event_without_instruction(
+            case.event,
+            input,
+            sessions_dir,
+            &SideEffects::none(),
+        )
+        .expect("hook should succeed");
+
+        let revision_after = store::session_store_revision_from(sessions_dir)
+            .expect("session store revision should load");
+        let updated_at_after = store::load_session_from(sessions_dir, session_id)
+            .expect("session should load")
+            .expect("session should exist")
+            .updated_at;
+
+        assert_eq!(
+            (
+                revision_after - revision_before,
+                updated_at_after > saved_at,
+            ),
+            (
+                case.expected_revision_delta,
+                case.expected_timestamp_advanced,
+            )
         );
     }
 
@@ -4317,310 +4192,6 @@ mod tests {
     #[case::unset(None, false)]
     fn test_is_headless_entrypoint(#[case] entrypoint: Option<&str>, #[case] expected: bool) {
         assert_eq!(is_headless_entrypoint(entrypoint), expected);
-    }
-
-    #[rstest]
-    #[case::stop_notifies_without_pending(HookEvent::Stop, false, true)]
-    #[case::stop_no_notify_with_pending(HookEvent::Stop, true, false)]
-    #[case::interrupt_no_notify(HookEvent::Interrupt, false, false)]
-    #[case::permission_request_notifies_without_pending(HookEvent::PermissionRequest, false, true)]
-    #[case::permission_request_notifies_with_pending(HookEvent::PermissionRequest, true, true)]
-    #[case::notification_no_notify(HookEvent::Notification, false, false)]
-    #[case::user_prompt_no_notification(HookEvent::UserPromptSubmit, false, false)]
-    #[case::pre_tool_no_notification(HookEvent::PreToolUse, false, false)]
-    #[case::post_tool_no_notification(HookEvent::PostToolUse, false, false)]
-    fn test_is_notifiable_event(
-        #[case] event: HookEvent,
-        #[case] has_pending_bg_tasks: bool,
-        #[case] expected: bool,
-    ) {
-        assert_eq!(is_notifiable_event(event, has_pending_bg_tasks), expected);
-    }
-
-    #[test]
-    fn test_build_notification_stop_event() {
-        let input = create_test_input(None);
-        let mut session = create_test_session(None);
-        session.status = SessionStatus::Stopped;
-        let notification =
-            build_notification(HookEvent::Stop, &input, &session, &Config::default());
-
-        // Title includes emoji and status
-        assert_eq!(notification.title(), "\u{23f9} Claude Code - Stopped");
-        // Message falls back to "Session stopped" when no last_message
-        assert_eq!(notification.message(), "Session stopped");
-        assert_eq!(notification.sound(), Some("Glass"));
-        // No subtitle without tmux_info
-        assert!(notification.subtitle().is_none());
-        assert!(notification.action().is_none());
-        // Group is set to session ID
-        assert_eq!(notification.group(), Some("test-123"));
-    }
-
-    #[test]
-    fn test_build_notification_stop_event_with_pending_bg_task_does_not_claim_stopped() {
-        // `session.status` (not `event`) drives the body text: a session
-        // whose status is `Running` must not get the "Session stopped"
-        // fallback, even on a `Stop` event, and there's no last_message to
-        // fall back on either.
-        let input = create_test_input(None);
-        let mut session = create_test_session(None);
-        session.status = SessionStatus::Running;
-        let notification =
-            build_notification(HookEvent::Stop, &input, &session, &Config::default());
-
-        assert_eq!(
-            notification.title(),
-            "\u{25b6}\u{fe0f} Claude Code - Running"
-        );
-        assert_eq!(notification.message(), "Notification");
-    }
-
-    #[rstest]
-    #[case::bash_command(
-        "Bash",
-        Some(r#"{"command":"cargo test --all"}"#),
-        "Bash: cargo test --all"
-    )]
-    #[case::edit_file_path("Edit", Some(r#"{"file_path":"src/main.rs"}"#), "Edit: src/main.rs")]
-    #[case::grep_pattern("Grep", Some(r#"{"pattern":"TODO"}"#), "Grep: TODO")]
-    #[case::task_no_input("Task", None, "Task")]
-    fn test_build_notification_permission_request_message(
-        #[case] tool_name: &str,
-        #[case] tool_input_json: Option<&str>,
-        #[case] expected_message: &str,
-    ) {
-        let input = create_test_input_with_tool(tool_name, tool_input_json);
-        let mut session = create_test_session(None);
-        session.status = SessionStatus::WaitingInput;
-        let notification = build_notification(
-            HookEvent::PermissionRequest,
-            &input,
-            &session,
-            &Config::default(),
-        );
-
-        assert_eq!(notification.title(), "\u{23f3} Claude Code - Waiting");
-        assert_eq!(notification.message(), expected_message);
-    }
-
-    #[test]
-    fn test_build_notification_permission_request_ignores_last_message() {
-        let input = create_test_input_with_tool("Bash", Some(r#"{"command":"rm -rf /tmp/test"}"#));
-        let mut session = create_test_session(None);
-        session.status = SessionStatus::WaitingInput;
-        // Even when last_message exists, permission_request should use tool details
-        session.last_message = Some("I'll clean up the temp files.".to_string());
-        let notification = build_notification(
-            HookEvent::PermissionRequest,
-            &input,
-            &session,
-            &Config::default(),
-        );
-
-        // Should show tool details, not last assistant message
-        assert_eq!(notification.message(), "Bash: rm -rf /tmp/test");
-    }
-
-    #[test]
-    fn test_build_notification_permission_request_fallback() {
-        // Input without tool_name (edge case)
-        let input = create_test_input(None);
-        let mut session = create_test_session(None);
-        session.status = SessionStatus::WaitingInput;
-        let notification = build_notification(
-            HookEvent::PermissionRequest,
-            &input,
-            &session,
-            &Config::default(),
-        );
-
-        // Falls back to generic message
-        assert_eq!(notification.message(), "Permission required");
-    }
-
-    #[rstest]
-    #[case::running(SessionStatus::Running, "\u{25b6}\u{fe0f} Claude Code - Running")]
-    #[case::ended(SessionStatus::Ended, "\u{1f3c1} Claude Code - Ended")]
-    #[case::waiting(SessionStatus::WaitingInput, "\u{23f3} Claude Code - Waiting")]
-    #[case::stopped(SessionStatus::Stopped, "\u{23f9} Claude Code - Stopped")]
-    fn test_build_notification_emoji_title(
-        #[case] status: SessionStatus,
-        #[case] expected_title: &str,
-    ) {
-        let input = create_test_input(None);
-        let mut session = create_test_session(None);
-        session.status = status;
-        let notification = build_notification(
-            HookEvent::Notification,
-            &input,
-            &session,
-            &Config::default(),
-        );
-
-        assert_eq!(notification.title(), expected_title);
-        assert_eq!(notification.group(), Some("test-123"));
-    }
-
-    #[test]
-    fn test_build_notification_codex_engine_label() {
-        let input = create_test_input(None);
-        let mut session = create_test_session(None);
-        session.status = SessionStatus::Stopped;
-        session.engine = Engine::Codex;
-        let notification =
-            build_notification(HookEvent::Stop, &input, &session, &Config::default());
-
-        assert_eq!(notification.title(), "\u{23f9} Codex - Stopped");
-    }
-
-    #[test]
-    fn test_build_notification_fallback_message() {
-        let input = create_test_input(None);
-        let mut session = create_test_session(None);
-        session.status = SessionStatus::Running;
-        let notification = build_notification(
-            HookEvent::Notification,
-            &input,
-            &session,
-            &Config::default(),
-        );
-
-        // Non-stop, non-permission events without last_message fall back to "Notification"
-        assert_eq!(notification.message(), "Notification");
-    }
-
-    #[test]
-    fn test_build_notification_with_last_message() {
-        let input = create_test_input(None);
-        let mut session = create_test_session(None);
-        session.status = SessionStatus::Stopped;
-        session.last_message = Some("I've updated the code as requested.".to_string());
-        let notification =
-            build_notification(HookEvent::Stop, &input, &session, &Config::default());
-
-        // Message uses last_message when available
-        assert_eq!(
-            notification.message(),
-            "I've updated the code as requested."
-        );
-    }
-
-    #[test]
-    fn test_build_notification_with_tmux_info() {
-        let input = create_test_input(None);
-        let mut session = create_test_session(Some(TmuxInfo {
-            session_name: "main".to_string(),
-            window_name: "dev".to_string(),
-            window_index: 1,
-            pane_id: "%123".to_string(),
-            socket_path: None,
-        }));
-        session.status = SessionStatus::Stopped;
-        let notification =
-            build_notification(HookEvent::Stop, &input, &session, &Config::default());
-
-        // Subtitle should contain session:window (no title since we can't mock Claude sessions)
-        assert_eq!(notification.subtitle(), Some("main:dev"));
-
-        // Action should focus the session pane and activate the terminal app
-        assert!(notification.action().is_some());
-        let action = notification.action().expect("action present");
-        assert!(action.command().contains("a agent focus"));
-        assert!(action.command().contains("WezTerm"));
-    }
-
-    #[test]
-    fn test_build_notification_custom_sound() {
-        let input = create_test_input(None);
-        let mut session = create_test_session(None);
-        session.status = SessionStatus::Stopped;
-        let mut config = Config::default();
-        config.notification.sound = "Ping".to_string();
-        let notification = build_notification(HookEvent::Stop, &input, &session, &config);
-
-        assert_eq!(notification.sound(), Some("Ping"));
-    }
-
-    #[test]
-    fn test_build_notification_silent_sound() {
-        let input = create_test_input(None);
-        let mut session = create_test_session(None);
-        session.status = SessionStatus::Stopped;
-        let mut config = Config::default();
-        config.notification.sound = String::new();
-        let notification = build_notification(HookEvent::Stop, &input, &session, &config);
-
-        // Empty string means no sound
-        assert!(notification.sound().is_none());
-    }
-
-    #[test]
-    fn test_build_notification_custom_focus_app() {
-        let input = create_test_input(None);
-        let mut session = create_test_session(Some(TmuxInfo {
-            session_name: "main".to_string(),
-            window_name: "dev".to_string(),
-            window_index: 1,
-            pane_id: "%123".to_string(),
-            socket_path: None,
-        }));
-        session.status = SessionStatus::Stopped;
-        let mut config = Config::default();
-        config.editor.focus_app = Some("Alacritty".to_string());
-        let notification = build_notification(HookEvent::Stop, &input, &session, &config);
-
-        // Action command should use the configured focus_app
-        assert!(notification.action().is_some());
-        let action = notification.action().expect("action present");
-        assert!(
-            action.command().contains("open -a Alacritty"),
-            "expected 'open -a Alacritty' in command, got: {}",
-            action.command()
-        );
-    }
-
-    #[rstest]
-    #[case::config_disabled_stop(false, HookEvent::Stop, false, false)]
-    #[case::config_disabled_permission_request(false, HookEvent::PermissionRequest, false, false)]
-    #[case::config_enabled_stop(true, HookEvent::Stop, false, true)]
-    #[case::config_enabled_permission_request(true, HookEvent::PermissionRequest, false, true)]
-    #[case::config_enabled_non_notifiable_event(true, HookEvent::UserPromptSubmit, false, false)]
-    #[case::stop_skipped_with_pending_bg_tasks(true, HookEvent::Stop, true, false)]
-    #[case::permission_request_ignores_pending_bg_tasks(
-        true,
-        HookEvent::PermissionRequest,
-        true,
-        true
-    )]
-    fn test_should_notify(
-        #[case] config_enabled: bool,
-        #[case] event: HookEvent,
-        #[case] has_pending_bg_tasks: bool,
-        #[case] expected: bool,
-    ) {
-        let mut config = Config::default();
-        config.notification.enabled = config_enabled;
-
-        assert_eq!(
-            should_notify(event, has_pending_bg_tasks, &config),
-            expected
-        );
-    }
-
-    #[test]
-    fn test_truncate_string() {
-        // String within limit
-        assert_eq!(truncate_string("hello", 10), "hello");
-
-        // String at exact limit
-        assert_eq!(truncate_string("hello", 5), "hello");
-
-        // String exceeds limit
-        assert_eq!(truncate_string("hello world", 8), "hello...");
-
-        // Very short limit
-        assert_eq!(truncate_string("hello world", 5), "he...");
     }
 
     #[rstest]
@@ -4978,7 +4549,7 @@ mod tests {
     }
 
     #[test]
-    fn notification_after_permission_request_keeps_delayed_notification_current() {
+    fn permission_prompt_hook_event_keeps_watch_web_permission_pending() {
         let temp_dir = tempfile::TempDir::new().expect("temp dir");
         let sessions_dir = temp_dir.path();
 
@@ -5007,17 +4578,11 @@ mod tests {
         let session = store::load_session_from(sessions_dir, "test-123")
             .expect("load")
             .expect("session exists");
-        let is_current = permission_notification::is_current(&session, MAIN_THREAD_AGENT_KEY);
         assert_eq!(
-            (
-                session.status,
-                session.pending_permission_agent_ids,
-                is_current
-            ),
+            (session.status, session.pending_permission_agent_ids),
             (
                 SessionStatus::WaitingInput,
                 BTreeSet::from([MAIN_THREAD_AGENT_KEY.to_string()]),
-                true,
             ),
         );
     }
@@ -5309,7 +4874,7 @@ mod tests {
         let TqArchiveContext {
             temp_dir,
             archived_calls,
-            mut side_effects,
+            side_effects,
             session_end_cards,
         } = tq_archive_context;
         let sessions_dir = temp_dir.path();
@@ -5361,9 +4926,6 @@ mod tests {
         store::save_session_to(sessions_dir, &session).expect("save");
         session_end_cards.add_to(sessions_dir, &session.session_id);
 
-        let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        side_effects.removed_notification_groups = Some(removed.clone());
-
         let input: HookInput =
             serde_json::from_str(r#"{"session_id":"end-sess","cwd":"/tmp/test"}"#)
                 .expect("valid JSON");
@@ -5377,7 +4939,6 @@ mod tests {
         let recorded = (
             reloaded.status,
             reloaded.archived_at.is_some(),
-            removed.lock().expect("lock").clone(),
             archived_calls.lock().expect("lock").clone(),
             crate::commands::agent::test_support::agent_card_state(sessions_dir, "end-sess")
                 .expect("cards should load"),
@@ -5387,7 +4948,6 @@ mod tests {
             (
                 expected.0,
                 expected.1,
-                expected.2.clone(),
                 expected.2,
                 expected_session_end_card_state(expected_cards_withdrawn),
             ),
@@ -5491,7 +5051,6 @@ mod tests {
         let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let side_effects = SideEffects {
             tmux: false,
-            notifications: false,
             auto_compact: false,
             transcript_slim: false,
             title_generation: false,
@@ -5501,10 +5060,8 @@ mod tests {
             redeliver_bg_notifications: false,
             pane_binding: None,
             pane_pid: None,
-            removed_notification_groups: None,
             tmux_sync_calls: Some(calls.clone()),
             tq_archive_calls: None,
-            notification_calls: None,
             auto_compact_calls: None,
             transcript_slim_calls: None,
             title_generation_calls: None,
@@ -6547,65 +6104,6 @@ mod tests {
             (session.status, session.read_at.is_none()),
             (expected_status, expected_unread),
         );
-    }
-
-    #[rstest]
-    // agent-b is not the agent that's waiting, so the set stays non-empty
-    // after this event and the notification group must not be cleared.
-    #[case::sibling_agent_leaves_pending_set_non_empty("agent-b", Vec::<String>::new())]
-    // agent-a is the agent that's waiting; this event removes its own key,
-    // clearing the set within the same event and allowing the group removal
-    // gated on `has_pending_permission_requests` to run.
-    #[case::same_agent_clears_pending_set(
-        "agent-a",
-        vec!["notif-suppress-sess".to_string()]
-    )]
-    fn notification_removal_suppressed_while_permission_pending(
-        #[case] firing_agent_id: &str,
-        #[case] expected_removed: Vec<String>,
-    ) {
-        let temp_dir = tempfile::TempDir::new().expect("temp dir");
-        let sessions_dir = temp_dir.path();
-
-        save_test_session(sessions_dir, "notif-suppress-sess", |session| {
-            session.status = SessionStatus::WaitingInput;
-            session.pending_permission_agent_ids = set_of(&["agent-a"]);
-        });
-
-        let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let side_effects = SideEffects {
-            tmux: false,
-            notifications: false,
-            auto_compact: false,
-            transcript_slim: false,
-            title_generation: false,
-            capture_pr_context: None,
-            tq_archive: false,
-            track_bg_run_tasks: false,
-            redeliver_bg_notifications: false,
-            pane_binding: None,
-            pane_pid: None,
-            removed_notification_groups: Some(removed.clone()),
-            tmux_sync_calls: None,
-            tq_archive_calls: None,
-            notification_calls: None,
-            auto_compact_calls: None,
-            transcript_slim_calls: None,
-            title_generation_calls: None,
-            redelivery_calls: None,
-            prompt_resender: None,
-        };
-
-        let payload = format!(
-            r#"{{"session_id":"notif-suppress-sess","cwd":"/tmp/test","agent_id":"{firing_agent_id}"}}"#
-        );
-        let input: HookInput = serde_json::from_str(&payload).expect("valid JSON");
-
-        process_hook_event_impl(HookEvent::PreToolUse, input, sessions_dir, &side_effects)
-            .expect("hook should succeed");
-
-        let recorded = removed.lock().expect("lock").clone();
-        assert_eq!(recorded, expected_removed);
     }
 
     #[derive(Debug, PartialEq)]
@@ -7658,12 +7156,9 @@ mod tests {
         let temp_dir = tempfile::TempDir::new().expect("temp dir creation should succeed");
         let sessions_dir = temp_dir.path();
         let tmux_sync_calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let notification_calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let auto_compact_calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let removed_notification_groups = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let side_effects = SideEffects {
             tmux: false,
-            notifications: true,
             auto_compact: true,
             transcript_slim: false,
             title_generation: false,
@@ -7673,10 +7168,8 @@ mod tests {
             redeliver_bg_notifications: false,
             pane_binding: None,
             pane_pid: None,
-            removed_notification_groups: Some(removed_notification_groups.clone()),
             tmux_sync_calls: Some(tmux_sync_calls.clone()),
             tq_archive_calls: None,
-            notification_calls: Some(notification_calls.clone()),
             auto_compact_calls: Some(auto_compact_calls.clone()),
             transcript_slim_calls: None,
             title_generation_calls: None,
@@ -7691,10 +7184,7 @@ mod tests {
         .expect("stop payload should deserialize");
 
         let result = temp_env::with_vars(
-            [
-                ("ARMYKNIFE_NOTIFICATION__ENABLED", Some("true")),
-                ("ARMYKNIFE_AGENT__AUTO_COMPACT__ENABLED", Some("true")),
-            ],
+            [("ARMYKNIFE_AGENT__AUTO_COMPACT__ENABLED", Some("true"))],
             || {
                 process_hook_event_impl_with_instruction(
                     HookEvent::Stop,
@@ -7716,14 +7206,6 @@ mod tests {
                 .lock()
                 .expect("tmux sink should lock")
                 .clone(),
-            removed_notification_groups
-                .lock()
-                .expect("notification removal sink should lock")
-                .clone(),
-            notification_calls
-                .lock()
-                .expect("notification sink should lock")
-                .clone(),
             auto_compact_calls
                 .lock()
                 .expect("auto-compact sink should lock")
@@ -7741,8 +7223,6 @@ mod tests {
                     Some("test-123".to_string()),
                     sessions_dir.to_path_buf(),
                 )],
-                Vec::<String>::new(),
-                Vec::<HookEvent>::new(),
                 Vec::<String>::new(),
             ),
         );

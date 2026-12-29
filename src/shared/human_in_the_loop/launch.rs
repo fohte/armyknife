@@ -1,8 +1,6 @@
 use std::path::Path;
 
 use crate::shared::config::EditorConfig;
-use crate::shared::env_var::EnvVars;
-use crate::shared::notification_policy;
 
 use super::{
     FifoCleanupGuard, HumanInTheLoopError, LaunchOptions, Result, ReviewHandler,
@@ -15,7 +13,6 @@ pub(super) struct ReviewContext<'a> {
     pub(super) done_fifo_path: &'a Path,
     pub(super) finish_fifo_path: &'a Path,
     pub(super) window_title: &'a str,
-    pub(super) command_name: &'a str,
 }
 
 /// Returns the shpool session running the editor when launched in tmux. The
@@ -27,7 +24,6 @@ pub(super) fn launch_review<S, H>(
     context: &ReviewContext<'_>,
     handler: &H,
     editor_config: &EditorConfig,
-    notifications_enabled: bool,
 ) -> Result<(Option<String>, Option<super::queue_entry::QueueEntry>)>
 where
     S: super::DocumentSchema,
@@ -41,34 +37,15 @@ where
 
     let mut queue_entry = None;
     if let Some(parent_pane_id) = tmux_pane_id {
-        let env_vars = EnvVars::load();
-        let session_id = env_vars.own_session_id();
         let shpool_session = crate::infra::tmux::new_editor_session_name(parent_pane_id);
-        launch_tmux_review(
-            || {
-                super::tmux::open_review_pane(
-                    parent_pane_id,
-                    context.window_title,
-                    &shpool_session,
-                    exe_path.as_os_str(),
-                    &review_args,
-                    context.done_fifo_path,
-                    &mut queue_entry,
-                )
-            },
-            session_id.as_deref(),
-            notifications_enabled,
-            env_vars.cc_notify.as_deref(),
-            |session_id, review_pane_id| {
-                super::notification::send_review_requested(
-                    session_id,
-                    review_pane_id,
-                    document_path,
-                    context.window_title,
-                    context.command_name,
-                    editor_config,
-                )
-            },
+        super::tmux::open_review_pane(
+            parent_pane_id,
+            context.window_title,
+            &shpool_session,
+            exe_path.as_os_str(),
+            &review_args,
+            context.done_fifo_path,
+            &mut queue_entry,
         )?;
         return Ok((Some(shpool_session), queue_entry));
     }
@@ -96,22 +73,6 @@ fn build_review_args(
         context.lock_id.into(),
     ]);
     args
-}
-
-fn launch_tmux_review(
-    open_pane: impl FnOnce() -> Result<String>,
-    session_id: Option<&str>,
-    notifications_enabled: bool,
-    cc_notify: Option<&str>,
-    notify: impl FnOnce(&str, &str),
-) -> Result<String> {
-    let review_pane_id = open_pane()?;
-    if notification_policy::is_enabled(notifications_enabled, cc_notify)
-        && let Some(session_id) = session_id
-    {
-        notify(session_id, &review_pane_id);
-    }
-    Ok(review_pane_id)
 }
 
 fn launch_in_terminal(
@@ -163,10 +124,6 @@ fn launch_in_terminal(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
-    use rstest::rstest;
-
     use super::*;
 
     #[test]
@@ -178,7 +135,6 @@ mod tests {
             done_fifo_path,
             finish_fifo_path,
             window_title: "Example review",
-            command_name: "example-review",
         };
 
         assert_eq!(
@@ -195,87 +151,6 @@ mod tests {
                 "--review-lock-id",
                 "example-lock-id",
             ],
-        );
-    }
-
-    #[rstest]
-    #[case::agent_review_notifies_after_open(
-        true,
-        Some("session-id"),
-        true,
-        None,
-        vec![
-            "pane opened".to_string(),
-            "notified: session-id: %review".to_string(),
-        ],
-        Ok("%review".to_string()),
-    )]
-    #[case::notifications_disabled_keeps_agent_session(
-        true,
-        Some("session-id"),
-        false,
-        None,
-        vec!["pane opened".to_string()],
-        Ok("%review".to_string()),
-    )]
-    #[case::environment_override_disables_notification(
-        true,
-        Some("session-id"),
-        true,
-        Some("0"),
-        vec!["pane opened".to_string()],
-        Ok("%review".to_string()),
-    )]
-    #[case::without_agent_session_only_opens_pane(
-        true,
-        None,
-        true,
-        None,
-        vec!["pane opened".to_string()],
-        Ok("%review".to_string()),
-    )]
-    #[case::failed_open_does_not_notify(
-        false,
-        Some("session-id"),
-        true,
-        None,
-        vec!["pane opened".to_string()],
-        Err("Command failed: pane unavailable".to_string()),
-    )]
-    fn notifies_only_after_successful_pane_open(
-        #[case] open_succeeds: bool,
-        #[case] session_id: Option<&str>,
-        #[case] notifications_enabled: bool,
-        #[case] cc_notify: Option<&str>,
-        #[case] expected_events: Vec<String>,
-        #[case] expected_result: std::result::Result<String, String>,
-    ) {
-        let events = RefCell::new(Vec::new());
-        let result = launch_tmux_review(
-            || {
-                events.borrow_mut().push("pane opened".to_string());
-                if open_succeeds {
-                    Ok("%review".to_string())
-                } else {
-                    Err(HumanInTheLoopError::CommandFailed(
-                        "pane unavailable".to_string(),
-                    ))
-                }
-            },
-            session_id,
-            notifications_enabled,
-            cc_notify,
-            |session_id, review_pane_id| {
-                events
-                    .borrow_mut()
-                    .push(format!("notified: {session_id}: {review_pane_id}"));
-            },
-        )
-        .map_err(|error| error.to_string());
-
-        assert_eq!(
-            (events.into_inner(), result),
-            (expected_events, expected_result),
         );
     }
 }

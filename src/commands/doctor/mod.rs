@@ -5,7 +5,7 @@ use anyhow::Result;
 use clap::Args;
 
 use crate::infra::external_tool::ExternalTool;
-use crate::shared::config::{Config, Terminal, load_config_or_default};
+use crate::shared::config::{Config, Terminal, load_config_or_default, unknown_codicon_names};
 
 mod self_check;
 
@@ -29,12 +29,26 @@ pub fn run(args: &DoctorArgs) -> Result<()> {
     for row in &rows {
         print_row(row, name_width, color);
     }
+    write_unknown_codicon_lines(&config, &mut std::io::stdout().lock())?;
+    Ok(())
+}
+
+fn write_unknown_codicon_lines(
+    config: &Config,
+    writer: &mut impl std::io::Write,
+) -> std::io::Result<()> {
+    for (path, icon) in unknown_codicon_names(config) {
+        writeln!(
+            writer,
+            "! Unknown Codicon at {path}: {icon:?} (no icon will be drawn)"
+        )?;
+    }
     Ok(())
 }
 
 /// Filters [`ExternalTool::ALL`] down to the tools the current config actually
-/// uses. Non-selected terminal alternatives, a non-nvim editor, and disabled
-/// notifications are dropped so users aren't flagged for tools they will never invoke.
+/// uses. Non-selected terminal alternatives and a non-nvim editor are dropped
+/// so users aren't flagged for tools they will never invoke.
 fn selected_tools(config: &Config) -> Vec<ExternalTool> {
     ExternalTool::ALL
         .iter()
@@ -45,9 +59,6 @@ fn selected_tools(config: &Config) -> Vec<ExternalTool> {
             // `editor_command` accepts any executable; doctor only knows how to
             // probe `nvim`, so silently skip when the user picked something else.
             ExternalTool::Nvim => config.editor.editor_command == "nvim",
-            ExternalTool::Hammerspoon => config.notification.enabled,
-            // Image conversion is an optional enhancement; notifications work without it.
-            ExternalTool::ImageMagick => false,
             _ => true,
         })
         .collect()
@@ -196,7 +207,46 @@ fn print_row(row: &Row, name_width: usize, color: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use indoc::indoc;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::no_unknown_icons(Config::default(), "")]
+    #[case::unknown_icons(
+        serde_yaml::from_str(indoc! {"
+            agent:
+              work_types:
+                sample-workflow:
+                  icon: sample-glyph
+                  color: cyan
+              work_type_fallback:
+                icon: sample-fallback
+                color: dark_gray
+              vibe_marker:
+                icon: sample-vibe-glyph
+                color: magenta
+            repos:
+              sample-owner/sample-project:
+                agent:
+                  work_types:
+                    sample-role:
+                      icon: sample-repo-glyph
+                      color: red
+        "}).unwrap(),
+        indoc! {r#"
+            ! Unknown Codicon at agent.vibe_marker.icon: "sample-vibe-glyph" (no icon will be drawn)
+            ! Unknown Codicon at agent.work_type_fallback.icon: "sample-fallback" (no icon will be drawn)
+            ! Unknown Codicon at agent.work_types.sample-workflow.icon: "sample-glyph" (no icon will be drawn)
+            ! Unknown Codicon at repos.sample-owner/sample-project.agent.work_types.sample-role.icon: "sample-repo-glyph" (no icon will be drawn)
+        "#}
+    )]
+    fn writes_unknown_codicon_lines(#[case] config: Config, #[case] expected: &str) {
+        let mut output = Vec::new();
+
+        write_unknown_codicon_lines(&config, &mut output).unwrap();
+
+        assert_eq!(String::from_utf8(output).unwrap(), expected);
+    }
 
     #[rstest]
     #[case::git("git version 2.50.0", Some("2.50.0"))]
@@ -217,7 +267,7 @@ mod tests {
         &[
             ExternalTool::Git, ExternalTool::Gh, ExternalTool::Tmux,
             ExternalTool::Nvim, ExternalTool::Wezterm, ExternalTool::Delta,
-            ExternalTool::Claude, ExternalTool::Opencode, ExternalTool::Hammerspoon,
+            ExternalTool::Claude, ExternalTool::Opencode,
             ExternalTool::Tq, ExternalTool::Lsof,
             ExternalTool::Crit, ExternalTool::Shpool, ExternalTool::TerminalBrowser,
             ExternalTool::Open, ExternalTool::XdgOpen,
@@ -232,7 +282,7 @@ mod tests {
         &[
             ExternalTool::Git, ExternalTool::Gh, ExternalTool::Tmux,
             ExternalTool::Nvim, ExternalTool::Ghostty, ExternalTool::Delta,
-            ExternalTool::Claude, ExternalTool::Opencode, ExternalTool::Hammerspoon,
+            ExternalTool::Claude, ExternalTool::Opencode,
             ExternalTool::Tq, ExternalTool::Lsof,
             ExternalTool::Crit, ExternalTool::Shpool, ExternalTool::TerminalBrowser,
             ExternalTool::Open, ExternalTool::XdgOpen,
@@ -247,21 +297,6 @@ mod tests {
         &[
             ExternalTool::Git, ExternalTool::Gh, ExternalTool::Tmux,
             ExternalTool::Wezterm, ExternalTool::Delta,
-            ExternalTool::Claude, ExternalTool::Opencode, ExternalTool::Hammerspoon,
-            ExternalTool::Tq, ExternalTool::Lsof,
-            ExternalTool::Crit, ExternalTool::Shpool, ExternalTool::TerminalBrowser,
-            ExternalTool::Open, ExternalTool::XdgOpen,
-        ],
-    )]
-    #[case::notifications_disabled(
-        {
-            let mut c = Config::default();
-            c.notification.enabled = false;
-            c
-        },
-        &[
-            ExternalTool::Git, ExternalTool::Gh, ExternalTool::Tmux,
-            ExternalTool::Nvim, ExternalTool::Wezterm, ExternalTool::Delta,
             ExternalTool::Claude, ExternalTool::Opencode,
             ExternalTool::Tq, ExternalTool::Lsof,
             ExternalTool::Crit, ExternalTool::Shpool, ExternalTool::TerminalBrowser,

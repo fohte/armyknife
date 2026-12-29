@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use super::{AgentConfig, EditorConfig, NotificationConfig, OrgConfig, RepoConfig};
+use super::{AgentConfig, EditorConfig, OrgConfig, RepoConfig};
 
 #[derive(Default, Serialize, schemars::JsonSchema)]
 #[schemars(
@@ -17,9 +17,6 @@ struct ConfigSchema {
     /// Terminal/editor settings for human-in-the-loop reviews.
     #[serde(default)]
     editor: EditorConfig,
-    /// Notification settings.
-    #[serde(default)]
-    notification: NotificationConfig,
     /// Per-repository configuration, keyed by "owner/repo".
     #[serde(default)]
     repos: HashMap<String, RepoConfig>,

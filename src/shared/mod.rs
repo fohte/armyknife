@@ -15,7 +15,6 @@ pub mod hooks;
 pub mod human_in_the_loop;
 pub mod log;
 pub mod merge_notify;
-pub(crate) mod notification_policy;
 pub(crate) mod output_tail;
 pub(crate) mod redaction;
 pub(crate) mod repo_language;

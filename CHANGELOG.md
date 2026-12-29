@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1310](https://github.com/fohte/armyknife/compare/v0.1.1309...v0.1.1310) (2026-12-29)
+
+
+### Features
+
+* **agent:** remove Hammerspoon notifications ([#3390](https://github.com/fohte/armyknife/issues/3390)) ([e4c6ef6](https://github.com/fohte/armyknife/commit/e4c6ef6be3123a34df0dfae6ba14af9dd7fba493))
+
+
+### Performance Improvements
+
+* **agent-watch-web:** reuse derived session data ([#3391](https://github.com/fohte/armyknife/issues/3391)) ([5600527](https://github.com/fohte/armyknife/commit/5600527fedb4d76deaddf2baafd68ebca27e5a36))
+
 ## [0.1.1309](https://github.com/fohte/armyknife/compare/v0.1.1308...v0.1.1309) (2026-12-29)
 
 
