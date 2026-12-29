@@ -22,41 +22,31 @@ use resolution::{continue_message, failure_reason, wait_resolution, with_request
 pub(super) const CONTINUE_MESSAGE: &str = "The blockers are done. Continue with the task.";
 
 trait WaitMetadataSource {
-    fn fresh_metadata<'a, S>(
+    fn fresh_metadata<'a>(
         &'a self,
-        sessions: &'a [S],
-    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a
-    where
-        S: Borrow<Session> + Sync + 'a;
+        sessions: &'a [Session],
+    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a;
 
-    fn metadata<'a, S>(
+    fn metadata<'a>(
         &'a self,
-        sessions: &'a [S],
-    ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a
-    where
-        S: Borrow<Session> + Sync + 'a;
+        sessions: &'a [Arc<Session>],
+    ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a;
 
     fn pull_request_states(&self) -> Arc<Lookup>;
 }
 
 impl WaitMetadataSource for SessionEnrichmentCache {
-    fn fresh_metadata<'a, S>(
+    fn fresh_metadata<'a>(
         &'a self,
-        sessions: &'a [S],
-    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a
-    where
-        S: Borrow<Session> + Sync + 'a,
-    {
+        sessions: &'a [Session],
+    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a {
         self.task_metadata_with_fresh_blocker_task_ids(sessions)
     }
 
-    fn metadata<'a, S>(
+    fn metadata<'a>(
         &'a self,
-        sessions: &'a [S],
-    ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a
-    where
-        S: Borrow<Session> + Sync + 'a,
-    {
+        sessions: &'a [Arc<Session>],
+    ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a {
         self.task_metadata(sessions)
     }
 
@@ -488,20 +478,17 @@ mod tests {
     }
 
     impl WaitMetadataSource for StaticMetadataSource {
-        async fn fresh_metadata<S>(&self, sessions: &[S]) -> (SessionTaskMetadata, HashSet<String>)
-        where
-            S: Borrow<Session> + Sync,
-        {
+        async fn fresh_metadata(
+            &self,
+            sessions: &[Session],
+        ) -> (SessionTaskMetadata, HashSet<String>) {
             (
                 self.metadata(sessions),
                 HashSet::from([self.task_id.clone()]),
             )
         }
 
-        async fn metadata<S>(&self, sessions: &[S]) -> SessionTaskMetadata
-        where
-            S: Borrow<Session> + Sync,
-        {
+        async fn metadata(&self, sessions: &[Arc<Session>]) -> SessionTaskMetadata {
             self.metadata(sessions)
         }
 
