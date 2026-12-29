@@ -7,6 +7,22 @@ use rusqlite::Connection;
 use super::super::{decode_session, read_revision};
 use crate::commands::agent::types::Session;
 
+const SESSION_REVISIONS_QUERY: &str = "SELECT sessions.rowid, sessions.session_id, sessions.rev
+    FROM sessions
+    WHERE NOT EXISTS (
+        SELECT 1 FROM session_replacement
+        WHERE session_replacement.session_id = sessions.session_id
+    )";
+
+const CHANGED_SESSION_ROWS_QUERY: &str = "SELECT sessions.session_id, sessions.data, sessions.rev
+    FROM sessions
+    WHERE sessions.rev > ?1
+      AND NOT EXISTS (
+          SELECT 1 FROM session_replacement
+          WHERE session_replacement.session_id = sessions.session_id
+      )
+    ORDER BY sessions.rev, sessions.session_id";
+
 #[derive(Default)]
 pub(super) struct SessionListCache {
     revision: Option<i64>,
@@ -116,18 +132,17 @@ impl SessionListCache {
 }
 
 fn session_revisions(connection: &Connection) -> Result<Vec<(String, i64)>> {
-    let mut statement = connection.prepare(
-        "SELECT sessions.session_id, sessions.rev
-         FROM sessions
-         WHERE NOT EXISTS (
-             SELECT 1 FROM session_replacement
-             WHERE session_replacement.session_id = sessions.session_id
-         )
-         ORDER BY sessions.rowid",
-    )?;
-    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(Into::into)
+    let mut statement = connection.prepare(SESSION_REVISIONS_QUERY)?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get(1)?, row.get(2)?))
+    })?;
+    let mut revisions = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    // SQL rowid ordering forces a table scan even when the covering revision index is available.
+    revisions.sort_unstable_by_key(|(rowid, _, _)| *rowid);
+    Ok(revisions
+        .into_iter()
+        .map(|(_, session_id, revision)| (session_id, revision))
+        .collect())
 }
 
 fn all_session_rows(connection: &Connection) -> Result<Vec<(String, String, i64)>> {
@@ -149,19 +164,65 @@ fn changed_session_rows(
     connection: &Connection,
     cached_revision: i64,
 ) -> Result<Vec<(String, String, i64)>> {
-    let mut statement = connection.prepare(
-        "SELECT sessions.session_id, sessions.data, sessions.rev
-         FROM sessions
-         WHERE sessions.rev > ?1
-           AND NOT EXISTS (
-               SELECT 1 FROM session_replacement
-               WHERE session_replacement.session_id = sessions.session_id
-           )
-         ORDER BY sessions.rev, sessions.session_id",
-    )?;
+    let mut statement = connection.prepare(CHANGED_SESSION_ROWS_QUERY)?;
     let rows = statement.query_map([cached_revision], |row| {
         Ok((row.get(0)?, row.get(1)?, row.get(2)?))
     })?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+
+    use super::{CHANGED_SESSION_ROWS_QUERY, SESSION_REVISIONS_QUERY};
+
+    #[test]
+    fn session_revision_queries_use_the_revision_index_without_reading_session_data() {
+        let sessions_dir = tempfile::tempdir().expect("temporary sessions directory should exist");
+        let connection =
+            crate::commands::agent::store::database::open_connection(sessions_dir.path())
+                .expect("session database should open");
+
+        let actual = (
+            session_access_plan(&connection, SESSION_REVISIONS_QUERY, None)
+                .expect("session revision plan should be available"),
+            session_access_plan(&connection, CHANGED_SESSION_ROWS_QUERY, Some(7))
+                .expect("changed session plan should be available"),
+        );
+
+        assert_eq!(
+            actual,
+            (
+                vec![
+                    "SCAN sessions USING COVERING INDEX sessions_rev_session_id".to_owned(),
+                    "CORRELATED SCALAR SUBQUERY 1".to_owned(),
+                    "SEARCH session_replacement USING COVERING INDEX sqlite_autoindex_session_replacement_1 (session_id=?)".to_owned(),
+                ],
+                vec![
+                    "SEARCH sessions USING INDEX sessions_rev_session_id (rev>?)".to_owned(),
+                    "CORRELATED SCALAR SUBQUERY 1".to_owned(),
+                    "SEARCH session_replacement USING COVERING INDEX sqlite_autoindex_session_replacement_1 (session_id=?)".to_owned(),
+                ],
+            ),
+        );
+    }
+
+    fn session_access_plan(
+        connection: &Connection,
+        query: &str,
+        cached_revision: Option<i64>,
+    ) -> anyhow::Result<Vec<String>> {
+        let mut statement = connection.prepare(&format!("EXPLAIN QUERY PLAN {query}"))?;
+        let details = match cached_revision {
+            Some(revision) => statement
+                .query_map([revision], |row| row.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+            None => statement
+                .query_map([], |row| row.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+        };
+        Ok(details)
+    }
 }

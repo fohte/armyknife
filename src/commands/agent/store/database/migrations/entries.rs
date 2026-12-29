@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 65] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 66] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -730,5 +730,9 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 65] = [
                     SET compacting_started_at = NULL
                     WHERE session_id = NEW.session_id;
             END;",
+    ),
+    MigrationEntry::new(
+        "add_sessions_rev_session_id_index",
+        "CREATE INDEX sessions_rev_session_id ON sessions (rev, session_id);",
     ),
 ];

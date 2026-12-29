@@ -564,6 +564,56 @@ mod tests {
     }
 
     #[rstest]
+    fn preserves_rowid_order_when_sessions_have_identical_sort_keys(sessions_dir: TempDir) {
+        let sessions_dir_path = sessions_dir.path().join("sessions");
+        let sessions = [
+            session(
+                "fixture-session-maple",
+                "stopped",
+                "2026-01-03T00:00:00Z",
+                false,
+                None,
+            ),
+            session(
+                "fixture-session-cedar",
+                "stopped",
+                "2026-01-03T00:00:00Z",
+                false,
+                None,
+            ),
+            session(
+                "fixture-session-river",
+                "stopped",
+                "2026-01-03T00:00:00Z",
+                false,
+                None,
+            ),
+        ];
+        for candidate in &sessions {
+            save(&sessions_dir_path, candidate);
+        }
+        // The revision index orders rows differently here, so this catches a missing rowid sort.
+        let mut updated_first = sessions[0].clone();
+        updated_first.last_message = Some("fixture updated message".to_owned());
+        save(&sessions_dir_path, &updated_first);
+        let reader = WatchWebReadStore::open(&sessions_dir_path);
+
+        let actual = owned_sessions(&reader)
+            .into_iter()
+            .map(|candidate| candidate.session_id)
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            actual,
+            vec![
+                "fixture-session-maple".to_owned(),
+                "fixture-session-cedar".to_owned(),
+                "fixture-session-river".to_owned(),
+            ],
+        );
+    }
+
+    #[rstest]
     fn returns_only_unreplaced_living_sessions_with_web_ui_registrations(sessions_dir: TempDir) {
         let sessions_dir_path = sessions_dir.path().join("sessions");
         let registered = session(
