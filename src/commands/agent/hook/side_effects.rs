@@ -146,11 +146,9 @@ impl SideEffects {
                 send_to_claude(session_id, content).map(|_| ())
             })),
             #[cfg(test)]
-            #[cfg(test)]
             tmux_sync_calls: None,
             #[cfg(test)]
             tq_archive_calls: None,
-            #[cfg(test)]
             #[cfg(test)]
             auto_compact_calls: None,
             #[cfg(test)]
@@ -176,11 +174,9 @@ impl SideEffects {
             pane_pid: None,
             prompt_resender: None,
             #[cfg(test)]
-            #[cfg(test)]
             tmux_sync_calls: None,
             #[cfg(test)]
             tq_archive_calls: None,
-            #[cfg(test)]
             #[cfg(test)]
             auto_compact_calls: None,
             #[cfg(test)]

@@ -17,8 +17,7 @@ pub fn get_tmux_target() -> Option<String> {
 /// Opens the review as a floating pane that attaches to the shpool session
 /// `shpool_session`, so closing the pane detaches instead of ending the editor.
 /// In an agent pane the review joins the pane's review queue and only opens
-/// when no other editor is on screen; otherwise it starts detached. Returns the
-/// review pane ID, or `parent_pane_id` when the review starts detached.
+/// when no other editor is on screen; otherwise it starts detached.
 pub(super) fn open_review_pane(
     parent_pane_id: &str,
     title: &str,
@@ -27,7 +26,7 @@ pub(super) fn open_review_pane(
     args: &[OsString],
     done_fifo_path: &Path,
     queue_entry: &mut Option<super::queue_entry::QueueEntry>,
-) -> super::Result<String> {
+) -> super::Result<()> {
     let environment = review_pane_environment();
     let script = review_pane_command(executable, args, done_fifo_path, &environment);
     let script_path = write_review_script(&std::env::temp_dir(), &script)?;
@@ -42,20 +41,19 @@ pub(super) fn open_review_pane(
                 command: Some(&session_command),
                 force_shpool_attach: false,
             })
+            .map(|_| ())
         } else {
             crate::infra::tmux::start_hidden_editor_session(shpool_session, &session_command)
-                // Keep focus in the agent pane when the review has no visible pane.
-                .map(|()| parent_pane_id.to_string())
         };
         started.map_err(|error| super::HumanInTheLoopError::CommandFailed(format!("{error:#}")))
     });
     match result {
-        Ok(pane_id) => {
+        Ok(()) => {
             if let Some(entry) = &entry {
                 entry.refresh();
             }
             *queue_entry = entry;
-            Ok(pane_id)
+            Ok(())
         }
         Err(error) => {
             let _ = std::fs::remove_file(&script_path);

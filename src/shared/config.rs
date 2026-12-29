@@ -1563,7 +1563,16 @@ mod tests {
         .unwrap();
 
         let config = load_config_from_dir(dir.path()).unwrap();
-        assert_eq!(config.editor.editor_command, "sample-editor");
+        assert_eq!(
+            config,
+            Config {
+                editor: EditorConfig {
+                    editor_command: "sample-editor".to_string(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        );
     }
 
     #[test]
@@ -2002,7 +2011,16 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(config.editor.editor_command, "sample-editor");
+        assert_eq!(
+            config,
+            Config {
+                editor: EditorConfig {
+                    editor_command: "sample-editor".to_string(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        );
     }
 
     #[test]

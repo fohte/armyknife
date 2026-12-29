@@ -157,7 +157,7 @@ pub(crate) fn cycle(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
     show(runtime, parent, target)
 }
 
-/// Brings Crit to the front, e.g. from a notification.
+/// Brings the Crit review to the front.
 pub(crate) fn show_crit(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
     ensure!(
         runtime.has_crit(),

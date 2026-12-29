@@ -167,7 +167,7 @@ pub struct Session {
     /// before the session is persisted. A non-empty set means the user is
     /// still mid-task even if the agent's main loop went idle. `sweep` also
     /// clears stale Claude task IDs after confirming their process exited.
-    /// Consumed by `auto_compact`, `sweep`, notifications, and display status.
+    /// Consumed by `auto_compact`, `sweep`, and display status.
     #[serde(default)]
     pub pending_bg_task_ids: BTreeSet<String>,
     /// IDs of in-flight Task-tool subagents launched in this session (`Task`
@@ -188,14 +188,13 @@ pub struct Session {
     /// either a subagent's `agent_id` or `MAIN_THREAD_AGENT_KEY` for the
     /// main thread. Non-empty forces `status` to `WaitingInput` regardless
     /// of what any other agent's event reports, so one subagent stuck on a
-    /// permission prompt keeps the whole session (and its notification)
-    /// waiting even while other agents keep firing events in parallel.
+    /// permission prompt keeps the whole session waiting even while other
+    /// agents keep firing events in parallel.
     /// See the insert/remove/reconcile logic in `hook.rs`.
     #[serde(default)]
     pub pending_permission_agent_ids: BTreeSet<String>,
-    /// Opaque ID for the latest permission request from each agent. The
-    /// delayed notification worker uses this to distinguish a newer request
-    /// for the same agent from the request that spawned it.
+    /// Opaque ID for the latest permission request from each agent. Watch-web
+    /// uses this to avoid answering a request that has since been replaced.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pending_permission_request_ids: BTreeMap<String, String>,
     /// When the user last read this session; `None` means unread. Reset to

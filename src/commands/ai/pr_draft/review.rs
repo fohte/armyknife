@@ -290,7 +290,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn review_handler_uses_notification_command_and_preserves_non_utf_paths() {
+    fn review_handler_builds_complete_args_with_non_utf_paths() {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
 
@@ -304,18 +304,15 @@ mod tests {
         let handler = PrDraftReviewHandler;
         let args = handler.build_complete_args(&draft_path, None, "Draft review");
         assert_eq!(
-            ("pr-draft", args),
-            (
-                "pr-draft",
-                vec![
-                    "ai".into(),
-                    "pr-draft".into(),
-                    "review-complete".into(),
-                    draft_path.as_os_str().to_os_string(),
-                    "--window-title".into(),
-                    "Draft review".into(),
-                ],
-            ),
+            args,
+            vec![
+                "ai".into(),
+                "pr-draft".into(),
+                "review-complete".into(),
+                draft_path.as_os_str().to_os_string(),
+                "--window-title".into(),
+                "Draft review".into(),
+            ],
         );
     }
 

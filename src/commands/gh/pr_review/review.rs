@@ -509,7 +509,7 @@ mod tests {
             .map(|a| a.to_string_lossy().to_string())
             .collect();
         let expected: Vec<String> = expected.iter().map(|arg| arg.to_string()).collect();
-        assert_eq!(("pr-review", args_str), ("pr-review", expected),);
+        assert_eq!(args_str, expected);
     }
 
     fn reply_document(submit: bool) -> Document<ThreadsFrontmatter> {

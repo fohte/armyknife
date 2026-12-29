@@ -444,7 +444,7 @@ mod tests {
             .map(|a| a.to_string_lossy().to_string())
             .collect();
         let expected: Vec<String> = expected.iter().map(|arg| arg.to_string()).collect();
-        assert_eq!(("issue-agent", args_str), ("issue-agent", expected),);
+        assert_eq!(args_str, expected);
     }
 
     #[rstest]

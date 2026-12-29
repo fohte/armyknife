@@ -161,7 +161,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn review_handler_uses_notification_command_in_complete_args() {
+    fn review_handler_builds_complete_args() {
         let handler = DraftHandler;
         let args = handler.build_complete_args(Path::new("/tmp/draft.md"), None, "Draft");
         let args = args
@@ -170,18 +170,15 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(
-            ("draft", args),
-            (
-                "draft",
-                vec![
-                    "ai".to_string(),
-                    "draft".to_string(),
-                    "--complete".to_string(),
-                    "/tmp/draft.md".to_string(),
-                    "--title".to_string(),
-                    "Draft".to_string(),
-                ],
-            ),
+            args,
+            vec![
+                "ai".to_string(),
+                "draft".to_string(),
+                "--complete".to_string(),
+                "/tmp/draft.md".to_string(),
+                "--title".to_string(),
+                "Draft".to_string(),
+            ],
         );
     }
 }
