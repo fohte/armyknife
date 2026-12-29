@@ -6,7 +6,7 @@ use chrono::DateTime;
 use super::blockers::{
     BlockerAddition, is_until_done_target, load_primary_task_id, targets_contain_task,
 };
-use super::{LaterError, SessionStateStore, load_session};
+use super::{LaterError, SessionState, SessionStateStore, load_session};
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 use crate::commands::agent::watch_web::actions::later_until_done;
@@ -21,7 +21,7 @@ pub(super) enum QuestionStopDisposition {
 }
 
 pub(super) async fn set_later(
-    state: &SessionStateStore,
+    state: &SessionState,
     session: Session,
     id: &str,
     request_targets: &[String],
@@ -86,8 +86,7 @@ pub(super) async fn set_later(
         LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
     })?;
 
-    let sibling_session_ids =
-        siblings::active_sibling_session_ids(state, &sessions_dir, &task.id, id).await?;
+    let sibling_session_ids = siblings::active_sibling_session_ids(state, &task.id, id).await?;
     siblings::preflight_sibling_sessions(state, &sessions_dir, &sibling_session_ids).await?;
 
     let refreshed_primary_task_id = load_primary_task_id(state, id).map_err(LaterError::from)?;
@@ -103,7 +102,7 @@ pub(super) async fn set_later(
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
     let mut refreshed_sibling_ids =
-        siblings::active_sibling_session_ids(state, &sessions_dir, &task.id, id).await?;
+        siblings::active_sibling_session_ids(state, &task.id, id).await?;
     refreshed_sibling_ids.sort();
     let mut expected_sibling_ids = sibling_session_ids.clone();
     expected_sibling_ids.sort();

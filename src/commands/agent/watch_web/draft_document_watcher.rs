@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -105,8 +106,8 @@ fn create_draft_watcher(
     Ok((watcher, event_receiver))
 }
 
-fn replace_draft_watcher<W>(
-    sessions: &[Session],
+fn replace_draft_watcher<S: Borrow<Session>, W>(
+    sessions: &[S],
     draft_root: &Path,
     current_paths: &[PathBuf],
     create: impl FnOnce(&[PathBuf]) -> anyhow::Result<(W, FilesystemEventReceiver)>,
@@ -216,10 +217,10 @@ fn is_relevant_draft_event(event: &notify::Result<notify::Event>, paths: &[PathB
     }
 }
 
-fn active_draft_paths(sessions: &[Session], draft_root: &Path) -> Vec<PathBuf> {
+fn active_draft_paths<S: Borrow<Session>>(sessions: &[S], draft_root: &Path) -> Vec<PathBuf> {
     let mut paths = sessions
         .iter()
-        .flat_map(|session| session.pending_human_review_ids.iter())
+        .flat_map(|session| session.borrow().pending_human_review_ids.iter())
         .filter(|review_id| is_active_pr_draft_review_marker(review_id))
         .filter_map(|review_id| review_document_path(review_id))
         .filter_map(|path| canonical_draft_path(&path, draft_root))

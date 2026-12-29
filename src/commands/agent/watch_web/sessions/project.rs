@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -187,15 +188,20 @@ pub(super) fn repo_name_cache() -> &'static RepoNameCache {
     REPO_NAME_CACHE.get_or_init(RepoNameCache::default)
 }
 
-pub(super) fn resolve_repos_for_sessions(
-    sessions: &[Session],
-    all_sessions: &[Session],
+pub(super) fn resolve_repos_for_sessions<S, A>(
+    sessions: &[S],
+    all_sessions: &[A],
     repo_cache: &RepoNameCache,
     mut resolve_repo: impl FnMut(&std::path::Path) -> String,
-) -> HashMap<String, String> {
+) -> HashMap<String, String>
+where
+    S: Borrow<Session>,
+    A: Borrow<Session>,
+{
     let relevant_ids = sessions
         .iter()
         .flat_map(|session| {
+            let session = <S as Borrow<Session>>::borrow(session);
             std::iter::once(session.session_id.clone())
                 .chain(session.ancestor_session_ids.iter().cloned())
         })
@@ -204,8 +210,11 @@ pub(super) fn resolve_repos_for_sessions(
 
     all_sessions
         .iter()
-        .filter(|session| relevant_ids.contains(&session.session_id))
+        .filter(|session| {
+            relevant_ids.contains(&<A as Borrow<Session>>::borrow(*session).session_id)
+        })
         .map(|session| {
+            let session = <A as Borrow<Session>>::borrow(session);
             let repo = repo_by_cwd
                 .entry(session.cwd.clone())
                 .or_insert_with(|| repo_cache.resolve(&session.cwd, || resolve_repo(&session.cwd)))

@@ -260,7 +260,9 @@ async fn debounce_store_events(
         // Store events are coalesced by a one-shot deadline; subscriber changes can wake the select.
         // ast-grep-ignore: no-polling-timer
         tokio::select! {
-            () = time::sleep(USAGE_REFRESH_DEBOUNCE) => return *subscribers.borrow() > 0,
+            () = time::sleep(USAGE_REFRESH_DEBOUNCE) => {
+                return *subscribers.borrow() > 0;
+            }
             changed = subscribers.changed() => {
                 if changed.is_err() || *subscribers.borrow() == 0 {
                     return false;
@@ -287,7 +289,9 @@ async fn wait_for_refresh_interval(
         // A one-shot deadline enforces refresh spacing while store and subscriber changes wake the select.
         // ast-grep-ignore: no-polling-timer
         tokio::select! {
-            () = time::sleep_until(deadline) => return *subscribers.borrow() > 0,
+            () = time::sleep_until(deadline) => {
+                return *subscribers.borrow() > 0;
+            }
             changed = subscribers.changed() => {
                 if changed.is_err() || *subscribers.borrow() == 0 {
                     return false;
@@ -437,7 +441,7 @@ fn recover_transcript_cache(
 }
 
 fn usage_response(
-    sessions: Vec<Session>,
+    sessions: Vec<Arc<Session>>,
     stored_usage: Vec<crate::commands::agent::usage::model::SessionUsage>,
     stored_quotas: Vec<EngineQuota>,
     transcript_cache: &mut codex::TranscriptCache,
@@ -752,7 +756,7 @@ mod tests {
 
         assert_eq!(
             usage_response(
-                vec![codex_session("fixture-session", transcript_path)],
+                vec![Arc::new(codex_session("fixture-session", transcript_path))],
                 Vec::new(),
                 Vec::new(),
                 &mut codex::TranscriptCache::default(),
@@ -854,7 +858,7 @@ mod tests {
 
         assert_eq!(
             usage_response(
-                Vec::new(),
+                Vec::<Arc<Session>>::new(),
                 Vec::new(),
                 Vec::new(),
                 &mut codex::TranscriptCache::default(),
@@ -899,7 +903,10 @@ mod tests {
             "#},
         )
         .expect("fixture transcript should be written");
-        let sessions = vec![codex_session("fixture-session", transcript_path.clone())];
+        let sessions = vec![Arc::new(codex_session(
+            "fixture-session",
+            transcript_path.clone(),
+        ))];
         let mut transcript_cache = codex::TranscriptCache::default();
         let mut codex_quota_cache = CodexQuotaCache::default();
         let _ = usage_response(
@@ -990,7 +997,7 @@ mod tests {
 
         assert_eq!(
             usage_response(
-                vec![codex_session("fixture-session", transcript_path)],
+                vec![Arc::new(codex_session("fixture-session", transcript_path))],
                 Vec::new(),
                 Vec::new(),
                 &mut codex::TranscriptCache::default(),
@@ -1060,7 +1067,7 @@ mod tests {
         let mut transcript_cache = codex::TranscriptCache::default();
         let mut codex_quota_cache = CodexQuotaCache::default();
         let _ = usage_response(
-            vec![codex_session("newest-session", newest_path)],
+            vec![Arc::new(codex_session("newest-session", newest_path))],
             Vec::new(),
             Vec::new(),
             &mut transcript_cache,
@@ -1069,7 +1076,7 @@ mod tests {
 
         assert_eq!(
             usage_response(
-                vec![codex_session("older-session", older_path)],
+                vec![Arc::new(codex_session("older-session", older_path))],
                 Vec::new(),
                 Vec::new(),
                 &mut transcript_cache,

@@ -105,6 +105,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
     restart_retries: RestartWhenIdleRetryScheduler,
     restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Router {
+    let close_checks_read_store = read_store.clone();
     router_with_state(ActionState {
         read_store,
         sessions_dir: None,
@@ -131,12 +132,20 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
         restart_all_liveness: restart_all::default_inspector(),
         restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
         message_loaders,
-        close_checks_inspector: Arc::new(|request| {
+        close_checks_inspector: Arc::new(move |request| {
+            let read_store = close_checks_read_store.clone();
             Box::pin(async move {
                 let descendants = crate::commands::agent::close::watch_web_children::plan_watch_web_children_to_close(
                         &request.session,
                         request.close_children,
-                        crate::commands::agent::store::list_all_sessions,
+                        || {
+                            read_store.list_all_sessions().map(|sessions| {
+                                sessions
+                                    .iter()
+                                    .map(|session| session.as_ref().clone())
+                                    .collect()
+                            })
+                        },
                     )
                     .unwrap_or_else(|error| {
                         tracing::warn!(
@@ -589,8 +598,8 @@ mod tests {
     impl ActionRuntime for FakeRuntime {
         fn include_pending_status(&self, session: &mut Session) {
             if let Some(tasks_root) = self.tasks_root.lock().unwrap().as_deref() {
-                crate::commands::agent::session_status::include_pending_status_in(
-                    session, tasks_root,
+                crate::commands::agent::session_status::include_pending_status_in_with_cleanup(
+                    session, tasks_root, true,
                 );
             }
             self.finish_status_check(session);

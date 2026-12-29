@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
@@ -10,12 +11,15 @@ use crate::commands::agent::types::Session;
 use crate::commands::agent::usage::model::{EngineQuota, SessionUsage};
 
 mod connection_slot;
+mod session_cache;
 use connection_slot::ConnectionSlot;
+use session_cache::SessionListCache;
 
 #[derive(Clone)]
 pub(crate) struct WatchWebReadStore {
     connection: ConnectionSlot,
     session_list_connection: ConnectionSlot,
+    session_list_cache: Arc<Mutex<SessionListCache>>,
     usage_connection: ConnectionSlot,
 }
 
@@ -50,24 +54,27 @@ impl WatchWebReadStore {
         Self {
             connection: ConnectionSlot::new(sessions_dir, open_connection),
             session_list_connection: ConnectionSlot::new(sessions_dir, open_connection),
+            session_list_cache: Arc::default(),
             usage_connection: ConnectionSlot::new(sessions_dir, open_usage_connection),
         }
     }
 
-    pub(crate) fn list_all_sessions(&self) -> Result<Vec<Session>> {
-        self.session_list_connection.with(|connection| {
-            let sessions = super::all_unreplaced_sessions_from_connection(connection)?;
-            Ok(super::super::sort_and_filter_all_sessions(sessions))
-        })
+    pub(crate) fn list_all_sessions(&self) -> Result<Vec<Arc<Session>>> {
+        self.session_list_connection
+            .with_generation(|connection, generation| {
+                self.session_list_cache
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .list_all_sessions(connection, generation)
+            })
     }
 
-    pub(crate) fn list_sessions_with_web_ui_registrations(&self) -> Result<Vec<Session>> {
-        self.session_list_connection.with(|connection| {
-            let mut sessions =
-                super::sessions_with_web_ui_registrations_from_connection(connection)?;
-            super::super::sort_sessions(&mut sessions);
-            Ok(sessions)
-        })
+    pub(crate) fn list_sessions_with_web_ui_registrations(&self) -> Result<Vec<Arc<Session>>> {
+        Ok(self
+            .list_all_sessions()?
+            .into_iter()
+            .filter(|session| session.is_living() && !session.web_uis.is_empty())
+            .collect())
     }
 
     pub(crate) fn load_session(&self, session_id: &str) -> Result<Option<Session>> {
@@ -404,6 +411,7 @@ impl WatchWebReadStore {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::Arc;
 
     use chrono::DateTime;
     use rstest::{fixture, rstest};
@@ -411,6 +419,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::WatchWebReadStore;
+    use super::session_cache::SessionListCache;
     use crate::commands::agent::store::database;
     use crate::commands::agent::store::{record_usage_from, save_session_to};
     use crate::commands::agent::types::{Engine, Session};
@@ -490,7 +499,13 @@ mod tests {
         assert_eq!(
             (
                 initial_open_failed,
-                serde_json::to_value(actual).expect("sessions should serialize"),
+                serde_json::to_value(
+                    actual
+                        .iter()
+                        .map(|session| session.as_ref())
+                        .collect::<Vec<_>>(),
+                )
+                .expect("sessions should serialize"),
             ),
             (true, json!([])),
         );
@@ -529,6 +544,23 @@ mod tests {
 
     fn save(sessions_dir: &Path, session: &Session) {
         save_session_to(sessions_dir, session).expect("fixture session should save");
+    }
+
+    fn owned_sessions(reader: &WatchWebReadStore) -> Vec<Session> {
+        reader
+            .list_all_sessions()
+            .expect("cached sessions should load")
+            .iter()
+            .map(|session| session.as_ref().clone())
+            .collect()
+    }
+
+    fn assert_cache_matches_uncached(reader: &WatchWebReadStore, sessions_dir: &Path) {
+        assert_eq!(
+            owned_sessions(reader),
+            crate::commands::agent::store::list_all_sessions_from(sessions_dir)
+                .expect("uncached sessions should load"),
+        );
     }
 
     #[rstest]
@@ -601,8 +633,327 @@ mod tests {
         let expected = vec![registered, replacement];
 
         assert_eq!(
-            serde_json::to_value(actual).expect("actual sessions should serialize"),
+            serde_json::to_value(
+                actual
+                    .iter()
+                    .map(|session| session.as_ref())
+                    .collect::<Vec<_>>(),
+            )
+            .expect("actual sessions should serialize"),
             serde_json::to_value(expected).expect("expected sessions should serialize"),
+        );
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum CacheMutation {
+        Added,
+        Updated,
+        Deleted,
+        Replaced,
+        RevisionOnly,
+        RevisionRolledBack,
+        Undecodable,
+    }
+
+    #[rstest]
+    #[case::added(CacheMutation::Added)]
+    #[case::updated(CacheMutation::Updated)]
+    #[case::deleted(CacheMutation::Deleted)]
+    #[case::replaced(CacheMutation::Replaced)]
+    #[case::revision_only(CacheMutation::RevisionOnly)]
+    #[case::revision_rolled_back(CacheMutation::RevisionRolledBack)]
+    #[case::undecodable(CacheMutation::Undecodable)]
+    fn cached_listing_matches_uncached_after_each_store_change(
+        sessions_dir: TempDir,
+        #[case] mutation: CacheMutation,
+    ) {
+        let sessions_dir_path = sessions_dir.path().join("sessions");
+        let ended = session(
+            "fixture-session-maple",
+            "ended",
+            "2026-01-03T00:00:00Z",
+            false,
+            None,
+        );
+        let stopped = session(
+            "fixture-session-cedar",
+            "stopped",
+            "2026-01-03T00:00:00Z",
+            false,
+            None,
+        );
+        save(&sessions_dir_path, &ended);
+        save(&sessions_dir_path, &stopped);
+        let reader = WatchWebReadStore::open(&sessions_dir_path);
+        let _initial = owned_sessions(&reader);
+        let initial_revision = database::session_store_revision(&sessions_dir_path)
+            .expect("initial revision should be readable");
+
+        match mutation {
+            CacheMutation::Added => {
+                let added = session(
+                    "fixture-session-river",
+                    "stopped",
+                    "2026-01-05T00:00:00Z",
+                    false,
+                    None,
+                );
+                save(&sessions_dir_path, &added);
+            }
+            CacheMutation::Updated => {
+                let mut updated = stopped.clone();
+                updated.last_message = Some("new fixture message".to_owned());
+                save(&sessions_dir_path, &updated);
+            }
+            CacheMutation::Deleted => {
+                assert!(
+                    database::delete_session(&sessions_dir_path, &ended.session_id)
+                        .expect("session should be deleted")
+                );
+            }
+            CacheMutation::Replaced => {
+                let forked = session(
+                    "fixture-session-orchid",
+                    "stopped",
+                    "2026-01-06T00:00:00Z",
+                    false,
+                    None,
+                );
+                database::save_rewind_sessions(&sessions_dir_path, &ended, &forked)
+                    .expect("replacement sessions should save");
+            }
+            CacheMutation::RevisionOnly => {
+                database::touch_session(&sessions_dir_path, &ended.session_id)
+                    .expect("session revision should advance");
+            }
+            CacheMutation::RevisionRolledBack => {
+                let mut updated = stopped.clone();
+                updated.last_message = Some("updated before rollback".to_owned());
+                save(&sessions_dir_path, &updated);
+                let _ = owned_sessions(&reader);
+                updated.last_message = Some("updated after rollback".to_owned());
+                let data = database::serialize_session(&updated)
+                    .expect("updated session should serialize");
+                let mut connection = database::open_connection(&sessions_dir_path)
+                    .expect("session database should open");
+                let transaction = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .expect("session change transaction should begin");
+                transaction
+                    .execute(
+                        "UPDATE sessions SET data = ?1 WHERE session_id = ?2",
+                        rusqlite::params![data, stopped.session_id],
+                    )
+                    .expect("session data should change without a row revision");
+                transaction
+                    .execute(
+                        "UPDATE session_store_meta SET value = ?1 WHERE key = 'revision'",
+                        [initial_revision],
+                    )
+                    .expect("session store revision should roll back");
+                transaction
+                    .commit()
+                    .expect("session change transaction should commit");
+            }
+            CacheMutation::Undecodable => {
+                let mut connection = database::open_connection(&sessions_dir_path)
+                    .expect("session database should open");
+                let next_revision = database::session_store_revision(&sessions_dir_path)
+                    .expect("current revision should be readable")
+                    + 1;
+                let transaction = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .expect("session change transaction should begin");
+                transaction
+                    .execute(
+                        "UPDATE session_store_meta SET value = ?1 WHERE key = 'revision'",
+                        [next_revision],
+                    )
+                    .expect("session store revision should advance");
+                transaction
+                    .execute(
+                        "UPDATE sessions SET data = ?1, rev = ?2 WHERE session_id = ?3",
+                        rusqlite::params!["not-json", next_revision, ended.session_id],
+                    )
+                    .expect("session data should become undecodable");
+                transaction
+                    .commit()
+                    .expect("session change transaction should commit");
+            }
+        }
+
+        assert_cache_matches_uncached(&reader, &sessions_dir_path);
+    }
+
+    #[rstest]
+    fn keeps_unchanged_ended_session_without_reading_its_data(sessions_dir: TempDir) {
+        let sessions_dir_path = sessions_dir.path().join("sessions");
+        let ended = session(
+            "fixture-session-maple",
+            "ended",
+            "2026-01-03T00:00:00Z",
+            false,
+            None,
+        );
+        let mut stopped = session(
+            "fixture-session-cedar",
+            "stopped",
+            "2026-01-04T00:00:00Z",
+            false,
+            None,
+        );
+        save(&sessions_dir_path, &ended);
+        save(&sessions_dir_path, &stopped);
+        let reader = WatchWebReadStore::open(&sessions_dir_path);
+        let cloned_reader = reader.clone();
+        let before = reader
+            .list_all_sessions()
+            .expect("initial sessions should load");
+        let clone_before = cloned_reader
+            .list_all_sessions()
+            .expect("cloned reader should share cached sessions");
+        let unchanged_before = before
+            .iter()
+            .find(|session| session.session_id == ended.session_id)
+            .expect("ended session should be in the initial list");
+
+        // Corrupted without bumping `rev`, so any reload of this row fails the whole listing.
+        database::open_connection(&sessions_dir_path)
+            .expect("session database should open")
+            .execute(
+                "UPDATE sessions SET data = X'00' WHERE session_id = ?1",
+                [ended.session_id.as_str()],
+            )
+            .expect("unchanged session data should become undecodable");
+        stopped.last_message = Some("changed fixture message".to_owned());
+        save(&sessions_dir_path, &stopped);
+
+        let after = cloned_reader
+            .list_all_sessions()
+            .expect("changed sessions should load");
+        let unchanged_after = after
+            .iter()
+            .find(|session| session.session_id == ended.session_id)
+            .expect("unchanged ended session should stay cached");
+        let changed_after = after
+            .iter()
+            .find(|session| session.session_id == stopped.session_id)
+            .expect("changed session should be present");
+
+        assert_eq!(
+            (
+                Arc::ptr_eq(unchanged_before, unchanged_after),
+                Arc::ptr_eq(
+                    before
+                        .iter()
+                        .find(|session| session.session_id == ended.session_id)
+                        .expect("session should be in the initial list"),
+                    clone_before
+                        .iter()
+                        .find(|session| session.session_id == ended.session_id)
+                        .expect("session should be in the cloned reader list"),
+                ),
+                Arc::ptr_eq(
+                    before
+                        .iter()
+                        .find(|session| session.session_id == stopped.session_id)
+                        .expect("session should be in the initial list"),
+                    changed_after,
+                ),
+                changed_after.last_message.clone(),
+            ),
+            (
+                true,
+                true,
+                false,
+                Some("changed fixture message".to_owned())
+            ),
+        );
+    }
+
+    #[rstest]
+    fn reloads_cached_sessions_when_the_connection_generation_changes(sessions_dir: TempDir) {
+        let sessions_dir_path = sessions_dir.path().join("sessions");
+        let initial = session(
+            "fixture-session-maple",
+            "stopped",
+            "2026-01-03T00:00:00Z",
+            false,
+            None,
+        );
+        save(&sessions_dir_path, &initial);
+        let connection =
+            database::open_connection(&sessions_dir_path).expect("session database should open");
+        let mut cache = SessionListCache::default();
+        let _ = cache
+            .list_all_sessions(&connection, 1)
+            .expect("initial sessions should load");
+
+        let mut updated = initial.clone();
+        updated.last_message = Some("updated fixture message".to_owned());
+        let data = database::serialize_session(&updated).expect("updated session should serialize");
+        database::open_connection(&sessions_dir_path)
+            .expect("session database should open")
+            .execute(
+                "UPDATE sessions SET data = ?1 WHERE session_id = ?2",
+                rusqlite::params![data, initial.session_id],
+            )
+            .expect("session data should change without a revision update");
+
+        let actual = cache
+            .list_all_sessions(&connection, 2)
+            .expect("reopened connection should reload sessions")
+            .into_iter()
+            .map(|session| session.as_ref().clone())
+            .collect::<Vec<_>>();
+
+        assert_eq!(actual, vec![updated]);
+    }
+
+    #[rstest]
+    fn reloads_an_undecodable_session_after_the_connection_generation_changes(
+        sessions_dir: TempDir,
+    ) {
+        let sessions_dir_path = sessions_dir.path().join("sessions");
+        let initial = session(
+            "fixture-session-maple",
+            "stopped",
+            "2026-01-03T00:00:00Z",
+            false,
+            None,
+        );
+        save(&sessions_dir_path, &initial);
+        let connection =
+            database::open_connection(&sessions_dir_path).expect("session database should open");
+        connection
+            .execute(
+                "UPDATE sessions SET data = ?1 WHERE session_id = ?2",
+                rusqlite::params!["not-json", initial.session_id],
+            )
+            .expect("session data should become undecodable without a revision update");
+        let mut cache = SessionListCache::default();
+        let initially_visible = cache
+            .list_all_sessions(&connection, 1)
+            .expect("undecodable session should be excluded");
+
+        let data = database::serialize_session(&initial).expect("session should serialize");
+        connection
+            .execute(
+                "UPDATE sessions SET data = ?1 WHERE session_id = ?2",
+                rusqlite::params![data, initial.session_id],
+            )
+            .expect("session data should be repaired without a revision update");
+
+        let actual = cache
+            .list_all_sessions(&connection, 2)
+            .expect("connection generation change should reload all sessions")
+            .into_iter()
+            .map(|session| session.as_ref().clone())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            (initially_visible, actual),
+            (Vec::<Arc<Session>>::new(), vec![initial]),
         );
     }
 }

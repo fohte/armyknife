@@ -189,8 +189,8 @@ impl TqEventReceiver for tokio::sync::mpsc::Receiver<TqEvent> {
 async fn forward_tq_events<E: TqEventReceiver + 'static>(
     events: E,
     shutdown: watch::Receiver<bool>,
-    cache: SessionEnrichmentCache,
     read_store: store::WatchWebReadStore,
+    cache: SessionEnrichmentCache,
     session_store_events: broadcast::Receiver<()>,
     resume_pending: actions::PendingSessionResumes,
     session_action_locks: actions::SessionActionLocks,
@@ -640,8 +640,8 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         tokio::spawn(forward_tq_events(
             tq_events,
             output_shutdown_signal.clone(),
-            session_enrichment.clone(),
             read_store.clone(),
+            session_enrichment.clone(),
             until_done_session_store_events,
             resume_pending.clone(),
             session_action_locks.clone(),
@@ -660,6 +660,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             Some(output_shutdown_signal.clone()),
         ))
         .merge(session_state::router(
+            read_store.clone(),
             session_enrichment.clone(),
             session_action_locks.clone(),
         ))
@@ -677,7 +678,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             loaders.clone(),
         ))
         .merge(freeze_profiler::router())
-        .merge(directories::router())
+        .merge(directories::router(read_store.clone()))
         .merge(model_options::router())
         .merge(repository_labels::router())
         .merge(tq_tasks::router())

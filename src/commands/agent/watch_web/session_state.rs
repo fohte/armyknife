@@ -21,13 +21,27 @@ pub(super) use self::blockers::{
 };
 
 #[derive(Clone)]
-struct SessionStateStore {
+pub(super) struct SessionStateStore {
     sessions_dir: Option<PathBuf>,
     session_action_locks: super::actions::SessionActionLocks,
     clock: SessionClock,
     tq_blockers: std::sync::Arc<dyn TqBlockerOperations>,
     enrichment: Option<SessionEnrichmentCache>,
     until_done_stopper: UntilDoneStopper,
+}
+
+#[derive(Clone)]
+pub(super) struct SessionState {
+    config: SessionStateStore,
+    pub(super) read_store: store::WatchWebReadStore,
+}
+
+impl std::ops::Deref for SessionState {
+    type Target = SessionStateStore;
+
+    fn deref(&self) -> &Self::Target {
+        &self.config
+    }
 }
 
 type UntilDoneStopper = std::sync::Arc<
@@ -85,22 +99,40 @@ impl SessionClock {
 }
 
 pub(super) fn router(
+    read_store: store::WatchWebReadStore,
     enrichment: SessionEnrichmentCache,
     session_action_locks: super::actions::SessionActionLocks,
 ) -> Router {
-    router_with_store(SessionStateStore {
-        enrichment: Some(enrichment),
-        session_action_locks,
-        ..SessionStateStore::default()
-    })
+    router_with_read_store(
+        SessionStateStore {
+            enrichment: Some(enrichment),
+            session_action_locks,
+            ..SessionStateStore::default()
+        },
+        read_store,
+    )
 }
 
-fn router_with_store(store: SessionStateStore) -> Router {
+fn router_with_read_store(
+    config: SessionStateStore,
+    read_store: store::WatchWebReadStore,
+) -> Router {
     Router::new()
         .route("/sessions/later-options", get(later_options))
         .route("/sessions/{id}/later", post(set_later))
         .route("/sessions/{id}/today", post(set_today))
-        .with_state(store)
+        .with_state(SessionState { config, read_store })
+}
+
+#[cfg(test)]
+fn router_with_store(config: SessionStateStore) -> Router {
+    let read_store = store::WatchWebReadStore::open(
+        config
+            .sessions_dir
+            .as_deref()
+            .expect("test session state should have a sessions directory"),
+    );
+    router_with_read_store(config, read_store)
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
@@ -145,12 +177,12 @@ struct LaterPresetTimes {
     until_it_changes: LaterPresetTime,
 }
 
-async fn later_options(State(state): State<SessionStateStore>) -> Json<LaterPresetTimes> {
+async fn later_options(State(state): State<SessionState>) -> Json<LaterPresetTimes> {
     Json(later_preset_times(state.clock.now()))
 }
 
 async fn set_later(
-    State(state): State<SessionStateStore>,
+    State(state): State<SessionState>,
     RoutePath(id): RoutePath<String>,
     Json(request): Json<LaterRequest>,
 ) -> Result<StatusCode, LaterError> {
@@ -280,7 +312,7 @@ impl IntoResponse for LaterError {
 }
 
 async fn set_today(
-    State(state): State<SessionStateStore>,
+    State(state): State<SessionState>,
     RoutePath(id): RoutePath<String>,
     Json(request): Json<TodayRequest>,
 ) -> Result<StatusCode, StatusCode> {

@@ -1531,7 +1531,8 @@ mod tests {
         competing_session.updated_at = chrono::DateTime::parse_from_rfc3339("2026-01-02T00:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        let loaders = loaders.with_session_list_loader(move || Ok(vec![competing_session.clone()]));
+        let loaders =
+            loaders.with_session_list_loader(move || Ok(vec![Arc::new(competing_session.clone())]));
         let router = routes_with_proposals_and_peer_out_messages(
             move |id| Ok((id == "fixture-session").then(|| session.clone())),
             |_| Ok(None),
@@ -1672,10 +1673,10 @@ mod tests {
 
         let loaders = loaders.with_session_list_loader(move || {
             Ok(vec![
-                older_local.clone(),
-                local.clone(),
-                global.clone(),
-                wrong_engine.clone(),
+                Arc::new(older_local.clone()),
+                Arc::new(local.clone()),
+                Arc::new(global.clone()),
+                Arc::new(wrong_engine.clone()),
             ])
         });
         let router = routes_with_proposals_and_peer_out_messages(
@@ -1784,7 +1785,11 @@ mod tests {
         codex.updated_at = updated_at("2026-01-04T00:00:00Z");
 
         let loaders = loaders.with_session_list_loader(move || {
-            Ok(vec![local.clone(), global.clone(), codex.clone()])
+            Ok(vec![
+                Arc::new(local.clone()),
+                Arc::new(global.clone()),
+                Arc::new(codex.clone()),
+            ])
         });
         let router =
             routes_with_proposals_and_peer_out_messages(|_| Ok(None), |_| Ok(None), loaders);
@@ -1875,8 +1880,9 @@ mod tests {
         newer.transcript_path = Some(newer_transcript_path);
         newer.updated_at = updated_at("2026-01-03T00:00:00Z");
 
-        let loaders =
-            loaders.with_session_list_loader(move || Ok(vec![older.clone(), newer.clone()]));
+        let loaders = loaders.with_session_list_loader(move || {
+            Ok(vec![Arc::new(older.clone()), Arc::new(newer.clone())])
+        });
         let router = routes_with_proposals_and_peer_out_messages(
             move |id| Ok((id == "fixture-session").then(|| session.clone())),
             |_| Ok(None),
@@ -1951,7 +1957,10 @@ mod tests {
             Ok(loader_sessions
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone())
+                .iter()
+                .cloned()
+                .map(Arc::new)
+                .collect())
         });
         let session = stored_session();
         let router = routes_with_proposals_and_peer_out_messages(
@@ -2207,7 +2216,9 @@ mod tests {
                     .into_iter()
                     .collect())
             })
-            .with_session_list_loader(move || Ok(vec![stored_session(), child.clone()])),
+            .with_session_list_loader(move || {
+                Ok(vec![Arc::new(stored_session()), Arc::new(child.clone())])
+            }),
         );
 
         let pending = message_response(&router).await;
@@ -2373,7 +2384,12 @@ mod tests {
                     Ok(Vec::new())
                 },
             )
-            .with_session_list_loader(move || Ok(vec![parent_for_list.clone(), child.clone()])),
+            .with_session_list_loader(move || {
+                Ok(vec![
+                    Arc::new(parent_for_list.clone()),
+                    Arc::new(child.clone()),
+                ])
+            }),
         );
 
         assert_eq!(
@@ -2450,7 +2466,12 @@ mod tests {
                     .into_iter()
                     .collect())
             })
-            .with_session_list_loader(move || Ok(vec![stored_session(), ended_child.clone()])),
+            .with_session_list_loader(move || {
+                Ok(vec![
+                    Arc::new(stored_session()),
+                    Arc::new(ended_child.clone()),
+                ])
+            }),
         );
 
         assert_eq!(

@@ -9,36 +9,52 @@ pub(super) type ConnectionOpener = fn(&Path) -> Result<Connection>;
 #[derive(Clone)]
 pub(super) struct ConnectionSlot {
     sessions_dir: Arc<PathBuf>,
-    connection: Arc<Mutex<Option<Connection>>>,
+    state: Arc<Mutex<ConnectionState>>,
     open_connection: ConnectionOpener,
+}
+
+struct ConnectionState {
+    connection: Option<Connection>,
+    generation: u64,
 }
 
 impl ConnectionSlot {
     pub(super) fn new(sessions_dir: &Path, open_connection: ConnectionOpener) -> Self {
         Self {
             sessions_dir: Arc::new(sessions_dir.to_path_buf()),
-            connection: Arc::new(Mutex::new(None)),
+            state: Arc::new(Mutex::new(ConnectionState {
+                connection: None,
+                generation: 0,
+            })),
             open_connection,
         }
     }
 
     pub(super) fn with<T>(&self, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let mut connection = self.lock();
-        if connection.is_none() {
-            *connection = Some((self.open_connection)(&self.sessions_dir)?);
+        self.with_generation(|connection, _generation| read(connection))
+    }
+
+    pub(super) fn with_generation<T>(
+        &self,
+        read: impl FnOnce(&Connection, u64) -> Result<T>,
+    ) -> Result<T> {
+        let mut state = self.lock();
+        if state.connection.is_none() {
+            state.connection = Some((self.open_connection)(&self.sessions_dir)?);
+            state.generation = state.generation.wrapping_add(1);
         }
-        let Some(connection_ref) = connection.as_ref() else {
+        let Some(connection_ref) = state.connection.as_ref() else {
             return Err(anyhow!("watch-web database connection is unavailable"));
         };
-        let result = read(connection_ref);
+        let result = read(connection_ref, state.generation);
         if result.as_ref().is_err_and(connection_must_be_reopened) {
-            *connection = None;
+            state.connection = None;
         }
         result
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<Connection>> {
-        self.connection
+    fn lock(&self) -> MutexGuard<'_, ConnectionState> {
+        self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -146,6 +162,23 @@ mod tests {
         assert_eq!(
             (read_failed, marker_count),
             (true, Ok(expected_marker_count))
+        );
+    }
+
+    #[test]
+    fn increments_generation_when_reopening_a_connection() {
+        let slot = ConnectionSlot::new(Path::new("fixture"), open_test_connection);
+        let first_generation = slot
+            .with_generation(|_, generation| Ok(generation))
+            .expect("first connection should open");
+        let read_failed = slot.with::<()>(|_| Err(connection_failure_error().into()));
+        let second_generation = slot
+            .with_generation(|_, generation| Ok(generation))
+            .expect("replacement connection should open");
+
+        assert_eq!(
+            (first_generation, read_failed.is_err(), second_generation),
+            (1, true, 2)
         );
     }
 }

@@ -24,7 +24,7 @@ use super::cache::MessageCache;
 use super::{BackgroundTask, SkillSuggestion, question_preview};
 
 pub(super) type SessionLoader = Arc<dyn Fn(&str) -> Result<Option<Session>> + Send + Sync>;
-pub(super) type SessionListLoader = Arc<dyn Fn() -> Result<Vec<Session>> + Send + Sync>;
+pub(super) type SessionListLoader = Arc<dyn Fn() -> Result<Vec<Arc<Session>>> + Send + Sync>;
 pub(super) type UserMarkerLoader = Arc<dyn Fn(&str) -> Result<Option<String>> + Send + Sync>;
 pub(super) type MessagesRouteState = (SessionLoader, UserMarkerLoader, RouteLoaders);
 pub(super) type QueuedPromptLoader =
@@ -283,7 +283,7 @@ impl RouteLoaders {
 
     pub(in crate::commands::agent::watch_web) fn with_session_list_loader(
         mut self,
-        load_sessions: impl Fn() -> Result<Vec<Session>> + Send + Sync + 'static,
+        load_sessions: impl Fn() -> Result<Vec<Arc<Session>>> + Send + Sync + 'static,
     ) -> Self {
         self.session_list = Arc::new(load_sessions);
         self
@@ -303,7 +303,7 @@ impl RouteLoaders {
         (self.background_tasks)(session_id)
     }
 
-    pub(super) fn sessions(&self) -> Result<Vec<Session>> {
+    pub(super) fn sessions(&self) -> Result<Vec<Arc<Session>>> {
         (self.session_list)()
     }
 

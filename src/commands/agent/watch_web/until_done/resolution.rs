@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::HashMap;
 
 use super::super::blockers::{SessionBlockerKind, SessionBlockerState, SessionBlockerView};
@@ -8,9 +9,9 @@ use crate::commands::agent::wait::Lookup;
 use crate::commands::agent::watch_web::approvals::ends_merge_wait;
 use crate::commands::agent::watch_web::sessions::primary_task_id;
 
-pub(in crate::commands::agent::watch_web) fn sessions_for_task(
+pub(in crate::commands::agent::watch_web) fn sessions_for_task<S: Borrow<Session>>(
     task_id: &str,
-    sessions: &[Session],
+    sessions: &[S],
     states: &[store::WatchWebSessionState],
     links: &HashMap<String, Vec<crate::commands::agent::tq_session_tasks::SessionTask>>,
 ) -> Vec<String> {
@@ -21,10 +22,12 @@ pub(in crate::commands::agent::watch_web) fn sessions_for_task(
     sessions
         .iter()
         .filter(|session| {
+            let session = <S as Borrow<Session>>::borrow(*session);
             session.status != crate::commands::agent::types::SessionStatus::Ended
                 && session.archived_at.is_none()
         })
         .filter(|session| {
+            let session = <S as Borrow<Session>>::borrow(*session);
             let state = state_by_id.get(session.session_id.as_str());
             let linked_tasks = links
                 .get(&session.session_id)
@@ -36,7 +39,7 @@ pub(in crate::commands::agent::watch_web) fn sessions_for_task(
                 linked_tasks,
             ) == Some(task_id)
         })
-        .map(|session| session.session_id.clone())
+        .map(|session| <S as Borrow<Session>>::borrow(session).session_id.clone())
         .collect()
 }
 

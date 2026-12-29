@@ -28,7 +28,7 @@ trait WaitMetadataSource {
 
     fn metadata<'a>(
         &'a self,
-        sessions: &'a [Session],
+        sessions: &'a [Arc<Session>],
     ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a;
 
     fn pull_request_states(&self) -> Arc<Lookup>;
@@ -44,7 +44,7 @@ impl WaitMetadataSource for SessionEnrichmentCache {
 
     fn metadata<'a>(
         &'a self,
-        sessions: &'a [Session],
+        sessions: &'a [Arc<Session>],
     ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a {
         self.task_metadata(sessions)
     }
@@ -218,7 +218,8 @@ async fn handle_waits_from(
         }
 
         if sibling_context.is_none() {
-            sibling_context = match load_sibling_context(sessions_dir, metadata_source).await {
+            sibling_context = match load_sibling_context(read_store.clone(), metadata_source).await
+            {
                 Ok(context) => Some(context),
                 Err(error) => {
                     tracing::warn!(%error, "failed to load sessions related to an until-done wait");
@@ -340,19 +341,18 @@ async fn handle_waits_from(
 }
 
 async fn load_sibling_context(
-    sessions_dir: &std::path::Path,
+    read_store: store::WatchWebReadStore,
     metadata_source: &impl WaitMetadataSource,
 ) -> Result<(
-    Vec<Session>,
+    Vec<Arc<Session>>,
     Vec<store::WatchWebSessionState>,
     SessionTaskMetadata,
 )> {
     let (sessions, states) = tokio::task::spawn_blocking({
-        let sessions_dir = sessions_dir.to_owned();
         move || {
             Ok::<_, anyhow::Error>((
-                store::list_all_sessions_from(&sessions_dir)?,
-                store::watch_web_session_states_from(&sessions_dir)?,
+                read_store.list_all_sessions()?,
+                read_store.watch_web_session_states()?,
             ))
         }
     })
@@ -407,6 +407,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Borrow;
     use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
     use std::path::{Path, PathBuf};
     use std::pin::Pin;
@@ -451,10 +452,11 @@ mod tests {
     }
 
     impl StaticMetadataSource {
-        fn metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
+        fn metadata<S: Borrow<Session>>(&self, sessions: &[S]) -> SessionTaskMetadata {
             let links = sessions
                 .iter()
                 .map(|session| {
+                    let session = <S as Borrow<Session>>::borrow(session);
                     (
                         session.session_id.clone(),
                         vec![SessionTask {
@@ -486,7 +488,7 @@ mod tests {
             )
         }
 
-        async fn metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
+        async fn metadata(&self, sessions: &[Arc<Session>]) -> SessionTaskMetadata {
             self.metadata(sessions)
         }
 

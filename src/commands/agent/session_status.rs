@@ -49,12 +49,25 @@ pub(crate) fn include_pending_status_with_cleanup(
     }
 }
 
-/// Returns how many registry tasks are pending. An unreadable registry counts as one.
-pub(crate) fn include_pending_status_in(
-    session: &mut Session,
+pub(crate) fn pending_task_count_in(
+    session_id: &str,
     tasks_root: &std::path::Path,
-) -> usize {
-    include_pending_status_in_with_cleanup(session, tasks_root, true)
+) -> Result<usize> {
+    bg_tasks::pending_count_in_with_cleanup(tasks_root, session_id, true)
+}
+
+pub(crate) fn mark_pending_status(session: &mut Session) {
+    session
+        .pending_bg_task_ids
+        .insert(BG_RUN_PENDING_TASK_MARKER.to_string());
+}
+
+pub(crate) fn warn_pending_status_registry_error(session_id: &str, error: &anyhow::Error) {
+    tracing::warn!(
+        event = "agent.bg_run.registry_read_failed",
+        session = %session_id,
+        error = %error,
+    );
 }
 
 pub(crate) fn include_pending_status_in_with_cleanup(
@@ -105,20 +118,10 @@ fn apply_pending_status(session: &mut Session, pending: Result<bool>) {
         Ok(true) => mark_pending_status(session),
         Ok(false) => {}
         Err(error) => {
-            tracing::warn!(
-                event = "agent.bg_run.registry_read_failed",
-                session = %session.session_id,
-                error = %error,
-            );
+            warn_pending_status_registry_error(&session.session_id, &error);
             mark_pending_status(session);
         }
     }
-}
-
-fn mark_pending_status(session: &mut Session) {
-    session
-        .pending_bg_task_ids
-        .insert(BG_RUN_PENDING_TASK_MARKER.to_string());
 }
 
 #[cfg(test)]
@@ -126,7 +129,7 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::include_pending_status_in;
+    use super::include_pending_status_in_with_cleanup;
     use crate::commands::agent::types::{DisplayStatus, Session, SessionStatus};
     use crate::shared::hex;
 
@@ -158,7 +161,7 @@ mod tests {
         }))
         .expect("synthetic Codex session should deserialize");
 
-        include_pending_status_in(&mut session, tasks_root.path());
+        include_pending_status_in_with_cleanup(&mut session, tasks_root.path(), true);
 
         assert_eq!(
             (session.status, session.display_status()),
