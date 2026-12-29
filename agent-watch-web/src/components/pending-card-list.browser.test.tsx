@@ -162,7 +162,7 @@ it.each([
       ['This session', 'Own waiting', 'Own later|later'],
       [
         `${childA.sessionTitle}|↗`,
-        'crit のレビュー',
+        'Review in crit',
         'A waiting',
         'A later|later',
       ],
@@ -194,7 +194,7 @@ it.each([
     ],
     cards: [todo(childA, 'Older than the review', 1)],
     expected: [
-      [`${childA.sessionTitle}|↗`, 'Older than the review', 'crit のレビュー'],
+      [`${childA.sessionTitle}|↗`, 'Older than the review', 'Review in crit'],
     ],
   },
   {

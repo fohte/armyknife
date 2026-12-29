@@ -1031,7 +1031,7 @@ it('shows an unavailable message for an unmapped reference image', () => {
   })
   expect(getActual()).toEqual({
     imageSource: null,
-    unavailableMessage: '表示できません: /tmp/fixture.png',
+    unavailableMessage: 'Cannot display: /tmp/fixture.png',
   })
 })
 

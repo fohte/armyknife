@@ -1108,12 +1108,7 @@ it.each([
         label: 'Starred',
         heading: 'Starred2',
         rows: [
-          [
-            'Approve',
-            'Bash の実行',
-            'Rework the retry policy · service',
-            '30s',
-          ],
+          ['Approve', 'Run Bash', 'Rework the retry policy · service', '30s'],
           [
             'To-do',
             'Check the staging page',
@@ -1161,7 +1156,7 @@ it('selects one item of a session, and none without its key', () => {
     [],
     [],
     ['Check the staging page'],
-    ['Bash の実行'],
+    ['Run Bash'],
   ])
 })
 
