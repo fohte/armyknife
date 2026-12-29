@@ -15,6 +15,8 @@ mod session_cache;
 use connection_slot::ConnectionSlot;
 use session_cache::SessionListCache;
 
+pub(crate) type SessionListWithRevisions = (Vec<Arc<Session>>, HashMap<String, i64>);
+
 #[derive(Clone)]
 pub(crate) struct WatchWebReadStore {
     connection: ConnectionSlot,
@@ -49,6 +51,41 @@ fn created_at_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<
         })
 }
 
+fn unanswered_proposal_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UnansweredProposalRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        created_at_column(row, 3)?,
+    ))
+}
+
+fn incomplete_agent_todo_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<IncompleteAgentTodo> {
+    Ok(IncompleteAgentTodo {
+        session_id: row.get(0)?,
+        seq: row.get(1)?,
+        title: row.get(2)?,
+        detail: row.get(3)?,
+        folded: row.get(4)?,
+        added_folded: row.get(5)?,
+        created_at: created_at_column(row, 6)?,
+    })
+}
+
+fn agent_response_timestamps_from_rows(
+    mut rows: rusqlite::Rows<'_>,
+) -> Result<HashMap<String, DateTime<Utc>>> {
+    let mut timestamps = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let session_id: String = row.get(0)?;
+        let timestamp_micros: i64 = row.get(1)?;
+        let responded_at = DateTime::from_timestamp_micros(timestamp_micros)
+            .ok_or_else(|| anyhow!("invalid agent response timestamp for session {session_id}"))?;
+        timestamps.insert(session_id, responded_at);
+    }
+    Ok(timestamps)
+}
+
 impl WatchWebReadStore {
     pub(crate) fn open(sessions_dir: &Path) -> Self {
         Self {
@@ -66,6 +103,18 @@ impl WatchWebReadStore {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .list_all_sessions(connection, generation)
+            })
+    }
+
+    pub(crate) fn list_all_sessions_with_revisions(&self) -> Result<SessionListWithRevisions> {
+        self.session_list_connection
+            .with_generation(|connection, generation| {
+                let mut cache = self
+                    .session_list_cache
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let sessions = cache.list_all_sessions(connection, generation)?;
+                Ok((sessions, cache.revisions_by_session()))
             })
     }
 
@@ -88,6 +137,7 @@ impl WatchWebReadStore {
         self.connection.with(super::read_revision)
     }
 
+    #[cfg(test)]
     pub(crate) fn session_revisions_by_session(&self) -> Result<HashMap<String, i64>> {
         self.connection.with(|connection| {
             let mut statement = connection.prepare("SELECT session_id, rev FROM sessions")?;
@@ -97,22 +147,35 @@ impl WatchWebReadStore {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn agent_response_timestamps(&self) -> Result<HashMap<String, DateTime<Utc>>> {
         self.connection.with(|connection| {
             let mut statement = connection
                 .prepare("SELECT session_id, last_responded_at FROM agent_session_activity")?;
-            let mut rows = statement.query([])?;
-            let mut timestamps = HashMap::new();
-            while let Some(row) = rows.next()? {
-                let session_id: String = row.get(0)?;
-                let timestamp_micros: i64 = row.get(1)?;
-                let responded_at =
-                    DateTime::from_timestamp_micros(timestamp_micros).ok_or_else(|| {
-                        anyhow!("invalid agent response timestamp for session {session_id}")
-                    })?;
-                timestamps.insert(session_id, responded_at);
-            }
-            Ok(timestamps)
+            agent_response_timestamps_from_rows(statement.query([])?)
+        })
+    }
+
+    pub(crate) fn agent_response_timestamps_for_sessions(
+        &self,
+        session_ids: &[String],
+    ) -> Result<HashMap<String, DateTime<Utc>>> {
+        if session_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        self.connection.with(|connection| {
+            let placeholders = (1..=session_ids.len())
+                .map(|index| format!("?{index}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let query = format!(
+                "SELECT session_id, last_responded_at FROM agent_session_activity
+                 WHERE session_id IN ({placeholders})"
+            );
+            let mut statement = connection.prepare(&query)?;
+            agent_response_timestamps_from_rows(
+                statement.query(params_from_iter(session_ids.iter()))?,
+            )
         })
     }
 
@@ -186,14 +249,23 @@ impl WatchWebReadStore {
                  ORDER BY session_id, seq"
             );
             let mut statement = connection.prepare(&query)?;
-            let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    created_at_column(row, 3)?,
-                ))
-            })?;
+            let rows = statement.query_map(
+                params_from_iter(session_ids.iter()),
+                unanswered_proposal_row,
+            )?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+    }
+
+    pub(crate) fn all_unanswered_agent_proposals(&self) -> Result<Vec<UnansweredProposalRow>> {
+        self.connection.with(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT session_id, seq, body, created_at FROM agent_proposal
+                 INDEXED BY agent_proposal_unresolved_session_id
+                 WHERE resolved_at IS NULL
+                 ORDER BY session_id, seq",
+            )?;
+            let rows = statement.query_map([], unanswered_proposal_row)?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
@@ -229,17 +301,23 @@ impl WatchWebReadStore {
                  ORDER BY session_id, seq"
             );
             let mut statement = connection.prepare(&query)?;
-            let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-                Ok(IncompleteAgentTodo {
-                    session_id: row.get(0)?,
-                    seq: row.get(1)?,
-                    title: row.get(2)?,
-                    detail: row.get(3)?,
-                    folded: row.get(4)?,
-                    added_folded: row.get(5)?,
-                    created_at: created_at_column(row, 6)?,
-                })
-            })?;
+            let rows = statement.query_map(
+                params_from_iter(session_ids.iter()),
+                incomplete_agent_todo_row,
+            )?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+    }
+
+    pub(crate) fn all_incomplete_agent_todos(&self) -> Result<Vec<IncompleteAgentTodo>> {
+        self.connection.with(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT session_id, seq, title, detail, folded, added_folded, created_at
+                 FROM agent_todo INDEXED BY agent_todo_incomplete_session_id
+                 WHERE completed_at IS NULL
+                 ORDER BY session_id, seq",
+            )?;
+            let rows = statement.query_map([], incomplete_agent_todo_row)?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
@@ -421,6 +499,10 @@ mod tests {
     use super::WatchWebReadStore;
     use super::session_cache::SessionListCache;
     use crate::commands::agent::store::database;
+    use crate::commands::agent::store::database::TodoResolution;
+    use crate::commands::agent::store::database::{
+        add_agent_proposal, add_agent_todo, resolve_agent_todo_at, write_agent_proposal_answer_at,
+    };
     use crate::commands::agent::store::{record_usage_from, save_session_to};
     use crate::commands::agent::types::{Engine, Session};
     use crate::commands::agent::usage::model::{
@@ -544,6 +626,170 @@ mod tests {
 
     fn save(sessions_dir: &Path, session: &Session) {
         save_session_to(sessions_dir, session).expect("fixture session should save");
+    }
+
+    #[rstest]
+    fn list_rows_and_revisions_share_the_session_cache(sessions_dir: TempDir) {
+        for session_id in ["fixture-session-maple", "fixture-session-cedar"] {
+            save(
+                sessions_dir.path(),
+                &session(session_id, "stopped", "2026-01-03T00:00:00Z", false, None),
+            );
+        }
+        let reader = WatchWebReadStore::open(sessions_dir.path());
+        let (sessions, cached_revisions) = reader
+            .list_all_sessions_with_revisions()
+            .expect("session rows and cached revisions should load");
+        let independently_read_revisions = reader
+            .session_revisions_by_session()
+            .expect("stored session revisions should load");
+        let mut session_ids = sessions
+            .iter()
+            .map(|session| session.session_id.clone())
+            .collect::<Vec<_>>();
+        session_ids.sort();
+
+        assert_eq!(
+            (session_ids, cached_revisions),
+            (
+                vec![
+                    "fixture-session-cedar".to_string(),
+                    "fixture-session-maple".to_string(),
+                ],
+                independently_read_revisions,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn reads_all_unresolved_cards_across_session_ids(sessions_dir: TempDir) {
+        for session_id in ["fixture-session-maple", "fixture-session-cedar"] {
+            save(
+                sessions_dir.path(),
+                &session(session_id, "stopped", "2026-01-03T00:00:00Z", false, None),
+            );
+        }
+        let maple_proposal = add_agent_proposal(
+            sessions_dir.path(),
+            "fixture-session-maple",
+            "{\"title\":\"Maple proposal\"}",
+        )
+        .expect("proposal should be saved");
+        let cedar_proposal = add_agent_proposal(
+            sessions_dir.path(),
+            "fixture-session-cedar",
+            "{\"title\":\"Cedar proposal\"}",
+        )
+        .expect("proposal should be saved");
+        let resolved_proposal = add_agent_proposal(
+            sessions_dir.path(),
+            "fixture-session-cedar",
+            "{\"title\":\"Resolved proposal\"}",
+        )
+        .expect("proposal should be saved");
+        write_agent_proposal_answer_at(
+            sessions_dir.path(),
+            "fixture-session-cedar",
+            resolved_proposal,
+            "resolved",
+            chrono::DateTime::from_timestamp(1_800_000_000, 0)
+                .expect("fixture timestamp should be valid"),
+        )
+        .expect("proposal should resolve");
+
+        let maple_todo = add_agent_todo(
+            sessions_dir.path(),
+            "fixture-session-maple",
+            "Maple todo",
+            None,
+            false,
+        )
+        .expect("todo should be saved");
+        let cedar_todo = add_agent_todo(
+            sessions_dir.path(),
+            "fixture-session-cedar",
+            "Cedar todo",
+            None,
+            true,
+        )
+        .expect("todo should be saved");
+        let completed_todo = add_agent_todo(
+            sessions_dir.path(),
+            "fixture-session-cedar",
+            "Completed todo",
+            None,
+            false,
+        )
+        .expect("todo should be saved");
+        resolve_agent_todo_at(
+            sessions_dir.path(),
+            "fixture-session-cedar",
+            completed_todo,
+            TodoResolution::Completed,
+            None,
+            chrono::DateTime::from_timestamp(1_800_000_000, 0)
+                .expect("fixture timestamp should be valid"),
+        )
+        .expect("todo should complete");
+
+        let reader = WatchWebReadStore::open(sessions_dir.path());
+        let proposals = reader
+            .all_unanswered_agent_proposals()
+            .expect("unanswered proposals should load")
+            .into_iter()
+            .map(|(session_id, seq, body, _created_at)| (session_id, seq, body))
+            .collect::<Vec<_>>();
+        let todos = reader
+            .all_incomplete_agent_todos()
+            .expect("incomplete todos should load")
+            .into_iter()
+            .map(|todo| {
+                (
+                    todo.session_id,
+                    todo.seq,
+                    todo.title,
+                    todo.detail,
+                    todo.folded,
+                    todo.added_folded,
+                )
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            (proposals, todos),
+            (
+                vec![
+                    (
+                        "fixture-session-cedar".to_owned(),
+                        cedar_proposal,
+                        "{\"title\":\"Cedar proposal\"}".to_owned(),
+                    ),
+                    (
+                        "fixture-session-maple".to_owned(),
+                        maple_proposal,
+                        "{\"title\":\"Maple proposal\"}".to_owned(),
+                    )
+                ],
+                vec![
+                    (
+                        "fixture-session-cedar".to_owned(),
+                        cedar_todo,
+                        "Cedar todo".to_owned(),
+                        None,
+                        true,
+                        true,
+                    ),
+                    (
+                        "fixture-session-maple".to_owned(),
+                        maple_todo,
+                        "Maple todo".to_owned(),
+                        None,
+                        false,
+                        false,
+                    ),
+                ],
+            ),
+        );
     }
 
     fn owned_sessions(reader: &WatchWebReadStore) -> Vec<Session> {

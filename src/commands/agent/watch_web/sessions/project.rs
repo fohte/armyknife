@@ -6,7 +6,7 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use super::SessionTaskMetadata;
 use crate::commands::agent::types::Session;
@@ -14,6 +14,7 @@ use crate::infra::git::{github_owner_and_repo, open_repo_at};
 
 static REPO_NAME_CACHE: OnceLock<RepoNameCache> = OnceLock::new();
 const MAX_CACHED_REPOS: usize = 512;
+const REPO_NAME_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub(super) struct RepoNameCache {
@@ -21,6 +22,7 @@ pub(super) struct RepoNameCache {
 }
 
 struct CachedRepoName {
+    checked_at: Instant,
     signature: RepoIdentitySignature,
     name: String,
 }
@@ -55,25 +57,45 @@ struct FileFingerprint {
 
 impl RepoNameCache {
     fn resolve(&self, cwd: &Path, resolve_repo: impl FnOnce() -> String) -> String {
-        let Some(signature) = repo_identity_signature(cwd) else {
-            return resolve_repo();
-        };
+        self.resolve_at(cwd, Instant::now(), resolve_repo)
+    }
 
+    fn resolve_at(
+        &self,
+        cwd: &Path,
+        now: Instant,
+        resolve_repo: impl FnOnce() -> String,
+    ) -> String {
         {
             let entries = self.lock_entries();
-            if let Some(entry) = entries
-                .get(cwd)
-                .filter(|entry| entry.signature == signature)
+            if let Some(entry) = entries.get(cwd)
+                && cache_entry_is_fresh(entry, now)
             {
                 return entry.name.clone();
             }
         }
 
+        let Some(signature) = repo_identity_signature(cwd) else {
+            return resolve_repo();
+        };
+
+        {
+            let mut entries = self.lock_entries();
+            if let Some(entry) = entries.get_mut(cwd) {
+                if cache_entry_is_fresh(entry, now) {
+                    return entry.name.clone();
+                }
+                if entry.signature == signature {
+                    entry.checked_at = now;
+                    return entry.name.clone();
+                }
+            }
+        }
+
         let name = resolve_repo();
         let mut entries = self.lock_entries();
-        if let Some(entry) = entries
-            .get(cwd)
-            .filter(|entry| entry.signature == signature)
+        if let Some(entry) = entries.get(cwd)
+            && (cache_entry_is_fresh(entry, now) || entry.signature == signature)
         {
             return entry.name.clone();
         }
@@ -86,6 +108,7 @@ impl RepoNameCache {
         entries.insert(
             cwd.to_path_buf(),
             CachedRepoName {
+                checked_at: now,
                 signature,
                 name: name.clone(),
             },
@@ -98,6 +121,10 @@ impl RepoNameCache {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+fn cache_entry_is_fresh(entry: &CachedRepoName, now: Instant) -> bool {
+    now < entry.checked_at || now.duration_since(entry.checked_at) < REPO_NAME_RECHECK_INTERVAL
 }
 
 fn repo_identity_signature(cwd: &Path) -> Option<RepoIdentitySignature> {
@@ -280,6 +307,7 @@ mod tests {
     use std::collections::HashMap;
     use std::fs;
     use std::path::PathBuf;
+    use std::time::{Duration, Instant};
     use tempfile::TempDir;
 
     #[rstest::fixture]
@@ -368,9 +396,10 @@ mod tests {
     ) {
         let cache = RepoNameCache::default();
         let (_directory, cwd) = git_repo;
+        let start = Instant::now();
         let mut resolve_count = 0;
 
-        let first = cache.resolve(&cwd, || {
+        let first = cache.resolve_at(&cwd, start, || {
             resolve_count += 1;
             "sample-org/sample-repo".to_string()
         });
@@ -384,14 +413,19 @@ mod tests {
             )
             .expect("repository identity should change");
         }
-        let second = cache.resolve(&cwd, || {
+        let within_interval = cache.resolve_at(&cwd, start + Duration::from_secs(29), || {
+            resolve_count += 1;
+            "sample-org/second-repo".to_string()
+        });
+        let after_interval = cache.resolve_at(&cwd, start + Duration::from_secs(30), || {
             resolve_count += 1;
             "sample-org/second-repo".to_string()
         });
 
         assert_eq!(
-            (first, second, resolve_count),
+            (first, within_interval, after_interval, resolve_count),
             (
+                "sample-org/sample-repo".to_string(),
                 "sample-org/sample-repo".to_string(),
                 expected_name.to_string(),
                 expected_resolve_count,
@@ -405,9 +439,10 @@ mod tests {
     ) {
         let cache = RepoNameCache::default();
         let (_directory, cwd, git_dir, common_dir) = worktree_repo;
+        let start = Instant::now();
         let mut resolve_count = 0;
 
-        let first = cache.resolve(&cwd, || {
+        let first = cache.resolve_at(&cwd, start, || {
             resolve_count += 1;
             "sample-org/sample-repo".to_string()
         });
@@ -415,7 +450,7 @@ mod tests {
             .expect("worktree HEAD should change");
         fs::write(git_dir.join("FETCH_HEAD"), "sample fetch state\n")
             .expect("fetch state should be created");
-        let second = cache.resolve(&cwd, || {
+        let second = cache.resolve_at(&cwd, start + Duration::from_secs(31), || {
             resolve_count += 1;
             "sample-org/second-repo".to_string()
         });
@@ -427,7 +462,11 @@ mod tests {
             "},
         )
         .expect("common repository config should change");
-        let third = cache.resolve(&cwd, || {
+        let third = cache.resolve_at(&cwd, start + Duration::from_secs(32), || {
+            resolve_count += 1;
+            "sample-org/second-repo".to_string()
+        });
+        let fourth = cache.resolve_at(&cwd, start + Duration::from_secs(61), || {
             resolve_count += 1;
             "sample-org/second-repo".to_string()
         });
@@ -436,16 +475,22 @@ mod tests {
             "worktree value = initial\n",
         )
         .expect("worktree config should be created");
-        let fourth = cache.resolve(&cwd, || {
+        let fifth = cache.resolve_at(&cwd, start + Duration::from_secs(90), || {
+            resolve_count += 1;
+            "sample-org/updated-repo".to_string()
+        });
+        let sixth = cache.resolve_at(&cwd, start + Duration::from_secs(91), || {
             resolve_count += 1;
             "sample-org/updated-repo".to_string()
         });
 
         assert_eq!(
-            (first, second, third, fourth, resolve_count),
+            (first, second, third, fourth, fifth, sixth, resolve_count),
             (
                 "sample-org/sample-repo".to_string(),
                 "sample-org/sample-repo".to_string(),
+                "sample-org/sample-repo".to_string(),
+                "sample-org/second-repo".to_string(),
                 "sample-org/second-repo".to_string(),
                 "sample-org/updated-repo".to_string(),
                 3,
@@ -459,15 +504,16 @@ mod tests {
     ) {
         let cache = RepoNameCache::default();
         let (_directory, cwd) = non_repo;
+        let start = Instant::now();
         let mut resolve_count = 0;
 
-        let first = cache.resolve(&cwd, || {
+        let first = cache.resolve_at(&cwd, start, || {
             resolve_count += 1;
             "workspace".to_string()
         });
         fs::write(cwd.join("unrelated.txt"), "unrelated change\n")
             .expect("unrelated file should be created");
-        let unchanged = cache.resolve(&cwd, || {
+        let unchanged = cache.resolve_at(&cwd, start + Duration::from_secs(31), || {
             resolve_count += 1;
             "changed-workspace".to_string()
         });
@@ -480,7 +526,7 @@ mod tests {
             "},
         )
         .expect("repository config should be created");
-        let repo = cache.resolve(&cwd, || {
+        let repo = cache.resolve_at(&cwd, start + Duration::from_secs(61), || {
             resolve_count += 1;
             "sample-org/sample-repo".to_string()
         });

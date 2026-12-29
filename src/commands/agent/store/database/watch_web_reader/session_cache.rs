@@ -117,6 +117,17 @@ impl SessionListCache {
         Ok(self.visible_sessions())
     }
 
+    pub(super) fn revisions_by_session(&self) -> HashMap<String, i64> {
+        self.session_ids
+            .iter()
+            .filter_map(|session_id| {
+                self.entries
+                    .get(session_id)
+                    .map(|entry| (session_id.clone(), entry.revision))
+            })
+            .collect()
+    }
+
     fn visible_sessions(&self) -> Vec<Arc<Session>> {
         let mut sessions = self
             .session_ids

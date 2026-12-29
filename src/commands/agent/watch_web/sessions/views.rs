@@ -39,6 +39,37 @@ pub(super) async fn session_views<S: SessionSource>(
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     let vibe_modes = session_vibe_modes(snapshot, response_sessions, repo_by_id).await?;
+    let title_ids = response_sessions
+        .iter()
+        .flat_map(|session| {
+            std::iter::once(session.session_id.as_str())
+                .chain(session.ancestor_session_ids.last().map(String::as_str))
+        })
+        .collect::<HashSet<_>>();
+    let title_sessions = snapshot
+        .all_sessions
+        .iter()
+        .filter(|session| title_ids.contains(session.session_id.as_str()))
+        .cloned()
+        .collect::<Vec<_>>();
+    let title_by_id = source
+        .resolve_session_titles(title_sessions)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "failed to resolve session titles");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    let response_session_ids = response_sessions
+        .iter()
+        .map(|session| session.session_id.clone())
+        .collect::<Vec<_>>();
+    let agent_response_timestamps = source
+        .agent_response_timestamps(&response_session_ids)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "failed to resolve session response timestamps");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
     // Only the session list carries what awaits the user.
     let ready_to_merge = permission_requests
         .as_ref()
@@ -52,7 +83,7 @@ pub(super) async fn session_views<S: SessionSource>(
         })
         .unwrap_or_default();
     let now = source.now();
-    let agent_response_timestamps = &snapshot.agent_response_timestamps;
+    let agent_response_timestamps = &agent_response_timestamps;
     let session_revisions = &snapshot.session_revisions;
     let state_by_id = snapshot
         .web_states
@@ -99,7 +130,7 @@ pub(super) async fn session_views<S: SessionSource>(
                 .last()
                 .map(|id| ParentSessionView {
                     id: id.clone(),
-                    title: snapshot.title_by_id.get(id).cloned(),
+                    title: title_by_id.get(id).cloned(),
                 });
             let repo = repo_by_id
                 .get(&session.session_id)
@@ -239,8 +270,7 @@ pub(super) async fn session_views<S: SessionSource>(
                 folded_todo_summary.is_some(),
                 has_running_background_task,
             );
-            let title = snapshot
-                .title_by_id
+            let title = title_by_id
                 .get(&session.session_id)
                 .cloned()
                 .unwrap_or_default();
