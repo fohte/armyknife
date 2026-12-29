@@ -137,7 +137,7 @@ export const AWaitingSessionKeepsItsHourglassWhileSummarized: Story = {
       120,
       'waiting',
     ),
-    backgroundTasks: [backgroundTasks[0]],
+    backgroundTasks: backgroundTasks.slice(0, 1),
   },
 }
 

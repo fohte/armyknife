@@ -62,9 +62,9 @@ export type ConversationStatusBandState =
 
 // What a session that stopped for the user is named after. Other kinds keep the
 // waiting band.
-const stoppedBandKinds: Partial<
-  Record<string, ConversationStatusBandState['kind']>
-> = {
+type StoppedBandKind = Exclude<ConversationStatusBandStateKind, 'compacting'>
+
+const stoppedBandKinds: Partial<Record<string, StoppedBandKind>> = {
   Proposal: 'proposal',
   Todo: 'todo',
   Review: 'stopped-review',
