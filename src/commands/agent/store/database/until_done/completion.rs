@@ -144,23 +144,11 @@ pub(crate) fn watch_web_until_done_results(
     sessions_dir: &Path,
     session_ids: &[String],
 ) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
-    watch_web_until_done_results_with_latest_only(sessions_dir, session_ids, false)
-}
-
-fn watch_web_until_done_results_with_latest_only(
-    sessions_dir: &Path,
-    session_ids: &[String],
-    latest_only: bool,
-) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
     if session_ids.is_empty() || !sessions_dir.exists() {
         return Ok(Vec::new());
     }
     let connection = open_connection(sessions_dir)?;
-    watch_web_until_done_results_with_latest_only_from_connection(
-        &connection,
-        session_ids,
-        latest_only,
-    )
+    watch_web_until_done_results_with_latest_only_from_connection(&connection, session_ids, false)
 }
 
 pub(in crate::commands::agent::store::database) fn watch_web_until_done_results_with_latest_only_from_connection(

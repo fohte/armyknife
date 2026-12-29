@@ -78,7 +78,7 @@ mod tests {
     use crate::commands::agent::store::database::web_state::test_support::{session, temp_dir};
     use crate::commands::agent::store::database::{
         open_connection, save_session, set_watch_web_later_after_until_done,
-        set_watch_web_until_done_needs_action, watch_web_until_done_needs_action,
+        set_watch_web_until_done_needs_action,
     };
 
     #[test]
