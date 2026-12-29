@@ -6,8 +6,13 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::{increment_revision, open_connection};
 
+mod compaction;
 mod latest_model_update;
 mod restart_when_idle;
+pub(super) use compaction::{
+    clear_watch_web_compaction_in_transaction, compaction_estimate_seconds_from_connection,
+    complete_watch_web_compaction_in_transaction, start_watch_web_compaction_in_transaction,
+};
 pub(crate) use latest_model_update::{
     has_latest_model_update, mark_latest_model_update_resumed, request_latest_model_update,
 };
@@ -29,6 +34,8 @@ pub(crate) struct WatchWebSessionState {
     pub(crate) until_done_registered_at: Option<DateTime<Utc>>,
     pub(crate) is_today: bool,
     pub(crate) is_compacting: bool,
+    pub(crate) compacting_started_at: Option<DateTime<Utc>>,
+    pub(crate) compaction_estimate_seconds: Option<u64>,
     pub(crate) restart_when_idle: bool,
     pub(crate) primary_task_id: Option<String>,
 }
@@ -55,6 +62,7 @@ pub(in crate::commands::agent::store) fn watch_web_session_state(
     let state = connection
         .query_row(
             "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
+                    compacting_started_at,
                     primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets,
                     restart_when_idle, until_done_registered_at
              FROM watch_web_session_state WHERE session_id = ?1",
@@ -68,11 +76,12 @@ pub(in crate::commands::agent::store) fn watch_web_session_state(
                     row.get::<_, bool>(4)?,
                     row.get::<_, Option<bool>>(5)?.unwrap_or(false),
                     row.get::<_, Option<String>>(6)?,
-                    row.get::<_, bool>(7)?,
-                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(7)?,
+                    row.get::<_, bool>(8)?,
                     row.get::<_, Option<String>>(9)?,
-                    row.get::<_, bool>(10)?,
-                    row.get::<_, Option<String>>(11)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, bool>(11)?,
+                    row.get::<_, Option<String>>(12)?,
                 ))
             },
         )
@@ -86,6 +95,7 @@ pub(in crate::commands::agent::store) fn watch_web_session_state(
                 until_activity,
                 is_today,
                 is_compacting,
+                compacting_started_at,
                 primary_task_id,
                 blocker_later_disabled,
                 until_done_task_id,
@@ -106,6 +116,12 @@ pub(in crate::commands::agent::store) fn watch_web_session_state(
                     until_done_registered_at: parse_timestamp(until_done_registered_at)?,
                     is_today,
                     is_compacting,
+                    compaction_estimate_seconds: if compacting_started_at.is_some() {
+                        compaction_estimate_seconds_from_connection(&connection)?
+                    } else {
+                        None
+                    },
+                    compacting_started_at: parse_timestamp(compacting_started_at)?,
                     restart_when_idle,
                     primary_task_id,
                 })
@@ -119,6 +135,7 @@ pub(super) fn watch_web_session_states_from_connection(
 ) -> Result<Vec<WatchWebSessionState>> {
     let mut statement = connection.prepare(
         "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
+                compacting_started_at,
                 primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets,
                 restart_when_idle, until_done_registered_at
          FROM watch_web_session_state",
@@ -134,11 +151,12 @@ pub(super) fn watch_web_session_states_from_connection(
             row.get::<_, bool>(4)?,
             row.get::<_, Option<bool>>(5)?.unwrap_or(false),
             row.get::<_, Option<String>>(6)?,
-            row.get::<_, bool>(7)?,
-            row.get::<_, Option<String>>(8)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, bool>(8)?,
             row.get::<_, Option<String>>(9)?,
-            row.get::<_, bool>(10)?,
-            row.get::<_, Option<String>>(11)?,
+            row.get::<_, Option<String>>(10)?,
+            row.get::<_, bool>(11)?,
+            row.get::<_, Option<String>>(12)?,
         ))
     })?;
     rows.map(|row| {
@@ -149,6 +167,7 @@ pub(super) fn watch_web_session_states_from_connection(
             until_activity,
             is_today,
             is_compacting,
+            compacting_started_at,
             primary_task_id,
             blocker_later_disabled,
             until_done_task_id,
@@ -169,11 +188,27 @@ pub(super) fn watch_web_session_states_from_connection(
             until_done_registered_at: parse_timestamp(until_done_registered_at)?,
             is_today,
             is_compacting,
+            compacting_started_at: parse_timestamp(compacting_started_at)?,
+            compaction_estimate_seconds: None,
             restart_when_idle,
             primary_task_id,
         })
     })
-    .collect()
+    .collect::<Result<Vec<_>>>()?;
+    let compaction_estimate_seconds = if states
+        .iter()
+        .any(|state| state.compacting_started_at.is_some())
+    {
+        compaction_estimate_seconds_from_connection(connection)?
+    } else {
+        None
+    };
+    for state in &mut states {
+        if state.compacting_started_at.is_some() {
+            state.compaction_estimate_seconds = compaction_estimate_seconds;
+        }
+    }
+    Ok(states)
 }
 
 pub(crate) fn set_watch_web_compacting(
@@ -267,29 +302,11 @@ pub(super) fn set_watch_web_compacting_in_transaction(
     session_id: &str,
     is_compacting: bool,
 ) -> Result<bool> {
-    let exists: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id = ?1)",
-        [session_id],
-        |row| row.get(0),
-    )?;
-    let current: Option<Option<bool>> = connection
-        .query_row(
-            "SELECT is_compacting FROM watch_web_session_state WHERE session_id = ?1",
-            [session_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if !exists || current.flatten().unwrap_or(false) == is_compacting {
-        return Ok(false);
+    if is_compacting {
+        start_watch_web_compaction_in_transaction(connection, session_id, Utc::now())
+    } else {
+        clear_watch_web_compaction_in_transaction(connection, session_id)
     }
-
-    connection.execute(
-        "INSERT INTO watch_web_session_state (session_id, is_compacting)
-         VALUES (?1, ?2)
-         ON CONFLICT(session_id) DO UPDATE SET is_compacting = excluded.is_compacting",
-        params![session_id, is_compacting],
-    )?;
-    Ok(true)
 }
 
 pub(in crate::commands::agent::store) fn set_watch_web_primary_task(
@@ -675,6 +692,8 @@ mod tests {
                 until_done_registered_at: None,
                 is_today: false,
                 is_compacting: false,
+                compacting_started_at: None,
+                compaction_estimate_seconds: None,
                 restart_when_idle: true,
                 primary_task_id: None,
             }),
@@ -718,6 +737,8 @@ mod tests {
                     until_done_registered_at: None,
                     is_today: false,
                     is_compacting: false,
+                    compacting_started_at: None,
+                    compaction_estimate_seconds: None,
                     restart_when_idle: false,
                     primary_task_id: None,
                 }],
@@ -791,6 +812,8 @@ mod tests {
                     until_done_registered_at: None,
                     is_today: false,
                     is_compacting: false,
+                    compacting_started_at: None,
+                    compaction_estimate_seconds: None,
                     restart_when_idle: false,
                     primary_task_id: None,
                 }],
@@ -873,6 +896,8 @@ mod tests {
                 until_done_registered_at: None,
                 is_today: false,
                 is_compacting: false,
+                compacting_started_at: None,
+                compaction_estimate_seconds: None,
                 restart_when_idle: false,
                 primary_task_id: None,
             }],
@@ -922,6 +947,8 @@ mod tests {
                 until_done_registered_at: Some(session.updated_at + chrono::Duration::minutes(1)),
                 is_today: false,
                 is_compacting: false,
+                compacting_started_at: None,
+                compaction_estimate_seconds: None,
                 restart_when_idle: false,
                 primary_task_id: None,
             }],
@@ -990,7 +1017,7 @@ mod tests {
     }
 
     #[rstest]
-    fn compacting_state_changes_revision_only_when_the_value_changes(
+    fn repeated_compacting_state_refreshes_and_clearing_removes_start_time(
         saved_session_dir: TempDir,
         session: crate::commands::agent::types::Session,
     ) {
@@ -1002,6 +1029,10 @@ mod tests {
         let repeated =
             set_watch_web_compacting(saved_session_dir.path(), &session.session_id, true)
                 .expect("repeated compacting state should succeed");
+        let has_start_after_repeat =
+            watch_web_session_state(saved_session_dir.path(), &session.session_id)
+                .expect("state should load")
+                .is_some_and(|state| state.compacting_started_at.is_some());
         let cleared =
             set_watch_web_compacting(saved_session_dir.path(), &session.session_id, false)
                 .expect("compacting state should clear");
@@ -1010,14 +1041,22 @@ mod tests {
             (
                 first,
                 repeated,
+                has_start_after_repeat,
                 cleared,
                 session_store_revision(saved_session_dir.path()).expect("revision should load"),
                 watch_web_session_states(saved_session_dir.path())
                     .expect("state should load")
                     .first()
-                    .map(|state| state.is_compacting),
+                    .map(|state| (state.is_compacting, state.compacting_started_at.is_some())),
             ),
-            (true, false, true, before_revision + 2, Some(false)),
+            (
+                true,
+                true,
+                true,
+                true,
+                before_revision + 3,
+                Some((false, false))
+            ),
         );
     }
 

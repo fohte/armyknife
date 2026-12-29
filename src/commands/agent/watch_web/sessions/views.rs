@@ -388,7 +388,12 @@ pub(super) async fn session_views<S: SessionSource>(
                 blockers: blocker_summary.blockers,
                 waiting_for_blocker_count,
                 is_today: state.is_some_and(|state| state.is_today),
-                is_compacting: state.is_some_and(|state| state.is_compacting),
+                compacting_started_at: state.and_then(|state| state.compacting_started_at),
+                compaction_estimate_seconds: state.and_then(|state| {
+                    state
+                        .compacting_started_at
+                        .and(state.compaction_estimate_seconds)
+                }),
                 restart_when_idle: state.is_some_and(|state| state.restart_when_idle),
                 todo_later_count: snapshot
                     .folded_todo_summaries

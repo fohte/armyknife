@@ -161,6 +161,125 @@ it.each([
   },
 )
 
+it('updates compacting elapsed time and hides an estimate after it is exceeded', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2030-05-02T14:00:59.000Z'))
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{
+          kind: 'compacting',
+          detail: null,
+          startedAt: '2030-05-02T14:00:00.000Z',
+          estimateSeconds: 60,
+        }}
+        elapsedSeconds={0}
+        activeTool={undefined}
+        backgroundTasks={[]}
+      />,
+    )
+  })
+  const snapshot = () => ({
+    elapsed: container.querySelector('.conversation-status-band-label')
+      ?.textContent,
+    estimate: container.querySelector(
+      '.conversation-status-band-compacting-estimate',
+    )?.textContent,
+  })
+  const before = snapshot()
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2_000)
+  })
+
+  const elapsedSnapshot = () => ({ before, after: snapshot() })
+  expect(elapsedSnapshot()).toEqual({
+    before: { elapsed: 'Compacting · 59s', estimate: '/ ~1m' },
+    after: { elapsed: 'Compacting · 1m 1s', estimate: '' },
+  })
+})
+
+it.each([
+  { elapsedSeconds: 20, estimateSeconds: 20, expected: '/ ~1m' },
+  { elapsedSeconds: 61, estimateSeconds: 61, expected: '/ ~1m' },
+  { elapsedSeconds: 100, estimateSeconds: 100, expected: '/ ~2m' },
+])(
+  'rounds a $estimateSeconds-second estimate to $expected',
+  ({ elapsedSeconds, estimateSeconds, expected }) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2030-05-02T14:14:00.000Z'))
+    const startedAt = new Date(
+      Date.now() - elapsedSeconds * 1_000,
+    ).toISOString()
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationStatusBand
+          state={{
+            kind: 'compacting',
+            detail: null,
+            startedAt,
+            estimateSeconds,
+          }}
+          elapsedSeconds={0}
+          activeTool={undefined}
+          backgroundTasks={[]}
+        />,
+      )
+    })
+
+    expect(
+      container.querySelector('.conversation-status-band-compacting-estimate')
+        ?.textContent,
+    ).toBe(expected)
+  },
+)
+
+it.each([
+  { width: 760, isMobile: false, expected: '132px' },
+  { width: 390, isMobile: true, expected: '142px' },
+])(
+  'keeps the compacting estimate aligned at $width px',
+  async ({ width, isMobile, expected }) => {
+    const { innerWidth, innerHeight } = window
+    onTestFinished(() => page.viewport(innerWidth, innerHeight))
+    await page.viewport(width, 844)
+    container.style.width = `${String(width)}px`
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationStatusBand
+          state={{
+            kind: 'compacting',
+            detail: null,
+            startedAt: '2099-01-01T00:00:00.000Z',
+            estimateSeconds: 120,
+          }}
+          elapsedSeconds={0}
+          activeTool={undefined}
+          backgroundTasks={[]}
+          isMobile={isMobile}
+        />,
+      )
+    })
+    const label = container.querySelector('.conversation-status-band-label')
+    if (label === null) throw new Error('The compacting label was not rendered')
+
+    const layoutSnapshot = () => ({
+      minWidth: getComputedStyle(label).minWidth,
+      numericStyle: getComputedStyle(label).fontVariantNumeric,
+      estimate: container.querySelector(
+        '.conversation-status-band-compacting-estimate',
+      )?.textContent,
+    })
+    expect(layoutSnapshot()).toEqual({
+      minWidth: expected,
+      numericStyle: 'tabular-nums',
+      estimate: '/ ~2m',
+    })
+  },
+)
+
 it('updates the working elapsed label from the shared clock', async () => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-11-10T00:00:00.000Z'))
@@ -426,12 +545,6 @@ it.each([
     },
     leadingDetail: 'Bash  cargo test --package fictional -- --show-output',
   },
-  {
-    kind: 'compacting' as const,
-    state: { kind: 'compacting', detail: null } as const,
-    activeTool: undefined,
-    leadingDetail: '古い会話を要約しています',
-  },
 ])(
   'shows all background tasks after expanding a $kind status row',
   async ({ state, activeTool, leadingDetail }) => {
@@ -466,6 +579,108 @@ it.each([
     })
   },
 )
+
+it('opens compacting only to the grouped running work', async () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{
+          kind: 'compacting',
+          detail: null,
+          startedAt: '2030-05-02T14:12:28.000Z',
+        }}
+        elapsedSeconds={92}
+        activeTool={undefined}
+        backgroundTasks={[
+          ...backgroundTasks,
+          {
+            id: 'fixture-subagent',
+            description: 'Survey the sample retry rules',
+            elapsedSeconds: 150,
+            kind: 'subagent',
+          },
+        ]}
+      />,
+    )
+  })
+
+  const toggle = container.querySelector<HTMLButtonElement>(
+    '.conversation-status-band-toggle',
+  )
+  if (toggle === null) throw new Error('The compacting row was not rendered')
+  const closed = {
+    counts: container.querySelector('.conversation-status-band-counts')
+      ?.textContent,
+    chevron: container.querySelector('.conversation-status-band-chevron')
+      ?.textContent,
+  }
+  await act(async () => userEvent.click(toggle))
+
+  const expandedSnapshot = () => ({
+    closed,
+    expanded: toggle.getAttribute('aria-expanded'),
+    lead: container.querySelector('.conversation-status-band-running-lead')
+      ?.textContent,
+    groups: Array.from(
+      container.querySelectorAll('.conversation-status-band-running-heading'),
+      (heading) => heading.textContent,
+    ),
+    tasks: Array.from(
+      container.querySelectorAll('.conversation-status-band-running-work li'),
+      (item) => item.textContent,
+    ),
+  })
+  expect(expandedSnapshot()).toEqual({
+    closed: { counts: undefined, chevron: '▸' },
+    expanded: 'true',
+    lead: undefined,
+    groups: ['Background tasks (2)', 'Subagents (1)'],
+    tasks: [
+      'Rebuild the sample index·2m 8s',
+      'Check the sample bundle·1m 2s',
+      'Survey the sample retry rules·2m 30s',
+    ],
+  })
+})
+
+it('does not make a compacting row expandable when no work remains', () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2030-05-02T14:14:00.000Z'))
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{
+          kind: 'compacting',
+          detail: null,
+          startedAt: '2030-05-02T14:12:28.000Z',
+        }}
+        elapsedSeconds={92}
+        activeTool={undefined}
+        backgroundTasks={[]}
+      />,
+    )
+  })
+
+  const compactingSnapshot = () => ({
+    label: container.querySelector('.conversation-status-band-label')
+      ?.textContent,
+    estimate: container.querySelector(
+      '.conversation-status-band-compacting-estimate',
+    )?.textContent,
+    toggle: container.querySelector('.conversation-status-band-toggle'),
+    chevron: container.querySelector('.conversation-status-band-chevron'),
+    counts: container.querySelector('.conversation-status-band-counts'),
+  })
+  expect(compactingSnapshot()).toEqual({
+    label: 'Compacting · 1m 32s',
+    estimate: '',
+    toggle: null,
+    chevron: null,
+    counts: null,
+  })
+})
 
 it.each([
   {
@@ -1394,11 +1609,18 @@ function renderRunningWork({
   Parameters<typeof ConversationStatusBand>[0],
   'backgroundTasks' | 'restartPending' | 'isMobile'
 > & { kind: 'working' | 'background-tasks' | 'compacting' }) {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2030-05-02T14:14:00.000Z'))
   root = createRoot(container)
+  const startedAt = new Date(Date.now() - 92_000).toISOString()
   act(() => {
     root?.render(
       <ConversationStatusBand
-        state={{ kind, detail: null }}
+        state={
+          kind === 'compacting'
+            ? { kind, detail: null, startedAt }
+            : { kind, detail: null }
+        }
         elapsedSeconds={92}
         activeTool={{ tool: 'exec', target: 'cargo test' }}
         {...props}
@@ -1570,7 +1792,7 @@ it.each([
       backgroundTasks: runningWork,
       restartPending: true,
     },
-    expected: ['', 'Compacting…', '·', '古い会話を要約しています', '▸'],
+    expected: ['', 'Compacting · 1m 32s', '', '▸'],
   },
 ])('writes the first line for $name', ({ props, expected }) => {
   renderRunningWork(props)
@@ -2044,9 +2266,9 @@ const cardBand = (label: string) => ({
 })
 const compactingBand = (mark: string) => ({
   mark,
-  label: 'Compacting…',
+  label: 'Compacting · 0s',
   labelColor: 'white',
-  detail: '古い会話を要約しています',
+  detail: '',
   counts: null,
   line: 'dim',
 })
@@ -2067,7 +2289,6 @@ it.each([
   ).map(([kind, expected]) => ({
     category: 'needs_action' as const,
     kind,
-    isCompacting: false,
     running: false,
     expected,
   })),
@@ -2079,14 +2300,12 @@ it.each([
   ).map(([kind, expected]) => ({
     category: 'needs_action' as const,
     kind,
-    isCompacting: false,
     running: true,
     expected: { ...expected, counts: 'Background tasks (2)' },
   })),
   {
     category: 'later' as const,
     kind: null,
-    isCompacting: false,
     running: true,
     expected: {
       ...stoppedBand('Later', 'gray square', 'white'),
@@ -2096,7 +2315,6 @@ it.each([
   {
     category: 'later' as const,
     kind: 'Error',
-    isCompacting: false,
     running: true,
     expected: {
       ...stoppedBand('Later', 'red square', 'white'),
@@ -2106,21 +2324,18 @@ it.each([
   {
     category: 'later' as const,
     kind: null,
-    isCompacting: false,
     running: false,
     expected: null,
   },
   {
     category: 'waiting' as const,
     kind: null,
-    isCompacting: false,
     running: false,
     expected: stoppedBand('Waiting', 'gray hourglass', 'white'),
   },
   {
     category: 'done' as const,
     kind: null,
-    isCompacting: false,
     running: false,
     expected: null,
   },
@@ -2137,13 +2352,25 @@ it.each([
   ).map(([category, kind, mark]) => ({
     category,
     kind,
-    isCompacting: true,
+    compactingStartedAt: '2099-01-01T00:00:00.000Z',
     running: true,
     expected: compactingBand(mark),
   })),
 ])(
-  'marks a $category session of kind $kind (compacting: $isCompacting, running work: $running)',
-  ({ category, kind, isCompacting, running, expected }) => {
+  'marks a $category session of kind $kind with running work $running',
+  ({
+    category,
+    kind,
+    compactingStartedAt,
+    running,
+    expected,
+  }: {
+    category: Session['category']
+    kind: Session['kind']
+    compactingStartedAt?: string | undefined
+    running: boolean
+    expected: ReturnType<typeof renderedBand> | null
+  }) => {
     for (const [name, value] of Object.entries(tokenColors)) {
       container.style.setProperty(name, value)
     }
@@ -2153,7 +2380,7 @@ it.each([
         ...stoppedSession,
         category,
         kind,
-        isCompacting,
+        ...(compactingStartedAt === undefined ? {} : { compactingStartedAt }),
         activityStatus: category === 'waiting' ? 'waiting' : 'stopped',
       },
       messages: [],

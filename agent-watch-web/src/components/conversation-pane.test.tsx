@@ -13359,10 +13359,17 @@ it('shows background task descriptions and elapsed times on mobile', () => {
   })
 })
 
-it('shows the compacting status and summary instead of stale tool details', () => {
+it('shows compacting progress instead of stale tool details', () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2030-05-02T14:14:32.000Z'))
   renderView(
     vi.fn().mockResolvedValue(true),
-    { ...session, isCompacting: true, elapsedSeconds: 92 },
+    {
+      ...session,
+      compactingStartedAt: '2030-05-02T14:13:00.000Z',
+      compactionEstimateSeconds: 120,
+      elapsedSeconds: 92,
+    },
     undefined,
     [
       {
@@ -13374,8 +13381,8 @@ it('shows the compacting status and summary instead of stale tool details', () =
   )
 
   expect(getCompactingStatusSnapshot()).toEqual({
-    workingStatus: 'Compacting…',
-    detail: '古い会話を要約しています',
+    workingStatus: 'Compacting · 1m 32s',
+    detail: '/ ~2m',
     inProgressItems: 0,
   })
 })
@@ -13387,7 +13394,7 @@ it('shows an active tool while a working session is marked as compacting', () =>
       ...session,
       category: 'in_progress',
       activityStatus: 'working',
-      isCompacting: true,
+      compactingStartedAt: '2030-05-02T14:13:00.000Z',
       elapsedSeconds: 92,
     },
     undefined,

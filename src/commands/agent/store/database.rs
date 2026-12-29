@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
@@ -37,6 +37,7 @@ mod until_done;
 mod vibe_setting_revision;
 mod wake;
 mod watch_web_reader;
+mod web_compaction;
 mod web_state;
 mod withdrawal_reason;
 
@@ -150,7 +151,7 @@ pub(crate) struct SessionLock {
     connection: Connection,
     session_id: String,
     transaction_active: Cell<bool>,
-    pending_compacting: Cell<Option<bool>>,
+    pending_compacting: RefCell<Option<web_compaction::PendingWatchWebCompaction>>,
 }
 
 pub(crate) struct WakeLock {
@@ -237,7 +238,7 @@ pub(crate) fn lock_session_for_update(
         connection,
         session_id: session_id.to_string(),
         transaction_active: Cell::new(true),
-        pending_compacting: Cell::new(None),
+        pending_compacting: RefCell::new(None),
     })
 }
 
@@ -366,10 +367,6 @@ impl SessionLock {
         )
     }
 
-    pub(crate) fn queue_watch_web_compacting(&self, is_compacting: bool) {
-        self.pending_compacting.set(Some(is_compacting));
-    }
-
     pub(crate) fn record_watch_web_session_start(
         &self,
         clear_until_done_needs_action: bool,
@@ -456,17 +453,6 @@ impl SessionLock {
         if !self.transaction_active.get() {
             self.connection.execute_batch("BEGIN IMMEDIATE")?;
             self.transaction_active.set(true);
-        }
-        Ok(())
-    }
-
-    fn apply_pending_watch_web_compacting(&self) -> Result<()> {
-        if let Some(is_compacting) = self.pending_compacting.take() {
-            web_state::set_watch_web_compacting_in_transaction(
-                &self.connection,
-                &self.session_id,
-                is_compacting,
-            )?;
         }
         Ok(())
     }

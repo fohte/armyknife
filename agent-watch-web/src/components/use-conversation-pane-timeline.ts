@@ -72,7 +72,7 @@ export function useConversationPaneTimeline({
     questionKeyboardActive,
     sessionCategory: session.category,
     isTurnRunning: session.activityStatus === 'working',
-    isCompacting: session.isCompacting === true,
+    compactingStartedAt: session.compactingStartedAt,
     sessionEngine: session.engine,
     actions: sessionActions,
     actionsReady,

@@ -47,7 +47,7 @@ const task: BackgroundTask = {
 const subagent: BackgroundTask = { ...task, kind: 'subagent' }
 
 type Scene = {
-  kind?: ConversationStatusBandState['kind']
+  kind?: Exclude<ConversationStatusBandState['kind'], 'compacting'>
   cards?: PendingCard[]
   isMobile?: boolean
   isEnded?: boolean

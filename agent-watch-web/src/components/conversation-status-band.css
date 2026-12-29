@@ -51,7 +51,7 @@
   margin-right: max(24px, calc((100% - 712px) / 2));
 }
 
-.conversation-status-band-row:hover {
+.conversation-status-band-row.is-pressable:hover {
   background: color-mix(in srgb, var(--aw-text-primary) 5%, transparent);
 }
 
@@ -119,6 +119,16 @@
 .conversation-status-band-label {
   flex: 0 0 auto;
   font-size: 13px;
+}
+
+.conversation-status-band--compacting .conversation-status-band-label {
+  min-width: 132px;
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation-status-band-compacting-estimate {
+  color: var(--aw-text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .conversation-status-band-inline-detail {
@@ -384,6 +394,13 @@
   .conversation-status-band--compact
   .conversation-status-band-label {
   font-size: 14px;
+}
+
+.conversation-status-band--compacting.is-mobile .conversation-status-band-label,
+.conversation-pane[data-mobile='true']
+  .conversation-status-band--compacting
+  .conversation-status-band-label {
+  min-width: 142px;
 }
 
 .conversation-status-band--compact.is-mobile

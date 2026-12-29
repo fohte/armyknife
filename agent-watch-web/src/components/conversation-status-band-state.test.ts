@@ -32,6 +32,9 @@ const session: Session = {
   pullRequest: null,
 }
 
+const compactingStartedAt = '2030-05-02T14:13:00.000Z'
+const compactionEstimateSeconds = 120
+
 const backgroundTasks: readonly BackgroundTask[] = [
   {
     id: 'fixture-background-task',
@@ -125,11 +128,17 @@ const statusCases: StatusCase[] = [
     input: {
       session: {
         ...session,
-        isCompacting: true,
+        compactingStartedAt,
+        compactionEstimateSeconds,
         activityStatus: 'working' as const,
       },
     },
-    expected: { kind: 'compacting', detail: null },
+    expected: {
+      kind: 'compacting',
+      detail: null,
+      startedAt: compactingStartedAt,
+      estimateSeconds: compactionEstimateSeconds,
+    },
   },
   ...(
     [
@@ -147,14 +156,21 @@ const statusCases: StatusCase[] = [
         ...session,
         category,
         kind,
-        isCompacting: true,
+        compactingStartedAt,
+        compactionEstimateSeconds,
         activityStatus: 'stopped' as const,
         waitingForBackgroundTasks: true,
       },
       messages: [question],
       backgroundTasks,
     },
-    expected: { kind: 'compacting', detail: null, mark },
+    expected: {
+      kind: 'compacting',
+      detail: null,
+      startedAt: compactingStartedAt,
+      estimateSeconds: compactionEstimateSeconds,
+      mark,
+    },
   })),
   {
     name: 'background tasks',
@@ -610,13 +626,27 @@ it('shows an active tool while the session is working and marked as compacting',
       session: {
         ...session,
         activityStatus: 'working',
-        isCompacting: true,
+        compactingStartedAt,
       },
       messages: [],
       backgroundTasks: [],
       activeTool: { tool: 'Bash', target: 'cargo test --package sample' },
     }),
   ).toEqual({ kind: 'working', detail: null })
+})
+
+it('omits the estimate when the session has no compaction history', () => {
+  expect(
+    getConversationStatusBandState({
+      session: { ...session, compactingStartedAt },
+      messages: [],
+      backgroundTasks: [],
+    }),
+  ).toEqual({
+    kind: 'compacting',
+    detail: null,
+    startedAt: compactingStartedAt,
+  })
 })
 
 const rest = {
@@ -639,7 +669,7 @@ it.each([
   },
   {
     name: 'a resting turn marked as compacting',
-    overrides: { isCompacting: true },
+    overrides: { compactingStartedAt },
     activeTool: restingTool,
     expected: restingState,
   },
@@ -684,7 +714,7 @@ it('keeps draft review primary while an active tool is marked as compacting', ()
       session: {
         ...session,
         activityStatus: 'working',
-        isCompacting: true,
+        compactingStartedAt,
         reviewDocumentIds: [issueComment.id],
       },
       messages: [],

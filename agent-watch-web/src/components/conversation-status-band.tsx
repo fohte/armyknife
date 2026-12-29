@@ -19,11 +19,13 @@ import {
   groupRunningWork,
   namedRunningWork,
 } from '#components/conversation-status-band-state'
+import { formatElapsedTime } from '#components/format-elapsed-time'
 import { MarkdownMessage } from '#components/markdown-message'
 import { ReferenceWriter } from '#components/markdown-reference-links'
 import { WaitingTargetsBand } from '#components/waiting-targets-band'
 import { WorkingElapsedTime } from '#components/working-elapsed-time'
 import type { BackgroundTask, ToolOperation } from '#types'
+import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
 type ConversationStatusBandProps = {
   state: ConversationStatusBandState | null
@@ -43,7 +45,7 @@ type ConversationStatusBandProps = {
 const statusLabels: Record<ConversationStatusBandState['kind'], string> = {
   working: 'Working',
   resting: 'Resting',
-  compacting: 'Compacting…',
+  compacting: 'Compacting',
   'background-tasks': 'Background tasks',
   'crit-review': 'Waiting for your review',
   'draft-review': 'Waiting for your review',
@@ -103,6 +105,13 @@ export function ConversationStatusBand({
   const [isExpanded, setIsExpanded] = useState(defaultExpanded)
   const detailsId = useId()
   const labelId = useId()
+  const compactingStartedAt =
+    state?.kind === 'compacting' ? Date.parse(state.startedAt) : null
+  const compactingElapsedOffsetSeconds = useLiveElapsedOffsetSeconds(
+    compactingStartedAt === null || Number.isNaN(compactingStartedAt)
+      ? null
+      : compactingStartedAt,
+  )
   if (state === null) return null
   if (state.targets !== undefined) {
     return (
@@ -129,6 +138,7 @@ export function ConversationStatusBand({
   // A turn shows its running work only while a pending restart waits for it.
   const runningWork =
     showsReason ||
+    state.kind === 'compacting' ||
     state.kind === 'background-tasks' ||
     ((state.kind === 'working' || state.kind === 'resting') && restartPending)
       ? workByKind
@@ -137,14 +147,31 @@ export function ConversationStatusBand({
   // Whether the counts stand where the detail usually does. Between turns, a
   // single kind keeps the usual line, which names the task.
   const countsAsDetail =
-    state.kind === 'background-tasks'
-      ? runningWork.length > 1
-      : runningWork.length > 0 && !hasReason
+    state.kind === 'compacting'
+      ? false
+      : state.kind === 'background-tasks'
+        ? runningWork.length > 1
+        : runningWork.length > 0 && !hasReason
   // A reason keeps its place, and the counts follow it.
   const reasonCounts = hasReason ? runningWork : []
   // The phone has no room for both counts next to a reason.
   const countsBelow = isMobile && reasonCounts.length > 1
-  const opensRunningWork = countsAsDetail || reasonCounts.length > 0
+  const opensRunningWork =
+    state.kind === 'compacting'
+      ? runningWork.length > 0
+      : countsAsDetail || reasonCounts.length > 0
+  const compactingElapsedSeconds =
+    state.kind === 'compacting' &&
+    compactingStartedAt !== null &&
+    !Number.isNaN(compactingStartedAt)
+      ? compactingElapsedOffsetSeconds
+      : 0
+  const compactingEstimate =
+    state.kind === 'compacting' &&
+    state.estimateSeconds !== undefined &&
+    compactingElapsedSeconds <= state.estimateSeconds
+      ? `/ ~${String(Math.max(1, Math.round(state.estimateSeconds / 60)))}m`
+      : null
   const title =
     state.kind === 'working' ? (
       countsAsDetail && isMobile ? (
@@ -158,6 +185,13 @@ export function ConversationStatusBand({
           />
         </>
       )
+    ) : state.kind === 'compacting' ? (
+      <>
+        {statusLabels.compacting} ·{' '}
+        <span className="conversation-status-band-compacting-elapsed">
+          {formatElapsedTime(compactingElapsedSeconds)}
+        </span>
+      </>
     ) : state.kind === 'background-tasks' ? (
       (workByKind[0]?.label ?? statusLabels[state.kind])
     ) : (
@@ -197,7 +231,7 @@ export function ConversationStatusBand({
     ) : state.kind === 'working' && activeToolDetail !== null ? (
       activeToolDetail
     ) : state.kind === 'compacting' ? (
-      '古い会話を要約しています'
+      compactingEstimate
     ) : state.kind === 'background-tasks' && backgroundTask !== undefined ? (
       backgroundTaskDetail(backgroundTask)
     ) : state.detail === null || state.detail === '' ? (
@@ -206,6 +240,8 @@ export function ConversationStatusBand({
       linkReferences(state.detail)
     )
   const hasInlineDetail = detail != null && detail !== ''
+  const canPressStatusRow =
+    isCardReturn || state.kind !== 'compacting' || opensRunningWork
   const fullDetail =
     state.rest === undefined ? detail : <RestingDescription rest={state.rest} />
 
@@ -260,27 +296,31 @@ export function ConversationStatusBand({
         ]
   // The button holds no content, so that the links in the text are not inside it.
   const statusRow = (
-    <div className="conversation-status-band-row">
-      <Button
-        className="conversation-status-band-toggle"
-        type="button"
-        variant="plain"
-        aria-labelledby={labelId}
-        aria-expanded={isCardReturn ? undefined : isExpanded}
-        aria-controls={isCardReturn ? undefined : detailsId}
-        onClick={
-          isCardReturn
-            ? () => onReturnToCard?.()
-            : () => {
-                setIsExpanded((expanded) => !expanded)
-              }
-        }
-      />
+    <div
+      className={`conversation-status-band-row${canPressStatusRow ? ' is-pressable' : ''}`}
+    >
+      {canPressStatusRow ? (
+        <Button
+          className="conversation-status-band-toggle"
+          type="button"
+          variant="plain"
+          aria-labelledby={labelId}
+          aria-expanded={isCardReturn ? undefined : isExpanded}
+          aria-controls={isCardReturn ? undefined : detailsId}
+          onClick={
+            isCardReturn
+              ? () => onReturnToCard?.()
+              : () => {
+                  setIsExpanded((expanded) => !expanded)
+                }
+          }
+        />
+      ) : null}
       <StatusMark mark={mark} size={isMobile ? 16 : 14} />
       <strong className="conversation-status-band-label" id={labelId}>
         {title}
       </strong>
-      {hasInlineDetail || countsAsDetail ? (
+      {state.kind !== 'compacting' && (hasInlineDetail || countsAsDetail) ? (
         <span className="conversation-status-band-separator" aria-hidden="true">
           ·
         </span>
@@ -295,7 +335,7 @@ export function ConversationStatusBand({
         />
       ) : (
         <span
-          className={`conversation-status-band-inline-detail${state.kind === 'working' || state.kind === 'permission' ? ' is-monospace' : ''}`}
+          className={`conversation-status-band-inline-detail${state.kind === 'working' || state.kind === 'permission' || state.kind === 'compacting' ? ' is-monospace' : ''}${state.kind === 'compacting' ? ' conversation-status-band-compacting-estimate' : ''}`}
           aria-hidden={hasInlineDetail ? undefined : true}
         >
           {hasInlineDetail ? detail : null}
@@ -314,9 +354,11 @@ export function ConversationStatusBand({
           </span>
         </>
       ) : null}
-      <span className="conversation-status-band-chevron" aria-hidden="true">
-        {isCardReturn ? '↑' : isExpanded ? '▾' : '▸'}
-      </span>
+      {canPressStatusRow ? (
+        <span className="conversation-status-band-chevron" aria-hidden="true">
+          {isCardReturn ? '↑' : isExpanded ? '▾' : '▸'}
+        </span>
+      ) : null}
     </div>
   )
 
@@ -346,7 +388,11 @@ export function ConversationStatusBand({
         {isExpanded && opensRunningWork ? (
           <RunningWorkDetails
             id={detailsId}
-            lead={state.kind === 'background-tasks' ? null : fullDetail}
+            lead={
+              state.kind === 'background-tasks' || state.kind === 'compacting'
+                ? null
+                : fullDetail
+            }
             groups={runningWork}
             describe={linkReferences}
           />

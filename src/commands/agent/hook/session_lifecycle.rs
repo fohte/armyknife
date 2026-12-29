@@ -525,17 +525,17 @@ mod tests {
         }
     }
 
-    fn compacting_state(sessions_dir: &Path, session_id: &str) -> Option<bool> {
+    fn compacting_state(sessions_dir: &Path, session_id: &str) -> Option<(bool, bool)> {
         rusqlite::Connection::open(sessions_dir.join("sessions.db"))
             .expect("open session database")
             .query_row(
-                "SELECT is_compacting FROM watch_web_session_state WHERE session_id = ?1",
+                "SELECT COALESCE(is_compacting, 0), compacting_started_at IS NOT NULL
+                 FROM watch_web_session_state WHERE session_id = ?1",
                 [session_id],
-                |row| row.get::<_, Option<bool>>(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .expect("load compacting state")
-            .flatten()
     }
 
     /// Makes every later attempt to clear the compacting state fail.
@@ -1054,7 +1054,7 @@ mod tests {
                 false,
                 None,
                 std::collections::HashSet::from(["thread-one".to_string()]),
-                (engine == Engine::Claude).then_some(false),
+                (engine == Engine::Claude).then_some((false, false)),
                 vec![(
                     "thread-one".to_string(),
                     vec!["fixture-parent-session".to_string()],
@@ -1369,9 +1369,9 @@ mod tests {
             (
                 true,
                 SessionStatus::Paused,
-                Some(true),
+                Some((true, true)),
                 SessionStatus::Ended,
-                Some(false),
+                Some((false, false)),
                 vec!["thread-one".to_string()],
                 vec!["thread-one".to_string()],
                 vec![(
