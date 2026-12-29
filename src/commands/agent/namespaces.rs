@@ -5,9 +5,8 @@ use super::restart_codex_app_server;
 use super::{
     ArchiveDetachedArgs, ArchiveTqSessionDetachedArgs, AttributionCommands, AutoCompactArgs,
     CleanDetachedArgs, CodexSubagentStopArgs, CodexSubagentStopWorkerArgs,
-    DelayedPermissionNotificationArgs, GenerateTitleDetachedArgs, HasPausedArgs, HookArgs,
-    MarkReadArgs, ParentNotificationArgs, RestartCodexAppServerArgs, ResurrectCommands,
-    WindowStatusArgs, usage::UsageCommands,
+    GenerateTitleDetachedArgs, HasPausedArgs, HookArgs, MarkReadArgs, ParentNotificationArgs,
+    RestartCodexAppServerArgs, ResurrectCommands, WindowStatusArgs, usage::UsageCommands,
 };
 use super::{
     archive_detached, archive_tq_session_detached, clean_detached, generate_title_detached,
@@ -82,10 +81,6 @@ pub enum InternalCommands {
     #[command(name = "parent-notification")]
     ParentNotification(ParentNotificationArgs),
 
-    /// Send a delayed permission notification after the grace period
-    #[command(name = "permission-notification")]
-    PermissionNotification(DelayedPermissionNotificationArgs),
-
     /// Queue a wake for a Codex subagent's idle parent
     #[command(name = "codex-subagent-stop-worker")]
     CodexSubagentStopWorker(CodexSubagentStopWorkerArgs),
@@ -122,9 +117,6 @@ pub async fn run_internal(command: &InternalCommands) -> Result<()> {
         InternalCommands::ArchiveDetached(args) => archive_detached::run(args),
         InternalCommands::ArchiveTqSessionDetached(args) => archive_tq_session_detached::run(args),
         InternalCommands::ParentNotification(args) => parent_notification::run(args),
-        InternalCommands::PermissionNotification(args) => {
-            super::hook::permission_notification::run(args)
-        }
         InternalCommands::CodexSubagentStopWorker(args) => codex_subagent_stop::run_worker(args),
         InternalCommands::RestartCodexAppServer(args) => restart_codex_app_server::run(args),
     }
@@ -210,7 +202,6 @@ mod tests {
                     "internal archive-tq-session-detached"
                 }
                 InternalCommands::ParentNotification(_) => "internal parent-notification",
-                InternalCommands::PermissionNotification(_) => "internal permission-notification",
                 InternalCommands::CodexSubagentStopWorker(_) => {
                     "internal codex-subagent-stop-worker"
                 }
@@ -281,10 +272,6 @@ mod tests {
     #[case::internal_parent_notification(
         &["a", "agent", "internal", "parent-notification", "--session-id", "sample-session", "--recipient-session-id", "sample-recipient", "--message", "sample message"],
         "internal parent-notification"
-    )]
-    #[case::internal_permission_notification(
-        &["a", "agent", "internal", "permission-notification", "--session", "sample-session", "--agent-key", "sample-agent", "--request-id", "sample-request", "--message", "sample-message"],
-        "internal permission-notification"
     )]
     #[case::internal_codex_subagent_stop_worker(
         &["a", "agent", "internal", "codex-subagent-stop-worker", "--session-id", "sample-session", "--child-thread-id", "sample-child", "--turn-id", "sample-turn"],

@@ -276,8 +276,9 @@ mod tests {
         fs::write(
             config_dir.path().join("doctor.yaml"),
             indoc! {"
-                notification:
-                  enabled: invalid
+                agent:
+                  auto_pause:
+                    enabled: invalid
             "},
         )
         .expect("invalid config should be written");
@@ -450,8 +451,9 @@ mod tests {
         fs::write(
             config_dir.path().join("doctor.yaml"),
             indoc! {"
-                notification:
-                  enabled: invalid
+                agent:
+                  auto_pause:
+                    enabled: invalid
             "},
         )
         .expect("invalid config should be written");

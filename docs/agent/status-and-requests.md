@@ -55,7 +55,7 @@ The title and state of each target are saved when the wait is set and refreshed 
 
 `agent.stop_hook_instruction` can return a reminder when a Stop event has no recognized stop reason and at least one status name is configured. For example, the instruction can ask the agent to summarize its result and set an appropriate status before stopping.
 
-The hook does not block when the session already has a status, pending work or agent requests, a pending permission or user question, or a paused state. A permission request or question denied from watch-web or by timeout is no longer pending. It blocks a Stop event at most once: the follow-up event has `stop_hook_active` set and is not blocked again. When it blocks, the session stays running, and that Stop event does not send Stop-related notifications or schedule auto-compaction. See [the configuration schema](../config-schema.json) for the configuration key definition.
+The hook does not block when the session already has a status, pending work or agent requests, a pending permission or user question, or a paused state. A permission request or question denied from watch-web or by timeout is no longer pending. It blocks a Stop event at most once: the follow-up event has `stop_hook_active` set and is not blocked again. When it blocks, the session stays running and auto-compaction is not scheduled. See [the configuration schema](../config-schema.json) for the configuration key definition.
 
 ## Todos
 

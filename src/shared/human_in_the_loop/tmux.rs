@@ -44,7 +44,7 @@ pub(super) fn open_review_pane(
             })
         } else {
             crate::infra::tmux::start_hidden_editor_session(shpool_session, &session_command)
-                // The notification focuses the agent pane when no pane shows the review.
+                // Keep focus in the agent pane when the review has no visible pane.
                 .map(|()| parent_pane_id.to_string())
         };
         started.map_err(|error| super::HumanInTheLoopError::CommandFailed(format!("{error:#}")))

@@ -16,7 +16,6 @@ mod error;
 pub mod exit_code;
 mod launch;
 mod lock;
-mod notification;
 mod pending_review;
 mod queue_entry;
 mod review_completion;
@@ -117,8 +116,6 @@ impl Drop for TestWorkerDeadline {
 /// Each use case (PR draft, issue comment, PR review reply, or simple file editing)
 /// implements this trait to define how to handle the document after the user finishes editing.
 pub trait ReviewHandler<S: DocumentSchema> {
-    /// Command label shown in review notification titles.
-    const NOTIFICATION_COMMAND_NAME: &'static str = "review";
     /// Marker recorded on the parent agent session while this review is open.
     const PENDING_REVIEW_MARKER: Option<&'static str> = None;
 
@@ -176,20 +173,13 @@ pub fn start_review<S, H>(
     window_title: &str,
     handler: &H,
     editor_config: &EditorConfig,
-    notifications_enabled: bool,
 ) -> Result<Option<Document<S>>>
 where
     S: DocumentSchema,
     H: ReviewHandler<S>,
 {
-    start_review_with_completion(
-        document_path,
-        window_title,
-        handler,
-        editor_config,
-        notifications_enabled,
-    )
-    .map(|review| review.map(|review| review.document))
+    start_review_with_completion(document_path, window_title, handler, editor_config)
+        .map(|review| review.map(|review| review.document))
 }
 
 pub(crate) fn start_review_with_completion<S, H>(
@@ -197,7 +187,6 @@ pub(crate) fn start_review_with_completion<S, H>(
     window_title: &str,
     handler: &H,
     editor_config: &EditorConfig,
-    notifications_enabled: bool,
 ) -> Result<Option<ReviewResult<S>>>
 where
     S: DocumentSchema,
@@ -227,7 +216,6 @@ where
                 done_fifo_path,
                 finish_fifo_path,
                 window_title,
-                command_name: <H as ReviewHandler<S>>::NOTIFICATION_COMMAND_NAME,
             };
             let (session, entry) = launch::launch_review::<S, H>(
                 tmux_pane_id.as_deref(),
@@ -235,7 +223,6 @@ where
                 &context,
                 handler,
                 editor_config,
-                notifications_enabled,
             )?;
             queue_entry = entry;
             Ok(ReviewLaunch {

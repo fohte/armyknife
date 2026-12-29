@@ -21,10 +21,8 @@ pub enum ExternalTool {
     Delta,
     Claude,
     Opencode,
-    Hammerspoon,
     Tq,
     Lsof,
-    ImageMagick,
     Crit,
     Shpool,
     TerminalBrowser,
@@ -35,8 +33,7 @@ pub enum ExternalTool {
 pub struct Metadata {
     /// Display name shown by `a doctor`.
     pub name: &'static str,
-    /// Executable name searched on `PATH`. Often matches `name`, but differs
-    /// for tools like Hammerspoon whose CLI is `hs`.
+    /// Executable name searched on `PATH`.
     pub binary: &'static str,
     /// One-line description of what armyknife uses this tool for.
     pub purpose: &'static str,
@@ -46,9 +43,8 @@ pub struct Metadata {
     pub macos_only: bool,
     /// Tail of the install hint shown after `brew install` when missing.
     pub brew_pkg: Option<&'static str>,
-    /// Absolute path to a `.app` bundle whose existence proves the tool is
-    /// installed on macOS even when no CLI is on `PATH` (e.g. WezTerm launched
-    /// via `open -a`, or Hammerspoon's bundled `hs` binary).
+    /// An app bundle path used as an additional availability check when no CLI
+    /// is on `PATH`.
     pub macos_app_path: Option<&'static str>,
 }
 
@@ -63,10 +59,8 @@ impl ExternalTool {
         Self::Delta,
         Self::Claude,
         Self::Opencode,
-        Self::Hammerspoon,
         Self::Tq,
         Self::Lsof,
-        Self::ImageMagick,
         Self::Crit,
         Self::Shpool,
         Self::TerminalBrowser,
@@ -157,15 +151,6 @@ impl ExternalTool {
                 brew_pkg: None,
                 macos_app_path: None,
             },
-            Self::Hammerspoon => Metadata {
-                name: "hammerspoon",
-                binary: "hs",
-                purpose: "desktop notifications",
-                version_args: &["-c", "print(hs.processInfo.version)"],
-                macos_only: true,
-                brew_pkg: Some("--cask hammerspoon"),
-                macos_app_path: Some("/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs"),
-            },
             Self::Tq => Metadata {
                 name: "tq",
                 binary: "tq",
@@ -184,15 +169,6 @@ impl ExternalTool {
                 version_args: &["-v"],
                 macos_only: false,
                 brew_pkg: None,
-                macos_app_path: None,
-            },
-            Self::ImageMagick => Metadata {
-                name: "magick",
-                binary: "magick",
-                purpose: "optional PR merge notification icon conversion",
-                version_args: &["--version"],
-                macos_only: false,
-                brew_pkg: Some("imagemagick"),
                 macos_app_path: None,
             },
             Self::Crit => Metadata {
@@ -322,10 +298,8 @@ mod tests {
             "delta",
             "claude",
             "opencode",
-            "hammerspoon",
             "tq",
             "lsof",
-            "magick",
             "crit",
             "shpool",
             "terminal-browser",
@@ -345,13 +319,5 @@ mod tests {
     #[test]
     fn install_hint_defaults_to_binary_name() {
         assert_eq!(ExternalTool::Git.install_hint(), "brew install git");
-    }
-
-    #[test]
-    fn install_hint_for_hammerspoon_uses_cask() {
-        assert_eq!(
-            ExternalTool::Hammerspoon.install_hint(),
-            "brew install --cask hammerspoon"
-        );
     }
 }

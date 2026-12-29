@@ -33,8 +33,8 @@ pub fn run(args: &DoctorArgs) -> Result<()> {
 }
 
 /// Filters [`ExternalTool::ALL`] down to the tools the current config actually
-/// uses. Non-selected terminal alternatives, a non-nvim editor, and disabled
-/// notifications are dropped so users aren't flagged for tools they will never invoke.
+/// uses. Non-selected terminal alternatives and a non-nvim editor are dropped
+/// so users aren't flagged for tools they will never invoke.
 fn selected_tools(config: &Config) -> Vec<ExternalTool> {
     ExternalTool::ALL
         .iter()
@@ -45,9 +45,6 @@ fn selected_tools(config: &Config) -> Vec<ExternalTool> {
             // `editor_command` accepts any executable; doctor only knows how to
             // probe `nvim`, so silently skip when the user picked something else.
             ExternalTool::Nvim => config.editor.editor_command == "nvim",
-            ExternalTool::Hammerspoon => config.notification.enabled,
-            // Image conversion is an optional enhancement; notifications work without it.
-            ExternalTool::ImageMagick => false,
             _ => true,
         })
         .collect()
@@ -217,7 +214,7 @@ mod tests {
         &[
             ExternalTool::Git, ExternalTool::Gh, ExternalTool::Tmux,
             ExternalTool::Nvim, ExternalTool::Wezterm, ExternalTool::Delta,
-            ExternalTool::Claude, ExternalTool::Opencode, ExternalTool::Hammerspoon,
+            ExternalTool::Claude, ExternalTool::Opencode,
             ExternalTool::Tq, ExternalTool::Lsof,
             ExternalTool::Crit, ExternalTool::Shpool, ExternalTool::TerminalBrowser,
             ExternalTool::Open, ExternalTool::XdgOpen,
@@ -232,7 +229,7 @@ mod tests {
         &[
             ExternalTool::Git, ExternalTool::Gh, ExternalTool::Tmux,
             ExternalTool::Nvim, ExternalTool::Ghostty, ExternalTool::Delta,
-            ExternalTool::Claude, ExternalTool::Opencode, ExternalTool::Hammerspoon,
+            ExternalTool::Claude, ExternalTool::Opencode,
             ExternalTool::Tq, ExternalTool::Lsof,
             ExternalTool::Crit, ExternalTool::Shpool, ExternalTool::TerminalBrowser,
             ExternalTool::Open, ExternalTool::XdgOpen,
@@ -247,21 +244,6 @@ mod tests {
         &[
             ExternalTool::Git, ExternalTool::Gh, ExternalTool::Tmux,
             ExternalTool::Wezterm, ExternalTool::Delta,
-            ExternalTool::Claude, ExternalTool::Opencode, ExternalTool::Hammerspoon,
-            ExternalTool::Tq, ExternalTool::Lsof,
-            ExternalTool::Crit, ExternalTool::Shpool, ExternalTool::TerminalBrowser,
-            ExternalTool::Open, ExternalTool::XdgOpen,
-        ],
-    )]
-    #[case::notifications_disabled(
-        {
-            let mut c = Config::default();
-            c.notification.enabled = false;
-            c
-        },
-        &[
-            ExternalTool::Git, ExternalTool::Gh, ExternalTool::Tmux,
-            ExternalTool::Nvim, ExternalTool::Wezterm, ExternalTool::Delta,
             ExternalTool::Claude, ExternalTool::Opencode,
             ExternalTool::Tq, ExternalTool::Lsof,
             ExternalTool::Crit, ExternalTool::Shpool, ExternalTool::TerminalBrowser,

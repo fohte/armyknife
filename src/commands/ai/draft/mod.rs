@@ -60,8 +60,6 @@ impl DocumentSchema for EmptySchema {
 pub struct DraftHandler;
 
 impl ReviewHandler<EmptySchema> for DraftHandler {
-    const NOTIFICATION_COMMAND_NAME: &'static str = "draft";
-
     fn build_complete_args(
         &self,
         document_path: &Path,
@@ -70,7 +68,7 @@ impl ReviewHandler<EmptySchema> for DraftHandler {
     ) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec![
             "ai".into(),
-            Self::NOTIFICATION_COMMAND_NAME.into(),
+            "draft".into(),
             "--complete".into(),
             document_path.as_os_str().to_os_string(),
         ];
@@ -129,7 +127,6 @@ fn run_edit(args: &DraftArgs) -> anyhow::Result<()> {
         &window_title,
         &DraftHandler,
         &config.editor,
-        config.notification.enabled,
     ))?;
 
     Ok(())
@@ -173,7 +170,7 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(
-            (DraftHandler::NOTIFICATION_COMMAND_NAME, args),
+            ("draft", args),
             (
                 "draft",
                 vec![

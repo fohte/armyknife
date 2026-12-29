@@ -141,7 +141,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-tungstenite 0.30.0",
- "toml_edit",
  "tower",
  "tower-http 0.7.1",
  "tracing",

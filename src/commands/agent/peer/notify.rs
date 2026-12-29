@@ -23,7 +23,6 @@ use crate::commands::agent::error::CcError;
 use crate::commands::agent::peer_message::{PEER_MESSAGE_END_TAG, PEER_MESSAGE_START_TAG};
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
-use crate::infra::notification::{self, Notification};
 use crate::shared::env_var::{EnvVars, OwnSessionIdSource};
 use crate::shared::log::short_run_id;
 use crate::shared::sanitize::strip_angle_brackets;
@@ -71,7 +70,6 @@ pub fn run(args: &NotifyArgs) -> Result<()> {
         super::resolve_parent_session,
         notify,
         bg::save_undelivered,
-        alert_user,
         |from, to, message, failed| {
             store::insert_watch_web_peer_out_message(from, to, message, chrono::Utc::now(), failed)
         },
@@ -87,7 +85,6 @@ fn run_with(
     resolve_parent: impl FnOnce() -> Result<Session>,
     deliver: impl FnOnce(&str, &str, Option<&str>, Option<Engine>) -> Result<Delivery>,
     save: impl FnOnce(&str, &str, Option<i64>) -> Result<()>,
-    alert_user: impl FnOnce(&str, &str),
     record_delivery: impl FnOnce(&str, &str, &str, bool) -> Result<i64>,
 ) -> Result<Option<String>> {
     let session_id =
@@ -152,7 +149,6 @@ fn run_with(
             session = %session_id,
             error = %failure,
         );
-        alert_user(&session_id, &failure);
         anyhow::bail!(failure);
     }
     tracing::warn!(
@@ -178,17 +174,6 @@ fn is_permanent_failure(error: &anyhow::Error) -> bool {
                 | CcError::NoTmuxInfo(_)
         )
     )
-}
-
-fn alert_user(session_id: &str, failure: &str) {
-    let notification = Notification::new("Peer message not delivered", failure);
-    if let Err(error) = notification::send(&notification) {
-        tracing::warn!(
-            event = "agent.peer.notify.alert_failed",
-            session = %session_id,
-            error = %error,
-        );
-    }
 }
 
 fn resolve_target_session_id(
@@ -797,7 +782,6 @@ mod tests {
         };
         let mut records = Vec::new();
         let mut saved = Vec::new();
-        let mut alerts = Vec::new();
 
         let result = temp_env::with_vars(
             [
@@ -815,7 +799,6 @@ mod tests {
                         saved.push((target.to_string(), content.to_string(), peer_out_message_id));
                         Ok(())
                     },
-                    |target, failure| alerts.push((target.to_string(), failure.to_string())),
                     |from, to, message, failed| {
                         records.push((
                             from.to_string(),
@@ -830,12 +813,7 @@ mod tests {
         );
 
         assert_eq!(
-            (
-                result.map_err(|error| error.to_string()),
-                records,
-                saved,
-                alerts,
-            ),
+            (result.map_err(|error| error.to_string()), records, saved,),
             (
                 Ok(Some("Delivered to session fixture-target.".to_string())),
                 vec![(
@@ -844,7 +822,6 @@ mod tests {
                     "Expanded fictional request body".to_string(),
                     false,
                 )],
-                Vec::new(),
                 Vec::new(),
             ),
         );
@@ -912,7 +889,6 @@ mod tests {
                         Ok(Delivery::Sent)
                     },
                     |_, _, _| Ok(()),
-                    |_, _| {},
                     |from, to, message, failed| {
                         store::insert_watch_web_peer_out_message(from, to, message, sent_at, failed)
                     },
@@ -960,7 +936,6 @@ mod tests {
     type DeliveryFailureOutcome = (
         std::result::Result<Option<String>, String>,
         Vec<(String, String, Option<i64>)>,
-        Vec<(String, String)>,
         Vec<(String, String, String, bool)>,
     );
 
@@ -976,7 +951,6 @@ mod tests {
             message: "hello".to_string(),
         };
         let mut saved = Vec::new();
-        let mut alerts = Vec::new();
         let mut records = Vec::new();
 
         let result = temp_env::with_vars(
@@ -995,7 +969,6 @@ mod tests {
                         saved.push((target.to_string(), content.to_string(), peer_out_message_id));
                         save_result
                     },
-                    |target, failure| alerts.push((target.to_string(), failure.to_string())),
                     |from, to, message, failed| {
                         records.push((
                             from.to_string(),
@@ -1009,12 +982,7 @@ mod tests {
             },
         );
 
-        (
-            result.map_err(|error| error.to_string()),
-            saved,
-            alerts,
-            records,
-        )
+        (result.map_err(|error| error.to_string()), saved, records)
     }
 
     #[test]
@@ -1033,14 +1001,13 @@ mod tests {
                     ENVELOPED_HELLO.to_string(),
                     Some(42),
                 )],
-                Vec::new(),
                 vec![("fixture-sender".to_string(), "fixture-target".to_string(), "hello".to_string(), true)],
             ),
         );
     }
 
     #[test]
-    fn save_failure_reports_both_causes_and_alerts_the_user() {
+    fn save_failure_reports_both_causes() {
         let actual = run_with_delivery_result(
             Err(anyhow::anyhow!("fixture failure")),
             Err(anyhow::anyhow!("fixture disk full")),
@@ -1056,7 +1023,6 @@ mod tests {
                     ENVELOPED_HELLO.to_string(),
                     Some(42),
                 )],
-                vec![("fixture-target".to_string(), failure)],
                 vec![(
                     "fixture-sender".to_string(),
                     "fixture-target".to_string(),
@@ -1084,7 +1050,6 @@ mod tests {
             (
                 Err(expected),
                 Vec::new(),
-                Vec::new(),
                 vec![(
                     "fixture-sender".to_string(),
                     "fixture-target".to_string(),
@@ -1103,7 +1068,6 @@ mod tests {
             actual,
             (
                 Ok(Some("Delivered to session fixture-target.".to_string())),
-                Vec::new(),
                 Vec::new(),
                 vec![(
                     "fixture-sender".to_string(),

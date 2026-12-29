@@ -54,7 +54,6 @@ pub struct ReviewCompleteArgs {
 pub struct PrDraftReviewHandler;
 
 impl ReviewHandler<Frontmatter> for PrDraftReviewHandler {
-    const NOTIFICATION_COMMAND_NAME: &'static str = "pr-draft";
     const PENDING_REVIEW_MARKER: Option<&'static str> =
         Some(crate::shared::human_in_the_loop::PR_DRAFT_REVIEW_MARKER);
 
@@ -66,7 +65,7 @@ impl ReviewHandler<Frontmatter> for PrDraftReviewHandler {
     ) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec![
             "ai".into(),
-            Self::NOTIFICATION_COMMAND_NAME.into(),
+            "pr-draft".into(),
             "review-complete".into(),
             document_path.as_os_str().to_os_string(),
         ];
@@ -171,7 +170,6 @@ fn run_impl(args: &ReviewArgs, run_hook: HookRunner<'_>) -> anyhow::Result<()> {
             &window_title,
             &PrDraftReviewHandler,
             &config.editor,
-            config.notification.enabled,
         ))?;
 
     // If the editor was already open, exit with a distinct code so callers
@@ -306,7 +304,7 @@ mod tests {
         let handler = PrDraftReviewHandler;
         let args = handler.build_complete_args(&draft_path, None, "Draft review");
         assert_eq!(
-            (PrDraftReviewHandler::NOTIFICATION_COMMAND_NAME, args),
+            ("pr-draft", args),
             (
                 "pr-draft",
                 vec![

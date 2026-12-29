@@ -3,8 +3,6 @@ use std::sync::Arc;
 
 use super::super::peer::notify::send_to_claude;
 use super::super::tmux_sync::{LiveTmuxStatusSyncer, ResolvedWorkTypes, TmuxStatusSyncer};
-#[cfg(test)]
-use super::super::types::HookEvent;
 use super::super::types::{
     HookInput, Session, SessionPrContext, SessionStatus, TMUX_SESSION_OPTION,
     resolve_session_option,
@@ -79,8 +77,6 @@ impl PaneBindingOperations for LivePaneBindingOperations {
 pub(super) struct SideEffects {
     /// Call tmux commands (get_pane_info_by_pid, set_pane_option, refresh_status)
     pub(super) tmux: bool,
-    /// Send/remove notifications via hammerspoon
-    pub(super) notifications: bool,
     /// Spawn the detached `a agent internal auto-compact schedule` worker on Stop events.
     /// Off in tests (would fork a real process and survive past the test).
     pub(super) auto_compact: bool,
@@ -101,11 +97,6 @@ pub(super) struct SideEffects {
     /// Looks up a pane's process ID on the tmux server it was recorded on.
     pub(super) pane_pid: Option<PanePidQuery>,
     pub(super) prompt_resender: Option<Arc<PromptResender>>,
-    /// Test-only sink that records the group ids passed to
-    /// `remove_notification_group`. Lets tests assert the call happened
-    /// without invoking hammerspoon.
-    #[cfg(test)]
-    pub(super) removed_notification_groups: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
     /// Test-only sink that records (pane_id, status, session_id, sessions_dir) tuples
     /// passed to `sync_tmux`. Lets tests assert the call happened with the
     /// expected status without invoking tmux.
@@ -115,9 +106,6 @@ pub(super) struct SideEffects {
     /// archive worker.
     #[cfg(test)]
     pub(super) tq_archive_calls: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
-    /// Test-only sink that records notification events without invoking an external service.
-    #[cfg(test)]
-    pub(super) notification_calls: Option<std::sync::Arc<std::sync::Mutex<Vec<HookEvent>>>>,
     /// Test-only sink that records sessions passed to the auto-compact worker.
     #[cfg(test)]
     pub(super) auto_compact_calls: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
@@ -145,7 +133,6 @@ impl SideEffects {
     pub(super) fn all() -> Self {
         Self {
             tmux: true,
-            notifications: true,
             auto_compact: true,
             transcript_slim: true,
             title_generation: true,
@@ -159,13 +146,11 @@ impl SideEffects {
                 send_to_claude(session_id, content).map(|_| ())
             })),
             #[cfg(test)]
-            removed_notification_groups: None,
             #[cfg(test)]
             tmux_sync_calls: None,
             #[cfg(test)]
             tq_archive_calls: None,
             #[cfg(test)]
-            notification_calls: None,
             #[cfg(test)]
             auto_compact_calls: None,
             #[cfg(test)]
@@ -180,7 +165,6 @@ impl SideEffects {
     pub(super) fn none() -> Self {
         Self {
             tmux: false,
-            notifications: false,
             auto_compact: false,
             transcript_slim: false,
             title_generation: false,
@@ -192,13 +176,11 @@ impl SideEffects {
             pane_pid: None,
             prompt_resender: None,
             #[cfg(test)]
-            removed_notification_groups: None,
             #[cfg(test)]
             tmux_sync_calls: None,
             #[cfg(test)]
             tq_archive_calls: None,
             #[cfg(test)]
-            notification_calls: None,
             #[cfg(test)]
             auto_compact_calls: None,
             #[cfg(test)]
@@ -241,16 +223,6 @@ impl SideEffects {
         self.pane_binding
             .as_ref()
             .map_or(Ok(None), |binding| binding.current_socket_path())
-    }
-
-    #[cfg(test)]
-    pub(super) fn send_notification(&self, event: HookEvent) {
-        if let Some(calls) = &self.notification_calls {
-            calls
-                .lock()
-                .expect("notification_calls mutex poisoned")
-                .push(event);
-        }
     }
 
     pub(super) fn schedule_auto_compact(&self, session_id: &str) {
@@ -377,19 +349,6 @@ impl SideEffects {
         }
         if self.tmux {
             LiveTmuxStatusSyncer.sync(pane_id, status, session, work_types, sessions_dir);
-        }
-    }
-
-    pub(super) fn remove_notification_group(&self, group: &str) {
-        #[cfg(not(test))]
-        if self.notifications {
-            let _ = crate::infra::notification::remove_group(group);
-        }
-        #[cfg(test)]
-        if let Some(rec) = &self.removed_notification_groups {
-            rec.lock()
-                .expect("removed_notification_groups mutex poisoned")
-                .push(group.to_string());
         }
     }
 

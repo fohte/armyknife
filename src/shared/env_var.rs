@@ -21,7 +21,6 @@ const SESSION_VIBE_LAUNCH: &str = "ARMYKNIFE_SESSION_VIBE_LAUNCH";
 const ANCESTOR_SESSION_IDS: &str = "ARMYKNIFE_ANCESTOR_SESSION_IDS";
 const CODEX_MANAGED_LAUNCH: &str = "ARMYKNIFE_CODEX_MANAGED_LAUNCH";
 const CC_HOOK_LOG: &str = "ARMYKNIFE_CC_HOOK_LOG";
-const CC_NOTIFY: &str = "ARMYKNIFE_CC_NOTIFY";
 const WORKTREE_PATH: &str = "ARMYKNIFE_WORKTREE_PATH";
 const SESSION_CWD: &str = "ARMYKNIFE_SESSION_CWD";
 const BRANCH_NAME: &str = "ARMYKNIFE_BRANCH_NAME";
@@ -81,9 +80,6 @@ pub struct EnvVars {
 
     /// Hook log level: "debug", "error", or unset (default: error).
     pub cc_hook_log: Option<String>,
-
-    /// Override notification behavior: "on" or "off".
-    pub cc_notify: Option<String>,
 }
 
 fn non_empty_var(name: &str) -> Option<String> {
@@ -118,7 +114,6 @@ impl EnvVars {
             session_has_initial_prompt: non_empty_var(SESSION_HAS_INITIAL_PROMPT)
                 .map(|value| value == "1"),
             cc_hook_log: non_empty_var(CC_HOOK_LOG),
-            cc_notify: non_empty_var(CC_NOTIFY),
         }
     }
 

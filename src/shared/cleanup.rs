@@ -1,4 +1,4 @@
-//! Shared cleanup logic for agent sessions, notifications, and git worktrees.
+//! Shared cleanup logic for agent sessions and git worktrees.
 //!
 //! Both `agent watch` (session cleanup) and `agent close`/`agent clean` (worktree cleanup)
 //! need to clean up related resources. This module provides the shared logic to
@@ -38,11 +38,10 @@ fn should_sigterm_session(status: SessionStatus) -> bool {
     }
 }
 
-/// Cleans up active agent session records and notification groups for sessions
-/// whose `cwd` is inside `worktree_path`.
+/// Cleans up active agent session records whose `cwd` is inside `worktree_path`.
 ///
-/// Every stored status is considered so `Ended` sessions with stale notifications
-/// are included. Ended session records are retained for later delegated-session lookup.
+/// Every stored status is considered. Ended session records are retained for later
+/// delegated-session lookup.
 ///
 /// For each matching session:
 /// 1. Archives Codex threads, except the current thread, which is archived
@@ -50,7 +49,6 @@ fn should_sigterm_session(status: SessionStatus) -> bool {
 /// 2. If the session's Claude process is still expected to be alive and the
 ///    tmux pane is alive, sends SIGTERM to it
 /// 3. Attempts to withdraw unanswered todos and proposals; failures are warned and cleanup continues
-/// 4. Removes the notification group on a best-effort basis
 ///
 /// Returns the number of sessions cleaned up.
 pub fn cleanup_sessions_in_path(worktree_path: &Path) -> anyhow::Result<usize> {
@@ -90,7 +88,6 @@ fn cleanup_sessions_in_path_with_policy(
                 ),
                 Err(error) => PendingCardCleanup::failed(error),
             },
-            remove_notification_group: crate::infra::notification::remove_group,
             archive_codex_thread: crate::commands::agent::codex_steer::archive_thread,
             defer_archive: crate::commands::agent::spawn_after_parent_exit,
         },
@@ -120,18 +117,10 @@ fn cache_alive_panes_by_socket(
     alive_panes_by_socket
 }
 
-struct SessionCleanupOperations<
-    SendSigterm,
-    DeleteSession,
-    WithdrawCards,
-    RemoveNotification,
-    Archive,
-    DeferArchive,
-> {
+struct SessionCleanupOperations<SendSigterm, DeleteSession, WithdrawCards, Archive, DeferArchive> {
     send_sigterm: SendSigterm,
     delete_session: DeleteSession,
     withdraw_pending_cards: WithdrawCards,
-    remove_notification_group: RemoveNotification,
     archive_codex_thread: Archive,
     defer_archive: DeferArchive,
 }
@@ -161,7 +150,6 @@ fn cleanup_sessions_with_deferred_archive<
     SendSigterm,
     DeleteSession,
     WithdrawCards,
-    RemoveNotification,
     Archive,
     DeferArchive,
 >(
@@ -171,7 +159,6 @@ fn cleanup_sessions_with_deferred_archive<
         SendSigterm,
         DeleteSession,
         WithdrawCards,
-        RemoveNotification,
         Archive,
         DeferArchive,
     >,
@@ -180,7 +167,6 @@ where
     SendSigterm: FnMut(Option<&str>, &str),
     DeleteSession: FnMut(&str) -> anyhow::Result<bool>,
     WithdrawCards: FnMut(&str) -> PendingCardCleanup,
-    RemoveNotification: FnMut(&str) -> anyhow::Result<()>,
     Archive: FnMut(&str) -> anyhow::Result<()>,
     DeferArchive: FnMut(&str) -> anyhow::Result<()>,
 {
@@ -199,7 +185,6 @@ where
         send_sigterm,
         delete_session,
         withdraw_pending_cards,
-        remove_notification_group,
         archive_codex_thread,
         mut defer_archive,
     } = operations;
@@ -210,7 +195,6 @@ where
         send_sigterm,
         delete_session,
         withdraw_pending_cards,
-        remove_notification_group,
         archive_codex_thread,
     );
 
@@ -243,7 +227,6 @@ fn cleanup_sessions(
     mut send_sigterm: impl FnMut(Option<&str>, &str),
     mut delete_session: impl FnMut(&str) -> anyhow::Result<bool>,
     mut withdraw_pending_cards: impl FnMut(&str) -> PendingCardCleanup,
-    mut remove_notification_group: impl FnMut(&str) -> anyhow::Result<()>,
     mut archive_codex_thread: impl FnMut(&str) -> anyhow::Result<()>,
 ) -> usize {
     let mut cleaned = 0;
@@ -300,19 +283,6 @@ fn cleanup_sessions(
             }
 
             drop(pending_card_cleanup);
-
-            if let Err(e) = remove_notification_group(&session.session_id) {
-                eprintln!(
-                    "Warning: Failed to remove notification group for session {}: {e}",
-                    session.session_id
-                );
-                tracing::warn!(
-                    target: "armyknife::shared::cleanup",
-                    event = "cleanup.notification.err",
-                    session = %session.session_id,
-                    msg = format!("failed to remove notification group: {e}"),
-                );
-            }
         }
     }
 
@@ -520,7 +490,6 @@ mod tests {
                 error: None,
             },
             |_| Ok(()),
-            |_| Ok(()),
         );
 
         assert_eq!(cleaned, 0);
@@ -596,7 +565,6 @@ mod tests {
                     store::WithdrawalReason::WorktreeCleanup,
                 )
             },
-            |_| Ok(()),
             |_| Ok(()),
         );
 
@@ -683,24 +651,12 @@ mod tests {
                 Ok(true)
             },
             |_| PendingCardCleanup::failed(anyhow::anyhow!("card database is unavailable")),
-            |session_id| {
-                events
-                    .borrow_mut()
-                    .push(format!("notification:{session_id}"));
-                Ok(())
-            },
             |_| Ok(()),
         );
 
         assert_eq!(
             (cleaned, events.into_inner()),
-            (
-                1,
-                vec![
-                    "delete:session-a".to_string(),
-                    "notification:session-a".to_string(),
-                ],
-            ),
+            (1, vec!["delete:session-a".to_string()],),
         );
     }
 
@@ -777,7 +733,6 @@ mod tests {
                 error: None,
             },
             |_| Ok(()),
-            |_| Ok(()),
         );
 
         assert_eq!(
@@ -825,12 +780,6 @@ mod tests {
                     _todo_resolution_lock: None,
                     error: None,
                 },
-                remove_notification_group: |session_id: &str| {
-                    events
-                        .borrow_mut()
-                        .push(format!("notification:{session_id}"));
-                    Ok(())
-                },
                 archive_codex_thread: |session_id: &str| {
                     events.borrow_mut().push(format!("archive:{session_id}"));
                     Ok(())
@@ -848,10 +797,8 @@ mod tests {
                 2,
                 vec![
                     "delete:current-session".to_string(),
-                    "notification:current-session".to_string(),
                     "archive:other-session".to_string(),
                     "delete:other-session".to_string(),
-                    "notification:other-session".to_string(),
                     "defer:current-session".to_string(),
                 ],
             ),
