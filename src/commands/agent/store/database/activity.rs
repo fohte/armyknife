@@ -58,4 +58,20 @@ mod tests {
         );
         Ok(())
     }
+
+    #[rstest]
+    fn response_timestamps_are_limited_to_requested_sessions(sessions_dir: TempDir) -> Result<()> {
+        let first = Utc.timestamp_opt(900, 0).single().expect("valid timestamp");
+        let second = Utc.timestamp_opt(950, 0).single().expect("valid timestamp");
+        let connection = open_connection(sessions_dir.path())?;
+        record_agent_response_at(&connection, "fixture-session-maple", first)?;
+        record_agent_response_at(&connection, "fixture-session-pine", second)?;
+
+        assert_eq!(
+            WatchWebReadStore::open(sessions_dir.path())
+                .agent_response_timestamps_for_sessions(&["fixture-session-maple".to_string()])?,
+            HashMap::from([("fixture-session-maple".to_string(), first)]),
+        );
+        Ok(())
+    }
 }

@@ -214,7 +214,10 @@ async fn process_pending_inner(
                 Some(session)
                     if session.has_turn_ended() && !session.pending_agent_task_ids.is_empty() =>
                 {
-                    read_store.agent_response_timestamps()?.remove(&load_id)
+                    read_store
+                        .agent_response_timestamps_for_sessions(std::slice::from_ref(&load_id))?
+                        .get(&load_id)
+                        .copied()
                 }
                 _ => None,
             };

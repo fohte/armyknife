@@ -337,11 +337,9 @@ pub(super) struct SessionSnapshot {
     all_sessions: Vec<Arc<Session>>,
     closed_session_ids: HashSet<String>,
     web_states: Vec<store::WatchWebSessionState>,
-    title_by_id: HashMap<String, String>,
     repo_by_id: HashMap<String, String>,
     work_type_views_by_id: HashMap<String, SessionWorkTypeView>,
     session_revisions: HashMap<String, i64>,
-    agent_response_timestamps: HashMap<String, DateTime<Utc>>,
     unanswered_proposal_titles: HashMap<String, String>,
     unanswered_todo_titles: HashMap<String, String>,
     folded_todo_summaries: HashMap<String, FoldedTodoSummary>,
@@ -395,6 +393,16 @@ pub(super) async fn session_vibe_modes(
 
 trait SessionSource: Clone + Send + Sync + 'static {
     fn load_snapshot(&self) -> impl Future<Output = anyhow::Result<SessionSnapshot>> + Send;
+
+    fn resolve_session_titles<'a>(
+        &'a self,
+        sessions: &'a [Session],
+    ) -> impl Future<Output = anyhow::Result<HashMap<String, String>>> + Send + 'a;
+
+    fn agent_response_timestamps<'a>(
+        &'a self,
+        session_ids: &'a [String],
+    ) -> impl Future<Output = anyhow::Result<HashMap<String, DateTime<Utc>>>> + Send + 'a;
 
     fn question_previews(
         &self,
@@ -539,6 +547,38 @@ impl SessionSource for LiveSessionSource {
     async fn load_snapshot(&self) -> anyhow::Result<SessionSnapshot> {
         let store = self.store.clone();
         tokio::task::spawn_blocking(move || load_snapshot(&store)).await?
+    }
+
+    async fn resolve_session_titles(
+        &self,
+        sessions: &[Session],
+    ) -> anyhow::Result<HashMap<String, String>> {
+        let sessions = sessions.to_vec();
+        tokio::task::spawn_blocking(move || {
+            sessions
+                .iter()
+                .map(|session| {
+                    (
+                        session.session_id.clone(),
+                        session_display_name(title_cache(), session),
+                    )
+                })
+                .collect()
+        })
+        .await
+        .map_err(Into::into)
+    }
+
+    async fn agent_response_timestamps(
+        &self,
+        session_ids: &[String],
+    ) -> anyhow::Result<HashMap<String, DateTime<Utc>>> {
+        let read_store = self.store.clone();
+        let session_ids = session_ids.to_vec();
+        tokio::task::spawn_blocking(move || {
+            read_store.agent_response_timestamps_for_sessions(&session_ids)
+        })
+        .await?
     }
 
     async fn question_previews(
@@ -770,7 +810,7 @@ async fn list_sessions<S: SessionSource>(
 }
 
 fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<SessionSnapshot> {
-    let mut all_sessions = read_store.list_all_sessions()?;
+    let (mut all_sessions, session_revisions) = read_store.list_all_sessions_with_revisions()?;
     let registry_task_counts = match bg_tasks::tasks_dir() {
         Ok(tasks_root) => include_pending_status_for_snapshot(&mut all_sessions, &tasks_root),
         Err(error) => all_sessions
@@ -794,32 +834,18 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         .cloned()
         .collect::<Vec<_>>();
     let revision = read_store.session_store_revision()?;
-    let title_by_id = all_sessions
-        .iter()
-        .map(|session| {
-            (
-                session.session_id.clone(),
-                session_display_name(title_cache(), session),
-            )
-        })
-        .collect();
     let repo_by_id =
         resolve_repos_for_sessions(&sessions, &all_sessions, repo_name_cache(), resolve_repo);
-    let agent_response_timestamps = read_store.agent_response_timestamps()?;
-    let session_revisions = read_store.session_revisions_by_session()?;
-    let mut unanswered_proposal_titles = HashMap::new();
     let visible_session_ids = all_sessions
         .iter()
-        .map(|session| session.session_id.clone())
-        .collect::<Vec<_>>();
-    let unanswered_proposals = read_store.unanswered_agent_proposals(&visible_session_ids)?;
-    for (session_id, _seq, body, _created_at) in &unanswered_proposals {
-        let proposal: ProposalBody = serde_json::from_str(body)?;
-        unanswered_proposal_titles
-            .entry(session_id.clone())
-            .or_insert(proposal.title);
-    }
-    let incomplete_todos = read_store.incomplete_agent_todos(&visible_session_ids)?;
+        .map(|session| session.session_id.as_str())
+        .collect::<HashSet<_>>();
+    let (unanswered_proposals, incomplete_todos, unanswered_proposal_titles) =
+        visible_pending_cards(
+            read_store.all_unanswered_agent_proposals()?,
+            read_store.all_incomplete_agent_todos()?,
+            &visible_session_ids,
+        )?;
     let stored_waiting_items = stored_waiting_items(&unanswered_proposals, &incomplete_todos)?;
     let (unanswered_todo_titles, folded_todo_summaries) = summarize_todos(
         incomplete_todos
@@ -849,11 +875,9 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         all_sessions,
         closed_session_ids,
         web_states: read_store.watch_web_session_states()?,
-        title_by_id,
         repo_by_id,
         work_type_views_by_id,
         session_revisions,
-        agent_response_timestamps,
         unanswered_proposal_titles,
         unanswered_todo_titles,
         folded_todo_summaries,
@@ -868,6 +892,33 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
             Arc::new(move |session_id| read_store.load_session(session_id))
         },
     })
+}
+
+fn visible_pending_cards(
+    proposals: Vec<store::UnansweredProposalRow>,
+    todos: Vec<store::IncompleteAgentTodo>,
+    visible_session_ids: &HashSet<&str>,
+) -> anyhow::Result<(
+    Vec<store::UnansweredProposalRow>,
+    Vec<store::IncompleteAgentTodo>,
+    HashMap<String, String>,
+)> {
+    let proposals = proposals
+        .into_iter()
+        .filter(|(session_id, _, _, _)| visible_session_ids.contains(session_id.as_str()))
+        .collect::<Vec<_>>();
+    let mut proposal_titles = HashMap::new();
+    for (session_id, _seq, body, _created_at) in &proposals {
+        let proposal: ProposalBody = serde_json::from_str(body)?;
+        proposal_titles
+            .entry(session_id.clone())
+            .or_insert(proposal.title);
+    }
+    let todos = todos
+        .into_iter()
+        .filter(|todo| visible_session_ids.contains(todo.session_id.as_str()))
+        .collect();
+    Ok((proposals, todos, proposal_titles))
 }
 
 fn build_pending_card_revisions(
@@ -1157,6 +1208,8 @@ mod tests {
         session_revisions: HashMap<String, i64>,
         session_store_dir: Option<PathBuf>,
         agent_response_timestamps: HashMap<String, DateTime<Utc>>,
+        title_reads: Arc<Mutex<Vec<String>>>,
+        timestamp_reads: Arc<Mutex<Vec<String>>>,
         work_types: HashMap<String, AgentWorkTypeConfig>,
         work_type_fallback: Option<AgentWorkTypeMarkerConfig>,
         agent_statuses: HashMap<String, AgentStatusConfig>,
@@ -1215,11 +1268,9 @@ mod tests {
                 all_sessions: self.all_sessions.iter().cloned().map(Arc::new).collect(),
                 closed_session_ids: self.closed_session_ids.clone(),
                 web_states: self.web_states.clone(),
-                title_by_id: self.title_by_id.clone(),
                 repo_by_id: self.repo_by_id.clone(),
                 work_type_views_by_id,
                 session_revisions,
-                agent_response_timestamps: self.agent_response_timestamps.clone(),
                 unanswered_proposal_titles: self.unanswered_proposal_titles.clone(),
                 unanswered_todo_titles: self.unanswered_todo_titles.clone(),
                 stored_waiting_items: {
@@ -1258,6 +1309,42 @@ mod tests {
                     Arc::new(move |session_id| Ok(archived_ancestors.get(session_id).cloned()))
                 },
             })
+        }
+
+        async fn resolve_session_titles(
+            &self,
+            sessions: &[Session],
+        ) -> anyhow::Result<HashMap<String, String>> {
+            self.title_reads
+                .lock()
+                .expect("title read lock should not be poisoned")
+                .extend(sessions.iter().map(|session| session.session_id.clone()));
+            Ok(sessions
+                .iter()
+                .filter_map(|session| {
+                    self.title_by_id
+                        .get(&session.session_id)
+                        .map(|title| (session.session_id.clone(), title.clone()))
+                })
+                .collect())
+        }
+
+        async fn agent_response_timestamps(
+            &self,
+            session_ids: &[String],
+        ) -> anyhow::Result<HashMap<String, DateTime<Utc>>> {
+            self.timestamp_reads
+                .lock()
+                .expect("timestamp read lock should not be poisoned")
+                .extend(session_ids.iter().cloned());
+            Ok(session_ids
+                .iter()
+                .filter_map(|session_id| {
+                    self.agent_response_timestamps
+                        .get(session_id)
+                        .map(|timestamp| (session_id.clone(), *timestamp))
+                })
+                .collect())
         }
 
         async fn question_previews(
@@ -1435,6 +1522,20 @@ mod tests {
                 }
             }
             Ok(snapshot)
+        }
+
+        async fn resolve_session_titles(
+            &self,
+            sessions: &[Session],
+        ) -> anyhow::Result<HashMap<String, String>> {
+            self.source.resolve_session_titles(sessions).await
+        }
+
+        async fn agent_response_timestamps(
+            &self,
+            session_ids: &[String],
+        ) -> anyhow::Result<HashMap<String, DateTime<Utc>>> {
+            self.source.agent_response_timestamps(session_ids).await
         }
 
         async fn fetch_task_metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
@@ -1643,6 +1744,8 @@ mod tests {
             session_revisions: HashMap::new(),
             session_store_dir: None,
             agent_response_timestamps: HashMap::new(),
+            title_reads: Arc::default(),
+            timestamp_reads: Arc::default(),
             work_types: HashMap::new(),
             work_type_fallback: None,
             agent_statuses: HashMap::new(),
@@ -1657,6 +1760,65 @@ mod tests {
             question_preview_reads: Arc::default(),
             now: Utc.timestamp_opt(1_100, 0).unwrap(),
         }
+    }
+
+    #[rstest]
+    fn ignores_cards_for_sessions_absent_from_snapshot_before_decoding_proposals() {
+        let created_at = Utc.timestamp_opt(1_000, 0).unwrap();
+        let visible_proposal = (
+            "fixture-visible-session".to_string(),
+            1,
+            r#"{"title":"Visible choice","summary":null,"options":[]}"#.to_string(),
+            created_at,
+        );
+        let visible_todo = store::IncompleteAgentTodo {
+            session_id: "fixture-visible-session".to_string(),
+            seq: 1,
+            title: "Visible follow-up".to_string(),
+            detail: None,
+            folded: false,
+            added_folded: false,
+            created_at,
+        };
+        let visible_session_ids = HashSet::from(["fixture-visible-session"]);
+
+        let actual = visible_pending_cards(
+            vec![
+                visible_proposal.clone(),
+                (
+                    "fixture-archived-session".to_string(),
+                    1,
+                    "invalid proposal body".to_string(),
+                    created_at,
+                ),
+            ],
+            vec![
+                visible_todo.clone(),
+                store::IncompleteAgentTodo {
+                    session_id: "fixture-archived-session".to_string(),
+                    seq: 1,
+                    title: "Archived follow-up".to_string(),
+                    detail: None,
+                    folded: false,
+                    added_folded: false,
+                    created_at,
+                },
+            ],
+            &visible_session_ids,
+        )
+        .expect("visible pending cards should load");
+
+        assert_eq!(
+            actual,
+            (
+                vec![visible_proposal],
+                vec![visible_todo],
+                HashMap::from([(
+                    "fixture-visible-session".to_string(),
+                    "Visible choice".to_string(),
+                )]),
+            ),
+        );
     }
 
     #[rstest]
@@ -2567,6 +2729,81 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    async fn sessions_feed_reads_titles_and_response_times_only_for_included_sessions(
+        mut source: TestSessionSource,
+    ) {
+        let mut old_ended_session = session(SessionStatus::Ended);
+        old_ended_session.session_id = "old-ended-session".to_string();
+        old_ended_session.updated_at = Utc.timestamp_opt(800, 0).unwrap();
+        source.all_sessions.push(old_ended_session);
+        source
+            .title_by_id
+            .insert("old-ended-session".to_string(), "old title".to_string());
+        source.unanswered_proposal_titles.insert(
+            "fixture-archived-session".to_string(),
+            "Archived choice".to_string(),
+        );
+        source.unanswered_todo_titles.insert(
+            "fixture-archived-session".to_string(),
+            "Archived follow-up".to_string(),
+        );
+        source.agent_response_timestamps.insert(
+            "child-session".to_string(),
+            Utc.timestamp_opt(1_050, 0).unwrap(),
+        );
+        source.agent_response_timestamps.insert(
+            "old-ended-session".to_string(),
+            Utc.timestamp_opt(1_099, 0).unwrap(),
+        );
+        let title_reads = Arc::clone(&source.title_reads);
+        let timestamp_reads = Arc::clone(&source.timestamp_reads);
+
+        let expected = expected_response(
+            "later",
+            Some("1970-01-01T01:18:20Z"),
+            true,
+            ExpectedSessionDetails {
+                kind: None,
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: true,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 50,
+                can_open_in_terminal: true,
+            },
+        );
+        let (status, response) = sessions_response(source).await;
+
+        assert_eq!(
+            (
+                status,
+                response,
+                title_reads
+                    .lock()
+                    .expect("title read lock should not be poisoned")
+                    .clone(),
+                timestamp_reads
+                    .lock()
+                    .expect("timestamp read lock should not be poisoned")
+                    .clone(),
+            ),
+            (
+                StatusCode::OK,
+                expected,
+                vec!["child-session".to_string(), "parent-session".to_string()],
+                vec!["child-session".to_string()],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn sessions_feed_reports_inherited_vibe_from_archived_ancestor(
         mut source: TestSessionSource,
     ) {
@@ -2694,6 +2931,14 @@ mod tests {
             "closed-session".to_string(),
             "example-org/closed-repository".to_string(),
         );
+        source.unanswered_todo_titles.insert(
+            "closed-session".to_string(),
+            "Review a sample task".to_string(),
+        );
+        source.agent_response_timestamps.insert(
+            "closed-session".to_string(),
+            Utc.timestamp_opt(1_050, 0).unwrap(),
+        );
         source.task_links.insert(
             "closed-session".to_string(),
             vec![LinkedSessionTask {
@@ -2712,6 +2957,8 @@ mod tests {
         )
         .await
         .expect("references should load");
+        let title_reads = source.title_reads.lock().unwrap().clone();
+        let timestamp_reads = source.timestamp_reads.lock().unwrap().clone();
 
         let mut expected = serde_json::json!([{
             "id": "closed-session",
@@ -2719,19 +2966,19 @@ mod tests {
             "workType": null,
             "workTypeNavLabel": null,
             "workTypeDisplay": null,
-            "category": "done",
-            "kind": null,
+            "category": "needs_action",
+            "kind": "Todo",
             "title": "closed title",
-            "preview": null,
+            "preview": "Review a sample task",
             "readAt": null,
-            "elapsedSeconds": 100,
+            "elapsedSeconds": 50,
             "task": task,
             "repo": "example-org/closed-repository",
             "isPaused": false,
             "activityStatus": "stopped",
             "waitingReason": null,
             "waitingForBackgroundTasks": false,
-            "categoryWhenNotLater": "done",
+            "categoryWhenNotLater": "needs_action",
             "updatedAt": "1970-01-01T00:16:40Z",
             "unread": false,
             "tasks": tasks,
@@ -2760,8 +3007,15 @@ mod tests {
             (
                 serde_json::to_value(views).expect("views should serialize"),
                 preview_reads,
+                title_reads,
+                timestamp_reads,
             ),
-            (expected, Vec::<String>::new()),
+            (
+                expected,
+                Vec::<String>::new(),
+                vec!["closed-session".to_string()],
+                vec!["closed-session".to_string()],
+            ),
         );
     }
 
@@ -3247,13 +3501,29 @@ mod tests {
 
     #[tokio::test]
     async fn session_tree_route_excludes_ended_ancestors_and_keeps_active_session_data() {
-        let (status, tree) = session_tree_response(source(), "child-session").await;
+        let source = source();
+        let title_reads = Arc::clone(&source.title_reads);
+        let timestamp_reads = Arc::clone(&source.timestamp_reads);
+        let (status, tree) = session_tree_response(source, "child-session").await;
 
         assert_eq!(
-            (status, tree),
+            (
+                status,
+                tree,
+                title_reads
+                    .lock()
+                    .expect("title read lock should not be poisoned")
+                    .clone(),
+                timestamp_reads
+                    .lock()
+                    .expect("timestamp read lock should not be poisoned")
+                    .clone(),
+            ),
             (
                 StatusCode::OK,
                 expected_child_tree(serde_json::json!({ "mode": "repo_disabled" })),
+                vec!["child-session".to_string()],
+                Vec::<String>::new(),
             ),
         );
     }
@@ -5137,6 +5407,10 @@ mod tests {
         source
             .unanswered_proposal_titles
             .insert("child-session".to_string(), "Sample proposal".to_string());
+        source.agent_response_timestamps.insert(
+            "child-session".to_string(),
+            Utc.timestamp_opt(1_050, 0).unwrap(),
+        );
         source.pending_card_revisions.insert(
             "child-session".to_string(),
             "pending-proposal-signature".to_string(),
@@ -5172,7 +5446,7 @@ mod tests {
                 work_type: None,
                 work_type_nav_labels: serde_json::json!({}),
                 updated_at: "1970-01-01T00:16:40Z",
-                elapsed_seconds: 101,
+                elapsed_seconds: 51,
                 can_open_in_terminal: true,
             },
         );

@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -46,15 +46,7 @@ pub(crate) fn pending_marker_sessions_in(
     tasks_root: &Path,
     session_ids: &[&str],
 ) -> Result<HashSet<String>> {
-    let session_dirs = session_ids
-        .iter()
-        .map(|session_id| {
-            (
-                OsString::from(crate::shared::hex::encode(session_id.as_bytes())),
-                *session_id,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let requested_session_ids = session_ids.iter().copied().collect::<HashSet<_>>();
     let entries = match fs::read_dir(tasks_root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashSet::new()),
@@ -67,22 +59,25 @@ pub(crate) fn pending_marker_sessions_in(
     for entry in entries {
         let entry = entry
             .with_context(|| format!("failed to read an entry in {}", tasks_root.display()))?;
-        if let Some(session_id) = session_dirs.get(&entry.file_name()) {
-            match fs::metadata(entry.path()) {
-                Ok(metadata) if metadata.is_dir() => candidates.push(*session_id),
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(error)
-                        .with_context(|| format!("failed to inspect {}", entry.path().display()));
-                }
+        let Some(session_id) = decode_session_dir_name(&entry.file_name())
+            .filter(|session_id| requested_session_ids.contains(session_id.as_str()))
+        else {
+            continue;
+        };
+        match fs::metadata(entry.path()) {
+            Ok(metadata) if metadata.is_dir() => candidates.push(session_id),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("failed to inspect {}", entry.path().display()));
             }
         }
     }
 
     let mut pending_sessions = HashSet::new();
     for session_id in candidates {
-        let dir = session_tasks_dir(tasks_root, session_id);
+        let dir = session_tasks_dir(tasks_root, &session_id);
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -99,13 +94,29 @@ pub(crate) fn pending_marker_sessions_in(
                     .extension()
                     .is_some_and(|extension| extension == "pending")
             {
-                pending_sessions.insert(session_id.to_owned());
+                pending_sessions.insert(session_id.clone());
                 break;
             }
         }
     }
 
     Ok(pending_sessions)
+}
+
+fn decode_session_dir_name(file_name: &OsStr) -> Option<String> {
+    let encoded = file_name.to_str()?;
+    let bytes = encoded.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let decoded = bytes
+        .chunks_exact(2)
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).ok()?;
+            u8::from_str_radix(pair, 16).ok()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf8(decoded).ok()
 }
 
 pub(crate) struct PendingScan {
@@ -619,6 +630,7 @@ mod tests {
         let missing_session = "fixture-missing-session";
         let symlink_session = "fixture-symlink-session";
         let dangling_symlink_session = "fixture-dangling-symlink-session";
+        let unrequested_session = "fixture-unrequested-session";
         let pending_dir = tasks_root
             .path()
             .join(hex::encode(pending_session.as_bytes()));
@@ -645,6 +657,15 @@ mod tests {
                 .join(hex::encode(dangling_symlink_session.as_bytes())),
         )
         .expect("dangling session directory symlink should be created");
+        let unrequested_dir = tasks_root
+            .path()
+            .join(hex::encode(unrequested_session.as_bytes()));
+        fs::create_dir_all(&unrequested_dir)
+            .expect("unrequested session directory should be created");
+        fs::write(unrequested_dir.join("fixture-task.pending"), "{}")
+            .expect("unrequested marker should be written");
+        fs::create_dir_all(tasks_root.path().join("not-hex"))
+            .expect("invalid directory name should be created");
 
         assert_eq!(
             pending_marker_sessions_in(

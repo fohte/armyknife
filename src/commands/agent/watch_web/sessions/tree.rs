@@ -167,6 +167,13 @@ pub(super) async fn session_tree<S: SessionSource>(
         &repo_by_id,
     );
     let vibe_modes = super::session_vibe_modes(&snapshot, &tree_sessions, &repo_by_id).await?;
+    let title_by_id = source
+        .resolve_session_titles(&tree_sessions)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "failed to resolve session tree titles");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
     let turns = user_turns(tree_sessions.iter(), &snapshot.agent_config)
         .into_iter()
         .map(|turn| (turn.session.session_id.as_str(), turn.kind))
@@ -232,8 +239,7 @@ pub(super) async fn session_tree<S: SessionSource>(
                 has_folded_todo,
                 has_running_background_task,
             );
-            let title = snapshot
-                .title_by_id
+            let title = title_by_id
                 .get(&session.session_id)
                 .cloned()
                 .unwrap_or_default();
