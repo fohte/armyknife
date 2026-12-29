@@ -60,8 +60,6 @@ impl DocumentSchema for EmptySchema {
 pub struct DraftHandler;
 
 impl ReviewHandler<EmptySchema> for DraftHandler {
-    const NOTIFICATION_COMMAND_NAME: &'static str = "draft";
-
     fn build_complete_args(
         &self,
         document_path: &Path,
@@ -70,7 +68,7 @@ impl ReviewHandler<EmptySchema> for DraftHandler {
     ) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec![
             "ai".into(),
-            Self::NOTIFICATION_COMMAND_NAME.into(),
+            "draft".into(),
             "--complete".into(),
             document_path.as_os_str().to_os_string(),
         ];
@@ -129,7 +127,6 @@ fn run_edit(args: &DraftArgs) -> anyhow::Result<()> {
         &window_title,
         &DraftHandler,
         &config.editor,
-        config.notification.enabled,
     ))?;
 
     Ok(())
@@ -164,7 +161,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn review_handler_uses_notification_command_in_complete_args() {
+    fn review_handler_builds_complete_args() {
         let handler = DraftHandler;
         let args = handler.build_complete_args(Path::new("/tmp/draft.md"), None, "Draft");
         let args = args
@@ -173,18 +170,15 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(
-            (DraftHandler::NOTIFICATION_COMMAND_NAME, args),
-            (
-                "draft",
-                vec![
-                    "ai".to_string(),
-                    "draft".to_string(),
-                    "--complete".to_string(),
-                    "/tmp/draft.md".to_string(),
-                    "--title".to_string(),
-                    "Draft".to_string(),
-                ],
-            ),
+            args,
+            vec![
+                "ai".to_string(),
+                "draft".to_string(),
+                "--complete".to_string(),
+                "/tmp/draft.md".to_string(),
+                "--title".to_string(),
+                "Draft".to_string(),
+            ],
         );
     }
 }

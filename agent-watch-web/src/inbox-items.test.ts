@@ -5,6 +5,7 @@ import {
   inboxItemTitle,
   inboxItemWaitingSince,
   listInboxItems,
+  sessionKnownInboxItemKeys,
   sessionUnopenedReplies,
   unopenedStarredReplySessionIds,
 } from '#inbox-items'
@@ -297,6 +298,31 @@ it('keeps an item the same object while its session does', () => {
   expect(before === after).toEqual(true)
 })
 
+it('reuses known inbox item keys for the same session object', () => {
+  const original = session('sample', [{ kind: 'Todo', since, seq: 1 }])
+  const updated = {
+    ...original,
+    waitingItems: [{ kind: 'Todo' as const, since, seq: 2 }],
+  }
+  const first = sessionKnownInboxItemKeys(original)
+  const repeated = sessionKnownInboxItemKeys(original)
+  const next = sessionKnownInboxItemKeys(updated)
+
+  const getActual = () => ({
+    first,
+    sameSessionReference: repeated === first,
+    next,
+    updatedSessionReference: next !== first,
+  })
+
+  expect(getActual()).toEqual({
+    first: ['["sample","Todo",1]:0'],
+    sameSessionReference: true,
+    next: ['["sample","Todo",2]:0'],
+    updatedSessionReference: true,
+  })
+})
+
 it.each<{
   name: string
   waiting: Omit<WaitingItem, 'since'>
@@ -313,12 +339,12 @@ it.each<{
     name: 'the tool to approve',
     waiting: { kind: 'Approve', tool: 'Bash' },
     preview: 'The change is ready.',
-    expected: 'Bash の実行',
+    expected: 'Run Bash',
   },
   {
     name: 'an approval of an unknown tool',
     waiting: { kind: 'Approve' },
-    expected: 'ツールの実行',
+    expected: 'Run a tool',
   },
   {
     name: 'the first line of the preview',
@@ -359,7 +385,7 @@ it.each<{
 }>([
   {
     name: 'crit without a pull request',
-    expected: 'crit のレビュー',
+    expected: 'Review in crit',
   },
   {
     name: 'crit of a pull request',

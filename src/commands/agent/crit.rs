@@ -13,9 +13,7 @@ use std::time::Duration;
 use super::review_queue::{self, LiveQueueRuntime};
 use super::store;
 use super::types::Session;
-use super::{display_label, repo_name};
 use crate::infra::external_tool::ExternalTool;
-use crate::infra::notification::{Notification, NotificationAction};
 use crate::infra::process;
 use crate::infra::tmux;
 use crate::shared::caller_pane;
@@ -39,8 +37,6 @@ pub(in crate::commands::agent) fn lock_port_for_registration(
     store::lock_crit_port_from(sessions_dir, parse_port(url)?)
 }
 
-const CRIT_TITLE: &str = "■ crit - Review requested";
-
 pub(super) fn crit_port_from_url(url: &str) -> Result<u16> {
     parse_port(url)
 }
@@ -54,12 +50,6 @@ trait CritAddRuntime {
         status: Option<&serde_json::Value>,
     ) -> Result<()>;
     fn display_review(&mut self, args: &AddArgs, port: u16) -> Result<()>;
-    fn send_notification(
-        &mut self,
-        session: Option<&Session>,
-        session_id: &str,
-        port: u16,
-    ) -> Result<()>;
 }
 
 struct LiveCritAddRuntime;
@@ -84,18 +74,6 @@ impl CritAddRuntime for LiveCritAddRuntime {
 
     fn display_review(&mut self, args: &AddArgs, port: u16) -> Result<()> {
         display_unrecorded_review(args, port)
-    }
-
-    fn send_notification(
-        &mut self,
-        session: Option<&Session>,
-        session_id: &str,
-        port: u16,
-    ) -> Result<()> {
-        match session {
-            Some(session) => send_notification(session, port),
-            None => send_unrecorded_notification(session_id, port),
-        }
     }
 }
 
@@ -244,16 +222,6 @@ fn continue_add(
         tracing::warn!(event = "agent.crit.add.review_display_failed", error = %error);
         eprintln!("[armyknife] warning: failed to display crit review: {error:#}");
     }
-
-    if let Err(error) = runtime.send_notification(session.as_ref(), session_id, port) {
-        tracing::warn!(
-            event = "agent.crit.notification.failed",
-            session = %session_id,
-            port,
-            error = %error,
-        );
-        eprintln!("[armyknife] warning: failed to send crit notification: {error:#}");
-    }
 }
 
 fn display_unrecorded_review(args: &AddArgs, port: u16) -> Result<()> {
@@ -288,13 +256,6 @@ fn open_url_in_default_browser(url: &str) -> Result<()> {
         "default browser opener exited with {status}"
     );
     Ok(())
-}
-
-fn send_unrecorded_notification(session_id: &str, port: u16) -> Result<()> {
-    let notification = Notification::new(CRIT_TITLE, "Crit review requested")
-        .with_subtitle(display_label(None, session_id))
-        .with_content_image_url(format!("http://127.0.0.1:{port}/apple-touch-icon.png"));
-    crate::infra::notification::send(&notification)
 }
 
 fn add_without_agent_session(args: &AddArgs, pane_id: &str) -> Result<()> {
@@ -406,38 +367,6 @@ fn close_crit_pane(pane_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn send_notification(session: &Session, port: u16) -> Result<()> {
-    let mut notification = Notification::new(CRIT_TITLE, repo_name(&session.cwd))
-        .with_content_image_url(format!("http://127.0.0.1:{port}/apple-touch-icon.png"));
-    let tmux_location = session
-        .tmux_info
-        .as_ref()
-        .map(|info| format!("{}:{}", info.session_name, info.window_name));
-    let subtitle = match tmux_location {
-        Some(location) => format!(
-            "{location} | {}",
-            display_label(Some(session), &session.session_id)
-        ),
-        None => display_label(Some(session), &session.session_id),
-    };
-    notification = notification.with_subtitle(subtitle);
-
-    if session.tmux_info.is_some() {
-        let command = shlex::try_join([
-            "a",
-            "agent",
-            "crit",
-            "open",
-            "--session",
-            &session.session_id,
-        ])
-        .context("failed to quote the crit notification command")?;
-        notification = notification.with_action(NotificationAction::new(command));
-    }
-
-    crate::infra::notification::send(&notification)
-}
-
 pub(super) fn spawn_open_after_watch(session_id: &str) -> Result<()> {
     let executable = std::env::current_exe().context("failed to resolve armyknife executable")?;
     let parent_pid = std::process::id().to_string();
@@ -473,11 +402,6 @@ mod tests {
         },
         DisplayReview {
             url: String,
-            port: u16,
-        },
-        SendNotification {
-            session_id: String,
-            session_recorded: bool,
             port: u16,
         },
     }
@@ -517,20 +441,6 @@ mod tests {
             });
             Ok(())
         }
-
-        fn send_notification(
-            &mut self,
-            session: Option<&Session>,
-            session_id: &str,
-            port: u16,
-        ) -> Result<()> {
-            self.actions.push(CritAddAction::SendNotification {
-                session_id: session_id.to_string(),
-                session_recorded: session.is_some(),
-                port,
-            });
-            Ok(())
-        }
     }
 
     #[rstest]
@@ -566,11 +476,6 @@ mod tests {
                 },
                 CritAddAction::DisplayReview {
                     url: args.url.clone(),
-                    port: 43210,
-                },
-                CritAddAction::SendNotification {
-                    session_id: "fixture-session".to_string(),
-                    session_recorded: false,
                     port: 43210,
                 },
             ],

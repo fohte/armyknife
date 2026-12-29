@@ -104,17 +104,17 @@ mod tests {
         #[case] raw_value: &str,
         #[case] expected_scalar: serde_yaml::Value,
     ) {
-        let overlay = overlay_from(&[("ARMYKNIFE_NOTIFICATION__SOUND", raw_value)]);
+        let overlay = overlay_from(&[("ARMYKNIFE_EDITOR__EDITOR_COMMAND", raw_value)]);
 
-        let mut notification = serde_yaml::Mapping::new();
-        notification.insert(
-            serde_yaml::Value::String("sound".to_string()),
+        let mut editor = serde_yaml::Mapping::new();
+        editor.insert(
+            serde_yaml::Value::String("editor_command".to_string()),
             expected_scalar,
         );
         let mut expected = serde_yaml::Mapping::new();
         expected.insert(
-            serde_yaml::Value::String("notification".to_string()),
-            serde_yaml::Value::Mapping(notification),
+            serde_yaml::Value::String("editor".to_string()),
+            serde_yaml::Value::Mapping(editor),
         );
 
         assert_eq!(overlay, Some(serde_yaml::Value::Mapping(expected)));

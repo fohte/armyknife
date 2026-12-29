@@ -72,7 +72,7 @@ export function PeerMessage({
             className="chat-peer-image-unavailable"
             key={`image-${String(index)}`}
           >
-            画像はもうありません
+            Image no longer available
           </p>
         ) : (
           <p className="chat-peer-file" key={`file-${String(index)}`}>

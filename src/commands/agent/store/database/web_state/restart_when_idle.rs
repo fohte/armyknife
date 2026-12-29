@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::Result;
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension};
 
 use super::super::{open_connection, validate_session_id};
 
@@ -12,6 +12,12 @@ pub(crate) fn pending_watch_web_restart_when_idle_session_ids(
         return Ok(Vec::new());
     }
     let connection = open_connection(sessions_dir)?;
+    pending_watch_web_restart_when_idle_session_ids_from_connection(&connection)
+}
+
+pub(in crate::commands::agent::store::database) fn pending_watch_web_restart_when_idle_session_ids_from_connection(
+    connection: &Connection,
+) -> Result<Vec<String>> {
     let mut statement = connection
         .prepare("SELECT session_id FROM watch_web_session_state WHERE restart_when_idle = 1")?;
     let rows = statement.query_map([], |row| row.get(0))?;
@@ -25,6 +31,14 @@ pub(crate) fn watch_web_restart_when_idle(sessions_dir: &Path, session_id: &str)
         return Ok(false);
     }
     let connection = open_connection(sessions_dir)?;
+    watch_web_restart_when_idle_from_connection(&connection, session_id)
+}
+
+pub(in crate::commands::agent::store::database) fn watch_web_restart_when_idle_from_connection(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<bool> {
+    validate_session_id(session_id)?;
     connection
         .query_row(
             "SELECT restart_when_idle FROM watch_web_session_state WHERE session_id = ?1",

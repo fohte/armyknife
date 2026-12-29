@@ -234,8 +234,6 @@ pub(super) async fn monitor_reply_review_completion_with<F, Fut, Finish, FinishF
 }
 
 impl ReviewHandler<ThreadsFrontmatter> for PrReviewReplyHandler {
-    const NOTIFICATION_COMMAND_NAME: &'static str = "pr-review";
-
     fn build_complete_args(
         &self,
         document_path: &Path,
@@ -244,7 +242,7 @@ impl ReviewHandler<ThreadsFrontmatter> for PrReviewReplyHandler {
     ) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec![
             "gh".into(),
-            Self::NOTIFICATION_COMMAND_NAME.into(),
+            "pr-review".into(),
             "reply".into(),
             "review-complete".into(),
             document_path.as_os_str().to_os_string(),
@@ -355,7 +353,6 @@ pub async fn run_review(args: &ReviewArgs) -> anyhow::Result<()> {
             &window_title,
             &handler,
             &config.editor,
-            config.notification.enabled,
         ))
     })
     .await??;
@@ -512,10 +509,7 @@ mod tests {
             .map(|a| a.to_string_lossy().to_string())
             .collect();
         let expected: Vec<String> = expected.iter().map(|arg| arg.to_string()).collect();
-        assert_eq!(
-            (PrReviewReplyHandler::NOTIFICATION_COMMAND_NAME, args_str),
-            ("pr-review", expected),
-        );
+        assert_eq!(args_str, expected);
     }
 
     fn reply_document(submit: bool) -> Document<ThreadsFrontmatter> {

@@ -63,16 +63,7 @@
       "$ref": "#/$defs/EditorConfig",
       "default": {
         "editor_command": "nvim",
-        "focus_app": null,
         "terminal": "wezterm"
-      }
-    },
-    "notification": {
-      "description": "Notification settings.",
-      "$ref": "#/$defs/NotificationConfig",
-      "default": {
-        "enabled": true,
-        "sound": "Glass"
       }
     },
     "orgs": {
@@ -1247,14 +1238,6 @@
           "type": "string",
           "default": "nvim"
         },
-        "focus_app": {
-          "description": "App name to focus on notification click (macOS only).\nIf omitted, derived from the terminal setting.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
         "terminal": {
           "description": "Terminal emulator (default: \"wezterm\").",
           "$ref": "#/$defs/Terminal",
@@ -1283,23 +1266,6 @@
           "$ref": "#/$defs/PaneConfig"
         }
       ]
-    },
-    "NotificationConfig": {
-      "description": "Notification configuration.",
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "description": "Whether notifications are enabled (default: true).",
-          "type": "boolean",
-          "default": true
-        },
-        "sound": {
-          "description": "Notification sound name (default: \"Glass\"). Empty string for silent.",
-          "type": "string",
-          "default": "Glass"
-        }
-      },
-      "additionalProperties": false
     },
     "OrgConfig": {
       "description": "Per-organization (GitHub owner) configuration.",

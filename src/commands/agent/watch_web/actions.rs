@@ -91,6 +91,10 @@ pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
     Arc::new(LiveActionRuntime)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the restart worker dependencies explicit when building the router"
+)]
 pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
     read_store: store::WatchWebReadStore,
     message_loaders: RouteLoaders,
@@ -103,6 +107,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
 ) -> Router {
     let close_checks_read_store = read_store.clone();
     router_with_state(ActionState {
+        read_store,
         sessions_dir: None,
         read_store,
         attachment_dir: None,
@@ -277,6 +282,7 @@ fn router_with_state(state: ActionState) -> Router {
 
 #[derive(Clone)]
 struct ActionState {
+    read_store: store::WatchWebReadStore,
     sessions_dir: Option<PathBuf>,
     read_store: store::WatchWebReadStore,
     attachment_dir: Option<PathBuf>,
@@ -1067,6 +1073,7 @@ mod tests {
         ) -> Router {
             let (process_is_alive, current_peer_pid) = self.process_resolvers();
             router_with_state(ActionState {
+                read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
@@ -1101,6 +1108,7 @@ mod tests {
             let permission_denied_locks = PermissionDeniedLocks::default();
             let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
+                read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
@@ -1151,6 +1159,7 @@ mod tests {
             let repo_identity = self.repo_identity.clone();
             let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
+                read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),

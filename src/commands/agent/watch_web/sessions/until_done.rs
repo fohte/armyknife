@@ -14,7 +14,7 @@ use crate::shared::config::AgentStatusState;
 use super::blocker_summary::until_done_targets_for_session;
 use super::category::SessionCategory;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct UntilDoneState {
     pub(super) results: HashMap<String, store::WatchWebUntilDoneResult>,
     pub(super) needs_action: HashSet<String>,
@@ -51,16 +51,18 @@ pub(super) async fn load_state_or_default<S: super::SessionSource>(
     }
 }
 
-pub(super) async fn load_state(session_ids: &[String]) -> Result<UntilDoneState> {
-    let sessions_dir = store::sessions_dir()?;
+pub(super) async fn load_state(
+    read_store: store::WatchWebReadStore,
+    session_ids: &[String],
+) -> Result<UntilDoneState> {
     let session_ids = session_ids.to_vec();
     tokio::task::spawn_blocking(move || {
-        let results = store::watch_web_latest_until_done_results_from(&sessions_dir, &session_ids)?;
+        let results = read_store.watch_web_latest_until_done_results(&session_ids)?;
         let results = results.into_iter().collect();
-        let needs_action =
-            store::watch_web_until_done_needs_action_from(&sessions_dir, &session_ids)?
-                .into_iter()
-                .collect();
+        let needs_action = read_store
+            .watch_web_until_done_needs_action(&session_ids)?
+            .into_iter()
+            .collect();
         Ok(UntilDoneState {
             results,
             needs_action,
@@ -222,6 +224,32 @@ mod tests {
                 state: "waiting".to_owned(),
                 condition: Some(WatchWebTargetCondition::Approved),
             }],
+        );
+    }
+
+    #[tokio::test]
+    async fn repeated_until_done_state_reads_reuse_the_open_connection() {
+        let sessions_dir = tempfile::tempdir().expect("temporary sessions directory should exist");
+        let read_store = store::WatchWebReadStore::open(sessions_dir.path());
+        let session_ids = vec!["fixture-session-pine".to_owned()];
+        let first = load_state(read_store.clone(), &session_ids)
+            .await
+            .expect("initial until-done state should load");
+
+        let database_path = sessions_dir.path().join("sessions.db");
+        let moved_database_path = sessions_dir.path().join("sessions.db.moved");
+        std::fs::rename(&database_path, &moved_database_path)
+            .expect("open database file should be movable");
+        std::fs::create_dir(&database_path)
+            .expect("a directory should block new database connections");
+
+        let second = load_state(read_store.clone(), &session_ids)
+            .await
+            .expect("the second read should use its existing connection");
+
+        assert_eq!(
+            (first, second),
+            (UntilDoneState::default(), UntilDoneState::default()),
         );
     }
 }

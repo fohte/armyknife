@@ -49,7 +49,7 @@ function UserImage({
   }, [available, source])
 
   if (!isAvailable) {
-    return <p className="chat-image-unavailable">画像はもうありません</p>
+    return <p className="chat-image-unavailable">Image no longer available</p>
   }
 
   return (

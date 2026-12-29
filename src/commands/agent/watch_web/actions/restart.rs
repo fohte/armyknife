@@ -87,6 +87,7 @@ pub(super) async fn restart_session_for_mode(
             resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
         let restarted = super::restart_when_idle::process_pending(
             sessions_dir,
+            state.read_store.clone(),
             state.runtime.clone(),
             state.resume_pending.clone(),
             state.session_action_locks.clone(),

@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -42,10 +43,11 @@ pub(super) async fn detected_tq_client() -> Result<Option<crate::infra::tq::TqCl
 }
 
 /// A session's project can come from the tasks of its ancestors.
-fn ids_with_ancestors(sessions: &[Session]) -> HashSet<String> {
+fn ids_with_ancestors<S: Borrow<Session>>(sessions: &[S]) -> HashSet<String> {
     sessions
         .iter()
         .flat_map(|session| {
+            let session = <S as Borrow<Session>>::borrow(session);
             std::iter::once(session.session_id.clone())
                 .chain(session.ancestor_session_ids.iter().cloned())
         })
@@ -232,15 +234,20 @@ impl SessionEnrichmentCache {
         }
     }
 
-    pub(super) async fn task_metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
+    pub(super) async fn task_metadata<S: Borrow<Session> + Sync>(
+        &self,
+        sessions: &[S],
+    ) -> SessionTaskMetadata {
         self.task_metadata_with_fresh_blocker_task_ids(sessions)
             .await
             .0
     }
 
-    pub(in crate::commands::agent::watch_web) async fn task_metadata_with_fresh_blocker_task_ids(
+    pub(in crate::commands::agent::watch_web) async fn task_metadata_with_fresh_blocker_task_ids<
+        S: Borrow<Session> + Sync,
+    >(
         &self,
-        sessions: &[Session],
+        sessions: &[S],
     ) -> (SessionTaskMetadata, HashSet<String>) {
         if sessions.is_empty() {
             return (SessionTaskMetadata::default(), HashSet::new());

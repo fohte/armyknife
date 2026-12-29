@@ -172,7 +172,7 @@ export function pendingGroups(items: readonly PendingItem[]): PendingGroup[] {
 
 export function titleOf(item: PendingItem | undefined) {
   if (item === undefined) return ''
-  return item.kind === 'review' ? 'crit のレビュー' : item.card.item.title
+  return item.kind === 'review' ? 'Review in crit' : item.card.item.title
 }
 
 export function kindOf(item: PendingItem | undefined) {

@@ -11,7 +11,6 @@ mod agent;
 mod agent_status;
 mod codex;
 mod codicons;
-mod editor_focus;
 mod env_overlay;
 mod launch_profile;
 mod profile_override;
@@ -66,6 +65,7 @@ pub use launch_profile::{
 pub use profile_override::AgentProfileTypeOverride;
 #[cfg(feature = "schema-gen")]
 pub use schema::generate_schema;
+pub(crate) use work_type::unknown_codicon_names;
 pub use work_type::{
     AgentWorkTypeColor, AgentWorkTypeConfig, AgentWorkTypeMarkerConfig, AgentWorkTypeNamedColor,
     codicon_glyph,
@@ -90,10 +90,6 @@ pub struct Config {
     /// Terminal/editor settings for human-in-the-loop reviews.
     #[serde(default)]
     pub editor: EditorConfig,
-
-    /// Notification settings.
-    #[serde(default)]
-    pub notification: NotificationConfig,
 
     /// Per-repository configuration, keyed by "owner/repo".
     #[serde(default)]
@@ -320,16 +316,6 @@ pub enum Terminal {
     Ghostty,
 }
 
-impl Terminal {
-    /// Returns the default macOS app name for focus-on-click.
-    pub fn default_focus_app(&self) -> &str {
-        match self {
-            Terminal::Wezterm => "WezTerm",
-            Terminal::Ghostty => "Ghostty",
-        }
-    }
-}
-
 /// Terminal/editor configuration for human-in-the-loop reviews.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
@@ -343,21 +329,6 @@ pub struct EditorConfig {
     #[serde(default = "default_editor_command")]
     #[cfg_attr(feature = "schema-gen", schemars(default = "default_editor_command"))]
     pub editor_command: String,
-
-    /// App name to focus on notification click (macOS only).
-    /// If omitted, derived from the terminal setting.
-    #[serde(default)]
-    pub focus_app: Option<String>,
-}
-
-impl EditorConfig {
-    /// Returns the app name to focus on notification click.
-    /// Uses the explicit setting if present, otherwise derives from the terminal.
-    pub fn focus_app(&self) -> &str {
-        self.focus_app
-            .as_deref()
-            .unwrap_or_else(|| self.terminal.default_focus_app())
-    }
 }
 
 impl Default for EditorConfig {
@@ -365,35 +336,6 @@ impl Default for EditorConfig {
         Self {
             terminal: Terminal::default(),
             editor_command: default_editor_command(),
-            focus_app: None,
-        }
-    }
-}
-
-/// Notification configuration.
-#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
-#[derive(Debug, Deserialize, Serialize, PartialEq)]
-pub struct NotificationConfig {
-    /// Whether notifications are enabled (default: true).
-    #[serde(default = "default_true")]
-    #[cfg_attr(feature = "schema-gen", schemars(default = "default_true"))]
-    pub enabled: bool,
-
-    /// Notification sound name (default: "Glass"). Empty string for silent.
-    #[serde(default = "default_notification_sound")]
-    #[cfg_attr(
-        feature = "schema-gen",
-        schemars(default = "default_notification_sound")
-    )]
-    pub sound: String,
-}
-
-impl Default for NotificationConfig {
-    fn default() -> Self {
-        Self {
-            enabled: default_true(),
-            sound: default_notification_sound(),
         }
     }
 }
@@ -592,10 +534,6 @@ fn default_branch_prefix() -> String {
 
 fn default_true() -> bool {
     true
-}
-
-fn default_notification_sound() -> String {
-    "Glass".to_string()
 }
 
 fn default_editor_command() -> String {
@@ -959,11 +897,6 @@ mod tests {
                 editor: EditorConfig {
                     terminal: Terminal::Wezterm,
                     editor_command: "nvim".to_string(),
-                    focus_app: None,
-                },
-                notification: NotificationConfig {
-                    enabled: true,
-                    sound: "Glass".to_string(),
                 },
                 repos: HashMap::new(),
                 orgs: HashMap::new(),
@@ -1359,10 +1292,6 @@ mod tests {
             editor:
               terminal: ghostty
               editor_command: vim
-              focus_app: Alacritty
-            notification:
-              enabled: false
-              sound: Ping
         "};
         let config: Config = serde_yaml::from_str(yaml).unwrap();
 
@@ -1391,11 +1320,6 @@ mod tests {
                 editor: EditorConfig {
                     terminal: Terminal::Ghostty,
                     editor_command: "vim".to_string(),
-                    focus_app: Some("Alacritty".to_string()),
-                },
-                notification: NotificationConfig {
-                    enabled: false,
-                    sound: "Ping".to_string(),
                 },
                 ..Default::default()
             }
@@ -1421,33 +1345,6 @@ mod tests {
     #[test]
     fn terminal_default_is_wezterm() {
         assert_eq!(Terminal::default(), Terminal::Wezterm);
-    }
-
-    #[rstest]
-    #[case::wezterm(Terminal::Wezterm, "WezTerm")]
-    #[case::ghostty(Terminal::Ghostty, "Ghostty")]
-    fn terminal_default_focus_app(#[case] terminal: Terminal, #[case] expected: &str) {
-        assert_eq!(terminal.default_focus_app(), expected);
-    }
-
-    #[test]
-    fn editor_config_focus_app_uses_explicit_value() {
-        let config = EditorConfig {
-            terminal: Terminal::Ghostty,
-            focus_app: Some("CustomApp".to_string()),
-            ..Default::default()
-        };
-        assert_eq!(config.focus_app(), "CustomApp");
-    }
-
-    #[test]
-    fn editor_config_focus_app_derives_from_terminal() {
-        let config = EditorConfig {
-            terminal: Terminal::Ghostty,
-            focus_app: None,
-            ..Default::default()
-        };
-        assert_eq!(config.focus_app(), "Ghostty");
     }
 
     #[test]
@@ -1660,16 +1557,23 @@ mod tests {
         fs::write(
             dir.path().join(filename),
             indoc! {"
-                notification:
-                  enabled: false
-                  sound: Ping
+                editor:
+                  editor_command: sample-editor
             "},
         )
         .unwrap();
 
         let config = load_config_from_dir(dir.path()).unwrap();
-        assert!(!config.notification.enabled);
-        assert_eq!(config.notification.sound, "Ping");
+        assert_eq!(
+            config,
+            Config {
+                editor: EditorConfig {
+                    editor_command: "sample-editor".to_string(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        );
     }
 
     #[test]
@@ -1680,22 +1584,24 @@ mod tests {
         fs::write(
             dir.path().join("config.yaml"),
             indoc! {"
-                notification:
-                  sound: FromYaml
+                agent:
+                  auto_pause:
+                    timeout: FromYaml
             "},
         )
         .unwrap();
         fs::write(
             dir.path().join("config.yml"),
             indoc! {"
-                notification:
-                  sound: FromYml
+                agent:
+                  auto_pause:
+                    timeout: FromYml
             "},
         )
         .unwrap();
 
         let config = load_config_from_dir(dir.path()).unwrap();
-        assert_eq!(config.notification.sound, "FromYml");
+        assert_eq!(config.agent.auto_pause.timeout, "FromYml");
     }
 
     #[rstest]
@@ -1714,12 +1620,14 @@ mod tests {
     #[rstest]
     // Per-file YAML syntax errors blame the offending file.
     #[case::syntax_error(indoc! {"
-        notification:
-          enabled: [broken
+        agent:
+          auto_pause:
+            timeout: [broken
     "}, true)]
     #[case::known_value_type_error(indoc! {"
-        notification:
-          enabled: invalid
+        agent:
+          auto_pause:
+            enabled: invalid
     "}, false)]
     fn load_config_from_dir_parse_error(#[case] yaml: &str, #[case] blame_file: bool) {
         let dir = TempDir::new().unwrap();
@@ -1793,7 +1701,6 @@ mod tests {
         assert_eq!(config.agent.worktree.branch_prefix, "fohte/");
         // Other sections use defaults entirely
         assert_eq!(config.editor, EditorConfig::default());
-        assert_eq!(config.notification, NotificationConfig::default());
     }
 
     #[rstest]
@@ -2099,14 +2006,17 @@ mod tests {
         let dir = TempDir::new().unwrap();
         // dir/armyknife is never created, so there's no config directory at all.
 
-        let config =
-            config_with_env_vars(dir.path(), &[("ARMYKNIFE_NOTIFICATION__SOUND", "Ping")]).unwrap();
+        let config = config_with_env_vars(
+            dir.path(),
+            &[("ARMYKNIFE_EDITOR__EDITOR_COMMAND", "sample-editor")],
+        )
+        .unwrap();
 
         assert_eq!(
             config,
             Config {
-                notification: NotificationConfig {
-                    sound: "Ping".to_string(),
+                editor: EditorConfig {
+                    editor_command: "sample-editor".to_string(),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -2123,7 +2033,7 @@ mod tests {
                 config_with_env_vars(
                     dir.path(),
                     &[
-                        ("ARMYKNIFE_NOTIFICATION__SOUND", "Ping"),
+                        ("ARMYKNIFE_EDITOR__EDITOR_COMMAND", "sample-editor"),
                         ("ARMYKNIFE_AGENT__WORKTREE__TYPO", "1"),
                     ],
                 )
@@ -2133,8 +2043,8 @@ mod tests {
             (config.unwrap(), warnings),
             (
                 Config {
-                    notification: NotificationConfig {
-                        sound: "Ping".to_string(),
+                    editor: EditorConfig {
+                        editor_command: "sample-editor".to_string(),
                         ..Default::default()
                     },
                     ..Default::default()
@@ -2148,31 +2058,31 @@ mod tests {
     }
 
     #[test]
-    fn load_config_from_dir_warns_about_icon_names_that_cannot_be_drawn() {
+    fn load_config_from_dir_does_not_warn_about_icon_names_that_cannot_be_drawn() {
         let dir = TempDir::new().unwrap();
         fs::write(
             dir.path().join("config.yaml"),
             indoc! {"
                 agent:
                   work_types:
-                    sample-known:
-                      icon: code
+                    sample-workflow:
+                      icon: sample-workflow-glyph
                       color: cyan
-                    sample-missing:
-                      icon: sample-icon
+                    sample-other:
+                      icon: sample-other-glyph
                       color: cyan
                   work_type_fallback:
-                    icon: ◇
+                    icon: sample-fallback-glyph
                     color: cyan
                   vibe_marker:
-                    icon: symbol_color
+                    icon: sample-vibe-glyph
                     color: cyan
                 repos:
                   sample-org/sample-repo:
                     agent:
                       work_types:
                         sample-role:
-                          icon: R
+                          icon: sample-repo-glyph
                           color: red
             "},
         )
@@ -2183,17 +2093,7 @@ mod tests {
                 load_config_from_dir(dir.path())
             });
 
-        assert_eq!(
-            (config.is_ok(), warnings),
-            (
-                true,
-                vec![serde_json::json!({
-                    "event": "config.codicon.unknown",
-                    "message": "Ignoring unknown Codicon names",
-                    "unknown_icons": "agent.vibe_marker.icon: \"symbol_color\", agent.work_type_fallback.icon: \"◇\", agent.work_types.sample-missing.icon: \"sample-icon\", repos.sample-org/sample-repo.agent.work_types.sample-role.icon: \"R\"",
-                })],
-            )
-        );
+        assert_eq!((config.is_ok(), warnings), (true, Vec::new()));
     }
 
     #[test]
@@ -2233,8 +2133,8 @@ mod tests {
                         direction: vertical
                         extra_pane: true
                       extra_split: true
-                notification:
-                  enabled: false
+                editor:
+                  editor_command: sample-editor
                   extra: true
                 repos:
                   sample-org/sample-repo:
@@ -2306,8 +2206,8 @@ mod tests {
                         },
                         ..Default::default()
                     },
-                    notification: NotificationConfig {
-                        enabled: false,
+                    editor: EditorConfig {
+                        editor_command: "sample-editor".to_string(),
                         ..Default::default()
                     },
                     repos: HashMap::from([(
@@ -2334,7 +2234,7 @@ mod tests {
                 },
                 vec![serde_json::json!({
                     "message": "Ignoring unknown configuration keys",
-                    "unknown_key_paths": "agent.launch_profiles.sample-kind.extra_launch, agent.statuses.finished.extra_status, agent.work_types.sample-skill.extra_work_type, agent.worktree.layout.extra_split, agent.worktree.layout.first.extra_nested_split, agent.worktree.layout.first.first.extra_pane, agent.worktree.layout.second.direction, agent.worktree.layout.second.extra_pane, notification.extra, repos.sample-org/sample-repo.agent.work_types.sample-role.extra_work_type, repos.sample-org/sample-repo.extra, unknown_section",
+                    "unknown_key_paths": "agent.launch_profiles.sample-kind.extra_launch, agent.statuses.finished.extra_status, agent.work_types.sample-skill.extra_work_type, agent.worktree.layout.extra_split, agent.worktree.layout.first.extra_nested_split, agent.worktree.layout.first.first.extra_pane, agent.worktree.layout.second.direction, agent.worktree.layout.second.extra_pane, editor.extra, repos.sample-org/sample-repo.agent.work_types.sample-role.extra_work_type, repos.sample-org/sample-repo.extra, unknown_section",
                 }),],
             )
         );
@@ -2346,8 +2246,8 @@ mod tests {
         fs::write(
             dir.path().join("config.yaml"),
             indoc! {"
-                notification:
-                  enabled: false
+                editor:
+                  editor_command: sample-editor
                   extra: true
             "},
         )
@@ -2361,15 +2261,15 @@ mod tests {
             (config.unwrap(), warnings),
             (
                 Config {
-                    notification: NotificationConfig {
-                        enabled: false,
+                    editor: EditorConfig {
+                        editor_command: "sample-editor".to_string(),
                         ..Default::default()
                     },
                     ..Default::default()
                 },
                 vec![serde_json::json!({
                     "message": "Ignoring unknown configuration keys",
-                    "unknown_key_paths": "notification.extra",
+                    "unknown_key_paths": "editor.extra",
                 })],
             )
         );
@@ -2570,16 +2470,14 @@ mod tests {
             (serde_json::json!(".worktrees"), serde_json::json!("fohte/"),)
         );
 
-        let notification_defaults = &defs["NotificationConfig"]["properties"];
         let editor_defaults = &defs["EditorConfig"]["properties"];
         let terminal_def = &defs["Terminal"];
         assert_eq!(
             (
-                notification_defaults["sound"]["default"].clone(),
                 editor_defaults["editor_command"]["default"].clone(),
                 terminal_def["oneOf"].is_array() || terminal_def["enum"].is_array(),
             ),
-            (serde_json::json!("Glass"), serde_json::json!("nvim"), true,)
+            (serde_json::json!("nvim"), true,)
         );
     }
 }

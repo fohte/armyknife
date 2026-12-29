@@ -28,7 +28,7 @@ agent:
 
 A matching entry controls the work type marker in [`a agent watch`](watch.md), the pane marker in [tmux integration](tmux.md), and the icon on [`a agent watch-web`](watch-web.md) session rows. `agent.work_type_fallback` provides the marker for a session without a work type, or whose work type is not configured or has an invalid icon name. Without a usable fallback, no marker is shown.
 
-`icon` is a [Codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) name. The TUI and tmux draw the matching [Nerd Fonts](https://www.nerdfonts.com/) glyph, so the terminal needs a Nerd Font; watch-web draws the Codicons web font. Only the names listed in [`docs/config-schema.json`](../config-schema.json) can be drawn, and loading the configuration logs a warning about any other name. Watch-web applies `color` when it is an RGB value and shows other colors in gray.
+`icon` is a [Codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) name. The TUI and tmux draw the matching [Nerd Fonts](https://www.nerdfonts.com/) glyph, so the terminal needs a Nerd Font; watch-web draws the Codicons web font. Only the names listed in [`docs/config-schema.json`](../config-schema.json) can be drawn. Run `a doctor` to find any other configured name, with its setting path and value; such entries are treated as having no icon. Watch-web applies `color` when it is an RGB value and shows other colors in gray.
 
 In [`a agent watch-web`](watch-web.md), the command palette also finds a session by the `nav_label` of the work type effective for its repository. The accepted color formats are also defined in the schema.
 

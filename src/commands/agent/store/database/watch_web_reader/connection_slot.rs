@@ -135,7 +135,7 @@ mod tests {
     #[case::database_busy(database_busy_error(), 1)]
     #[case::database_locked(database_locked_error(), 1)]
     #[case::connection_failure(connection_failure_error(), 0)]
-    fn keeps_or_reopens_connection_for_the_error_kind(
+    fn clones_keep_or_reopen_the_shared_connection_for_the_error_kind(
         #[case] error: rusqlite::Error,
         #[case] expected_marker_count: i64,
     ) {
@@ -145,8 +145,9 @@ mod tests {
             Ok(())
         })
         .expect("test connection should be initialized");
+        let cloned_slot = slot.clone();
         let read_failed = slot.with::<()>(|_| Err(error.into())).is_err();
-        let marker_count = slot
+        let marker_count = cloned_slot
             .with(|connection| {
                 connection
                     .query_row(

@@ -161,7 +161,6 @@ fn finish_ended_session(
     side_effects: &SideEffects,
 ) {
     crate::shared::cleanup::withdraw_ended_session_cards(sessions_dir, session_id);
-    side_effects.remove_notification_group(session_id);
     side_effects.archive_tq_session(session_id);
     sync_session_tmux(session, sessions_dir, side_effects);
 }
@@ -434,7 +433,6 @@ mod tests {
     >;
     struct RecordingSideEffects {
         side_effects: SideEffects,
-        removed: RecordedIds,
         archived: RecordedIds,
         synced: RecordedSyncs,
     }
@@ -509,17 +507,14 @@ mod tests {
     }
 
     fn recording_side_effects() -> RecordingSideEffects {
-        let removed = Arc::new(Mutex::new(Vec::new()));
         let archived = Arc::new(Mutex::new(Vec::new()));
         let synced = Arc::new(Mutex::new(Vec::new()));
         let mut side_effects = SideEffects::none();
-        side_effects.removed_notification_groups = Some(removed.clone());
         side_effects.tq_archive = true;
         side_effects.tq_archive_calls = Some(archived.clone());
         side_effects.tmux_sync_calls = Some(synced.clone());
         RecordingSideEffects {
             side_effects,
-            removed,
             archived,
             synced,
         }
@@ -584,7 +579,6 @@ mod tests {
         let actual = (
             result.is_err(),
             updated.status,
-            sinks.removed.lock().expect("removed lock").clone(),
             sinks.archived.lock().expect("archive lock").clone(),
             sinks.synced.lock().expect("sync lock").clone(),
             crate::commands::agent::test_support::agent_card_state(temp_dir.path(), "thread-one")
@@ -595,7 +589,6 @@ mod tests {
             (
                 true,
                 SessionStatus::Ended,
-                vec!["thread-one".to_string()],
                 vec!["thread-one".to_string()],
                 vec![(
                     Some("%42".to_string()),
@@ -783,7 +776,6 @@ mod tests {
             .expect("session exists");
         let actual = (
             updated.status,
-            sinks.removed.lock().expect("removed lock").clone(),
             sinks.archived.lock().expect("archive lock").clone(),
             sinks.synced.lock().expect("sync lock").clone(),
             updated.archived_at,
@@ -809,7 +801,6 @@ mod tests {
             actual,
             (
                 expected_status,
-                finalized_ids.clone(),
                 finalized_ids,
                 expected_sync,
                 None,
@@ -916,7 +907,6 @@ mod tests {
             .expect("session exists");
         let actual = (
             updated.status,
-            sinks.removed.lock().expect("removed lock").clone(),
             sinks.archived.lock().expect("archive lock").clone(),
             sinks.synced.lock().expect("sync lock").clone(),
             crate::commands::agent::test_support::agent_card_state(temp_dir.path(), "thread-one")
@@ -932,7 +922,6 @@ mod tests {
             actual,
             (
                 expected_status,
-                finalized_ids.clone(),
                 finalized_ids,
                 vec![(
                     existing.tmux_info.map(|info| info.pane_id),
@@ -993,13 +982,11 @@ mod tests {
         assert_eq!(
             (
                 updated.status,
-                sinks.removed.lock().expect("removed lock").clone(),
                 sinks.archived.lock().expect("archive lock").clone(),
                 updated.web_uis,
             ),
             (
                 SessionStatus::Ended,
-                vec!["thread-one".to_string()],
                 vec!["thread-one".to_string()],
                 closing_session.web_uis,
             ),
@@ -1045,7 +1032,6 @@ mod tests {
                     .expect("load closed session ids"),
                 compacting_state(temp_dir.path(), "thread-one"),
                 retained_sessions,
-                sinks.removed.lock().expect("removed lock").clone(),
                 sinks.archived.lock().expect("archive lock").clone(),
                 sinks.synced.lock().expect("sync lock").clone(),
             ),
@@ -1059,7 +1045,6 @@ mod tests {
                     "thread-one".to_string(),
                     vec!["fixture-parent-session".to_string()],
                 )],
-                vec!["thread-one".to_string()],
                 vec!["thread-one".to_string()],
                 vec![(
                     Some("%42".to_string()),
@@ -1128,7 +1113,6 @@ mod tests {
                 result.map_err(|error| error.to_string()),
                 updated.status,
                 updated.sweep_signaled,
-                sinks.removed.lock().expect("removed lock").clone(),
                 sinks.archived.lock().expect("archive lock").clone(),
                 sinks.synced.lock().expect("sync lock").clone(),
             ),
@@ -1136,7 +1120,6 @@ mod tests {
                 Ok(expected_transition),
                 expected_status,
                 expected_sweep_signaled,
-                expected_ids.clone(),
                 expected_ids,
                 expected_syncs,
             ),
@@ -1186,11 +1169,11 @@ mod tests {
                 store::WatchWebReadStore::open(temp_dir.path())
                     .watch_web_until_done_waits()
                     .expect("until-done waits should load"),
-                store::watch_web_until_done_needs_action_from(
-                    temp_dir.path(),
-                    std::slice::from_ref(&already_ended.session_id),
-                )
-                .expect("needs-action state should load"),
+                store::WatchWebReadStore::open(temp_dir.path())
+                    .watch_web_until_done_needs_action(std::slice::from_ref(
+                        &already_ended.session_id,
+                    ))
+                    .expect("needs-action state should load"),
             ),
             (
                 Ok(true),
@@ -1243,11 +1226,10 @@ mod tests {
             (
                 result.map_err(|error| error.to_string()),
                 updated.status,
-                sinks.removed.lock().expect("removed lock").clone(),
                 sinks.archived.lock().expect("archive lock").clone(),
                 sinks.synced.lock().expect("sync lock").clone(),
             ),
-            (Ok(false), SessionStatus::Running, vec![], vec![], vec![]),
+            (Ok(false), SessionStatus::Running, vec![], vec![]),
         );
     }
 
@@ -1257,14 +1239,12 @@ mod tests {
         SessionStatus::Ended,
         true,
         vec!["thread-one".to_string()],
-        vec!["thread-one".to_string()],
         Some(SessionStatus::Ended),
     )]
     #[case::permission_request_pending(
         BTreeSet::from(["fixture-agent".to_string()]),
         SessionStatus::Running,
         false,
-        Vec::<String>::new(),
         Vec::<String>::new(),
         None,
     )]
@@ -1273,7 +1253,6 @@ mod tests {
         #[case] pending_permission_agent_ids: BTreeSet<String>,
         #[case] expected_status: SessionStatus,
         #[case] expected_ended: bool,
-        #[case] expected_removed: Vec<String>,
         #[case] expected_archived: Vec<String>,
         #[case] expected_sync_status: Option<SessionStatus>,
     ) {
@@ -1309,14 +1288,12 @@ mod tests {
             (
                 result.map_err(|error| error.to_string()),
                 updated.status,
-                sinks.removed.lock().expect("removed lock").clone(),
                 sinks.archived.lock().expect("archive lock").clone(),
                 sinks.synced.lock().expect("sync lock").clone(),
             ),
             (
                 Ok(expected_ended),
                 expected_status,
-                expected_removed,
                 expected_archived,
                 expected_synced,
             ),
@@ -1362,7 +1339,6 @@ mod tests {
                 compacting_after_failure,
                 after_retry.status,
                 compacting_state(temp_dir.path(), "thread-one"),
-                sinks.removed.lock().expect("removed lock").clone(),
                 sinks.archived.lock().expect("archive lock").clone(),
                 sinks.synced.lock().expect("sync lock").clone(),
             ),
@@ -1372,7 +1348,6 @@ mod tests {
                 Some(true),
                 SessionStatus::Ended,
                 Some(false),
-                vec!["thread-one".to_string()],
                 vec!["thread-one".to_string()],
                 vec![(
                     Some("%42".to_string()),

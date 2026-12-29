@@ -12,8 +12,11 @@ use super::{increment_revision, open_connection};
 mod completion;
 pub(crate) use completion::{
     finish_watch_web_until_done, set_watch_web_until_done_needs_action,
-    watch_web_latest_until_done_results, watch_web_until_done_needs_action,
     watch_web_until_done_results,
+};
+pub(super) use completion::{
+    watch_web_until_done_needs_action_from_connection,
+    watch_web_until_done_results_with_latest_only_from_connection,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -536,11 +539,9 @@ mod tests {
                     std::slice::from_ref(&session.session_id),
                 )
                 .expect("all results should load"),
-                watch_web_latest_until_done_results(
-                    saved_session_dir.path(),
-                    std::slice::from_ref(&session.session_id),
-                )
-                .expect("latest result should load"),
+                super::super::WatchWebReadStore::open(saved_session_dir.path())
+                    .watch_web_latest_until_done_results(std::slice::from_ref(&session.session_id,))
+                    .expect("latest result should load"),
             ),
             (
                 vec![
@@ -612,11 +613,9 @@ mod tests {
                     std::slice::from_ref(&session.session_id),
                 )
                 .expect("result should load"),
-                watch_web_until_done_needs_action(
-                    saved_session_dir.path(),
-                    std::slice::from_ref(&session.session_id),
-                )
-                .expect("needs-action state should load"),
+                super::super::WatchWebReadStore::open(saved_session_dir.path())
+                    .watch_web_until_done_needs_action(std::slice::from_ref(&session.session_id,))
+                    .expect("needs-action state should load"),
                 crate::commands::agent::store::watch_web_session_states_from(
                     saved_session_dir.path(),
                 )
@@ -680,11 +679,9 @@ mod tests {
                     std::slice::from_ref(&session.session_id),
                 )
                 .expect("results should load"),
-                watch_web_until_done_needs_action(
-                    saved_session_dir.path(),
-                    std::slice::from_ref(&session.session_id),
-                )
-                .expect("needs-action state should load"),
+                super::super::WatchWebReadStore::open(saved_session_dir.path())
+                    .watch_web_until_done_needs_action(std::slice::from_ref(&session.session_id,))
+                    .expect("needs-action state should load"),
                 crate::commands::agent::store::watch_web_session_states_from(
                     saved_session_dir.path(),
                 )

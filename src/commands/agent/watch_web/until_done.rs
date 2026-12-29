@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
@@ -21,31 +22,41 @@ use resolution::{continue_message, failure_reason, wait_resolution, with_request
 pub(super) const CONTINUE_MESSAGE: &str = "The blockers are done. Continue with the task.";
 
 trait WaitMetadataSource {
-    fn fresh_metadata<'a>(
+    fn fresh_metadata<'a, S>(
         &'a self,
-        sessions: &'a [Session],
-    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a;
+        sessions: &'a [S],
+    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a
+    where
+        S: Borrow<Session> + Sync + 'a;
 
-    fn metadata<'a>(
+    fn metadata<'a, S>(
         &'a self,
-        sessions: &'a [Session],
-    ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a;
+        sessions: &'a [S],
+    ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a
+    where
+        S: Borrow<Session> + Sync + 'a;
 
     fn pull_request_states(&self) -> Arc<Lookup>;
 }
 
 impl WaitMetadataSource for SessionEnrichmentCache {
-    fn fresh_metadata<'a>(
+    fn fresh_metadata<'a, S>(
         &'a self,
-        sessions: &'a [Session],
-    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a {
+        sessions: &'a [S],
+    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a
+    where
+        S: Borrow<Session> + Sync + 'a,
+    {
         self.task_metadata_with_fresh_blocker_task_ids(sessions)
     }
 
-    fn metadata<'a>(
+    fn metadata<'a, S>(
         &'a self,
-        sessions: &'a [Session],
-    ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a {
+        sessions: &'a [S],
+    ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a
+    where
+        S: Borrow<Session> + Sync + 'a,
+    {
         self.task_metadata(sessions)
     }
 
@@ -105,8 +116,8 @@ pub(super) async fn invalidate_blockers_for_tq_event(
 }
 
 pub(super) async fn handle_waits(
-    enrichment: &SessionEnrichmentCache,
     read_store: store::WatchWebReadStore,
+    enrichment: &SessionEnrichmentCache,
     session_store_events: broadcast::Receiver<()>,
     resume_pending: super::actions::PendingSessionResumes,
     runtime: std::sync::Arc<dyn super::actions::ActionRuntime>,
@@ -121,7 +132,7 @@ pub(super) async fn handle_waits(
     };
     handle_waits_from(
         &sessions_dir,
-        read_store,
+        &read_store,
         enrichment,
         session_store_events,
         resume_pending,
@@ -134,12 +145,10 @@ pub(super) async fn handle_waits(
 /// All saved waits, and the sessions among their waiters that can still be
 /// resumed.
 pub(super) async fn load_waits(
-    sessions_dir: &std::path::Path,
+    read_store: store::WatchWebReadStore,
 ) -> Option<(Vec<store::WatchWebUntilDoneWait>, Vec<Session>)> {
     match tokio::task::spawn_blocking({
-        let sessions_dir = sessions_dir.to_owned();
         move || -> Result<_> {
-            let read_store = store::WatchWebReadStore::open(&sessions_dir);
             let waits = read_store.watch_web_until_done_waits()?;
             let closed_session_ids = read_store.closed_session_ids()?;
             let waiting_sessions = waits
@@ -175,14 +184,14 @@ pub(super) async fn load_waits(
 
 async fn handle_waits_from(
     sessions_dir: &std::path::Path,
-    read_store: store::WatchWebReadStore,
+    read_store: &store::WatchWebReadStore,
     metadata_source: &impl WaitMetadataSource,
     session_store_events: broadcast::Receiver<()>,
     resume_pending: super::actions::PendingSessionResumes,
     runtime: std::sync::Arc<dyn super::actions::ActionRuntime>,
     session_action_locks: super::actions::SessionActionLocks,
 ) {
-    let Some((waits, waiting_sessions)) = load_waits(sessions_dir).await else {
+    let Some((waits, waiting_sessions)) = load_waits(read_store.clone()).await else {
         return;
     };
     if waiting_sessions.is_empty() {
@@ -220,12 +229,7 @@ async fn handle_waits_from(
         }
 
         if sibling_context.is_none() {
-            sibling_context = match load_sibling_context(
-                sessions_dir,
-                read_store.clone(),
-                metadata_source,
-            )
-            .await
+            sibling_context = match load_sibling_context(read_store.clone(), metadata_source).await
             {
                 Ok(context) => Some(context),
                 Err(error) => {
@@ -348,25 +352,18 @@ async fn handle_waits_from(
 }
 
 async fn load_sibling_context(
-    sessions_dir: &std::path::Path,
     read_store: store::WatchWebReadStore,
     metadata_source: &impl WaitMetadataSource,
 ) -> Result<(
-    Vec<Session>,
+    Vec<Arc<Session>>,
     Vec<store::WatchWebSessionState>,
     SessionTaskMetadata,
 )> {
     let (sessions, states) = tokio::task::spawn_blocking({
-        let sessions_dir = sessions_dir.to_owned();
         move || {
-            let sessions = read_store
-                .list_all_sessions()?
-                .iter()
-                .map(|session| session.as_ref().clone())
-                .collect::<Vec<_>>();
             Ok::<_, anyhow::Error>((
-                sessions,
-                store::watch_web_session_states_from(&sessions_dir)?,
+                read_store.list_all_sessions()?,
+                read_store.watch_web_session_states()?,
             ))
         }
     })
@@ -465,10 +462,11 @@ mod tests {
     }
 
     impl StaticMetadataSource {
-        fn metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
+        fn metadata<S: Borrow<Session>>(&self, sessions: &[S]) -> SessionTaskMetadata {
             let links = sessions
                 .iter()
                 .map(|session| {
+                    let session = <S as Borrow<Session>>::borrow(session);
                     (
                         session.session_id.clone(),
                         vec![SessionTask {
@@ -490,17 +488,20 @@ mod tests {
     }
 
     impl WaitMetadataSource for StaticMetadataSource {
-        async fn fresh_metadata(
-            &self,
-            sessions: &[Session],
-        ) -> (SessionTaskMetadata, HashSet<String>) {
+        async fn fresh_metadata<S>(&self, sessions: &[S]) -> (SessionTaskMetadata, HashSet<String>)
+        where
+            S: Borrow<Session> + Sync,
+        {
             (
                 self.metadata(sessions),
                 HashSet::from([self.task_id.clone()]),
             )
         }
 
-        async fn metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
+        async fn metadata<S>(&self, sessions: &[S]) -> SessionTaskMetadata
+        where
+            S: Borrow<Session> + Sync,
+        {
             self.metadata(sessions)
         }
 
@@ -733,9 +734,19 @@ mod tests {
         runtime: Arc<TestRuntime>,
         source: &StaticMetadataSource,
     ) {
+        let read_store = store::WatchWebReadStore::open(sessions_dir);
+        run_wait_handler_with_store(sessions_dir, &read_store, runtime, source).await;
+    }
+
+    async fn run_wait_handler_with_store(
+        sessions_dir: &Path,
+        read_store: &store::WatchWebReadStore,
+        runtime: Arc<TestRuntime>,
+        source: &StaticMetadataSource,
+    ) {
         handle_waits_from(
             sessions_dir,
-            store::WatchWebReadStore::open(sessions_dir),
+            read_store,
             source,
             runtime.store_events.subscribe(),
             super::super::actions::PendingSessionResumes::new(
@@ -794,6 +805,35 @@ mod tests {
         (runtime, metadata_source(blocker_state))
     }
 
+    #[tokio::test]
+    async fn load_waits_reuses_the_connection_after_sessions_dir_is_moved() {
+        let temp_dir = TempDir::new().expect("temporary directory should be created");
+        let sessions_dir = temp_dir.path().join("sessions");
+        std::fs::create_dir(&sessions_dir).expect("sessions directory should be created");
+        let session = session("sample-session", SessionStatus::Running, false);
+        let target = "https://github.com/sample/project/pull/3";
+        save_wait(&sessions_dir, &session, "sample-task", target);
+
+        let expected = (
+            vec![store::WatchWebUntilDoneWait {
+                session_id: session.session_id.clone(),
+                task_id: "sample-task".to_owned(),
+                targets: vec![target.to_owned()],
+                registered_at: Some(session.updated_at),
+            }],
+            vec![session],
+        );
+        let read_store = store::WatchWebReadStore::open(&sessions_dir);
+        let first = load_waits(read_store.clone()).await;
+
+        let moved_sessions_dir = temp_dir.path().join("moved-sessions");
+        std::fs::rename(&sessions_dir, &moved_sessions_dir)
+            .expect("sessions directory should move while its database is open");
+        let second = load_waits(read_store).await;
+
+        assert_eq!((first, second), (Some(expected.clone()), Some(expected)));
+    }
+
     fn normalize_result_time(
         result: Option<store::WatchWebUntilDoneResult>,
     ) -> Option<store::WatchWebUntilDoneResult> {
@@ -807,7 +847,8 @@ mod tests {
         sessions_dir: &Path,
         session_id: &str,
     ) -> Option<store::WatchWebUntilDoneResult> {
-        store::watch_web_latest_until_done_results_from(sessions_dir, &[session_id.to_owned()])
+        store::WatchWebReadStore::open(sessions_dir)
+            .watch_web_latest_until_done_results(&[session_id.to_owned()])
             .expect("until-done results should load")
             .into_iter()
             .next()
@@ -1140,9 +1181,22 @@ mod tests {
             false,
             false,
         );
+        let read_store = store::WatchWebReadStore::open(temp_sessions_dir.path());
 
-        run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
-        run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
+        run_wait_handler_with_store(
+            temp_sessions_dir.path(),
+            &read_store,
+            Arc::clone(&runtime),
+            &source,
+        )
+        .await;
+        run_wait_handler_with_store(
+            temp_sessions_dir.path(),
+            &read_store,
+            Arc::clone(&runtime),
+            &source,
+        )
+        .await;
 
         let actual = (
             normalize_result_time(latest_result(temp_sessions_dir.path(), "sample-session")),
@@ -1197,17 +1251,28 @@ mod tests {
             resume_fails,
             send_fails,
         );
+        let read_store = store::WatchWebReadStore::open(temp_sessions_dir.path());
 
-        run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
-        run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
+        run_wait_handler_with_store(
+            temp_sessions_dir.path(),
+            &read_store,
+            Arc::clone(&runtime),
+            &source,
+        )
+        .await;
+        run_wait_handler_with_store(
+            temp_sessions_dir.path(),
+            &read_store,
+            Arc::clone(&runtime),
+            &source,
+        )
+        .await;
 
         let actual = (
             normalize_result_time(latest_result(temp_sessions_dir.path(), "sample-session")),
-            store::watch_web_until_done_needs_action_from(
-                temp_sessions_dir.path(),
-                &["sample-session".to_owned()],
-            )
-            .expect("needs-action sessions should load"),
+            store::WatchWebReadStore::open(temp_sessions_dir.path())
+                .watch_web_until_done_needs_action(&["sample-session".to_owned()])
+                .expect("needs-action sessions should load"),
             store::WatchWebReadStore::open(temp_sessions_dir.path())
                 .watch_web_until_done_waits()
                 .expect("waits should load"),

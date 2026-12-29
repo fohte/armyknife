@@ -111,8 +111,7 @@ pub(crate) use until_done::{
     WatchWebUntilDoneWait, claim_watch_web_until_done_delivery_id, clear_watch_web_until_done_wait,
     finish_watch_web_until_done, lock_watch_web_until_done_delivery,
     lock_watch_web_until_done_task, mark_watch_web_until_done_delivery_sent,
-    set_watch_web_until_done_needs_action, watch_web_latest_until_done_results,
-    watch_web_until_done_delivery_sent_at, watch_web_until_done_needs_action,
+    set_watch_web_until_done_needs_action, watch_web_until_done_delivery_sent_at,
     watch_web_until_done_results, watch_web_until_done_wait_matches,
 };
 pub(crate) use watch_web_reader::{IncompleteAgentTodo, UnansweredProposalRow, WatchWebReadStore};
@@ -396,7 +395,19 @@ impl SessionLock {
         );
         self.ensure_transaction()?;
         write_session(&self.connection, session)?;
-        self.apply_pending_watch_web_compacting()?;
+        self.commit_pending_state(true)
+    }
+
+    pub(crate) fn commit_without_session_write(&self) -> Result<()> {
+        self.ensure_transaction()?;
+        self.commit_pending_state(false)
+    }
+
+    fn commit_pending_state(&self, session_row_written: bool) -> Result<()> {
+        let compacting_changed = self.apply_pending_watch_web_compacting()?;
+        if !session_row_written && compacting_changed {
+            bump_session_revision(&self.connection, &self.session_id)?;
+        }
         self.connection.execute_batch("COMMIT")?;
         self.transaction_active.set(false);
         Ok(())
@@ -459,15 +470,16 @@ impl SessionLock {
         Ok(())
     }
 
-    fn apply_pending_watch_web_compacting(&self) -> Result<()> {
+    fn apply_pending_watch_web_compacting(&self) -> Result<bool> {
         if let Some(is_compacting) = self.pending_compacting.take() {
             web_state::set_watch_web_compacting_in_transaction(
                 &self.connection,
                 &self.session_id,
                 is_compacting,
-            )?;
+            )
+        } else {
+            Ok(false)
         }
-        Ok(())
     }
 }
 

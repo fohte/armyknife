@@ -575,7 +575,7 @@ impl SessionSource for LiveSessionSource {
     }
 
     async fn until_done_state(&self, session_ids: &[String]) -> anyhow::Result<UntilDoneState> {
-        until_done::load_state(session_ids).await
+        until_done::load_state(self.store.clone(), session_ids).await
     }
 
     async fn fetch_pull_requests(

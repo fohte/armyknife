@@ -126,13 +126,6 @@ pub(crate) fn mark_watch_web_until_done_delivery_sent_from(
     )
 }
 
-pub(crate) fn watch_web_latest_until_done_results_from(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
-    database::watch_web_latest_until_done_results(sessions_dir, session_ids)
-}
-
 pub(crate) fn claim_watch_web_until_done_delivery_id_from(
     sessions_dir: &Path,
     session_id: &str,
@@ -148,13 +141,6 @@ pub(crate) fn watch_web_until_done_delivery_sent_at_from(
     message_id: &str,
 ) -> Result<Option<DateTime<Utc>>> {
     database::watch_web_until_done_delivery_sent_at(sessions_dir, session_id, message_id)
-}
-
-pub(crate) fn watch_web_until_done_needs_action_from(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<Vec<String>> {
-    database::watch_web_until_done_needs_action(sessions_dir, session_ids)
 }
 
 pub(crate) fn set_watch_web_until_done_needs_action_from(
@@ -204,9 +190,9 @@ pub(crate) fn is_session_closed_from(sessions_dir: &Path, session_id: &str) -> R
     database::is_session_closed(sessions_dir, session_id)
 }
 
-/// Threshold in seconds for sort stability.
+/// Threshold for treating nearby session updates as stable, in seconds.
 /// Sessions updated within this window are sorted by created_at instead,
-/// preventing rapid reordering during concurrent agent execution.
+/// and tool hooks may skip writes that only advance `updated_at` until it expires.
 pub(crate) const SORT_STABILITY_THRESHOLD_SECS: i64 = 30;
 
 /// Minimum retention period for ended sessions before garbage collection.

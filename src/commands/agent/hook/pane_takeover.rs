@@ -190,7 +190,7 @@ mod tests {
         "%42",
         Some("old"),
         "new",
-        (SessionStatus::Ended, vec!["old".to_string()], Vec::<String>::new()),
+        (SessionStatus::Ended, vec!["old".to_string()]),
         true,
     )]
     #[case::stopped_codex_owner_is_ended(
@@ -198,7 +198,7 @@ mod tests {
         "%42",
         Some("old"),
         "new",
-        (SessionStatus::Ended, vec!["old".to_string()], vec!["old".to_string()]),
+        (SessionStatus::Ended, vec!["old".to_string()]),
         true,
     )]
     #[case::running_codex_owner_is_ended(
@@ -206,7 +206,7 @@ mod tests {
         "%42",
         Some("old"),
         "new",
-        (SessionStatus::Ended, vec!["old".to_string()], vec!["old".to_string()]),
+        (SessionStatus::Ended, vec!["old".to_string()]),
         true,
     )]
     #[case::running_claude_owner_is_kept(
@@ -214,7 +214,7 @@ mod tests {
         "%42",
         Some("old"),
         "new",
-        (SessionStatus::Running, Vec::<String>::new(), Vec::<String>::new()),
+        (SessionStatus::Running, Vec::<String>::new()),
         false,
     )]
     #[case::rebinding_the_same_session_keeps_it(
@@ -222,7 +222,7 @@ mod tests {
         "%42",
         Some("old"),
         "old",
-        (SessionStatus::Paused, Vec::<String>::new(), Vec::<String>::new()),
+        (SessionStatus::Paused, Vec::<String>::new()),
         false,
     )]
     // A restarted tmux server hands out recorded pane IDs again, with no option set.
@@ -231,7 +231,7 @@ mod tests {
         "%42",
         None,
         "new",
-        (SessionStatus::Paused, Vec::<String>::new(), Vec::<String>::new()),
+        (SessionStatus::Paused, Vec::<String>::new()),
         false,
     )]
     #[case::unbound_pane_keeps_a_stale_codex_record(
@@ -239,7 +239,7 @@ mod tests {
         "%42",
         None,
         "new",
-        (SessionStatus::Stopped, Vec::<String>::new(), Vec::<String>::new()),
+        (SessionStatus::Stopped, Vec::<String>::new()),
         false,
     )]
     #[case::another_owner_keeps_a_stale_record(
@@ -247,7 +247,7 @@ mod tests {
         "%42",
         Some("other"),
         "new",
-        (SessionStatus::Stopped, Vec::<String>::new(), Vec::<String>::new()),
+        (SessionStatus::Stopped, Vec::<String>::new()),
         false,
     )]
     #[case::session_resumed_in_another_pane_is_kept(
@@ -255,7 +255,7 @@ mod tests {
         "%99",
         Some("old"),
         "new",
-        (SessionStatus::Paused, Vec::<String>::new(), Vec::<String>::new()),
+        (SessionStatus::Paused, Vec::<String>::new()),
         false,
     )]
     fn bind_session_to_pane_cases(
@@ -264,7 +264,7 @@ mod tests {
         #[case] recorded_pane: &str,
         #[case] pane_option: Option<&str>,
         #[case] new_session_id: &str,
-        #[case] expected: (SessionStatus, Vec<String>, Vec<String>),
+        #[case] expected: (SessionStatus, Vec<String>),
         #[case] expected_cards_withdrawn: bool,
     ) {
         let TqArchiveContext {
@@ -277,8 +277,6 @@ mod tests {
         (session.engine, session.status) = engine_status;
         store::save_session_to(temp_dir.path(), &session).expect("save");
         session_end_cards.add_to(temp_dir.path(), "old");
-        let removed = Arc::new(Mutex::new(Vec::<String>::new()));
-        side_effects.removed_notification_groups = Some(removed.clone());
         let option = Arc::new(Mutex::new(pane_option.map(str::to_string)));
         side_effects.pane_binding = Some(Arc::new(FakePane(option.clone())));
 
@@ -291,7 +289,6 @@ mod tests {
             option.lock().expect("pane option lock").clone(),
             reloaded.status,
             archived_calls.lock().expect("lock").clone(),
-            removed.lock().expect("lock").clone(),
             crate::commands::agent::test_support::agent_card_state(temp_dir.path(), "old")
                 .expect("cards should load"),
         );
@@ -301,7 +298,6 @@ mod tests {
                 Some(new_session_id.to_string()),
                 expected.0,
                 expected.1,
-                expected.2,
                 expected_session_end_card_state(expected_cards_withdrawn),
             ),
         );
@@ -321,8 +317,6 @@ mod tests {
         session.status = SessionStatus::Stopped;
         session.archived_at = Some(archived_at);
         store::save_session_to(temp_dir.path(), &session).expect("save");
-        let removed = Arc::new(Mutex::new(Vec::<String>::new()));
-        side_effects.removed_notification_groups = Some(removed.clone());
         side_effects.pane_binding = Some(Arc::new(FakePane(Arc::new(Mutex::new(Some(
             "archived-codex".to_string(),
         ))))));
@@ -337,12 +331,10 @@ mod tests {
                 reloaded.status,
                 reloaded.archived_at,
                 archived_calls.lock().expect("lock").clone(),
-                removed.lock().expect("lock").clone(),
             ),
             (
                 SessionStatus::Stopped,
                 Some(archived_at),
-                Vec::<String>::new(),
                 Vec::<String>::new(),
             ),
         );
