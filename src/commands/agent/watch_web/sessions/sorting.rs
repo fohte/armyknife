@@ -24,11 +24,9 @@ pub(super) fn sort_session_views(sessions: &mut [SessionView]) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::SessionActivityStatus;
+    use super::super::session_view;
     use super::*;
-    use crate::commands::agent::types::Engine;
     use crate::commands::agent::watch_web::sessions::category::SessionCategory;
-    use chrono::TimeZone;
     use rstest::rstest;
 
     fn row(
@@ -37,85 +35,7 @@ mod tests {
         task: Option<(Option<i32>, Option<usize>, u32)>,
         updated_at: i64,
     ) -> SessionView {
-        let task = task.map(|(priority, priority_order, number)| TqTaskView {
-            id: format!("task-{number}"),
-            number,
-            title: id.to_string(),
-            priority,
-            is_closed: false,
-            updated_at: None,
-            priority_order,
-        });
-        SessionView {
-            is_archived: false,
-            is_closed: false,
-            is_sweep_signaled: false,
-            last_reply_line: None,
-            row: super::super::SessionRowView {
-                id: id.to_string(),
-                engine: Engine::Claude,
-                work_type: None,
-                work_type_nav_label: None,
-                work_type_display: None,
-                category,
-                kind: None,
-                title: id.to_string(),
-                preview: None,
-                read_at: None,
-                elapsed_seconds: 0,
-                task: task.clone(),
-                repo: String::new(),
-                vibe_mode: crate::commands::agent::vibe::VibeState::RepoDisabled,
-            },
-            is_paused: false,
-            is_ended: None,
-            activity_status: if category == SessionCategory::InProgress {
-                SessionActivityStatus::Working
-            } else {
-                SessionActivityStatus::Stopped
-            },
-            waiting_reason: None,
-            waiting_for_background_tasks: false,
-            running_task_counts: None,
-            category_when_not_later: category,
-            updated_at: chrono::Utc.timestamp_opt(updated_at, 0).unwrap(),
-            unread: false,
-            tasks: task.into_iter().collect(),
-            branch: None,
-            worktree_path: None,
-            can_open_in_terminal: false,
-            project: "Unsorted".to_string(),
-            parent: None,
-            has_session_tree: false,
-            ancestor_session_ids: Vec::new(),
-            launch_id: None,
-            pull_request: None,
-            pull_requests: Vec::new(),
-            blockers: Vec::new(),
-            waiting_for_blocker_count: None,
-            crit_url: None,
-            is_waiting_for_crit_review: false,
-            web_uis: Vec::new(),
-            later_until: None,
-            agent_wait: None,
-            until_done_needs_action: false,
-            until_done: super::super::until_done::SessionUntilDoneView::new(
-                None,
-                &std::collections::HashMap::new(),
-                None,
-            ),
-            is_today: false,
-            compacting_started_at: None,
-            compaction_estimate_seconds: None,
-            restart_when_idle: false,
-            todo_later_count: 0,
-            todo_later_title: None,
-            pending_card_revision: None,
-            review_document_ids: Vec::new(),
-            waiting_items: Vec::new(),
-            unlisted_waiting_items: Vec::new(),
-            rev: 0,
-        }
+        session_view(id, id, category, task, updated_at, 0)
     }
 
     #[rstest]

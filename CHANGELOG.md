@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1316](https://github.com/fohte/armyknife/compare/v0.1.1315...v0.1.1316) (2026-12-29)
+
+
+### Performance Improvements
+
+* **agent/watch-web:** reuse session response data ([#3406](https://github.com/fohte/armyknife/issues/3406)) ([c130a04](https://github.com/fohte/armyknife/commit/c130a042daf9dbb4c2a11b2f94c26ec81c447e27))
+
+## [0.1.1315](https://github.com/fohte/armyknife/compare/v0.1.1314...v0.1.1315) (2026-12-29)
+
+
+### Performance Improvements
+
+* **watch-web:** skip unchanged session reloads ([#3404](https://github.com/fohte/armyknife/issues/3404)) ([b751ba7](https://github.com/fohte/armyknife/commit/b751ba79d28d8adbd6a9e25803281a1708c177f4))
+
 ## [0.1.1314](https://github.com/fohte/armyknife/compare/v0.1.1313...v0.1.1314) (2026-12-29)
 
 
