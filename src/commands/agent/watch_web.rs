@@ -197,18 +197,13 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
 ) {
     let runtime = actions::live_until_done_runtime();
     let (approval_wakeup, approval_wakeups) = mpsc::channel(1);
-    match store::sessions_dir() {
-        Ok(_) => {
-            tokio::spawn(approvals::run_poller(
-                read_store.clone(),
-                cache.clone(),
-                approval_wakeup,
-                session_store_events.resubscribe(),
-                shutdown.clone(),
-            ));
-        }
-        Err(error) => tracing::warn!(%error, "failed to locate sessions for approval waits"),
-    }
+    tokio::spawn(approvals::run_poller(
+        read_store.clone(),
+        cache.clone(),
+        approval_wakeup,
+        session_store_events.resubscribe(),
+        shutdown.clone(),
+    ));
     forward_tq_events_with_handler(
         events,
         approval_wakeups,
