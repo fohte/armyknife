@@ -29,6 +29,15 @@ mod tests {
     use crate::commands::agent::watch_web::sessions::category::SessionCategory;
     use rstest::rstest;
 
+    fn row(
+        id: &str,
+        category: SessionCategory,
+        task: Option<(Option<i32>, Option<usize>, u32)>,
+        updated_at: i64,
+    ) -> SessionView {
+        session_view(id, id, category, task, updated_at, 0)
+    }
+
     #[rstest]
     #[case::lower_priority_first(Some((Some(1), Some(0), 1)), Some((Some(0), Some(1), 2)), std::cmp::Ordering::Less)]
     #[case::unset_priority_before_deferred(Some((None, Some(2), 1)), Some((Some(-1), Some(3), 2)), std::cmp::Ordering::Less)]
@@ -58,140 +67,42 @@ mod tests {
     #[rstest]
     #[case::category_then_priority(
         vec![
-            session_view(
-                "done",
-                "done",
-                SessionCategory::Done,
-                Some((Some(0), Some(0), 1)),
-                1,
-                0,
-            ),
-            session_view(
-                "working",
-                "working",
-                SessionCategory::InProgress,
-                Some((Some(0), Some(0), 2)),
-                1,
-                0,
-            ),
-            session_view(
-                "waiting",
-                "waiting",
-                SessionCategory::Waiting,
-                Some((Some(0), Some(0), 3)),
-                1,
-                0,
-            ),
-            session_view(
-                "later",
-                "later",
-                SessionCategory::Later,
-                Some((Some(0), Some(0), 4)),
-                1,
-                0,
-            ),
-            session_view(
-                "needs_low",
-                "needs_low",
-                SessionCategory::NeedsAction,
-                Some((Some(2), Some(1), 3)),
-                1,
-                0,
-            ),
-            session_view(
-                "needs_high",
-                "needs_high",
-                SessionCategory::NeedsAction,
-                Some((Some(1), Some(0), 4)),
-                1,
-                0,
-            ),
-            session_view(
-                "needs_without_task",
-                "needs_without_task",
-                SessionCategory::NeedsAction,
-                None,
-                0,
-                0,
-            ),
+            row("done", SessionCategory::Done, Some((Some(0), Some(0), 1)), 1),
+            row("working", SessionCategory::InProgress, Some((Some(0), Some(0), 2)), 1),
+            row("waiting", SessionCategory::Waiting, Some((Some(0), Some(0), 3)), 1),
+            row("later", SessionCategory::Later, Some((Some(0), Some(0), 4)), 1),
+            row("needs_low", SessionCategory::NeedsAction, Some((Some(2), Some(1), 3)), 1),
+            row("needs_high", SessionCategory::NeedsAction, Some((Some(1), Some(0), 4)), 1),
+            row("needs_without_task", SessionCategory::NeedsAction, None, 0),
         ],
         vec!["needs_high", "needs_low", "needs_without_task", "later", "waiting", "working", "done"]
     )]
     #[case::unset_priority_between_regular_and_deferred(
         vec![
-            session_view(
-                "deferred",
-                "deferred",
-                SessionCategory::NeedsAction,
-                Some((Some(-1), Some(4), 2)),
-                1,
-                0,
-            ),
-            session_view(
-                "inbox",
-                "inbox",
-                SessionCategory::NeedsAction,
-                Some((None, Some(3), 1)),
-                1,
-                0,
-            ),
-            session_view(
-                "regular",
-                "regular",
-                SessionCategory::NeedsAction,
-                Some((Some(0), Some(2), 3)),
-                1,
-                0,
-            ),
+            row("deferred", SessionCategory::NeedsAction, Some((Some(-1), Some(4), 2)), 1),
+            row("inbox", SessionCategory::NeedsAction, Some((None, Some(3), 1)), 1),
+            row("regular", SessionCategory::NeedsAction, Some((Some(0), Some(2), 3)), 1),
         ],
         vec!["regular", "inbox", "deferred"]
     )]
     #[case::newest_same_priority_first(
         vec![
-            session_view(
-                "newer",
-                "newer",
-                SessionCategory::NeedsAction,
-                Some((Some(1), Some(0), 1)),
-                20,
-                0,
-            ),
-            session_view(
-                "older",
-                "older",
-                SessionCategory::NeedsAction,
-                Some((Some(1), Some(0), 2)),
-                10,
-                0,
-            ),
+            row("newer", SessionCategory::NeedsAction, Some((Some(1), Some(0), 1)), 20),
+            row("older", SessionCategory::NeedsAction, Some((Some(1), Some(0), 2)), 10),
         ],
         vec!["newer", "older"]
     )]
     #[case::newest_without_task_first(
         vec![
-            session_view("newer", "newer", SessionCategory::NeedsAction, None, 20, 0),
-            session_view("older", "older", SessionCategory::NeedsAction, None, 10, 0),
+            row("newer", SessionCategory::NeedsAction, None, 20),
+            row("older", SessionCategory::NeedsAction, None, 10),
         ],
         vec!["newer", "older"]
     )]
     #[case::id_breaks_equal_timestamps(
         vec![
-            session_view(
-                "session_b",
-                "session_b",
-                SessionCategory::NeedsAction,
-                Some((Some(1), Some(0), 1)),
-                20,
-                0,
-            ),
-            session_view(
-                "session_a",
-                "session_a",
-                SessionCategory::NeedsAction,
-                Some((Some(1), Some(0), 2)),
-                20,
-                0,
-            ),
+            row("session_b", SessionCategory::NeedsAction, Some((Some(1), Some(0), 1)), 20),
+            row("session_a", SessionCategory::NeedsAction, Some((Some(1), Some(0), 2)), 20),
         ],
         vec!["session_a", "session_b"]
     )]

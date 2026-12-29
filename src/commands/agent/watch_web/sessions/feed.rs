@@ -132,6 +132,17 @@ mod tests {
     use super::super::session_view;
     use super::*;
 
+    fn feed_view(id: &str, title: &str, elapsed_seconds: u64) -> SessionView {
+        session_view(
+            id,
+            title,
+            SessionCategory::InProgress,
+            None,
+            1_000,
+            elapsed_seconds,
+        )
+    }
+
     #[test]
     fn session_feed_reuses_unchanged_views_and_replaces_changed_ones() {
         let cache = Mutex::new(SessionSnapshotCache::default());
@@ -141,22 +152,8 @@ mod tests {
             SessionsResponse {
                 revision: 1,
                 sessions: vec![
-                    session_view(
-                        "session-a",
-                        "Stable session",
-                        SessionCategory::InProgress,
-                        None,
-                        1_000,
-                        10,
-                    ),
-                    session_view(
-                        "session-b",
-                        "Original title",
-                        SessionCategory::InProgress,
-                        None,
-                        1_000,
-                        10,
-                    ),
+                    feed_view("session-a", "Stable session", 10),
+                    feed_view("session-b", "Original title", 10),
                 ],
             },
         )
@@ -174,22 +171,8 @@ mod tests {
             SessionsResponse {
                 revision: 2,
                 sessions: vec![
-                    session_view(
-                        "session-a",
-                        "Stable session",
-                        SessionCategory::InProgress,
-                        None,
-                        1_000,
-                        11,
-                    ),
-                    session_view(
-                        "session-b",
-                        "Updated title",
-                        SessionCategory::InProgress,
-                        None,
-                        1_000,
-                        11,
-                    ),
+                    feed_view("session-a", "Stable session", 11),
+                    feed_view("session-b", "Updated title", 11),
                 ],
             },
         )
@@ -207,22 +190,8 @@ mod tests {
             SessionsResponse {
                 revision: 3,
                 sessions: vec![
-                    session_view(
-                        "session-a",
-                        "Stable session",
-                        SessionCategory::InProgress,
-                        None,
-                        1_000,
-                        12,
-                    ),
-                    session_view(
-                        "session-b",
-                        "Updated title",
-                        SessionCategory::InProgress,
-                        None,
-                        1_000,
-                        12,
-                    ),
+                    feed_view("session-a", "Stable session", 12),
+                    feed_view("session-b", "Updated title", 12),
                 ],
             },
         )
@@ -258,42 +227,21 @@ mod tests {
             None,
             SessionsResponse {
                 revision: 1,
-                sessions: vec![session_view(
-                    "session-a",
-                    "Stable session",
-                    SessionCategory::InProgress,
-                    None,
-                    1_000,
-                    10,
-                )],
+                sessions: vec![feed_view("session-a", "Stable session", 10)],
             },
         )
         .unwrap();
         let SessionsFeedResponse::Full { token, .. } = full else {
             panic!("the initial request should return a full response");
         };
-        let new_session = session_view(
-            "session-b",
-            "New session",
-            SessionCategory::InProgress,
-            None,
-            1_000,
-            11,
-        );
+        let new_session = feed_view("session-b", "New session", 11);
         let delta = session_feed_response(
             &cache,
             Some(&token),
             SessionsResponse {
                 revision: 2,
                 sessions: vec![
-                    session_view(
-                        "session-a",
-                        "Stable session",
-                        SessionCategory::InProgress,
-                        None,
-                        1_000,
-                        11,
-                    ),
+                    feed_view("session-a", "Stable session", 11),
                     new_session.clone(),
                 ],
             },

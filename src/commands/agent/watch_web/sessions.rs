@@ -4526,21 +4526,30 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("token");
+        let mut fifth_without_token = fifth;
+        fifth_without_token.as_object_mut().unwrap().remove("token");
         let mut expired_without_token = expired;
         expired_without_token
             .as_object_mut()
             .unwrap()
             .remove("token");
+        let session_order = initial_without_token["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|session| session["id"].clone())
+            .collect::<Vec<_>>();
 
         assert_eq!(
+            (fifth_without_token, expired_without_token,),
             (
-                fifth["mode"].clone(),
-                expired_without_token["mode"].clone(),
-                expired_without_token,
-            ),
-            (
-                serde_json::json!("delta"),
-                serde_json::json!("full"),
+                serde_json::json!({
+                    "mode": "delta",
+                    "revision": initial_without_token["revision"].clone(),
+                    "updatedSessions": [],
+                    "removedSessionIds": [],
+                    "sessionOrder": session_order,
+                }),
                 initial_without_token,
             ),
         );
