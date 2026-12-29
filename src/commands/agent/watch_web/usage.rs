@@ -261,9 +261,11 @@ async fn debounce_store_events(
         // Store events are coalesced by a one-shot deadline; subscriber changes can wake the select.
         // ast-grep-ignore: no-polling-timer
         tokio::select! {
-            () = time::sleep(USAGE_REFRESH_DEBOUNCE) => return *subscribers.borrow() > 0,
+            () = time::sleep(USAGE_REFRESH_DEBOUNCE) => {
+                return *watch::Receiver::<usize>::borrow(subscribers) > 0;
+            }
             changed = subscribers.changed() => {
-                if changed.is_err() || *subscribers.borrow() == 0 {
+                if changed.is_err() || *watch::Receiver::<usize>::borrow(subscribers) == 0 {
                     return false;
                 }
             }
@@ -288,9 +290,11 @@ async fn wait_for_refresh_interval(
         // A one-shot deadline enforces refresh spacing while store and subscriber changes wake the select.
         // ast-grep-ignore: no-polling-timer
         tokio::select! {
-            () = time::sleep_until(deadline) => return *subscribers.borrow() > 0,
+            () = time::sleep_until(deadline) => {
+                return *watch::Receiver::<usize>::borrow(subscribers) > 0;
+            }
             changed = subscribers.changed() => {
-                if changed.is_err() || *subscribers.borrow() == 0 {
+                if changed.is_err() || *watch::Receiver::<usize>::borrow(subscribers) == 0 {
                     return false;
                 }
             }
@@ -314,7 +318,9 @@ async fn refresh_usage<S: UsageSource>(
         tracing::warn!(%error, "failed to load agent usage");
         format!("{error:#}")
     });
-    if *subscribers.borrow() == 0 || updates.borrow().as_ref() == Some(&snapshot) {
+    if *watch::Receiver::<usize>::borrow(subscribers) == 0
+        || watch::Sender::<Option<UsageSnapshot>>::borrow(updates).as_ref() == Some(&snapshot)
+    {
         return;
     }
     updates.send_replace(Some(snapshot));
@@ -446,8 +452,12 @@ fn usage_response<S: Borrow<Session>>(
 ) -> UsageResponse {
     let transcript_paths = sessions
         .iter()
-        .filter(|session| session.borrow().engine == Engine::Codex)
-        .filter_map(|session| session.borrow().transcript_path.clone())
+        .filter(|session| <S as Borrow<Session>>::borrow(*session).engine == Engine::Codex)
+        .filter_map(|session| {
+            <S as Borrow<Session>>::borrow(session)
+                .transcript_path
+                .clone()
+        })
         .collect::<HashSet<_>>();
     transcript_cache.retain(&transcript_paths);
 
@@ -467,7 +477,7 @@ fn usage_response<S: Borrow<Session>>(
     }
 
     for session in sessions {
-        let session = session.borrow();
+        let session = <S as Borrow<Session>>::borrow(&session);
         let usage = match session.engine {
             Engine::Claude => usage_by_session.remove(&session.session_id),
             Engine::Codex => session.transcript_path.as_deref().and_then(|path| {
@@ -856,7 +866,7 @@ mod tests {
 
         assert_eq!(
             usage_response(
-                Vec::new(),
+                Vec::<Session>::new(),
                 Vec::new(),
                 Vec::new(),
                 &mut codex::TranscriptCache::default(),

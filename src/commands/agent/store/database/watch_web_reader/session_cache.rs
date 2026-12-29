@@ -13,7 +13,6 @@ pub(super) struct SessionListCache {
     connection_generation: Option<u64>,
     session_ids: Vec<String>,
     entries: HashMap<String, CachedSession>,
-    failed_decode_revisions: HashMap<String, i64>,
 }
 
 #[derive(Clone)]
@@ -63,14 +62,6 @@ impl SessionListCache {
             .into_iter()
             .map(|(session_id, data, row_revision)| (session_id, (data, row_revision)))
             .collect::<HashMap<_, _>>();
-        let current_revisions_by_id = current_revisions
-            .iter()
-            .map(|(session_id, row_revision)| (session_id.as_str(), *row_revision))
-            .collect::<HashMap<_, _>>();
-        let mut next_failed_decode_revisions = self.failed_decode_revisions.clone();
-        next_failed_decode_revisions.retain(|session_id, failed_revision| {
-            current_revisions_by_id.get(session_id.as_str()) == Some(&*failed_revision)
-        });
         let mut next_entries = HashMap::with_capacity(current_revisions.len());
         let session_ids = current_revisions
             .iter()
@@ -83,22 +74,7 @@ impl SessionListCache {
                     *read_revision == row_revision,
                     "session row revision changed inside a read transaction"
                 );
-                let session = if next_failed_decode_revisions.get(&session_id)
-                    == Some(&row_revision)
-                {
-                    None
-                } else {
-                    match decode_session(&session_id, data) {
-                        Some(session) => {
-                            next_failed_decode_revisions.remove(&session_id);
-                            Some(Arc::new(session))
-                        }
-                        None => {
-                            next_failed_decode_revisions.insert(session_id.clone(), row_revision);
-                            None
-                        }
-                    }
-                };
+                let session = decode_session(&session_id, data).map(Arc::new);
                 CachedSession {
                     revision: row_revision,
                     session,
@@ -122,7 +98,6 @@ impl SessionListCache {
         self.connection_generation = Some(connection_generation);
         self.session_ids = session_ids;
         self.entries = next_entries;
-        self.failed_decode_revisions = next_failed_decode_revisions;
         Ok(self.visible_sessions())
     }
 

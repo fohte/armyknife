@@ -6,7 +6,7 @@ use chrono::DateTime;
 use super::blockers::{
     BlockerAddition, is_until_done_target, load_primary_task_id, targets_contain_task,
 };
-use super::{LaterError, SessionStateStore, load_session};
+use super::{LaterError, SessionState, SessionStateStore, load_session};
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 use crate::commands::agent::watch_web::actions::later_until_done;
@@ -21,7 +21,7 @@ pub(super) enum QuestionStopDisposition {
 }
 
 pub(super) async fn set_later(
-    state: &SessionStateStore,
+    state: &SessionState,
     session: Session,
     id: &str,
     request_targets: &[String],

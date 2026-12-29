@@ -231,8 +231,6 @@ async fn process_restart_all(
         Ok((by_id, current_session_ids))
     })
     .await?;
-    let sessions_dir =
-        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
     let mut requested = Vec::new();

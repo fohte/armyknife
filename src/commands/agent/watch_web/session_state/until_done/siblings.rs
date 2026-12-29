@@ -10,18 +10,15 @@ use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, SessionStatus};
 use crate::commands::agent::watch_web::actions::later_until_done;
 use crate::commands::agent::watch_web::session_state::{
-    LaterError, SessionStateStore, load_session,
+    LaterError, SessionState, SessionStateStore, load_session,
 };
 
 pub(super) async fn active_sibling_session_ids(
-    state: &SessionStateStore,
+    state: &SessionState,
     task_id: &str,
     selected_session_id: &str,
 ) -> Result<Vec<String>, LaterError> {
-    let Some(read_store) = state.read_store.clone() else {
-        tracing::error!("watch-web session state is missing its shared session reader");
-        return Err(LaterError::new(StatusCode::INTERNAL_SERVER_ERROR));
-    };
+    let read_store = state.read_store.clone();
     let (sessions, states, closed_session_ids) = tokio::task::spawn_blocking(move || {
         Ok::<_, anyhow::Error>((
             read_store.list_all_sessions()?,

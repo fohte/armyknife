@@ -201,7 +201,7 @@ where
     let relevant_ids = sessions
         .iter()
         .flat_map(|session| {
-            let session = session.borrow();
+            let session = <S as Borrow<Session>>::borrow(session);
             std::iter::once(session.session_id.clone())
                 .chain(session.ancestor_session_ids.iter().cloned())
         })
@@ -210,9 +210,11 @@ where
 
     all_sessions
         .iter()
-        .filter(|session| relevant_ids.contains(&session.borrow().session_id))
+        .filter(|session| {
+            relevant_ids.contains(&<S as Borrow<Session>>::borrow(*session).session_id)
+        })
         .map(|session| {
-            let session = session.borrow();
+            let session = <S as Borrow<Session>>::borrow(session);
             let repo = repo_by_cwd
                 .entry(session.cwd.clone())
                 .or_insert_with(|| repo_cache.resolve(&session.cwd, || resolve_repo(&session.cwd)))

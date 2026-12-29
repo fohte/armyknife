@@ -354,6 +354,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::WatchWebReadStore;
+    use super::session_cache::SessionListCache;
     use crate::commands::agent::store::database;
     use crate::commands::agent::store::{record_usage_from, save_session_to};
     use crate::commands::agent::types::{Engine, Session};
@@ -755,8 +756,8 @@ mod tests {
         database::open_connection(&sessions_dir_path)
             .expect("session database should open")
             .execute(
-                "UPDATE sessions SET data = ?1 WHERE session_id = ?2",
-                rusqlite::params!["not-json", ended.session_id],
+                "UPDATE sessions SET data = X'00' WHERE session_id = ?1",
+                [ended.session_id.as_str()],
             )
             .expect("unchanged session data should become undecodable");
         stopped.last_message = Some("changed fixture message".to_owned());
@@ -842,5 +843,50 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(actual, vec![updated]);
+    }
+
+    #[rstest]
+    fn reloads_an_undecodable_session_after_the_connection_generation_changes(
+        sessions_dir: TempDir,
+    ) {
+        let sessions_dir_path = sessions_dir.path().join("sessions");
+        let initial = session(
+            "fixture-session-maple",
+            "stopped",
+            "2026-01-03T00:00:00Z",
+            false,
+            None,
+        );
+        save(&sessions_dir_path, &initial);
+        let connection =
+            database::open_connection(&sessions_dir_path).expect("session database should open");
+        connection
+            .execute(
+                "UPDATE sessions SET data = ?1 WHERE session_id = ?2",
+                rusqlite::params!["not-json", initial.session_id],
+            )
+            .expect("session data should become undecodable without a revision update");
+        let mut cache = SessionListCache::default();
+        let initially_visible = cache
+            .list_all_sessions(&connection, 1)
+            .expect("undecodable session should be excluded");
+        assert_eq!(initially_visible, Vec::<Arc<Session>>::new());
+
+        let data = database::serialize_session(&initial).expect("session should serialize");
+        connection
+            .execute(
+                "UPDATE sessions SET data = ?1 WHERE session_id = ?2",
+                rusqlite::params![data, initial.session_id],
+            )
+            .expect("session data should be repaired without a revision update");
+
+        let actual = cache
+            .list_all_sessions(&connection, 2)
+            .expect("connection generation change should reload all sessions")
+            .into_iter()
+            .map(|session| session.as_ref().clone())
+            .collect::<Vec<_>>();
+
+        assert_eq!(actual, vec![initial]);
     }
 }

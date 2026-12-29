@@ -129,7 +129,7 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::include_pending_status_in;
+    use super::include_pending_status_in_with_cleanup;
     use crate::commands::agent::types::{DisplayStatus, Session, SessionStatus};
     use crate::shared::hex;
 
