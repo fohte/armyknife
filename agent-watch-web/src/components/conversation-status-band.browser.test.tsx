@@ -132,6 +132,7 @@ it.each([
     onTestFinished(() => page.viewport(innerWidth, innerHeight))
     await page.viewport(width, 844)
     container.style.width = `${String(width)}px`
+    container.style.setProperty('--font-mono', 'monospace')
     root = createRoot(container)
     act(() => {
       root?.render(
