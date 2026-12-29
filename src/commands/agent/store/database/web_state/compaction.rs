@@ -6,7 +6,7 @@ use super::parse_timestamp;
 const RECENT_COMPACTIONS: i64 = 20;
 const MIN_RECORDED_DURATION_SECONDS: i64 = 5;
 
-pub(super) fn start_watch_web_compaction_in_transaction(
+pub(in crate::commands::agent::store::database) fn start_watch_web_compaction_in_transaction(
     connection: &Connection,
     session_id: &str,
     started_at: DateTime<Utc>,
@@ -32,7 +32,7 @@ pub(super) fn start_watch_web_compaction_in_transaction(
     Ok(true)
 }
 
-pub(super) fn complete_watch_web_compaction_in_transaction(
+pub(in crate::commands::agent::store::database) fn complete_watch_web_compaction_in_transaction(
     connection: &Connection,
     session_id: &str,
     completed_at: DateTime<Utc>,
@@ -74,7 +74,7 @@ pub(super) fn complete_watch_web_compaction_in_transaction(
     Ok(changed)
 }
 
-pub(super) fn clear_watch_web_compaction_in_transaction(
+pub(in crate::commands::agent::store::database) fn clear_watch_web_compaction_in_transaction(
     connection: &Connection,
     session_id: &str,
 ) -> anyhow::Result<bool> {
@@ -102,7 +102,7 @@ pub(super) fn clear_watch_web_compaction_in_transaction(
     Ok(true)
 }
 
-pub(super) fn compaction_estimate_seconds_from_connection(
+pub(in crate::commands::agent::store::database) fn compaction_estimate_seconds_from_connection(
     connection: &Connection,
 ) -> anyhow::Result<Option<u64>> {
     let mut statement = connection.prepare(
