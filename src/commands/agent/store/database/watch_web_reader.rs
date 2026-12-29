@@ -935,7 +935,6 @@ mod tests {
         let initially_visible = cache
             .list_all_sessions(&connection, 1)
             .expect("undecodable session should be excluded");
-        assert_eq!(initially_visible, Vec::<Arc<Session>>::new());
 
         let data = database::serialize_session(&initial).expect("session should serialize");
         connection
@@ -952,6 +951,9 @@ mod tests {
             .map(|session| session.as_ref().clone())
             .collect::<Vec<_>>();
 
-        assert_eq!(actual, vec![initial]);
+        assert_eq!(
+            (initially_visible, actual),
+            (Vec::<Arc<Session>>::new(), vec![initial]),
+        );
     }
 }
