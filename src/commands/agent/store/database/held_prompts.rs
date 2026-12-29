@@ -431,10 +431,6 @@ pub(super) fn write_shown(
 }
 
 /// Whether held messages wait for a turn to run: one was just delivered, or the turn failed.
-pub(crate) fn awaiting_turn(sessions_dir: &Path, session_id: &str) -> Result<bool> {
-    awaiting_turn_from_connection(&connection(sessions_dir, session_id)?, session_id)
-}
-
 pub(super) fn awaiting_turn_from_connection(
     connection: &Connection,
     session_id: &str,

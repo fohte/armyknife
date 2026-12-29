@@ -472,17 +472,99 @@ mod tests {
             .any(|state| state.session_id == "fixture-session" && state.restart_when_idle)
     }
 
-    #[rstest::rstest]
-    #[tokio::test]
-    async fn restart_worker_reuses_its_connection_for_a_second_store_event(
+    struct PendingRestart {
         action_context: ActionContext,
-    ) {
+        session: Session,
+        sessions_dir: PathBuf,
+    }
+
+    #[rstest::fixture]
+    fn pending_restart(action_context: ActionContext) -> PendingRestart {
         let mut session = session("fixture-session");
         session.status = SessionStatus::Stopped;
         session.updated_at = Utc::now() - chrono::Duration::seconds(11);
         let sessions_dir = action_context.temp_dir.path().join("sessions");
         store::save_session_to(&sessions_dir, &session).unwrap();
         store::set_watch_web_restart_when_idle(&sessions_dir, &session.session_id, true).unwrap();
+        PendingRestart {
+            action_context,
+            session,
+            sessions_dir,
+        }
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn restart_worker_processes_a_store_event(pending_restart: PendingRestart) {
+        let PendingRestart {
+            action_context,
+            mut session,
+            sessions_dir,
+        } = pending_restart;
+        *action_context
+            .runtime
+            .include_pending_permission_request
+            .lock()
+            .unwrap() = true;
+
+        let (events_sender, events_receiver) = broadcast::channel(8);
+        let (shutdown_sender, shutdown_receiver) = watch::channel(false);
+        let pending_status_checked = action_context.runtime.pending_status_checks.notified();
+        let restart_notification = action_context.runtime.restart_notifications.notified();
+        let worker = tokio::spawn(run(
+            sessions_dir.clone(),
+            store::WatchWebReadStore::open(&sessions_dir),
+            events_receiver,
+            shutdown_receiver,
+            action_context.runtime.clone(),
+            PendingSessionResumes::new(action_context.resume_updates.clone()),
+            action_context.session_action_locks.clone(),
+            RetryScheduler::default(),
+        ));
+        tokio::time::timeout(Duration::from_secs(10), pending_status_checked)
+            .await
+            .unwrap();
+
+        *action_context
+            .runtime
+            .include_pending_permission_request
+            .lock()
+            .unwrap() = false;
+        session.pending_permission_agent_ids.clear();
+        store::save_session_to(&sessions_dir, &session).unwrap();
+        events_sender.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), restart_notification)
+            .await
+            .unwrap();
+        shutdown_sender.send(true).unwrap();
+        worker.await.unwrap();
+
+        assert_eq!(
+            (
+                has_pending_restart(&action_context),
+                action_context.runtime.calls.lock().unwrap().clone(),
+            ),
+            (
+                false,
+                vec![serde_json::json!({
+                    "kind": "restart",
+                    "sessionId": "fixture-session",
+                    "engine": crate::commands::agent::types::Engine::Claude,
+                })],
+            ),
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn restart_worker_reuses_its_connection_after_the_database_path_changes(
+        pending_restart: PendingRestart,
+    ) {
+        let PendingRestart {
+            action_context,
+            session,
+            sessions_dir,
+        } = pending_restart;
         let read_store = store::WatchWebReadStore::open(&sessions_dir);
         let verify_read_store = read_store.clone();
         *action_context
@@ -516,37 +598,36 @@ mod tests {
             (true, Vec::new()),
         );
 
-        let mut processed_events = Vec::new();
-        let mut fresh_connection_failed = false;
-        for event_index in 0..2 {
-            if event_index == 1 {
-                let database_path = sessions_dir.join("sessions.db");
-                let renamed_database_path = sessions_dir.join("sessions.db.fixture-renamed");
-                std::fs::rename(&database_path, &renamed_database_path).unwrap();
-                std::fs::create_dir(&database_path).unwrap();
-                fresh_connection_failed =
-                    store::load_session_from(&sessions_dir, &session.session_id).is_err();
-            }
-            let event_status_checked = action_context.runtime.pending_status_checks.notified();
-            events_sender.send(()).unwrap();
-            tokio::time::timeout(Duration::from_secs(10), event_status_checked)
-                .await
-                .unwrap();
-            processed_events.push(event_index);
-        }
+        let event_status_checked = action_context.runtime.pending_status_checks.notified();
+        events_sender.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), event_status_checked)
+            .await
+            .unwrap();
+
+        let database_path = sessions_dir.join("sessions.db");
+        let renamed_database_path = sessions_dir.join("sessions.db.fixture-renamed");
+        std::fs::rename(&database_path, &renamed_database_path).unwrap();
+        std::fs::create_dir(&database_path).unwrap();
+        let fresh_connection_failed =
+            store::load_session_from(&sessions_dir, &session.session_id).is_err();
+
+        let second_event_status_checked = action_context.runtime.pending_status_checks.notified();
+        events_sender.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), second_event_status_checked)
+            .await
+            .unwrap();
         shutdown_sender.send(true).unwrap();
         worker.await.unwrap();
 
         assert_eq!(
             (
-                processed_events.len(),
                 fresh_connection_failed,
                 verify_read_store
                     .watch_web_restart_when_idle(&session.session_id)
                     .unwrap(),
                 action_context.runtime.calls.lock().unwrap().clone(),
             ),
-            (2, true, true, Vec::new()),
+            (true, true, Vec::new()),
         );
     }
 
