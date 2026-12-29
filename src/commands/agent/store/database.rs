@@ -397,7 +397,19 @@ impl SessionLock {
         );
         self.ensure_transaction()?;
         write_session(&self.connection, session)?;
-        self.apply_pending_watch_web_compacting()?;
+        self.commit_pending_state(true)
+    }
+
+    pub(crate) fn commit_without_session_write(&self) -> Result<()> {
+        self.ensure_transaction()?;
+        self.commit_pending_state(false)
+    }
+
+    fn commit_pending_state(&self, session_row_written: bool) -> Result<()> {
+        let compacting_changed = self.apply_pending_watch_web_compacting()?;
+        if !session_row_written && compacting_changed {
+            bump_session_revision(&self.connection, &self.session_id)?;
+        }
         self.connection.execute_batch("COMMIT")?;
         self.transaction_active.set(false);
         Ok(())
@@ -460,15 +472,16 @@ impl SessionLock {
         Ok(())
     }
 
-    fn apply_pending_watch_web_compacting(&self) -> Result<()> {
+    fn apply_pending_watch_web_compacting(&self) -> Result<bool> {
         if let Some(is_compacting) = self.pending_compacting.take() {
             web_state::set_watch_web_compacting_in_transaction(
                 &self.connection,
                 &self.session_id,
                 is_compacting,
-            )?;
+            )
+        } else {
+            Ok(false)
         }
-        Ok(())
     }
 }
 

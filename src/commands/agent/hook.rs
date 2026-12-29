@@ -79,6 +79,7 @@ use self::process::{
 };
 use self::process::{
     process_hook_event_impl_with_env_and_config_cache, process_hook_event_with_config_cache,
+    should_skip_time_only_tool_use_save,
 };
 
 /// Delay between retries when waiting for transcript to be updated.
@@ -903,6 +904,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         })?;
     let session_lock = initialized.lock;
     let existing_session = initialized.existing_session;
+    let saved_session = existing_session.clone();
     let (pr_context, work_type_pinned) = initialized.captured.unwrap_or_default();
     let mut session = existing_session.unwrap_or_else(|| {
         new_session_record(
@@ -1268,7 +1270,11 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         {
             session_lock.complete_latest_model_update()?;
         }
-        session_lock.save(&session)?;
+        if should_skip_time_only_tool_use_save(event, saved_session.as_ref(), &session, now) {
+            session_lock.commit_without_session_write()?;
+        } else {
+            session_lock.save(&session)?;
+        }
     }
     remember_persistent_skill_session(&config_cache, &session);
     drop(session_lock);
@@ -1763,7 +1769,7 @@ mod tests {
     use crate::commands::agent::types::{
         AgentStatus, PersistentSkillState, TMUX_SESSION_OPTION, WebUiRegistration,
     };
-    use chrono::TimeZone;
+    use chrono::{TimeDelta, TimeZone};
     use indoc::indoc;
     use rstest::{fixture, rstest};
 
@@ -3909,6 +3915,10 @@ mod tests {
         compacting_hook_sessions_dir: tempfile::TempDir,
     ) {
         let sessions_dir = compacting_hook_sessions_dir.path();
+        let updated_at_before = store::load_session_from(sessions_dir, "test-123")
+            .expect("session should load")
+            .expect("session should exist")
+            .updated_at;
         let revision_before = store::session_store_revision_from(sessions_dir)
             .expect("session store revision should load");
 
@@ -3926,10 +3936,112 @@ mod tests {
             .expect("watch-web state should load")
             .first()
             .map(|state| state.is_compacting);
+        let updated_at_after = store::load_session_from(sessions_dir, "test-123")
+            .expect("session should load")
+            .expect("session should exist")
+            .updated_at;
 
         assert_eq!(
-            (revision_after - revision_before, is_compacting),
-            (1, Some(false))
+            (
+                revision_after - revision_before,
+                is_compacting,
+                updated_at_after == updated_at_before,
+            ),
+            (1, Some(false), true)
+        );
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    struct HookSaveCase {
+        event: HookEvent,
+        age_seconds: i64,
+        tool_name: Option<&'static str>,
+        expected_revision_delta: i64,
+        expected_timestamp_advanced: bool,
+    }
+
+    #[rstest]
+    #[case::pre_tool_use_recent(HookSaveCase {
+        event: HookEvent::PreToolUse,
+        age_seconds: 10,
+        tool_name: None,
+        expected_revision_delta: 0,
+        expected_timestamp_advanced: false,
+    })]
+    #[case::post_tool_use_recent(HookSaveCase {
+        event: HookEvent::PostToolUse,
+        age_seconds: 10,
+        tool_name: None,
+        expected_revision_delta: 0,
+        expected_timestamp_advanced: false,
+    })]
+    #[case::pre_tool_use_stale(HookSaveCase {
+        event: HookEvent::PreToolUse,
+        age_seconds: 31,
+        tool_name: None,
+        expected_revision_delta: 1,
+        expected_timestamp_advanced: true,
+    })]
+    #[case::post_tool_use_stale(HookSaveCase {
+        event: HookEvent::PostToolUse,
+        age_seconds: 31,
+        tool_name: None,
+        expected_revision_delta: 1,
+        expected_timestamp_advanced: true,
+    })]
+    #[case::tool_state_changed(HookSaveCase {
+        event: HookEvent::PreToolUse,
+        age_seconds: 10,
+        tool_name: Some("FictionalTool"),
+        expected_revision_delta: 1,
+        expected_timestamp_advanced: true,
+    })]
+    #[case::non_tool_event(HookSaveCase {
+        event: HookEvent::Notification,
+        age_seconds: 10,
+        tool_name: None,
+        expected_revision_delta: 1,
+        expected_timestamp_advanced: true,
+    })]
+    fn hook_saves_session_updates_according_to_event_and_age(
+        #[case] case: HookSaveCase,
+        hook_status_sessions_dir: tempfile::TempDir,
+    ) {
+        let session_id = "fixture-session";
+        let sessions_dir = hook_status_sessions_dir.path();
+        let saved_at = Utc::now() - TimeDelta::seconds(case.age_seconds);
+        save_test_session(sessions_dir, session_id, |session| {
+            session.updated_at = saved_at;
+        });
+        let revision_before = store::session_store_revision_from(sessions_dir)
+            .expect("session store revision should load");
+        let mut input = create_test_input_with_session_and_source(session_id, None, None);
+        input.tool_name = case.tool_name.map(str::to_owned);
+
+        process_hook_event_without_instruction(
+            case.event,
+            input,
+            sessions_dir,
+            &SideEffects::none(),
+        )
+        .expect("hook should succeed");
+
+        let revision_after = store::session_store_revision_from(sessions_dir)
+            .expect("session store revision should load");
+        let updated_at_after = store::load_session_from(sessions_dir, session_id)
+            .expect("session should load")
+            .expect("session should exist")
+            .updated_at;
+
+        assert_eq!(
+            (
+                revision_after - revision_before,
+                updated_at_after > saved_at,
+            ),
+            (
+                case.expected_revision_delta,
+                case.expected_timestamp_advanced,
+            )
         );
     }
 

@@ -203,9 +203,9 @@ pub(crate) fn is_session_closed_from(sessions_dir: &Path, session_id: &str) -> R
     database::is_session_closed(sessions_dir, session_id)
 }
 
-/// Threshold in seconds for sort stability.
+/// Threshold for treating nearby session updates as stable, in seconds.
 /// Sessions updated within this window are sorted by created_at instead,
-/// preventing rapid reordering during concurrent agent execution.
+/// and tool hooks may skip writes that only advance `updated_at` until it expires.
 pub(crate) const SORT_STABILITY_THRESHOLD_SECS: i64 = 30;
 
 /// Minimum retention period for ended sessions before garbage collection.
