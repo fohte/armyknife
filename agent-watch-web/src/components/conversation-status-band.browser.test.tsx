@@ -682,6 +682,43 @@ it('does not make a compacting row expandable when no work remains', () => {
   })
 })
 
+it('hides an expanded panel when a working row becomes unexpandable compaction', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{ kind: 'working', detail: null }}
+        elapsedSeconds={0}
+        activeTool={undefined}
+        backgroundTasks={[]}
+        defaultExpanded
+      />,
+    )
+  })
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={{
+          kind: 'compacting',
+          detail: null,
+          startedAt: '2030-05-02T14:12:28.000Z',
+        }}
+        elapsedSeconds={0}
+        activeTool={undefined}
+        backgroundTasks={[]}
+      />,
+    )
+  })
+
+  const snapshot = () => ({
+    toggle: container.querySelector('.conversation-status-band-toggle'),
+    expandedPanel: container.querySelector(
+      '.conversation-status-band-expanded',
+    ),
+  })
+  expect(snapshot()).toEqual({ toggle: null, expandedPanel: null })
+})
+
 it.each([
   {
     kind: 'question' as const,

@@ -3947,8 +3947,8 @@ mod tests {
             store::watch_web_session_states_from(sessions_dir)
                 .expect("watch-web state should load")
                 .first()
-                .map(|state| (state.is_compacting, state.compacting_started_at.is_some())),
-            Some((true, true)),
+                .map(|state| state.compacting_started_at.is_some()),
+            Some(true),
         );
         let connection =
             store::open_connection(sessions_dir).expect("session database should open");
@@ -3974,7 +3974,7 @@ mod tests {
         let state = store::watch_web_session_states_from(sessions_dir)
             .expect("watch-web state should load")
             .first()
-            .map(|state| (state.is_compacting, state.compacting_started_at.is_some()));
+            .map(|state| state.compacting_started_at.is_some());
         let connection =
             store::open_connection(sessions_dir).expect("session database should open");
         let recorded_duration: Option<i64> = connection
@@ -3990,7 +3990,7 @@ mod tests {
 
         assert_eq!(
             (state, recorded_duration.map(|duration| duration >= 5)),
-            (Some((false, false)), Some(true)),
+            (Some(false), Some(true)),
         );
     }
 
@@ -4178,7 +4178,7 @@ mod tests {
         let state = store::watch_web_session_states_from(sessions_dir)
             .expect("watch-web state should load")
             .first()
-            .map(|state| (state.is_compacting, state.compacting_started_at.is_some()));
+            .map(|state| state.compacting_started_at.is_some());
         let connection =
             store::open_connection(sessions_dir).expect("session database should open");
         let duration_count: i64 = connection
@@ -4191,10 +4191,7 @@ mod tests {
 
         assert_eq!(
             (state, duration_count),
-            (
-                Some((expected, expected)),
-                if records_duration { 1 } else { 0 },
-            ),
+            (Some(expected), if records_duration { 1 } else { 0 },),
         );
     }
 
@@ -4219,11 +4216,11 @@ mod tests {
         let compacting_state = store::watch_web_session_states_from(sessions_dir)
             .expect("watch-web state should load")
             .first()
-            .map(|state| (state.is_compacting, state.compacting_started_at.is_some()));
+            .map(|state| state.compacting_started_at.is_some());
 
         assert_eq!(
             (revision_after - revision_before, compacting_state),
-            (1, Some((false, false)))
+            (1, Some(false))
         );
     }
 
@@ -4246,8 +4243,8 @@ mod tests {
             store::watch_web_session_states_from(sessions_dir)
                 .expect("watch-web state should load")
                 .first()
-                .map(|state| (state.is_compacting, state.compacting_started_at.is_some())),
-            Some((true, true)),
+                .map(|state| state.compacting_started_at.is_some()),
+            Some(true),
         );
     }
 

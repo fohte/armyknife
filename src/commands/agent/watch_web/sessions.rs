@@ -1549,7 +1549,6 @@ mod tests {
                 until_done_targets: None,
                 until_done_registered_at: None,
                 is_today: true,
-                is_compacting: false,
                 compacting_started_at: None,
                 compaction_estimate_seconds: None,
                 restart_when_idle: false,
@@ -4681,7 +4680,6 @@ mod tests {
     ) {
         source.sessions[0].status = SessionStatus::Running;
         source.web_states[0].later_until = None;
-        source.web_states[0].is_compacting = true;
         source.web_states[0].compacting_started_at = Some(
             DateTime::parse_from_rfc3339("1970-01-01T00:16:20Z")
                 .expect("fixture timestamp is valid")

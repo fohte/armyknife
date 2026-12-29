@@ -105,7 +105,6 @@ mod tests {
                 None,
             ),
             is_today: false,
-            is_compacting: false,
             restart_when_idle: false,
             todo_later_count: 0,
             todo_later_title: None,

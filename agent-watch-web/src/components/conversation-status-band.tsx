@@ -396,7 +396,7 @@ export function ConversationStatusBand({
             groups={runningWork}
             describe={linkReferences}
           />
-        ) : isExpanded && !isCardReturn ? (
+        ) : isExpanded && !isCardReturn && canPressStatusRow ? (
           <div
             className="conversation-status-band-expanded"
             id={detailsId}

@@ -270,7 +270,6 @@ mod tests {
             until_done_targets: Some(vec!["target-a".to_string()]),
             until_done_registered_at: None,
             is_today: false,
-            is_compacting: false,
             compacting_started_at: None,
             compaction_estimate_seconds: None,
             restart_when_idle: false,

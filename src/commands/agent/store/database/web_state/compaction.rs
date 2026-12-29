@@ -69,12 +69,7 @@ pub(super) fn complete_watch_web_compaction_in_transaction(
 
     let changed = is_compacting.unwrap_or(false) || started_at.is_some();
     if changed {
-        connection.execute(
-            "UPDATE watch_web_session_state
-             SET is_compacting = 0, compacting_started_at = NULL
-             WHERE session_id = ?1",
-            [session_id],
-        )?;
+        clear_watch_web_compaction_in_transaction(connection, session_id)?;
     }
     Ok(changed)
 }
@@ -119,7 +114,7 @@ pub(super) fn compaction_estimate_seconds_from_connection(
     let mut durations = durations
         .into_iter()
         .map(u64::try_from)
-        .collect::<anyhow::Result<Vec<_>>>()?;
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     if durations.is_empty() {
         return Ok(None);
     }
@@ -137,32 +132,21 @@ pub(super) fn compaction_estimate_seconds_from_connection(
 #[cfg(test)]
 mod tests {
     use chrono::TimeDelta;
-    use rstest::{case, rstest};
+    use rstest::rstest;
     use rusqlite::Connection;
 
     use super::*;
 
     fn connection() -> Connection {
-        let connection = Connection::open_in_memory().expect("database should open");
+        let mut connection = Connection::open_in_memory().expect("database should open");
+        super::super::super::migrations::migrate_if_needed(&mut connection)
+            .expect("schema should migrate");
         connection
-            .execute_batch(
-                "CREATE TABLE sessions (
-                    session_id TEXT PRIMARY KEY,
-                    data TEXT NOT NULL,
-                    rev INTEGER NOT NULL
-                );
-                CREATE TABLE watch_web_session_state (
-                    session_id TEXT PRIMARY KEY,
-                    is_compacting INTEGER,
-                    compacting_started_at TEXT
-                );
-                CREATE TABLE watch_web_compaction_history (
-                    id INTEGER PRIMARY KEY,
-                    duration_seconds INTEGER NOT NULL CHECK (duration_seconds >= 5)
-                );
-                INSERT INTO sessions (session_id, data, rev) VALUES ('fixture-session', '{}', 0);",
+            .execute(
+                "INSERT INTO sessions (session_id, data, rev) VALUES ('fixture-session', '{}', 0)",
+                [],
             )
-            .expect("schema should initialize");
+            .expect("session should save");
         connection
     }
 
@@ -196,7 +180,6 @@ mod tests {
             .expect("history should query")
             .collect::<rusqlite::Result<Vec<_>>>()
             .expect("history rows should load");
-        assert_eq!(actual, expected_durations);
         let state: (bool, Option<String>) = connection
             .query_row(
                 "SELECT is_compacting, compacting_started_at
@@ -205,7 +188,7 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .expect("compaction state should load");
-        assert_eq!(state, (false, None));
+        assert_eq!((actual, state), (expected_durations, (false, None)));
     }
 
     #[rstest]
@@ -278,6 +261,41 @@ mod tests {
                 .expect("estimate should calculate"),
             Some(15),
         );
+    }
+
+    #[rstest]
+    fn completing_compaction_keeps_only_the_latest_twenty_durations() {
+        let connection = connection();
+        for duration in 5..=24 {
+            connection
+                .execute(
+                    "INSERT INTO watch_web_compaction_history (duration_seconds) VALUES (?1)",
+                    [duration],
+                )
+                .expect("duration should save");
+        }
+        let started_at = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .expect("fixture timestamp should parse")
+            .with_timezone(&Utc);
+        start_watch_web_compaction_in_transaction(&connection, "fixture-session", started_at)
+            .expect("compaction should start");
+
+        complete_watch_web_compaction_in_transaction(
+            &connection,
+            "fixture-session",
+            started_at + TimeDelta::seconds(25),
+        )
+        .expect("compaction should complete");
+
+        let mut statement = connection
+            .prepare("SELECT duration_seconds FROM watch_web_compaction_history ORDER BY id")
+            .expect("history query should prepare");
+        let actual = statement
+            .query_map([], |row| row.get::<_, i64>(0))
+            .expect("history should query")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("history rows should load");
+        assert_eq!(actual, (6..=25).collect::<Vec<_>>());
     }
 
     #[rstest]

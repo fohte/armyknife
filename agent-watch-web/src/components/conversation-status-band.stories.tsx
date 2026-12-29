@@ -393,6 +393,16 @@ const runningWork = [
   },
 ]
 
+export const TheCompactingRunningWorkIsExpanded: Story = {
+  ...compactingClock,
+  name: 'The expanded compacting row lists its background tasks and subagent',
+  args: {
+    state: compactingState(new Date(2030, 4, 2, 14, 12, 50).toISOString(), 120),
+    backgroundTasks: runningWork,
+    defaultExpanded: true,
+  },
+}
+
 export const OnlyASubagentIsRunning: Story = {
   name: 'Between turns, a lone subagent is labelled as a subagent and named',
   args: {

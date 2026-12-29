@@ -120,9 +120,9 @@ pub(crate) use until_done::{
 pub(crate) use watch_web_reader::{IncompleteAgentTodo, UnansweredProposalRow, WatchWebReadStore};
 pub(crate) use web_state::WatchWebSessionState;
 pub(crate) use web_state::{
-    cancel_watch_web_restart_when_idle, has_latest_model_update, mark_latest_model_update_resumed,
-    pending_watch_web_restart_when_idle_session_ids, request_latest_model_update,
-    set_watch_web_compacting, set_watch_web_restart_when_idle, watch_web_restart_when_idle,
+    cancel_watch_web_restart_when_idle, clear_watch_web_compaction, has_latest_model_update,
+    mark_latest_model_update_resumed, pending_watch_web_restart_when_idle_session_ids,
+    request_latest_model_update, set_watch_web_restart_when_idle, watch_web_restart_when_idle,
 };
 pub(super) use web_state::{
     clear_watch_web_later, clear_watch_web_later_after_back_now, restore_watch_web_later,

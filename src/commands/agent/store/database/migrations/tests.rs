@@ -684,6 +684,7 @@ fn backfills_compaction_start_for_sessions_that_were_already_compacting(
 fn legacy_flag_updates_keep_compaction_start_synchronized(mut database_fixture: DatabaseFixture) {
     let connection = &mut database_fixture.connection;
     migrate_if_needed(connection).expect("current schema should migrate");
+    let mut states = Vec::new();
     connection
         .execute_batch(indoc! {r#"
             INSERT INTO sessions (session_id, data, rev) VALUES ('rollback-fixture', '{}', 0);
@@ -692,24 +693,36 @@ fn legacy_flag_updates_keep_compaction_start_synchronized(mut database_fixture: 
             VALUES ('rollback-fixture', 1, NULL);
         "#})
         .expect("legacy compacting state should save");
+    states.push(legacy_compaction_state(connection));
     connection
-        .execute_batch(
-            "UPDATE watch_web_session_state
-             SET is_compacting = 0 WHERE session_id = 'rollback-fixture';
-             UPDATE watch_web_session_state
-             SET is_compacting = 1 WHERE session_id = 'rollback-fixture';",
-        )
-        .expect("legacy flag updates should save");
-
-    let state: (bool, Option<String>) = connection
-        .query_row(
-            "SELECT is_compacting, compacting_started_at FROM watch_web_session_state
+        .execute(
+            "UPDATE watch_web_session_state SET is_compacting = 0
              WHERE session_id = 'rollback-fixture'",
+            [],
+        )
+        .expect("legacy compacting state should clear");
+    states.push(legacy_compaction_state(connection));
+    connection
+        .execute(
+            "UPDATE watch_web_session_state SET is_compacting = 1
+             WHERE session_id = 'rollback-fixture'",
+            [],
+        )
+        .expect("legacy compacting state should restart");
+    states.push(legacy_compaction_state(connection));
+
+    assert_eq!(states, vec![(true, true), (false, false), (true, true)]);
+}
+
+fn legacy_compaction_state(connection: &Connection) -> (bool, bool) {
+    connection
+        .query_row(
+            "SELECT is_compacting, compacting_started_at IS NOT NULL
+             FROM watch_web_session_state WHERE session_id = 'rollback-fixture'",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .expect("compaction state should load");
-    assert_eq!((state.0, state.1.is_some()), (true, true));
+        .expect("compaction state should load")
 }
 
 #[rstest]
