@@ -109,7 +109,6 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
     router_with_state(ActionState {
         read_store,
         sessions_dir: None,
-        read_store,
         attachment_dir: None,
         runtime: Arc::new(LiveActionRuntime),
         pull_request_cache,
@@ -284,7 +283,6 @@ fn router_with_state(state: ActionState) -> Router {
 struct ActionState {
     read_store: store::WatchWebReadStore,
     sessions_dir: Option<PathBuf>,
-    read_store: store::WatchWebReadStore,
     attachment_dir: Option<PathBuf>,
     runtime: Arc<dyn ActionRuntime>,
     pull_request_cache: SessionEnrichmentCache,
@@ -1075,7 +1073,6 @@ mod tests {
             router_with_state(ActionState {
                 read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
-                read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
                 pull_request_cache: SessionEnrichmentCache::new(self.resume_updates.clone()),
@@ -1110,7 +1107,6 @@ mod tests {
             let router = router_with_state(ActionState {
                 read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
-                read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
                 pull_request_cache: SessionEnrichmentCache::new(self.resume_updates.clone()),
@@ -1161,7 +1157,6 @@ mod tests {
             let router = router_with_state(ActionState {
                 read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
-                read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
                 pull_request_cache,
