@@ -38,7 +38,7 @@ function renderConversationCardMarkup(
 const mappedImageMarkup =
   '<button class="image-lightbox-trigger" type="button" aria-label="Enlarge image"><img class="chat-user-image" src="/api/sessions/fixture-session/answer-images/fixture-image" alt="" loading="lazy" decoding="async"/></button>'
 const unavailableImageMarkup =
-  '<span class="markdown-image-unavailable">表示できません: /Users/guest/screenshot.png</span>'
+  '<span class="markdown-image-unavailable">Cannot display: /Users/guest/screenshot.png</span>'
 
 function expectedTodoCardMarkup(imageMarkup: string) {
   return [

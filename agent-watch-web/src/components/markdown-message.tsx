@@ -156,7 +156,7 @@ const MarkdownImage: NonNullable<Components['img']> = ({ src, alt, title }) => {
   ) {
     return (
       <span className="markdown-image-unavailable">
-        表示できません: {mappedImage?.path ?? displayMarkdownImagePath(src)}
+        Cannot display: {mappedImage?.path ?? displayMarkdownImagePath(src)}
       </span>
     )
   }

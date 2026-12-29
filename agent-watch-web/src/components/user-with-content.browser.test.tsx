@@ -887,7 +887,7 @@ it('explains when an image fails to load', () => {
     { className: 'chat-from', text: 'You', source: null },
     {
       className: 'chat-image-unavailable',
-      text: '画像はもうありません',
+      text: 'Image no longer available',
       source: null,
     },
   ])
@@ -931,7 +931,7 @@ it('explains when an image is already unavailable', () => {
     { className: 'chat-from', text: 'You', source: null },
     {
       className: 'chat-image-unavailable',
-      text: '画像はもうありません',
+      text: 'Image no longer available',
       source: null,
     },
   ])

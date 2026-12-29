@@ -33,6 +33,11 @@ export const Minutes: Story = {
 }
 
 export const Hours: Story = {
-  name: 'A wait of an hour or more is counted in hours',
+  name: 'A wait from an hour to under a day is counted in hours',
   args: { session: { ...session, elapsedSeconds: 7_200 } },
+}
+
+export const Days: Story = {
+  name: 'A wait of a day or more is counted in days',
+  args: { session: { ...session, elapsedSeconds: 172_800 } },
 }
