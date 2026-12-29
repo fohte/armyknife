@@ -5,15 +5,17 @@ use sha2::{Digest, Sha256};
 use crate::commands::agent::proposal::ProposalBody;
 use crate::commands::agent::store;
 
+pub(super) type VisiblePendingCards = (
+    Vec<store::UnansweredProposalRow>,
+    Vec<store::IncompleteAgentTodo>,
+    HashMap<String, String>,
+);
+
 pub(super) fn visible_pending_cards(
     proposals: Vec<store::UnansweredProposalRow>,
     todos: Vec<store::IncompleteAgentTodo>,
     visible_session_ids: &HashSet<&str>,
-) -> anyhow::Result<(
-    Vec<store::UnansweredProposalRow>,
-    Vec<store::IncompleteAgentTodo>,
-    HashMap<String, String>,
-)> {
+) -> anyhow::Result<VisiblePendingCards> {
     let proposals = proposals
         .into_iter()
         .filter(|(session_id, _, _, _)| visible_session_ids.contains(session_id.as_str()))

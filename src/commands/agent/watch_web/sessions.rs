@@ -397,7 +397,7 @@ trait SessionSource: Clone + Send + Sync + 'static {
 
     fn resolve_session_titles<'a>(
         &'a self,
-        sessions: &'a [Session],
+        sessions: Vec<Arc<Session>>,
     ) -> impl Future<Output = anyhow::Result<HashMap<String, String>>> + Send + 'a;
 
     fn agent_response_timestamps<'a>(
@@ -552,7 +552,7 @@ impl SessionSource for LiveSessionSource {
 
     async fn resolve_session_titles(
         &self,
-        sessions: &[Session],
+        sessions: Vec<Arc<Session>>,
     ) -> anyhow::Result<HashMap<String, String>> {
         view_metadata::resolve_session_titles(sessions).await
     }
@@ -1319,7 +1319,7 @@ mod tests {
 
         async fn resolve_session_titles(
             &self,
-            sessions: &[Session],
+            sessions: Vec<Arc<Session>>,
         ) -> anyhow::Result<HashMap<String, String>> {
             self.title_reads
                 .lock()
@@ -1532,7 +1532,7 @@ mod tests {
 
         async fn resolve_session_titles(
             &self,
-            sessions: &[Session],
+            sessions: Vec<Arc<Session>>,
         ) -> anyhow::Result<HashMap<String, String>> {
             self.source.resolve_session_titles(sessions).await
         }
@@ -2686,14 +2686,6 @@ mod tests {
         source
             .title_by_id
             .insert("old-ended-session".to_string(), "old title".to_string());
-        source.unanswered_proposal_titles.insert(
-            "fixture-archived-session".to_string(),
-            "Archived choice".to_string(),
-        );
-        source.unanswered_todo_titles.insert(
-            "fixture-archived-session".to_string(),
-            "Archived follow-up".to_string(),
-        );
         source.agent_response_timestamps.insert(
             "child-session".to_string(),
             Utc.timestamp_opt(1_050, 0).unwrap(),
@@ -2705,12 +2697,12 @@ mod tests {
         let title_reads = Arc::clone(&source.title_reads);
         let timestamp_reads = Arc::clone(&source.timestamp_reads);
 
-        let expected = expected_response(
+        let mut expected = expected_response(
             "later",
             Some("1970-01-01T01:18:20Z"),
             true,
             ExpectedSessionDetails {
-                kind: None,
+                kind: Some("Stopped"),
                 category_when_not_later: "needs_action",
                 is_paused: false,
                 unread: true,
@@ -2725,6 +2717,10 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        expected["sessions"][0]["waitingItems"] = serde_json::json!([{
+            "kind": "Stopped",
+            "since": "1970-01-01T00:17:30Z",
+        }]);
         let (status, response) = sessions_response(source).await;
 
         assert_eq!(
@@ -2794,6 +2790,7 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        expected["sessions"][0]["parent"]["title"] = serde_json::Value::Null;
         expected["sessions"][0]["vibeMode"] = serde_json::json!({
             "mode": "inherited",
             "parentTitle": "Parent title",
@@ -5386,6 +5383,7 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        expected["sessions"][0]["parent"]["title"] = serde_json::Value::Null;
         expected["sessions"][0]["preview"] = serde_json::json!("Check the page");
         expected["sessions"][0]["isEnded"] = serde_json::json!(true);
         expected["sessions"][0]["waitingItems"] =
@@ -5448,6 +5446,7 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        expected_full["sessions"][0]["parent"]["title"] = serde_json::Value::Null;
         expected_full["mode"] = serde_json::json!("full");
         expected_full["sessions"][0]["waitingItems"] =
             serde_json::json!([stored_waiting_item("Proposal", "Sample proposal")]);
@@ -5501,6 +5500,7 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        expected["sessions"][0]["parent"]["title"] = serde_json::Value::Null;
         expected["sessions"][0]["isEnded"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));

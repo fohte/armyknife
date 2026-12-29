@@ -4,11 +4,13 @@ pub fn encode(bytes: &[u8]) -> String {
 
 pub fn decode(value: &str) -> Option<Vec<u8>> {
     let bytes = value.as_bytes();
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return None;
     }
     bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| Some((decode_nibble(pair[0])? << 4) | decode_nibble(pair[1])?))
         .collect()
 }

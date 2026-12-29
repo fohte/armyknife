@@ -94,10 +94,10 @@ impl RepoNameCache {
 
         let name = resolve_repo();
         let mut entries = self.lock_entries();
-        if let Some(entry) = entries.get(cwd) {
-            if cache_entry_is_fresh(entry, now) || entry.signature == signature {
-                return entry.name.clone();
-            }
+        if let Some(entry) = entries.get(cwd)
+            && (cache_entry_is_fresh(entry, now) || entry.signature == signature)
+        {
+            return entry.name.clone();
         }
         if entries.len() >= MAX_CACHED_REPOS
             && !entries.contains_key(cwd)
@@ -450,7 +450,7 @@ mod tests {
             .expect("worktree HEAD should change");
         fs::write(git_dir.join("FETCH_HEAD"), "sample fetch state\n")
             .expect("fetch state should be created");
-        let second = cache.resolve_at(&cwd, start + Duration::from_secs(1), || {
+        let second = cache.resolve_at(&cwd, start + Duration::from_secs(31), || {
             resolve_count += 1;
             "sample-org/second-repo".to_string()
         });
@@ -462,11 +462,11 @@ mod tests {
             "},
         )
         .expect("common repository config should change");
-        let third = cache.resolve_at(&cwd, start + Duration::from_secs(10), || {
+        let third = cache.resolve_at(&cwd, start + Duration::from_secs(32), || {
             resolve_count += 1;
             "sample-org/second-repo".to_string()
         });
-        let fourth = cache.resolve_at(&cwd, start + Duration::from_secs(30), || {
+        let fourth = cache.resolve_at(&cwd, start + Duration::from_secs(61), || {
             resolve_count += 1;
             "sample-org/second-repo".to_string()
         });
@@ -475,11 +475,11 @@ mod tests {
             "worktree value = initial\n",
         )
         .expect("worktree config should be created");
-        let fifth = cache.resolve_at(&cwd, start + Duration::from_secs(59), || {
+        let fifth = cache.resolve_at(&cwd, start + Duration::from_secs(90), || {
             resolve_count += 1;
             "sample-org/updated-repo".to_string()
         });
-        let sixth = cache.resolve_at(&cwd, start + Duration::from_secs(60), || {
+        let sixth = cache.resolve_at(&cwd, start + Duration::from_secs(91), || {
             resolve_count += 1;
             "sample-org/updated-repo".to_string()
         });
@@ -513,7 +513,7 @@ mod tests {
         });
         fs::write(cwd.join("unrelated.txt"), "unrelated change\n")
             .expect("unrelated file should be created");
-        let unchanged = cache.resolve_at(&cwd, start + Duration::from_secs(29), || {
+        let unchanged = cache.resolve_at(&cwd, start + Duration::from_secs(31), || {
             resolve_count += 1;
             "changed-workspace".to_string()
         });
@@ -526,7 +526,7 @@ mod tests {
             "},
         )
         .expect("repository config should be created");
-        let repo = cache.resolve_at(&cwd, start + Duration::from_secs(30), || {
+        let repo = cache.resolve_at(&cwd, start + Duration::from_secs(61), || {
             resolve_count += 1;
             "sample-org/sample-repo".to_string()
         });

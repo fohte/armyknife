@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 
@@ -6,9 +7,8 @@ use super::Session;
 use crate::commands::agent::store::WatchWebReadStore;
 
 pub(super) async fn resolve_session_titles(
-    sessions: &[Session],
+    sessions: Vec<Arc<Session>>,
 ) -> anyhow::Result<HashMap<String, String>> {
-    let sessions = sessions.to_vec();
     tokio::task::spawn_blocking(move || {
         sessions
             .iter()

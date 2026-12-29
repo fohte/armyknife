@@ -15,6 +15,8 @@ mod session_cache;
 use connection_slot::ConnectionSlot;
 use session_cache::SessionListCache;
 
+pub(crate) type SessionListWithRevisions = (Vec<Arc<Session>>, HashMap<String, i64>);
+
 #[derive(Clone)]
 pub(crate) struct WatchWebReadStore {
     connection: ConnectionSlot,
@@ -104,9 +106,7 @@ impl WatchWebReadStore {
             })
     }
 
-    pub(crate) fn list_all_sessions_with_revisions(
-        &self,
-    ) -> Result<(Vec<Arc<Session>>, HashMap<String, i64>)> {
+    pub(crate) fn list_all_sessions_with_revisions(&self) -> Result<SessionListWithRevisions> {
         self.session_list_connection
             .with_generation(|connection, generation| {
                 let mut cache = self
@@ -147,6 +147,7 @@ impl WatchWebReadStore {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn agent_response_timestamps(&self) -> Result<HashMap<String, DateTime<Utc>>> {
         self.connection.with(|connection| {
             let mut statement = connection
@@ -260,6 +261,7 @@ impl WatchWebReadStore {
         self.connection.with(|connection| {
             let mut statement = connection.prepare(
                 "SELECT session_id, seq, body, created_at FROM agent_proposal
+                 INDEXED BY agent_proposal_unresolved_session_id
                  WHERE resolved_at IS NULL
                  ORDER BY session_id, seq",
             )?;
@@ -311,7 +313,7 @@ impl WatchWebReadStore {
         self.connection.with(|connection| {
             let mut statement = connection.prepare(
                 "SELECT session_id, seq, title, detail, folded, added_folded, created_at
-                 FROM agent_todo
+                 FROM agent_todo INDEXED BY agent_todo_incomplete_session_id
                  WHERE completed_at IS NULL
                  ORDER BY session_id, seq",
             )?;

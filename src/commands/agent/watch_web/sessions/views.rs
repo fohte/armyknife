@@ -50,10 +50,10 @@ pub(super) async fn session_views<S: SessionSource>(
         .all_sessions
         .iter()
         .filter(|session| title_ids.contains(session.session_id.as_str()))
-        .map(|session| session.as_ref().clone())
+        .cloned()
         .collect::<Vec<_>>();
     let title_by_id = source
-        .resolve_session_titles(&title_sessions)
+        .resolve_session_titles(title_sessions)
         .await
         .map_err(|error| {
             tracing::error!(%error, "failed to resolve session titles");

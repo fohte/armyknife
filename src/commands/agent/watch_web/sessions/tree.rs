@@ -167,8 +167,14 @@ pub(super) async fn session_tree<S: SessionSource>(
         &repo_by_id,
     );
     let vibe_modes = super::session_vibe_modes(&snapshot, &tree_sessions, &repo_by_id).await?;
+    let title_sessions = snapshot
+        .all_sessions
+        .iter()
+        .filter(|session| tree_session_ids.contains(session.session_id.as_str()))
+        .cloned()
+        .collect::<Vec<_>>();
     let title_by_id = source
-        .resolve_session_titles(&tree_sessions)
+        .resolve_session_titles(title_sessions)
         .await
         .map_err(|error| {
             tracing::error!(%error, "failed to resolve session tree titles");
