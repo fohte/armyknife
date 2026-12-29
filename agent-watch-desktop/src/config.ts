@@ -4,7 +4,7 @@ const DEFAULT_URL = 'http://127.0.0.1:4317'
 
 const parseUrl = Result.fromThrowable(
   (rawUrl: string) => new URL(rawUrl),
-  () => 'AGENT_WATCH_URL は有効な URL である必要があります',
+  () => 'AGENT_WATCH_URL must be a valid URL',
 )
 
 export type WatchTarget = {
@@ -24,9 +24,7 @@ export const resolveWatchTarget = (
     url.value.username !== '' ||
     url.value.password !== ''
   ) {
-    return err(
-      'AGENT_WATCH_URL は localhost または 127.0.0.1 の http URL のみ指定できます',
-    )
+    return err('AGENT_WATCH_URL must be an http URL on localhost or 127.0.0.1')
   }
 
   return ok({ url: url.value.href, origin: url.value.origin })

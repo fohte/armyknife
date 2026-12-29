@@ -31,8 +31,7 @@ describe('resolveWatchTarget', () => {
       input: 'http://example.test/',
       expected: {
         isOk: false,
-        error:
-          'AGENT_WATCH_URL は localhost または 127.0.0.1 の http URL のみ指定できます',
+        error: 'AGENT_WATCH_URL must be an http URL on localhost or 127.0.0.1',
       },
     },
     {
@@ -40,8 +39,7 @@ describe('resolveWatchTarget', () => {
       input: 'https://localhost/',
       expected: {
         isOk: false,
-        error:
-          'AGENT_WATCH_URL は localhost または 127.0.0.1 の http URL のみ指定できます',
+        error: 'AGENT_WATCH_URL must be an http URL on localhost or 127.0.0.1',
       },
     },
     {
@@ -49,7 +47,7 @@ describe('resolveWatchTarget', () => {
       input: '://invalid',
       expected: {
         isOk: false,
-        error: 'AGENT_WATCH_URL は有効な URL である必要があります',
+        error: 'AGENT_WATCH_URL must be a valid URL',
       },
     },
   ])('$name', ({ input, expected }) => {
