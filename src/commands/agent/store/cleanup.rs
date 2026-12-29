@@ -1008,11 +1008,9 @@ mod tests {
                 super::super::WatchWebReadStore::open(&test_session_dir.sessions_dir)
                     .watch_web_until_done_waits()
                     .expect("waits should load"),
-                super::super::database::watch_web_until_done_needs_action(
-                    &test_session_dir.sessions_dir,
-                    &[session_id.to_owned()],
-                )
-                .expect("needs-action state should load"),
+                super::super::WatchWebReadStore::open(&test_session_dir.sessions_dir)
+                    .watch_web_until_done_needs_action(&[session_id.to_owned()])
+                    .expect("needs-action state should load"),
             ),
             (
                 true,

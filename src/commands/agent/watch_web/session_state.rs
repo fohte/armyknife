@@ -3679,6 +3679,7 @@ mod tests {
         let action_lock = locks.get_or_create(session_id.clone()).await;
         let action_guard = super::super::actions::lock_session_action(&locks, &session_id).await;
         let action_router = super::super::actions::router_with_restart_dependencies(
+            store::WatchWebReadStore::open(saved_session_dir.path()),
             super::super::messages::RouteLoaders::new(
                 |_| Ok(Vec::new()),
                 |_| Ok(Vec::new()),

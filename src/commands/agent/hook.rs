@@ -3826,11 +3826,9 @@ mod tests {
             .expect("hook should save the session");
 
         assert_eq!(
-            store::watch_web_until_done_needs_action_from(
-                sessions_dir,
-                &["until-done-session".to_owned()],
-            )
-            .expect("needs-action state should load"),
+            store::WatchWebReadStore::open(sessions_dir)
+                .watch_web_until_done_needs_action(&["until-done-session".to_owned()])
+                .expect("needs-action state should load"),
             expected,
         );
     }

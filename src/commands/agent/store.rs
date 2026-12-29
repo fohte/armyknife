@@ -125,13 +125,6 @@ pub(crate) fn mark_watch_web_until_done_delivery_sent_from(
     )
 }
 
-pub(crate) fn watch_web_latest_until_done_results_from(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
-    database::watch_web_latest_until_done_results(sessions_dir, session_ids)
-}
-
 pub(crate) fn claim_watch_web_until_done_delivery_id_from(
     sessions_dir: &Path,
     session_id: &str,
@@ -147,13 +140,6 @@ pub(crate) fn watch_web_until_done_delivery_sent_at_from(
     message_id: &str,
 ) -> Result<Option<DateTime<Utc>>> {
     database::watch_web_until_done_delivery_sent_at(sessions_dir, session_id, message_id)
-}
-
-pub(crate) fn watch_web_until_done_needs_action_from(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<Vec<String>> {
-    database::watch_web_until_done_needs_action(sessions_dir, session_ids)
 }
 
 pub(crate) fn set_watch_web_until_done_needs_action_from(

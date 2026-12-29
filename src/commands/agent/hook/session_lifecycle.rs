@@ -1173,11 +1173,11 @@ mod tests {
                 store::WatchWebReadStore::open(temp_dir.path())
                     .watch_web_until_done_waits()
                     .expect("until-done waits should load"),
-                store::watch_web_until_done_needs_action_from(
-                    temp_dir.path(),
-                    std::slice::from_ref(&already_ended.session_id),
-                )
-                .expect("needs-action state should load"),
+                store::WatchWebReadStore::open(temp_dir.path())
+                    .watch_web_until_done_needs_action(std::slice::from_ref(
+                        &already_ended.session_id,
+                    ))
+                    .expect("needs-action state should load"),
             ),
             (
                 Ok(true),

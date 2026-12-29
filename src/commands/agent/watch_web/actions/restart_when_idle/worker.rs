@@ -27,6 +27,7 @@ const CODEX_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 #[derive(Clone)]
 struct RestartWorkerContext {
     sessions_dir: PathBuf,
+    read_store: store::WatchWebReadStore,
     runtime: Arc<dyn ActionRuntime>,
     resume_pending: PendingSessionResumes,
     session_action_locks: SessionActionLocks,
@@ -36,6 +37,7 @@ struct RestartWorkerContext {
 
 pub(in crate::commands::agent::watch_web) fn spawn_restart_when_idle(
     sessions_dir: PathBuf,
+    read_store: store::WatchWebReadStore,
     events: broadcast::Receiver<()>,
     shutdown: watch::Receiver<bool>,
     resume_pending: PendingSessionResumes,
@@ -44,6 +46,7 @@ pub(in crate::commands::agent::watch_web) fn spawn_restart_when_idle(
 ) {
     tokio::spawn(run(
         sessions_dir,
+        read_store,
         events,
         shutdown,
         live_until_done_runtime(),
@@ -53,8 +56,13 @@ pub(in crate::commands::agent::watch_web) fn spawn_restart_when_idle(
     ));
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the worker's event and execution dependencies explicit"
+)]
 async fn run(
     sessions_dir: PathBuf,
+    read_store: store::WatchWebReadStore,
     mut events: broadcast::Receiver<()>,
     mut shutdown: watch::Receiver<bool>,
     runtime: Arc<dyn ActionRuntime>,
@@ -64,6 +72,7 @@ async fn run(
 ) {
     process_all(
         &sessions_dir,
+        read_store.clone(),
         runtime.clone(),
         resume_pending.clone(),
         session_action_locks.clone(),
@@ -78,6 +87,7 @@ async fn run(
                 Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
                     process_all(
                         &sessions_dir,
+                        read_store.clone(),
                         runtime.clone(),
                         resume_pending.clone(),
                         session_action_locks.clone(),
@@ -94,16 +104,17 @@ async fn run(
 
 async fn process_all(
     sessions_dir: &Path,
+    read_store: store::WatchWebReadStore,
     runtime: Arc<dyn ActionRuntime>,
     resume_pending: PendingSessionResumes,
     session_action_locks: SessionActionLocks,
     retries: RetryScheduler,
     shutdown: watch::Receiver<bool>,
 ) {
-    let path = sessions_dir.to_path_buf();
+    let query_store = read_store.clone();
     let session_ids = match tokio::task::spawn_blocking(move || {
-        let mut ids = store::pending_watch_web_restart_when_idle_session_ids_from(&path)?;
-        ids.extend(held_prompts::pending_session_ids(&path)?);
+        let mut ids = query_store.pending_watch_web_restart_when_idle_session_ids()?;
+        ids.extend(query_store.pending_held_prompt_session_ids()?);
         ids.sort();
         ids.dedup();
         Ok::<_, anyhow::Error>(ids)
@@ -123,6 +134,7 @@ async fn process_all(
     retries.retain_pending(&session_ids).await;
     let worker_context = RestartWorkerContext {
         sessions_dir: sessions_dir.to_path_buf(),
+        read_store,
         runtime,
         resume_pending,
         session_action_locks,
@@ -140,8 +152,13 @@ async fn process_all(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep action and retry dependencies explicit at the worker boundary"
+)]
 pub(in crate::commands::agent::watch_web) async fn process_pending(
     sessions_dir: PathBuf,
+    read_store: store::WatchWebReadStore,
     runtime: Arc<dyn ActionRuntime>,
     resume_pending: PendingSessionResumes,
     session_action_locks: SessionActionLocks,
@@ -151,6 +168,7 @@ pub(in crate::commands::agent::watch_web) async fn process_pending(
 ) -> Result<bool> {
     let worker_context = RestartWorkerContext {
         sessions_dir,
+        read_store,
         runtime,
         resume_pending,
         session_action_locks,
@@ -186,24 +204,22 @@ async fn process_pending_inner(
         &session_id,
     )
     .await;
-    let load_path = worker_context.sessions_dir.clone();
+    let read_store = worker_context.read_store.clone();
     let load_id = session_id.clone();
     let (session, turn_ended_at, restart_pending, mut unsent) =
         tokio::task::spawn_blocking(move || {
-            let session = store::load_session_from(&load_path, &load_id)?;
+            let session = read_store.load_session(&load_id)?;
             // Subagent hooks keep moving `updated_at` after the turn has ended.
             let turn_ended_at = match &session {
                 Some(session)
                     if session.has_turn_ended() && !session.pending_agent_task_ids.is_empty() =>
                 {
-                    store::WatchWebReadStore::open(&load_path)
-                        .agent_response_timestamps()?
-                        .remove(&load_id)
+                    read_store.agent_response_timestamps()?.remove(&load_id)
                 }
                 _ => None,
             };
-            let restart_pending = store::watch_web_restart_when_idle_from(&load_path, &load_id)?;
-            let mut unsent = store::watch_web_queued_prompts_from(&load_path, &load_id)?;
+            let restart_pending = read_store.watch_web_restart_when_idle(&load_id)?;
+            let mut unsent = read_store.watch_web_queued_prompts_for_delivery(&load_id)?;
             unsent.retain(|prompt| {
                 prompt
                     .hold
@@ -280,7 +296,7 @@ async fn process_pending_inner(
     let next_held = if restart || !accepts_held {
         None
     } else {
-        held::next(&worker_context.sessions_dir, &session_id, unsent).await?
+        held::next(worker_context.read_store.clone(), &session_id, unsent).await?
     };
     if !restart && next_held.is_none() {
         return Ok(false);
@@ -377,9 +393,9 @@ async fn execute_deferred_restart(
     session: Session,
 ) -> Result<bool> {
     let session_start_generation = tokio::task::spawn_blocking({
-        let sessions_dir = worker_context.sessions_dir.clone();
+        let read_store = worker_context.read_store.clone();
         let session_id = session_id.clone();
-        move || store::watch_web_session_start_generation_from(&sessions_dir, &session_id)
+        move || read_store.watch_web_session_start_generation(&session_id)
     })
     .await
     .context("session generation lookup worker failed")??;
@@ -456,8 +472,6 @@ mod tests {
     use super::super::super::tests::{ActionContext, action_context, session};
     use super::*;
     use crate::commands::agent::store;
-    use crate::commands::agent::types::Engine;
-    use serde_json::json;
 
     fn has_pending_restart(context: &ActionContext) -> bool {
         store::watch_web_session_states_from(&context.temp_dir.path().join("sessions"))
@@ -466,15 +480,35 @@ mod tests {
             .any(|state| state.session_id == "fixture-session" && state.restart_when_idle)
     }
 
-    #[rstest::rstest]
-    #[tokio::test]
-    async fn restart_worker_processes_a_store_event(action_context: ActionContext) {
+    struct PendingRestart {
+        action_context: ActionContext,
+        session: Session,
+        sessions_dir: PathBuf,
+    }
+
+    #[rstest::fixture]
+    fn pending_restart(action_context: ActionContext) -> PendingRestart {
         let mut session = session("fixture-session");
         session.status = SessionStatus::Stopped;
         session.updated_at = Utc::now() - chrono::Duration::seconds(11);
         let sessions_dir = action_context.temp_dir.path().join("sessions");
         store::save_session_to(&sessions_dir, &session).unwrap();
         store::set_watch_web_restart_when_idle(&sessions_dir, &session.session_id, true).unwrap();
+        PendingRestart {
+            action_context,
+            session,
+            sessions_dir,
+        }
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn restart_worker_processes_a_store_event(pending_restart: PendingRestart) {
+        let PendingRestart {
+            action_context,
+            mut session,
+            sessions_dir,
+        } = pending_restart;
         *action_context
             .runtime
             .include_pending_permission_request
@@ -487,6 +521,7 @@ mod tests {
         let restart_notification = action_context.runtime.restart_notifications.notified();
         let worker = tokio::spawn(run(
             sessions_dir.clone(),
+            store::WatchWebReadStore::open(&sessions_dir),
             events_receiver,
             shutdown_receiver,
             action_context.runtime.clone(),
@@ -498,13 +533,6 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(
-            (
-                has_pending_restart(&action_context),
-                action_context.runtime.calls.lock().unwrap().clone(),
-            ),
-            (true, Vec::new()),
-        );
         *action_context
             .runtime
             .include_pending_permission_request
@@ -526,12 +554,88 @@ mod tests {
             ),
             (
                 false,
-                vec![json!({
+                vec![serde_json::json!({
                     "kind": "restart",
                     "sessionId": "fixture-session",
-                    "engine": Engine::Claude,
+                    "engine": crate::commands::agent::types::Engine::Claude,
                 })],
             ),
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn restart_worker_reuses_its_connection_after_the_database_path_changes(
+        pending_restart: PendingRestart,
+    ) {
+        let PendingRestart {
+            action_context,
+            session,
+            sessions_dir,
+        } = pending_restart;
+        let read_store = store::WatchWebReadStore::open(&sessions_dir);
+        let verify_read_store = read_store.clone();
+        *action_context
+            .runtime
+            .include_pending_permission_request
+            .lock()
+            .unwrap() = true;
+
+        let (events_sender, events_receiver) = broadcast::channel(8);
+        let (shutdown_sender, shutdown_receiver) = watch::channel(false);
+        let pending_status_checked = action_context.runtime.pending_status_checks.notified();
+        let worker = tokio::spawn(run(
+            sessions_dir.clone(),
+            read_store,
+            events_receiver,
+            shutdown_receiver,
+            action_context.runtime.clone(),
+            PendingSessionResumes::new(action_context.resume_updates.clone()),
+            action_context.session_action_locks.clone(),
+            RetryScheduler::default(),
+        ));
+        tokio::time::timeout(Duration::from_secs(10), pending_status_checked)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            (
+                has_pending_restart(&action_context),
+                action_context.runtime.calls.lock().unwrap().clone(),
+            ),
+            (true, Vec::new()),
+        );
+
+        let event_status_checked = action_context.runtime.pending_status_checks.notified();
+        events_sender.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), event_status_checked)
+            .await
+            .unwrap();
+
+        let database_path = sessions_dir.join("sessions.db");
+        let renamed_database_path = sessions_dir.join("sessions.db.fixture-renamed");
+        std::fs::rename(&database_path, &renamed_database_path).unwrap();
+        std::fs::create_dir(&database_path).unwrap();
+        let fresh_connection_failed =
+            store::load_session_from(&sessions_dir, &session.session_id).is_err();
+
+        let second_event_status_checked = action_context.runtime.pending_status_checks.notified();
+        events_sender.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), second_event_status_checked)
+            .await
+            .unwrap();
+        shutdown_sender.send(true).unwrap();
+        worker.await.unwrap();
+
+        assert_eq!(
+            (
+                fresh_connection_failed,
+                verify_read_store
+                    .watch_web_restart_when_idle(&session.session_id)
+                    .unwrap(),
+                action_context.runtime.calls.lock().unwrap().clone(),
+            ),
+            (true, true, Vec::new()),
         );
     }
 
@@ -554,6 +658,7 @@ mod tests {
             Utc::now(),
         )
         .unwrap();
+        let read_store = store::WatchWebReadStore::open(&sessions_dir);
         let (sent, sent_receiver) = tokio::sync::oneshot::channel();
         action_context.set_after_message(move || {
             let _ = sent.send(());
@@ -563,6 +668,7 @@ mod tests {
         let (shutdown_sender, shutdown_receiver) = watch::channel(false);
         let worker = tokio::spawn(run(
             sessions_dir.clone(),
+            read_store,
             events_receiver,
             shutdown_receiver,
             action_context.runtime.clone(),
@@ -578,7 +684,9 @@ mod tests {
         worker.await.unwrap();
 
         assert_eq!(
-            held_prompts::pending_session_ids(&sessions_dir).unwrap(),
+            store::WatchWebReadStore::open(&sessions_dir)
+                .pending_held_prompt_session_ids()
+                .unwrap(),
             Vec::<String>::new(),
         );
     }
@@ -604,6 +712,7 @@ mod tests {
         .unwrap();
         // A process that stopped between taking the message and recording the result.
         held_prompts::claim(&sessions_dir, &session.session_id, 1, Utc::now()).unwrap();
+        let read_store = store::WatchWebReadStore::open(&sessions_dir);
         let (_events_sender, events_receiver) = broadcast::channel(8);
         let (shutdown_sender, shutdown_receiver) = watch::channel(false);
         // The worker returns right after its startup scan.
@@ -611,6 +720,7 @@ mod tests {
 
         run(
             sessions_dir.clone(),
+            read_store,
             events_receiver,
             shutdown_receiver,
             action_context.runtime.clone(),

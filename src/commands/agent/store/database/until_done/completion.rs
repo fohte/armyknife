@@ -3,7 +3,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, TransactionBehavior, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
 
 use super::super::{increment_revision, open_connection};
 use super::{
@@ -144,26 +144,22 @@ pub(crate) fn watch_web_until_done_results(
     sessions_dir: &Path,
     session_ids: &[String],
 ) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
-    watch_web_until_done_results_with_latest_only(sessions_dir, session_ids, false)
-}
-
-pub(crate) fn watch_web_latest_until_done_results(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
-    watch_web_until_done_results_with_latest_only(sessions_dir, session_ids, true)
-}
-
-fn watch_web_until_done_results_with_latest_only(
-    sessions_dir: &Path,
-    session_ids: &[String],
-    latest_only: bool,
-) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
     if session_ids.is_empty() || !sessions_dir.exists() {
         return Ok(Vec::new());
     }
-    const SESSION_ID_BATCH_SIZE: usize = 500;
     let connection = open_connection(sessions_dir)?;
+    watch_web_until_done_results_with_latest_only_from_connection(&connection, session_ids, false)
+}
+
+pub(in crate::commands::agent::store::database) fn watch_web_until_done_results_with_latest_only_from_connection(
+    connection: &Connection,
+    session_ids: &[String],
+    latest_only: bool,
+) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
+    if session_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    const SESSION_ID_BATCH_SIZE: usize = 500;
     let session_ids = session_ids
         .iter()
         .map(String::as_str)
@@ -271,14 +267,13 @@ pub(crate) fn set_watch_web_until_done_needs_action(
     Ok(true)
 }
 
-pub(crate) fn watch_web_until_done_needs_action(
-    sessions_dir: &Path,
+pub(in crate::commands::agent::store::database) fn watch_web_until_done_needs_action_from_connection(
+    connection: &Connection,
     session_ids: &[String],
 ) -> Result<Vec<String>> {
-    if session_ids.is_empty() || !sessions_dir.exists() {
+    if session_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let connection = open_connection(sessions_dir)?;
     const SESSION_ID_BATCH_SIZE: usize = 500;
     let session_ids = session_ids
         .iter()
