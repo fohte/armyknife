@@ -168,8 +168,8 @@ impl Session {
     /// review or a Human-in-the-Loop review is still live with its document in
     /// place, and `Background` otherwise. Codex hooks do not report background
     /// task IDs, so its review markers also qualify for this display state.
-    /// Notifications, `auto_pause`, `auto_compact`, and `sweep` read persisted
-    /// status or `has_pending_bg_tasks` directly and must not switch to this.
+    /// `auto_pause`, `auto_compact`, and `sweep` read persisted status or
+    /// `has_pending_bg_tasks` directly and must not switch to this.
     pub fn display_status(&self) -> DisplayStatus {
         // Checking a marker inspects a process, a lock file, and the document,
         // and the TUI calls this for every session on each redraw.

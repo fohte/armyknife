@@ -78,8 +78,6 @@ impl DocumentSchema for SubmitSchema {
 struct IssueReviewHandler;
 
 impl ReviewHandler<SubmitSchema> for IssueReviewHandler {
-    const NOTIFICATION_COMMAND_NAME: &'static str = "issue-agent";
-
     fn build_complete_args(
         &self,
         document_path: &Path,
@@ -88,7 +86,7 @@ impl ReviewHandler<SubmitSchema> for IssueReviewHandler {
     ) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec![
             "gh".into(),
-            Self::NOTIFICATION_COMMAND_NAME.into(),
+            "issue-agent".into(),
             "review-complete".into(),
             document_path.as_os_str().to_os_string(),
         ];
@@ -258,7 +256,6 @@ pub fn run(args: &ReviewArgs) -> anyhow::Result<()> {
             &window_title,
             &IssueReviewHandler,
             &config.editor,
-            config.notification.enabled,
         ))?;
 
     let Some(review) = review else {
@@ -447,10 +444,7 @@ mod tests {
             .map(|a| a.to_string_lossy().to_string())
             .collect();
         let expected: Vec<String> = expected.iter().map(|arg| arg.to_string()).collect();
-        assert_eq!(
-            (IssueReviewHandler::NOTIFICATION_COMMAND_NAME, args_str),
-            ("issue-agent", expected),
-        );
+        assert_eq!(args_str, expected);
     }
 
     #[rstest]

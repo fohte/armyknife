@@ -23,12 +23,6 @@ export XDG_CACHE_HOME="$e2e_root/cache"
 
 mkdir -p "$HOME" "$XDG_CONFIG_HOME/armyknife" "$XDG_CACHE_HOME/armyknife" "$latest_dir" "$previous_dir" "$install_dir"
 
-# Disable notifications that need a user session or notification service.
-cat > "$XDG_CONFIG_HOME/armyknife/e2e.yaml" << 'YAML'
-notification:
-  enabled: false
-YAML
-
 # Keeping one path lets each new process observe the atomic replacement.
 cp "$new_binary" "$installed_binary"
 chmod +x "$installed_binary"

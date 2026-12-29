@@ -119,25 +119,20 @@ fn format_value(value: &serde_json::Value) -> anyhow::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::{format_value, run_get_with_config};
-    use crate::shared::config::{Config, NotificationConfig};
+    use crate::shared::config::Config;
     use indoc::indoc;
     use rstest::{fixture, rstest};
 
     #[tokio::test]
     async fn get_config_value_routes_escaped_unknown_paths_to_stderr() {
-        let config = Config {
-            notification: NotificationConfig {
-                enabled: false,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let unknown_paths = vec!["notification.\u{1b}[2J".to_string()];
+        let mut config = Config::default();
+        config.editor.editor_command = "sample-editor".to_string();
+        let unknown_paths = vec!["editor.\u{1b}[2J".to_string()];
         let mut stderr = Vec::new();
         let mut stdout = Vec::new();
 
         run_get_with_config(
-            "notification.enabled",
+            "editor.editor_command",
             &config,
             &unknown_paths,
             &mut stdout,
@@ -149,8 +144,8 @@ mod tests {
         assert_eq!(
             (stdout, stderr),
             (
-                b"false\n".to_vec(),
-                b"Warning: ignoring unknown configuration keys: notification.\\u{1b}[2J\n".to_vec(),
+                b"sample-editor\n".to_vec(),
+                b"Warning: ignoring unknown configuration keys: editor.\\u{1b}[2J\n".to_vec(),
             ),
         );
     }
@@ -271,8 +266,6 @@ mod tests {
     #[case::agent_auto_pause_timeout("agent.auto_pause.timeout", "30m")]
     #[case::editor_editor_command("editor.editor_command", "nvim")]
     #[case::editor_terminal("editor.terminal", "wezterm")]
-    #[case::notification_enabled("notification.enabled", "true")]
-    #[case::notification_sound("notification.sound", "Glass")]
     fn get_value_returns_default_values(#[case] key: &str, #[case] expected: &str) {
         let cfg = Config::default();
         assert_eq!(scalar(cfg.get_value(key, None)).as_deref(), Some(expected));
@@ -282,8 +275,6 @@ mod tests {
     #[case::agent_worktree_dir("agent.worktree.dir", Some(".wt"))]
     #[case::agent_worktree_branch_prefix("agent.worktree.branch_prefix", Some("user/"))]
     #[case::agent_auto_pause_timeout("agent.auto_pause.timeout", Some("40m"))]
-    #[case::notification_enabled("notification.enabled", Some("false"))]
-    #[case::notification_sound("notification.sound", Some("Ping"))]
     fn get_value_returns_custom_values(#[case] key: &str, #[case] expected: Option<&str>) {
         let cfg = config_from_yaml(indoc! {"
             agent:
@@ -292,9 +283,6 @@ mod tests {
                 branch_prefix: user/
               auto_pause:
                 timeout: 40m
-            notification:
-              enabled: false
-              sound: Ping
         "});
         assert_eq!(scalar(cfg.get_value(key, None)).as_deref(), expected);
     }
