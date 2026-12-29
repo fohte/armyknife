@@ -4416,6 +4416,101 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    async fn sessions_route_reuses_unchanged_session_views_in_history(
+        mut source: TestSessionSource,
+    ) {
+        let mut sibling = source.sessions[0].clone();
+        sibling.session_id = "sibling-session".to_string();
+        source.sessions.push(sibling.clone());
+        source.all_sessions.push(sibling);
+        let cache = Arc::new(Mutex::new(SessionSnapshotCache::default()));
+        let router = Router::new().nest(
+            "/api",
+            router_with_source_and_cache(
+                UpdatingTestSessionSource {
+                    source,
+                    snapshot_count: Arc::new(AtomicUsize::new(0)),
+                    resolved_proposal_session_id: None,
+                },
+                Arc::clone(&cache),
+            ),
+        );
+
+        let (_, full) = sessions_request(&router, "/api/sessions").await;
+        let full_token = full["token"].as_str().unwrap().to_string();
+        let (_, delta) =
+            sessions_request(&router, &format!("/api/sessions?since={full_token}")).await;
+        let delta_token = delta["token"].as_str().unwrap().to_string();
+        let (_, unchanged) =
+            sessions_request(&router, &format!("/api/sessions?since={delta_token}")).await;
+        let unchanged_token = unchanged["token"].as_str().unwrap().to_string();
+
+        let cache = cache.lock().unwrap();
+        let initial = cache.sessions_for_token(&full_token).unwrap();
+        let updated = cache.sessions_for_token(&delta_token).unwrap();
+        let elapsed_only = cache.sessions_for_token(&unchanged_token).unwrap();
+        let initial_child = initial
+            .iter()
+            .find(|session| session.id() == "child-session")
+            .unwrap();
+        let updated_child = updated
+            .iter()
+            .find(|session| session.id() == "child-session")
+            .unwrap();
+        let initial_sibling = initial
+            .iter()
+            .find(|session| session.id() == "sibling-session")
+            .unwrap();
+        let updated_sibling = updated
+            .iter()
+            .find(|session| session.id() == "sibling-session")
+            .unwrap();
+        let elapsed_only_child = elapsed_only
+            .iter()
+            .find(|session| session.id() == "child-session")
+            .unwrap();
+
+        assert_eq!(
+            (
+                Arc::ptr_eq(initial_child, updated_child),
+                Arc::ptr_eq(initial_sibling, updated_sibling),
+                Arc::ptr_eq(updated_child, elapsed_only_child),
+            ),
+            (false, true, true),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_route_returns_full_data_after_snapshot_token_expires(
+        source: TestSessionSource,
+    ) {
+        let router = Router::new().nest("/api", router_with_source(source));
+
+        let (_, initial) = sessions_request(&router, "/api/sessions").await;
+        let initial_token = initial["token"].as_str().unwrap().to_string();
+        for _ in 0..5 {
+            sessions_request(&router, &format!("/api/sessions?since={initial_token}")).await;
+        }
+        let (_, expired) =
+            sessions_request(&router, &format!("/api/sessions?since={initial_token}")).await;
+
+        let mut initial_without_token = initial;
+        initial_without_token
+            .as_object_mut()
+            .unwrap()
+            .remove("token");
+        let mut expired_without_token = expired;
+        expired_without_token
+            .as_object_mut()
+            .unwrap()
+            .remove("token");
+
+        assert_eq!(expired_without_token, initial_without_token);
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn session_scoped_message_store_changes_update_only_the_affected_session(
         mut source: TestSessionSource,
     ) {

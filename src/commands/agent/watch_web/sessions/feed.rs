@@ -1,5 +1,5 @@
-use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use serde::Serialize;
@@ -31,7 +31,16 @@ const SESSION_SNAPSHOT_HISTORY: usize = 5;
 
 #[derive(Default)]
 pub(super) struct SessionSnapshotCache {
-    snapshots: VecDeque<(String, SessionsResponse)>,
+    snapshots: VecDeque<(String, Vec<Arc<SessionView>>)>,
+}
+
+impl SessionSnapshotCache {
+    pub(super) fn sessions_for_token(&self, token: &str) -> Option<&[Arc<SessionView>]> {
+        self.snapshots
+            .iter()
+            .find(|(saved_token, _)| saved_token == token)
+            .map(|(_, sessions)| sessions.as_slice())
+    }
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -49,69 +58,70 @@ pub(super) fn session_feed_response(
         .lock()
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let token = uuid::Uuid::new_v4().to_string();
-    let previous = since.and_then(|since| {
-        cache
-            .snapshots
-            .iter()
-            .find(|(saved_token, _)| saved_token == since)
-            .map(|(_, snapshot)| snapshot.clone())
-    });
-    cache.snapshots.push_back((token.clone(), response.clone()));
+    let previous = since.and_then(|since| cache.sessions_for_token(since));
+    let has_previous = previous.is_some();
+    let previous_by_id = previous
+        .unwrap_or_default()
+        .iter()
+        .map(|session| (session.id.as_str(), session))
+        .collect::<HashMap<_, _>>();
+    let current_ids = response
+        .sessions
+        .iter()
+        .map(|session| session.id.clone())
+        .collect::<HashSet<_>>();
+    let removed_session_ids = previous
+        .unwrap_or_default()
+        .iter()
+        .filter(|session| !current_ids.contains(&session.id))
+        .map(|session| session.id.clone())
+        .collect();
+    let mut updated_sessions = Vec::new();
+    let mut cached_sessions = Vec::with_capacity(response.sessions.len());
+    for session in &mut response.sessions {
+        let previous_session = previous_by_id.get(session.id.as_str()).copied();
+        if let Some(previous_session) = previous_session
+            && same_session_except_elapsed(previous_session, session)
+        {
+            cached_sessions.push(Arc::clone(previous_session));
+            continue;
+        }
+        if has_previous {
+            updated_sessions.push(session.clone());
+        }
+        cached_sessions.push(Arc::new(session.clone()));
+    }
+    let session_order = response
+        .sessions
+        .iter()
+        .map(|session| session.id.clone())
+        .collect();
+
+    cache.snapshots.push_back((token.clone(), cached_sessions));
     while cache.snapshots.len() > SESSION_SNAPSHOT_HISTORY {
         cache.snapshots.pop_front();
     }
 
-    let Some(previous) = previous else {
-        return Ok(SessionsFeedResponse::Full {
+    if has_previous {
+        Ok(SessionsFeedResponse::Delta {
+            token,
+            revision: response.revision,
+            updated_sessions,
+            removed_session_ids,
+            session_order,
+        })
+    } else {
+        Ok(SessionsFeedResponse::Full {
             token,
             revision: response.revision,
             sessions: response.sessions,
-        });
-    };
-
-    let previous_by_id = previous
-        .sessions
-        .iter()
-        .map(|session| (session.id.as_str(), session))
-        .collect::<HashMap<_, _>>();
-    let current_by_id = response
-        .sessions
-        .iter()
-        .map(|session| (session.id.as_str(), session))
-        .collect::<HashMap<_, _>>();
-    let updated_sessions = response
-        .sessions
-        .iter()
-        .filter(|session| {
-            previous_by_id
-                .get(session.id.as_str())
-                .is_none_or(|previous| !same_session_except_elapsed(previous, session))
         })
-        .cloned()
-        .collect();
-    let removed_session_ids = previous
-        .sessions
-        .iter()
-        .filter(|session| !current_by_id.contains_key(session.id.as_str()))
-        .map(|session| session.id.clone())
-        .collect();
-    Ok(SessionsFeedResponse::Delta {
-        token,
-        revision: response.revision,
-        updated_sessions,
-        removed_session_ids,
-        session_order: response
-            .sessions
-            .iter()
-            .map(|session| session.id.clone())
-            .collect(),
-    })
+    }
 }
 
-fn same_session_except_elapsed(left: &SessionView, right: &SessionView) -> bool {
-    let mut left = left.clone();
-    left.elapsed_seconds = 0;
-    let mut right = right.clone();
-    right.elapsed_seconds = 0;
-    left == right
+fn same_session_except_elapsed(left: &SessionView, right: &mut SessionView) -> bool {
+    let elapsed_seconds = std::mem::replace(&mut right.elapsed_seconds, left.elapsed_seconds);
+    let is_same = left == &*right;
+    right.elapsed_seconds = elapsed_seconds;
+    is_same
 }
