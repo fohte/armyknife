@@ -1233,23 +1233,25 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         }
     }
     if session.engine == Engine::Claude && input.agent_id.is_none() {
-        let compacting = match event {
-            HookEvent::PreCompact => Some(true),
+        match event {
+            HookEvent::PreCompact => {
+                session_lock.queue_watch_web_compaction_started(Utc::now());
+            }
             HookEvent::PreToolUse
             | HookEvent::PostToolUse
             | HookEvent::PermissionRequest
             | HookEvent::Stop
             | HookEvent::StopFailure
-            | HookEvent::Interrupt => Some(false),
-            HookEvent::SessionStart
-                if matches!(input.source.as_deref(), Some("compact" | "resume")) =>
-            {
-                Some(false)
+            | HookEvent::Interrupt => {
+                session_lock.queue_watch_web_compaction_cleared();
             }
-            _ => None,
-        };
-        if let Some(compacting) = compacting {
-            session_lock.queue_watch_web_compacting(compacting);
+            HookEvent::SessionStart if input.source.as_deref() == Some("compact") => {
+                session_lock.queue_watch_web_compaction_completed(Utc::now());
+            }
+            HookEvent::SessionStart if input.source.as_deref() == Some("resume") => {
+                session_lock.queue_watch_web_compaction_cleared();
+            }
+            _ => {}
         }
     }
 
@@ -3713,7 +3715,7 @@ mod tests {
     }
 
     #[test]
-    fn pre_compact_marks_session_until_compaction_or_turn_ends() {
+    fn compact_session_start_records_duration_and_clears_compacting_state() {
         let temp_dir = tempfile::TempDir::new().expect("temp dir creation should succeed");
         let sessions_dir = temp_dir.path();
 
@@ -3728,9 +3730,22 @@ mod tests {
             store::watch_web_session_states_from(sessions_dir)
                 .expect("watch-web state should load")
                 .first()
-                .map(|state| state.is_compacting),
+                .map(|state| state.compacting_started_at.is_some()),
             Some(true),
         );
+        let connection =
+            store::open_connection(sessions_dir).expect("session database should open");
+        connection
+            .execute(
+                "UPDATE watch_web_session_state SET compacting_started_at = ?1
+                 WHERE session_id = ?2",
+                rusqlite::params![
+                    (Utc::now() - chrono::Duration::seconds(5)).to_rfc3339(),
+                    "test-123",
+                ],
+            )
+            .expect("compaction start should be old enough to record");
+        drop(connection);
 
         process_hook_event_without_instruction(
             HookEvent::SessionStart,
@@ -3739,12 +3754,26 @@ mod tests {
             &SideEffects::none(),
         )
         .expect("compaction SessionStart hook should succeed");
+        let state = store::watch_web_session_states_from(sessions_dir)
+            .expect("watch-web state should load")
+            .first()
+            .map(|state| state.compacting_started_at.is_some());
+        let connection =
+            store::open_connection(sessions_dir).expect("session database should open");
+        let recorded_duration: Option<i64> = connection
+            .query_row(
+                "SELECT (
+                    SELECT duration_seconds FROM watch_web_compaction_history
+                    ORDER BY id DESC LIMIT 1
+                 )",
+                [],
+                |row| row.get(0),
+            )
+            .expect("compaction history should load");
+
         assert_eq!(
-            store::watch_web_session_states_from(sessions_dir)
-                .expect("watch-web state should load")
-                .first()
-                .map(|state| state.is_compacting),
-            Some(false),
+            (state, recorded_duration.map(|duration| duration >= 5)),
+            (Some(false), Some(true)),
         );
     }
 
@@ -3887,23 +3916,37 @@ mod tests {
     }
 
     #[rstest]
-    #[case::pre_tool_use(HookEvent::PreToolUse, None, false)]
-    #[case::post_tool_use(HookEvent::PostToolUse, None, false)]
-    #[case::permission_request(HookEvent::PermissionRequest, None, false)]
-    #[case::stop(HookEvent::Stop, None, false)]
-    #[case::stop_failure(HookEvent::StopFailure, None, false)]
-    #[case::session_end(HookEvent::SessionEnd, None, false)]
-    #[case::compaction_start(HookEvent::SessionStart, Some("compact"), false)]
-    #[case::interrupt(HookEvent::Interrupt, None, false)]
-    #[case::resume(HookEvent::SessionStart, Some("resume"), false)]
-    #[case::startup_preserves_marker(HookEvent::SessionStart, Some("startup"), true)]
-    fn compaction_state_clears_after_main_thread_tool_and_lifecycle_events(
+    #[case::pre_tool_use(HookEvent::PreToolUse, None, false, false)]
+    #[case::post_tool_use(HookEvent::PostToolUse, None, false, false)]
+    #[case::permission_request(HookEvent::PermissionRequest, None, false, false)]
+    #[case::stop(HookEvent::Stop, None, false, false)]
+    #[case::stop_failure(HookEvent::StopFailure, None, false, false)]
+    #[case::session_end(HookEvent::SessionEnd, None, false, false)]
+    #[case::compaction_start(HookEvent::SessionStart, Some("compact"), false, true)]
+    #[case::interrupt(HookEvent::Interrupt, None, false, false)]
+    #[case::resume(HookEvent::SessionStart, Some("resume"), false, false)]
+    #[case::startup_preserves_marker(HookEvent::SessionStart, Some("startup"), true, false)]
+    fn compaction_state_and_history_follow_main_thread_events(
         #[case] event: HookEvent,
         #[case] source: Option<&str>,
         #[case] expected: bool,
+        #[case] records_duration: bool,
         compacting_hook_sessions_dir: tempfile::TempDir,
     ) {
         let sessions_dir = compacting_hook_sessions_dir.path();
+        let connection =
+            store::open_connection(sessions_dir).expect("session database should open");
+        connection
+            .execute(
+                "UPDATE watch_web_session_state SET compacting_started_at = ?1
+                 WHERE session_id = ?2",
+                rusqlite::params![
+                    (Utc::now() - chrono::Duration::seconds(5)).to_rfc3339(),
+                    "test-123",
+                ],
+            )
+            .expect("compaction start should be old enough to record");
+        drop(connection);
 
         process_hook_event_without_instruction(
             event,
@@ -3913,12 +3956,23 @@ mod tests {
         )
         .expect("lifecycle hook should succeed");
 
+        let state = store::watch_web_session_states_from(sessions_dir)
+            .expect("watch-web state should load")
+            .first()
+            .map(|state| state.compacting_started_at.is_some());
+        let connection =
+            store::open_connection(sessions_dir).expect("session database should open");
+        let duration_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM watch_web_compaction_history",
+                [],
+                |row| row.get(0),
+            )
+            .expect("compaction history should load");
+
         assert_eq!(
-            store::watch_web_session_states_from(sessions_dir)
-                .expect("watch-web state should load")
-                .first()
-                .map(|state| state.is_compacting),
-            Some(expected),
+            (state, duration_count),
+            (Some(expected), if records_duration { 1 } else { 0 },),
         );
     }
 
@@ -3944,10 +3998,10 @@ mod tests {
 
         let revision_after = store::session_store_revision_from(sessions_dir)
             .expect("session store revision should load");
-        let is_compacting = store::watch_web_session_states_from(sessions_dir)
+        let compacting_state = store::watch_web_session_states_from(sessions_dir)
             .expect("watch-web state should load")
             .first()
-            .map(|state| state.is_compacting);
+            .map(|state| state.compacting_started_at.is_some());
         let updated_at_after = store::load_session_from(sessions_dir, "test-123")
             .expect("session should load")
             .expect("session should exist")
@@ -3956,10 +4010,10 @@ mod tests {
         assert_eq!(
             (
                 revision_after - revision_before,
-                is_compacting,
+                compacting_state,
                 updated_at_after == updated_at_before,
             ),
-            (1, Some(false), true)
+            (1, Some(false), true),
         );
     }
 
@@ -4076,7 +4130,7 @@ mod tests {
             store::watch_web_session_states_from(sessions_dir)
                 .expect("watch-web state should load")
                 .first()
-                .map(|state| state.is_compacting),
+                .map(|state| state.compacting_started_at.is_some()),
             Some(true),
         );
     }

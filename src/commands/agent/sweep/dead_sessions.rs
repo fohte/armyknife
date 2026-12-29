@@ -214,7 +214,7 @@ fn pause<T: TmuxStatusSyncer>(
         );
     }
     if paused.engine == Engine::Claude
-        && let Err(error) = store::set_watch_web_compacting(sessions_dir, &paused.session_id, false)
+        && let Err(error) = store::clear_watch_web_compaction(sessions_dir, &paused.session_id)
     {
         tracing::warn!(
             event = "agent.sweep.compacting_clear_failed",
@@ -288,6 +288,13 @@ mod tests {
         store::save_session_to(sessions_dir, session).expect("save session");
     }
 
+    fn start_compaction(sessions_dir: &Path, session: &Session) {
+        let lock = store::lock_session_for_update(sessions_dir, &session.session_id)
+            .expect("session lock should open");
+        lock.queue_watch_web_compaction_started(chrono::Utc::now());
+        lock.save(session).expect("compaction should start");
+    }
+
     fn stored(sessions_dir: &Path, session_id: &str) -> Value {
         let session = store::load_session_from(sessions_dir, session_id)
             .expect("load session")
@@ -332,8 +339,9 @@ mod tests {
         #[values(Engine::Claude, Engine::Codex)] engine: Engine,
     ) {
         let dir = TempDir::new().expect("temp dir");
-        save(dir.path(), &session(SESSION_ID, engine, status));
-        store::set_watch_web_compacting(dir.path(), SESSION_ID, true).expect("mark compacting");
+        let session = session(SESSION_ID, engine, status);
+        save(dir.path(), &session);
+        start_compaction(dir.path(), &session);
         let before = stored(dir.path(), SESSION_ID);
         let syncer = RecordingTmuxStatusSyncer::default();
 
@@ -360,7 +368,7 @@ mod tests {
                 count,
                 stored_after(dir.path(), SESSION_ID, &before),
                 // `true` when the marker was still set.
-                store::set_watch_web_compacting(dir.path(), SESSION_ID, false)
+                store::clear_watch_web_compaction(dir.path(), SESSION_ID)
                     .expect("clear compacting"),
                 syncer.calls.into_inner(),
             ),

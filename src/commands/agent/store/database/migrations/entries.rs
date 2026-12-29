@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 64] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 65] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -693,5 +693,42 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 64] = [
         DELETE FROM sessions
             WHERE session_id IN (SELECT session_id FROM codex_desktop_sessions_to_delete);
         DROP TABLE codex_desktop_sessions_to_delete;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_compaction_progress",
+        "ALTER TABLE watch_web_session_state ADD COLUMN compacting_started_at TEXT;
+        UPDATE watch_web_session_state
+            SET compacting_started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE is_compacting = 1;
+        CREATE TABLE watch_web_compaction_history (
+            id INTEGER PRIMARY KEY,
+            duration_seconds INTEGER NOT NULL CHECK (duration_seconds >= 5)
+        );
+        CREATE TRIGGER watch_web_compaction_start_after_insert
+            AFTER INSERT ON watch_web_session_state
+            WHEN NEW.is_compacting = 1 AND NEW.compacting_started_at IS NULL
+            BEGIN
+                UPDATE watch_web_session_state
+                    SET compacting_started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    WHERE session_id = NEW.session_id;
+            END;
+        CREATE TRIGGER watch_web_compaction_start_after_legacy_update
+            AFTER UPDATE OF is_compacting ON watch_web_session_state
+            WHEN NEW.is_compacting = 1
+                AND NEW.compacting_started_at IS OLD.compacting_started_at
+            BEGIN
+                UPDATE watch_web_session_state
+                    SET compacting_started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    WHERE session_id = NEW.session_id;
+            END;
+        CREATE TRIGGER watch_web_compaction_clear_after_legacy_update
+            AFTER UPDATE OF is_compacting ON watch_web_session_state
+            WHEN COALESCE(NEW.is_compacting, 0) = 0
+                AND NEW.compacting_started_at IS NOT NULL
+            BEGIN
+                UPDATE watch_web_session_state
+                    SET compacting_started_at = NULL
+                    WHERE session_id = NEW.session_id;
+            END;",
     ),
 ];

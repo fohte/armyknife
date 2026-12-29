@@ -19,25 +19,26 @@ import type {
 export type ConversationStatusBandMark =
   'waiting' | 'needs-action' | 'error' | 'later' | 'done'
 
-export type ConversationStatusBandState = {
-  kind:
-    | 'working'
-    | 'resting'
-    | 'compacting'
-    | 'background-tasks'
-    | 'crit-review'
-    | 'draft-review'
-    | 'question'
-    | 'permission'
-    | 'waiting'
-    | 'proposal'
-    | 'todo'
-    | 'plan'
-    // Not `review`, whose class name the crit and draft bands use.
-    | 'stopped-review'
-    | 'stopped'
-    | 'error'
-    | 'later'
+type ConversationStatusBandStateKind =
+  | 'working'
+  | 'resting'
+  | 'compacting'
+  | 'background-tasks'
+  | 'crit-review'
+  | 'draft-review'
+  | 'question'
+  | 'permission'
+  | 'waiting'
+  | 'proposal'
+  | 'todo'
+  | 'plan'
+  // Not `review`, whose class name the crit and draft bands use.
+  | 'stopped-review'
+  | 'stopped'
+  | 'error'
+  | 'later'
+
+type ConversationStatusBandStateBase = {
   detail: string | null
   // Set on the compacting band, unless the session is running, and on the Later
   // band of a session that stopped on an error.
@@ -48,11 +49,22 @@ export type ConversationStatusBandState = {
   rest?: Rest
 }
 
+export type ConversationStatusBandState =
+  | (ConversationStatusBandStateBase & {
+      kind: 'compacting'
+      detail: null
+      startedAt: string
+      estimateSeconds?: number
+    })
+  | (ConversationStatusBandStateBase & {
+      kind: Exclude<ConversationStatusBandStateKind, 'compacting'>
+    })
+
 // What a session that stopped for the user is named after. Other kinds keep the
 // waiting band.
-const stoppedBandKinds: Partial<
-  Record<string, ConversationStatusBandState['kind']>
-> = {
+type StoppedBandKind = Exclude<ConversationStatusBandStateKind, 'compacting'>
+
+const stoppedBandKinds: Partial<Record<string, StoppedBandKind>> = {
   Proposal: 'proposal',
   Todo: 'todo',
   Review: 'stopped-review',
@@ -141,18 +153,25 @@ export function getConversationStatusBandState({
   activeTool?: ToolOperation & { rest?: Rest }
   reviewDocumentSummaries?: ReviewDocumentSummariesState | null
 }): ConversationStatusBandState | null {
-  const isCompacting = session.isCompacting === true
+  const compactingStartedAt = session.compactingStartedAt
   const isWaitingForBackgroundTasks = session.waitingForBackgroundTasks === true
   const isWaitingForUser = session.category === 'needs_action'
   const isWaitingForExternalWork =
     session.category === 'waiting' && session.activityStatus === 'waiting'
   const isWorking = session.category === 'in_progress'
 
-  if (isCompacting && !(isWorking && activeTool !== undefined)) {
+  if (
+    compactingStartedAt !== undefined &&
+    !(isWorking && activeTool !== undefined)
+  ) {
     const mark = compactingMark(session)
     return {
       kind: 'compacting',
       detail: null,
+      startedAt: compactingStartedAt,
+      ...(session.compactionEstimateSeconds === undefined
+        ? {}
+        : { estimateSeconds: session.compactionEstimateSeconds }),
       ...(mark === undefined ? {} : { mark }),
     }
   }

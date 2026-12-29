@@ -62,7 +62,7 @@ function MessageImageSourceProbe({
     start: 17,
     sessionCategory: 'in_progress',
     sessionId: 'fixture-session',
-    isCompacting: false,
+    compactingStartedAt: undefined,
     sessionEngine: 'claude',
     actions: null,
     actionsReady: true,
@@ -110,7 +110,7 @@ function UndeliveredMessageGroupingProbe({
     start: 0,
     sessionCategory: 'in_progress',
     sessionId: 'fixture-session',
-    isCompacting: false,
+    compactingStartedAt: undefined,
     sessionEngine: 'claude',
     actions: {
       message: false,

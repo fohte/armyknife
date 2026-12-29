@@ -24,9 +24,21 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 const state = (
-  kind: ConversationStatusBandState['kind'],
+  kind: Exclude<ConversationStatusBandState['kind'], 'compacting'>,
   detail: string | null,
 ): ConversationStatusBandState => ({ kind, detail })
+
+const compactingState = (
+  startedAt: string,
+  estimateSeconds?: number,
+  mark?: ConversationStatusBandState['mark'],
+): ConversationStatusBandState => ({
+  kind: 'compacting',
+  detail: null,
+  startedAt,
+  ...(estimateSeconds === undefined ? {} : { estimateSeconds }),
+  ...(mark === undefined ? {} : { mark }),
+})
 
 const backgroundTasks = [
   {
@@ -106,14 +118,63 @@ export const TheRestingDetailsAreExpanded: Story = {
   args: { ...resting.args, defaultExpanded: true },
 }
 
+const compactingClock = { beforeEach: clockAt(14, 14) }
+
 export const TheConversationIsBeingSummarized: Story = {
-  name: 'The conversation is being summarized in one line',
-  args: { state: state('compacting', null) },
+  ...compactingClock,
+  name: 'A running turn shows its elapsed time and usual duration',
+  args: {
+    state: compactingState(new Date(2030, 4, 2, 14, 12, 50).toISOString(), 120),
+  },
 }
 
-export const TheCompactingDetailsAreExpanded: Story = {
-  name: 'The summary details are expanded',
-  args: { state: state('compacting', null), defaultExpanded: true },
+export const AWaitingSessionKeepsItsHourglassWhileSummarized: Story = {
+  ...compactingClock,
+  name: 'A waiting session keeps its hourglass while work continues',
+  args: {
+    state: compactingState(
+      new Date(2030, 4, 2, 14, 12, 50).toISOString(),
+      120,
+      'waiting',
+    ),
+    backgroundTasks: backgroundTasks.slice(0, 1),
+  },
+}
+
+export const AQuestionSessionHasExceededItsUsualDuration: Story = {
+  ...compactingClock,
+  name: 'A session needing action keeps its estimate after exceeding it',
+  args: {
+    state: compactingState(
+      new Date(2030, 4, 2, 14, 11, 25).toISOString(),
+      120,
+      'needs-action',
+    ),
+  },
+}
+
+export const ALaterSessionHasNoEstimate: Story = {
+  ...compactingClock,
+  name: 'A Later session shows elapsed time without an estimate',
+  args: {
+    state: compactingState(
+      new Date(2030, 4, 2, 14, 12, 50).toISOString(),
+      undefined,
+      'later',
+    ),
+  },
+}
+
+export const ADoneSessionHasJustStartedCompacting: Story = {
+  ...compactingClock,
+  name: 'A done session keeps its check while compacting has just started',
+  args: {
+    state: compactingState(
+      new Date(2030, 4, 2, 14, 13, 40).toISOString(),
+      120,
+      'done',
+    ),
+  },
 }
 
 export const BackgroundTasksAreRunning: Story = {
@@ -332,6 +393,16 @@ const runningWork = [
   },
 ]
 
+export const TheCompactingRunningWorkIsExpanded: Story = {
+  ...compactingClock,
+  name: 'The expanded compacting row lists its background tasks and subagent',
+  args: {
+    state: compactingState(new Date(2030, 4, 2, 14, 12, 50).toISOString(), 120),
+    backgroundTasks: runningWork,
+    defaultExpanded: true,
+  },
+}
+
 export const OnlyASubagentIsRunning: Story = {
   name: 'Between turns, a lone subagent is labelled as a subagent and named',
   args: {
@@ -491,35 +562,6 @@ export const ThePhoneListsWhatRunsInLater: Story = {
     defaultExpanded: true,
   },
   decorators: phoneDecorators,
-}
-
-const compactingAs = (
-  mark: NonNullable<ConversationStatusBandState['mark']>,
-): ConversationStatusBandState => ({ kind: 'compacting', detail: null, mark })
-
-export const AWaitingSessionIsBeingSummarized: Story = {
-  name: 'A waiting session keeps its gray hourglass while summarized',
-  args: { state: compactingAs('waiting') },
-}
-
-export const ASessionNeedingActionIsBeingSummarized: Story = {
-  name: 'A session needing action keeps its yellow square while summarized',
-  args: { state: compactingAs('needs-action') },
-}
-
-export const AFailedSessionIsBeingSummarized: Story = {
-  name: 'A failed session keeps its red square while summarized',
-  args: { state: compactingAs('error') },
-}
-
-export const ALaterSessionIsBeingSummarized: Story = {
-  name: 'A Later session keeps its gray square while summarized',
-  args: { state: compactingAs('later') },
-}
-
-export const ADoneSessionIsBeingSummarized: Story = {
-  name: 'A done session keeps its gray check while summarized',
-  args: { state: compactingAs('done') },
 }
 
 const longReason =

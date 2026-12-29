@@ -23,8 +23,18 @@ it.each([
       getVisibleConversationMessageEntries(
         [running, resting],
         category,
-        false,
+        undefined,
       ).map(({ message }) => message),
     ).toEqual(visible)
   },
 )
+
+it('hides an active tool while a stopped session is compacting', () => {
+  expect(
+    getVisibleConversationMessageEntries(
+      [running, resting],
+      'needs_action',
+      '2030-05-02T14:13:00.000Z',
+    ).map(({ message }) => message),
+  ).toEqual([])
+})
