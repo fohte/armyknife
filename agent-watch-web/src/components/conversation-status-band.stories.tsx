@@ -143,7 +143,7 @@ export const AWaitingSessionKeepsItsHourglassWhileSummarized: Story = {
 
 export const AQuestionSessionHasExceededItsUsualDuration: Story = {
   ...compactingClock,
-  name: 'A session needing action hides an exceeded estimate',
+  name: 'A session needing action keeps its estimate after exceeding it',
   args: {
     state: compactingState(
       new Date(2030, 4, 2, 14, 11, 25).toISOString(),
@@ -158,7 +158,7 @@ export const ALaterSessionHasNoEstimate: Story = {
   name: 'A Later session shows elapsed time without an estimate',
   args: {
     state: compactingState(
-      new Date(2030, 4, 2, 14, 13, 40).toISOString(),
+      new Date(2030, 4, 2, 14, 12, 50).toISOString(),
       undefined,
       'later',
     ),

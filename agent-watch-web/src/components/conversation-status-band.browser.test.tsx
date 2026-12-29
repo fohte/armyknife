@@ -161,7 +161,7 @@ it.each([
   },
 )
 
-it('updates compacting elapsed time and hides an estimate after it is exceeded', async () => {
+it('updates compacting elapsed time and keeps the estimate after it is exceeded', async () => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2030-05-02T14:00:59.000Z'))
   root = createRoot(container)
@@ -195,7 +195,7 @@ it('updates compacting elapsed time and hides an estimate after it is exceeded',
   const elapsedSnapshot = () => ({ before, after: snapshot() })
   expect(elapsedSnapshot()).toEqual({
     before: { elapsed: 'Compacting · 59s', estimate: '/ ~1m' },
-    after: { elapsed: 'Compacting · 1m 1s', estimate: '' },
+    after: { elapsed: 'Compacting · 1m 1s', estimate: '/ ~1m' },
   })
 })
 
@@ -264,18 +264,24 @@ it.each([
     })
     const label = container.querySelector('.conversation-status-band-label')
     if (label === null) throw new Error('The compacting label was not rendered')
+    const estimate = container.querySelector(
+      '.conversation-status-band-compacting-estimate',
+    )
 
     const layoutSnapshot = () => ({
       minWidth: getComputedStyle(label).minWidth,
       numericStyle: getComputedStyle(label).fontVariantNumeric,
-      estimate: container.querySelector(
-        '.conversation-status-band-compacting-estimate',
-      )?.textContent,
+      estimate: estimate?.textContent,
+      estimateUsesLabelFont:
+        estimate !== null &&
+        getComputedStyle(estimate).fontFamily ===
+          getComputedStyle(label).fontFamily,
     })
     expect(layoutSnapshot()).toEqual({
       minWidth: expected,
       numericStyle: 'tabular-nums',
       estimate: '/ ~2m',
+      estimateUsesLabelFont: true,
     })
   },
 )

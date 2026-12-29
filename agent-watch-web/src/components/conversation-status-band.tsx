@@ -167,9 +167,7 @@ export function ConversationStatusBand({
       ? compactingElapsedOffsetSeconds
       : 0
   const compactingEstimate =
-    state.kind === 'compacting' &&
-    state.estimateSeconds !== undefined &&
-    compactingElapsedSeconds <= state.estimateSeconds
+    state.kind === 'compacting' && state.estimateSeconds !== undefined
       ? `/ ~${String(Math.max(1, Math.round(state.estimateSeconds / 60)))}m`
       : null
   const title =
@@ -335,7 +333,7 @@ export function ConversationStatusBand({
         />
       ) : (
         <span
-          className={`conversation-status-band-inline-detail${state.kind === 'working' || state.kind === 'permission' || state.kind === 'compacting' ? ' is-monospace' : ''}${state.kind === 'compacting' ? ' conversation-status-band-compacting-estimate' : ''}`}
+          className={`conversation-status-band-inline-detail${state.kind === 'working' || state.kind === 'permission' ? ' is-monospace' : ''}${state.kind === 'compacting' ? ' conversation-status-band-compacting-estimate' : ''}`}
           aria-hidden={hasInlineDetail ? undefined : true}
         >
           {hasInlineDetail ? detail : null}
