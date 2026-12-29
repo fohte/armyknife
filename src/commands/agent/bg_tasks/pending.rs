@@ -105,18 +105,7 @@ pub(crate) fn pending_marker_sessions_in(
 
 fn decode_session_dir_name(file_name: &OsStr) -> Option<String> {
     let encoded = file_name.to_str()?;
-    let bytes = encoded.as_bytes();
-    if bytes.len() % 2 != 0 {
-        return None;
-    }
-    let decoded = bytes
-        .chunks_exact(2)
-        .map(|pair| {
-            let pair = std::str::from_utf8(pair).ok()?;
-            u8::from_str_radix(pair, 16).ok()
-        })
-        .collect::<Option<Vec<_>>>()?;
-    String::from_utf8(decoded).ok()
+    String::from_utf8(crate::shared::hex::decode(encoded)?).ok()
 }
 
 pub(crate) struct PendingScan {

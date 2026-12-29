@@ -49,6 +49,41 @@ fn created_at_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<
         })
 }
 
+fn unanswered_proposal_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UnansweredProposalRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        created_at_column(row, 3)?,
+    ))
+}
+
+fn incomplete_agent_todo_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<IncompleteAgentTodo> {
+    Ok(IncompleteAgentTodo {
+        session_id: row.get(0)?,
+        seq: row.get(1)?,
+        title: row.get(2)?,
+        detail: row.get(3)?,
+        folded: row.get(4)?,
+        added_folded: row.get(5)?,
+        created_at: created_at_column(row, 6)?,
+    })
+}
+
+fn agent_response_timestamps_from_rows(
+    mut rows: rusqlite::Rows<'_>,
+) -> Result<HashMap<String, DateTime<Utc>>> {
+    let mut timestamps = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let session_id: String = row.get(0)?;
+        let timestamp_micros: i64 = row.get(1)?;
+        let responded_at = DateTime::from_timestamp_micros(timestamp_micros)
+            .ok_or_else(|| anyhow!("invalid agent response timestamp for session {session_id}"))?;
+        timestamps.insert(session_id, responded_at);
+    }
+    Ok(timestamps)
+}
+
 impl WatchWebReadStore {
     pub(crate) fn open(sessions_dir: &Path) -> Self {
         Self {
@@ -102,6 +137,7 @@ impl WatchWebReadStore {
         self.connection.with(super::read_revision)
     }
 
+    #[cfg(test)]
     pub(crate) fn session_revisions_by_session(&self) -> Result<HashMap<String, i64>> {
         self.connection.with(|connection| {
             let mut statement = connection.prepare("SELECT session_id, rev FROM sessions")?;
@@ -115,18 +151,7 @@ impl WatchWebReadStore {
         self.connection.with(|connection| {
             let mut statement = connection
                 .prepare("SELECT session_id, last_responded_at FROM agent_session_activity")?;
-            let mut rows = statement.query([])?;
-            let mut timestamps = HashMap::new();
-            while let Some(row) = rows.next()? {
-                let session_id: String = row.get(0)?;
-                let timestamp_micros: i64 = row.get(1)?;
-                let responded_at =
-                    DateTime::from_timestamp_micros(timestamp_micros).ok_or_else(|| {
-                        anyhow!("invalid agent response timestamp for session {session_id}")
-                    })?;
-                timestamps.insert(session_id, responded_at);
-            }
-            Ok(timestamps)
+            agent_response_timestamps_from_rows(statement.query([])?)
         })
     }
 
@@ -147,18 +172,9 @@ impl WatchWebReadStore {
                  WHERE session_id IN ({placeholders})"
             );
             let mut statement = connection.prepare(&query)?;
-            let mut rows = statement.query(params_from_iter(session_ids.iter()))?;
-            let mut timestamps = HashMap::new();
-            while let Some(row) = rows.next()? {
-                let session_id: String = row.get(0)?;
-                let timestamp_micros: i64 = row.get(1)?;
-                let responded_at =
-                    DateTime::from_timestamp_micros(timestamp_micros).ok_or_else(|| {
-                        anyhow!("invalid agent response timestamp for session {session_id}")
-                    })?;
-                timestamps.insert(session_id, responded_at);
-            }
-            Ok(timestamps)
+            agent_response_timestamps_from_rows(
+                statement.query(params_from_iter(session_ids.iter()))?,
+            )
         })
     }
 
@@ -232,14 +248,10 @@ impl WatchWebReadStore {
                  ORDER BY session_id, seq"
             );
             let mut statement = connection.prepare(&query)?;
-            let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    created_at_column(row, 3)?,
-                ))
-            })?;
+            let rows = statement.query_map(
+                params_from_iter(session_ids.iter()),
+                unanswered_proposal_row,
+            )?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
@@ -251,14 +263,7 @@ impl WatchWebReadStore {
                  WHERE resolved_at IS NULL
                  ORDER BY session_id, seq",
             )?;
-            let rows = statement.query_map([], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    created_at_column(row, 3)?,
-                ))
-            })?;
+            let rows = statement.query_map([], unanswered_proposal_row)?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
@@ -294,17 +299,10 @@ impl WatchWebReadStore {
                  ORDER BY session_id, seq"
             );
             let mut statement = connection.prepare(&query)?;
-            let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-                Ok(IncompleteAgentTodo {
-                    session_id: row.get(0)?,
-                    seq: row.get(1)?,
-                    title: row.get(2)?,
-                    detail: row.get(3)?,
-                    folded: row.get(4)?,
-                    added_folded: row.get(5)?,
-                    created_at: created_at_column(row, 6)?,
-                })
-            })?;
+            let rows = statement.query_map(
+                params_from_iter(session_ids.iter()),
+                incomplete_agent_todo_row,
+            )?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
@@ -317,17 +315,7 @@ impl WatchWebReadStore {
                  WHERE completed_at IS NULL
                  ORDER BY session_id, seq",
             )?;
-            let rows = statement.query_map([], |row| {
-                Ok(IncompleteAgentTodo {
-                    session_id: row.get(0)?,
-                    seq: row.get(1)?,
-                    title: row.get(2)?,
-                    detail: row.get(3)?,
-                    folded: row.get(4)?,
-                    added_folded: row.get(5)?,
-                    created_at: created_at_column(row, 6)?,
-                })
-            })?;
+            let rows = statement.query_map([], incomplete_agent_todo_row)?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
