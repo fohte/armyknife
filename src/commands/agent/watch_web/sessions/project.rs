@@ -211,10 +211,10 @@ where
     all_sessions
         .iter()
         .filter(|session| {
-            relevant_ids.contains(&<S as Borrow<Session>>::borrow(*session).session_id)
+            relevant_ids.contains(&<A as Borrow<Session>>::borrow(*session).session_id)
         })
         .map(|session| {
-            let session = <S as Borrow<Session>>::borrow(session);
+            let session = <A as Borrow<Session>>::borrow(session);
             let repo = repo_by_cwd
                 .entry(session.cwd.clone())
                 .or_insert_with(|| repo_cache.resolve(&session.cwd, || resolve_repo(&session.cwd)))

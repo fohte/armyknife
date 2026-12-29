@@ -5,6 +5,7 @@ use crate::commands::agent::bg_tasks;
 use crate::commands::agent::session_status;
 use crate::commands::agent::types::{BG_RUN_PENDING_TASK_MARKER, Session};
 
+/// Returns the registry task counts of the sessions that have pending markers.
 pub(super) fn include_pending_status_for_snapshot(
     sessions: &mut [Arc<Session>],
     tasks_root: &std::path::Path,

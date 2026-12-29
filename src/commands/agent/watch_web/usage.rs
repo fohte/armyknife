@@ -1,4 +1,3 @@
-use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -443,8 +442,8 @@ fn recover_transcript_cache(
     }
 }
 
-fn usage_response<S: Borrow<Session>>(
-    sessions: Vec<S>,
+fn usage_response(
+    sessions: Vec<Arc<Session>>,
     stored_usage: Vec<crate::commands::agent::usage::model::SessionUsage>,
     stored_quotas: Vec<EngineQuota>,
     transcript_cache: &mut codex::TranscriptCache,
@@ -452,12 +451,8 @@ fn usage_response<S: Borrow<Session>>(
 ) -> UsageResponse {
     let transcript_paths = sessions
         .iter()
-        .filter(|session| <S as Borrow<Session>>::borrow(*session).engine == Engine::Codex)
-        .filter_map(|session| {
-            <S as Borrow<Session>>::borrow(session)
-                .transcript_path
-                .clone()
-        })
+        .filter(|session| session.engine == Engine::Codex)
+        .filter_map(|session| session.transcript_path.clone())
         .collect::<HashSet<_>>();
     transcript_cache.retain(&transcript_paths);
 
@@ -477,7 +472,6 @@ fn usage_response<S: Borrow<Session>>(
     }
 
     for session in sessions {
-        let session = <S as Borrow<Session>>::borrow(&session);
         let usage = match session.engine {
             Engine::Claude => usage_by_session.remove(&session.session_id),
             Engine::Codex => session.transcript_path.as_deref().and_then(|path| {
@@ -764,7 +758,7 @@ mod tests {
 
         assert_eq!(
             usage_response(
-                vec![codex_session("fixture-session", transcript_path)],
+                vec![Arc::new(codex_session("fixture-session", transcript_path))],
                 Vec::new(),
                 Vec::new(),
                 &mut codex::TranscriptCache::default(),
@@ -866,7 +860,7 @@ mod tests {
 
         assert_eq!(
             usage_response(
-                Vec::<Session>::new(),
+                Vec::<Arc<Session>>::new(),
                 Vec::new(),
                 Vec::new(),
                 &mut codex::TranscriptCache::default(),
@@ -911,7 +905,10 @@ mod tests {
             "#},
         )
         .expect("fixture transcript should be written");
-        let sessions = vec![codex_session("fixture-session", transcript_path.clone())];
+        let sessions = vec![Arc::new(codex_session(
+            "fixture-session",
+            transcript_path.clone(),
+        ))];
         let mut transcript_cache = codex::TranscriptCache::default();
         let mut codex_quota_cache = CodexQuotaCache::default();
         let _ = usage_response(
@@ -1002,7 +999,7 @@ mod tests {
 
         assert_eq!(
             usage_response(
-                vec![codex_session("fixture-session", transcript_path)],
+                vec![Arc::new(codex_session("fixture-session", transcript_path))],
                 Vec::new(),
                 Vec::new(),
                 &mut codex::TranscriptCache::default(),
@@ -1072,7 +1069,7 @@ mod tests {
         let mut transcript_cache = codex::TranscriptCache::default();
         let mut codex_quota_cache = CodexQuotaCache::default();
         let _ = usage_response(
-            vec![codex_session("newest-session", newest_path)],
+            vec![Arc::new(codex_session("newest-session", newest_path))],
             Vec::new(),
             Vec::new(),
             &mut transcript_cache,
@@ -1081,7 +1078,7 @@ mod tests {
 
         assert_eq!(
             usage_response(
-                vec![codex_session("older-session", older_path)],
+                vec![Arc::new(codex_session("older-session", older_path))],
                 Vec::new(),
                 Vec::new(),
                 &mut transcript_cache,

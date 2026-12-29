@@ -752,7 +752,7 @@ mod tests {
             .find(|session| session.session_id == ended.session_id)
             .expect("ended session should be in the initial list");
 
-        // Corrupted without bumping `rev`, so reloading this row would drop the session.
+        // Corrupted without bumping `rev`, so any reload of this row fails the whole listing.
         database::open_connection(&sessions_dir_path)
             .expect("session database should open")
             .execute(

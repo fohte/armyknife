@@ -905,7 +905,6 @@ fn build_pending_card_revisions(
         .collect()
 }
 
-/// Returns the registry task counts of the sessions that have pending markers.
 fn session_tree_related_ids(sessions: &[Arc<Session>]) -> HashSet<String> {
     let tree_sessions = sessions
         .iter()

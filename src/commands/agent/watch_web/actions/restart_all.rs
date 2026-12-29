@@ -1,4 +1,3 @@
-use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 use std::sync::Arc;
@@ -112,8 +111,9 @@ async fn preview(
     State(state): State<ActionState>,
     Query(query): Query<RestartAllQuery>,
 ) -> Result<Json<RestartAllPreview>, ApiError> {
-    let read_store = state.read_store.clone();
-    let sessions = run_blocking(move || read_store.list_all_sessions()).await?;
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    let sessions = run_blocking(move || store::list_all_sessions_from(&sessions_dir)).await?;
     let candidates = supported_non_ended_sessions(sessions, query.engine);
     let liveness = inspect_liveness(&state, candidates.clone()).await?;
     Ok(Json(preview_from(candidates, liveness)))
@@ -127,17 +127,12 @@ async fn inspect_liveness(
     run_blocking(move || Ok(inspector(&sessions))).await
 }
 
-fn supported_non_ended_sessions<S: Borrow<Session>>(
-    sessions: Vec<S>,
-    engine: Option<Engine>,
-) -> Vec<Session> {
+fn supported_non_ended_sessions(sessions: Vec<Session>, engine: Option<Engine>) -> Vec<Session> {
     sessions
         .into_iter()
-        .filter_map(|session| {
-            let session = session.borrow();
-            (engine.is_none_or(|engine| session.engine == engine)
-                && session.status != SessionStatus::Ended)
-                .then(|| session.clone())
+        .filter(|session| {
+            engine.is_none_or(|engine| session.engine == engine)
+                && session.status != SessionStatus::Ended
         })
         .collect()
 }
@@ -201,40 +196,29 @@ async fn process_restart_all(
     } else {
         None
     };
-    let stopped_session_ids = if request.update_to_latest_model {
-        request.stopped_session_ids.clone()
-    } else {
-        Vec::new()
-    };
-    let requested_session_ids = request
-        .session_ids
-        .iter()
-        .chain(&stopped_session_ids)
-        .cloned()
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    let sessions = run_blocking(move || store::all_session_rows_from(&sessions_dir)).await?;
+    let by_id = sessions
+        .into_iter()
+        .map(|session| (session.session_id.clone(), session))
+        .collect::<HashMap<_, _>>();
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    let current_session_ids = run_blocking(move || store::list_all_sessions_from(&sessions_dir))
+        .await?
+        .into_iter()
+        .map(|session| session.session_id)
         .collect::<HashSet<_>>();
-    let read_store = state.read_store.clone();
-    let (by_id, current_session_ids) = run_blocking(move || {
-        let current_session_ids = read_store
-            .list_all_sessions()?
-            .into_iter()
-            .map(|session| session.session_id.clone())
-            .collect::<HashSet<_>>();
-        let mut by_id = HashMap::with_capacity(requested_session_ids.len());
-        for session_id in requested_session_ids {
-            if store::validate_session_id(&session_id).is_err() {
-                continue;
-            }
-            if let Some(session) = read_store.load_session(&session_id)? {
-                by_id.insert(session_id, session);
-            }
-        }
-        Ok((by_id, current_session_ids))
-    })
-    .await?;
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
     let mut requested = Vec::new();
     let mut model_updates = Vec::new();
+    let stopped_session_ids = if request.update_to_latest_model {
+        request.stopped_session_ids
+    } else {
+        Vec::new()
+    };
     let session_ids = request.session_ids.into_iter().map(|id| (id, false));
     for (session_id, stopped) in
         session_ids.chain(stopped_session_ids.into_iter().map(|id| (id, true)))
