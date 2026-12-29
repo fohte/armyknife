@@ -947,6 +947,94 @@ fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
 }
 
 #[cfg(test)]
+fn session_view(
+    id: &str,
+    title: &str,
+    category: SessionCategory,
+    task: Option<(Option<i32>, Option<usize>, u32)>,
+    updated_at: i64,
+    elapsed_seconds: u64,
+) -> SessionView {
+    use chrono::TimeZone;
+
+    let task = task.map(|(priority, priority_order, number)| TqTaskView {
+        id: format!("task-{number}"),
+        number,
+        title: title.to_owned(),
+        priority,
+        is_closed: false,
+        updated_at: None,
+        priority_order,
+    });
+    SessionView {
+        row: SessionRowView {
+            id: id.to_owned(),
+            engine: Engine::Claude,
+            work_type: None,
+            work_type_nav_label: None,
+            work_type_display: None,
+            category,
+            kind: None,
+            title: title.to_owned(),
+            preview: None,
+            read_at: None,
+            elapsed_seconds,
+            task: task.clone(),
+            repo: "example-repo".to_owned(),
+            vibe_mode: VibeState::RepoDisabled,
+        },
+        is_paused: false,
+        is_ended: None,
+        is_archived: false,
+        is_closed: false,
+        is_sweep_signaled: false,
+        last_reply_line: None,
+        activity_status: if category == SessionCategory::InProgress {
+            SessionActivityStatus::Working
+        } else {
+            SessionActivityStatus::Stopped
+        },
+        waiting_reason: None,
+        waiting_for_background_tasks: false,
+        running_task_counts: None,
+        category_when_not_later: category,
+        updated_at: Utc.timestamp_opt(updated_at, 0).unwrap(),
+        unread: false,
+        tasks: task.into_iter().collect(),
+        branch: None,
+        worktree_path: None,
+        can_open_in_terminal: false,
+        project: "example-project".to_owned(),
+        parent: None,
+        has_session_tree: false,
+        ancestor_session_ids: Vec::new(),
+        launch_id: None,
+        pull_request: None,
+        pull_requests: Vec::new(),
+        crit_url: None,
+        is_waiting_for_crit_review: false,
+        web_uis: Vec::new(),
+        later_until: None,
+        agent_wait: None,
+        until_done_needs_action: false,
+        until_done: SessionUntilDoneView::new(None, &HashMap::new(), None),
+        blockers: Vec::new(),
+        waiting_for_blocker_count: None,
+        is_today: false,
+        compacting_started_at: None,
+        compaction_estimate_seconds: None,
+        restart_when_idle: false,
+        todo_later_count: 0,
+        todo_later_title: None,
+        pending_card_revision: None,
+        review_document_ids: Vec::new(),
+        waiting_items: Vec::new(),
+        unlisted_waiting_items: Vec::new(),
+        rev: 0,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::commands::agent::types::{
@@ -4425,9 +4513,11 @@ mod tests {
 
         let (_, initial) = sessions_request(&router, "/api/sessions").await;
         let initial_token = initial["token"].as_str().unwrap().to_string();
-        for _ in 0..5 {
+        for _ in 0..4 {
             sessions_request(&router, &format!("/api/sessions?since={initial_token}")).await;
         }
+        let (_, fifth) =
+            sessions_request(&router, &format!("/api/sessions?since={initial_token}")).await;
         let (_, expired) =
             sessions_request(&router, &format!("/api/sessions?since={initial_token}")).await;
 
@@ -4442,7 +4532,18 @@ mod tests {
             .unwrap()
             .remove("token");
 
-        assert_eq!(expired_without_token, initial_without_token);
+        assert_eq!(
+            (
+                fifth["mode"].clone(),
+                expired_without_token["mode"].clone(),
+                expired_without_token,
+            ),
+            (
+                serde_json::json!("delta"),
+                serde_json::json!("full"),
+                initial_without_token,
+            ),
+        );
     }
 
     #[rstest]

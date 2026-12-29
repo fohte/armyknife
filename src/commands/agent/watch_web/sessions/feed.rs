@@ -128,75 +128,9 @@ fn same_session_except_elapsed(left: &SessionView, right: &mut SessionView) -> b
 
 #[cfg(test)]
 mod tests {
+    use super::super::category::SessionCategory;
+    use super::super::session_view;
     use super::*;
-    use chrono::{TimeZone, Utc};
-
-    use crate::commands::agent::types::Engine;
-    use crate::commands::agent::vibe::VibeState;
-
-    fn session_view(id: &str, title: &str, elapsed_seconds: u64) -> SessionView {
-        let category = super::super::SessionCategory::InProgress;
-        SessionView {
-            row: super::super::SessionRowView {
-                id: id.to_owned(),
-                engine: Engine::Claude,
-                work_type: None,
-                work_type_nav_label: None,
-                work_type_display: None,
-                category,
-                kind: None,
-                title: title.to_owned(),
-                preview: None,
-                read_at: None,
-                elapsed_seconds,
-                task: None,
-                repo: "example-repo".to_owned(),
-                vibe_mode: VibeState::RepoDisabled,
-            },
-            is_paused: false,
-            is_ended: None,
-            is_archived: false,
-            is_closed: false,
-            is_sweep_signaled: false,
-            last_reply_line: None,
-            activity_status: super::super::SessionActivityStatus::Working,
-            waiting_reason: None,
-            waiting_for_background_tasks: false,
-            running_task_counts: None,
-            category_when_not_later: category,
-            updated_at: Utc.timestamp_opt(1_000, 0).unwrap(),
-            unread: false,
-            tasks: Vec::new(),
-            branch: None,
-            can_open_in_terminal: false,
-            project: "example-repo".to_owned(),
-            parent: None,
-            has_session_tree: false,
-            ancestor_session_ids: Vec::new(),
-            launch_id: None,
-            pull_request: None,
-            pull_requests: Vec::new(),
-            crit_url: None,
-            is_waiting_for_crit_review: false,
-            web_uis: Vec::new(),
-            later_until: None,
-            agent_wait: None,
-            until_done_needs_action: false,
-            until_done: super::super::SessionUntilDoneView::new(None, &HashMap::new(), None),
-            blockers: Vec::new(),
-            waiting_for_blocker_count: None,
-            is_today: false,
-            is_compacting: false,
-            restart_when_idle: false,
-            todo_later_count: 0,
-            todo_later_title: None,
-            pending_card_revision: None,
-            review_document_ids: Vec::new(),
-            waiting_items: Vec::new(),
-            unlisted_waiting_items: Vec::new(),
-            rev: 0,
-        }
-    }
 
     #[test]
     fn session_feed_reuses_unchanged_views_and_replaces_changed_ones() {
@@ -207,8 +141,22 @@ mod tests {
             SessionsResponse {
                 revision: 1,
                 sessions: vec![
-                    session_view("session-a", "Stable session", 10),
-                    session_view("session-b", "Original title", 10),
+                    session_view(
+                        "session-a",
+                        "Stable session",
+                        SessionCategory::InProgress,
+                        None,
+                        1_000,
+                        10,
+                    ),
+                    session_view(
+                        "session-b",
+                        "Original title",
+                        SessionCategory::InProgress,
+                        None,
+                        1_000,
+                        10,
+                    ),
                 ],
             },
         )
@@ -226,8 +174,22 @@ mod tests {
             SessionsResponse {
                 revision: 2,
                 sessions: vec![
-                    session_view("session-a", "Stable session", 11),
-                    session_view("session-b", "Updated title", 11),
+                    session_view(
+                        "session-a",
+                        "Stable session",
+                        SessionCategory::InProgress,
+                        None,
+                        1_000,
+                        11,
+                    ),
+                    session_view(
+                        "session-b",
+                        "Updated title",
+                        SessionCategory::InProgress,
+                        None,
+                        1_000,
+                        11,
+                    ),
                 ],
             },
         )
@@ -245,8 +207,22 @@ mod tests {
             SessionsResponse {
                 revision: 3,
                 sessions: vec![
-                    session_view("session-a", "Stable session", 12),
-                    session_view("session-b", "Updated title", 12),
+                    session_view(
+                        "session-a",
+                        "Stable session",
+                        SessionCategory::InProgress,
+                        None,
+                        1_000,
+                        12,
+                    ),
+                    session_view(
+                        "session-b",
+                        "Updated title",
+                        SessionCategory::InProgress,
+                        None,
+                        1_000,
+                        12,
+                    ),
                 ],
             },
         )
@@ -263,32 +239,12 @@ mod tests {
         let initial = cache.sessions_for_token(&initial_token).unwrap();
         let updated = cache.sessions_for_token(&updated_token).unwrap();
         let elapsed_only = cache.sessions_for_token(&elapsed_only_token).unwrap();
-        let initial_stable = initial
-            .iter()
-            .find(|session| session.id() == "session-a")
-            .unwrap();
-        let updated_stable = updated
-            .iter()
-            .find(|session| session.id() == "session-a")
-            .unwrap();
-        let initial_changed = initial
-            .iter()
-            .find(|session| session.id() == "session-b")
-            .unwrap();
-        let updated_changed = updated
-            .iter()
-            .find(|session| session.id() == "session-b")
-            .unwrap();
-        let elapsed_only_changed = elapsed_only
-            .iter()
-            .find(|session| session.id() == "session-b")
-            .unwrap();
 
         assert_eq!(
             (
-                Arc::ptr_eq(initial_stable, updated_stable),
-                Arc::ptr_eq(initial_changed, updated_changed),
-                Arc::ptr_eq(updated_changed, elapsed_only_changed),
+                Arc::ptr_eq(&initial[0], &updated[0]),
+                Arc::ptr_eq(&initial[1], &updated[1]),
+                Arc::ptr_eq(&updated[1], &elapsed_only[1]),
             ),
             (true, false, true),
         );
@@ -302,21 +258,42 @@ mod tests {
             None,
             SessionsResponse {
                 revision: 1,
-                sessions: vec![session_view("session-a", "Stable session", 10)],
+                sessions: vec![session_view(
+                    "session-a",
+                    "Stable session",
+                    SessionCategory::InProgress,
+                    None,
+                    1_000,
+                    10,
+                )],
             },
         )
         .unwrap();
         let SessionsFeedResponse::Full { token, .. } = full else {
             panic!("the initial request should return a full response");
         };
-        let new_session = session_view("session-b", "New session", 11);
+        let new_session = session_view(
+            "session-b",
+            "New session",
+            SessionCategory::InProgress,
+            None,
+            1_000,
+            11,
+        );
         let delta = session_feed_response(
             &cache,
             Some(&token),
             SessionsResponse {
                 revision: 2,
                 sessions: vec![
-                    session_view("session-a", "Stable session", 11),
+                    session_view(
+                        "session-a",
+                        "Stable session",
+                        SessionCategory::InProgress,
+                        None,
+                        1_000,
+                        11,
+                    ),
                     new_session.clone(),
                 ],
             },
