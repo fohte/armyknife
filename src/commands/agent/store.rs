@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -608,13 +609,19 @@ fn agent_file_storage_root() -> Option<PathBuf> {
 /// are considered equivalent and sorted by created_at descending instead.
 /// This prevents rapid reordering when multiple sessions are updated concurrently.
 pub fn sort_sessions(sessions: &mut [Session]) {
-    sessions.sort_by(|a, b| {
-        let bucket_a = a.updated_at.timestamp() / SORT_STABILITY_THRESHOLD_SECS;
-        let bucket_b = b.updated_at.timestamp() / SORT_STABILITY_THRESHOLD_SECS;
-        bucket_b
-            .cmp(&bucket_a)
-            .then_with(|| b.created_at.cmp(&a.created_at))
-    });
+    sessions.sort_by(compare_session_order);
+}
+
+pub(crate) fn sort_shared_sessions(sessions: &mut [Arc<Session>]) {
+    sessions.sort_by(|a, b| compare_session_order(a, b));
+}
+
+fn compare_session_order(a: &Session, b: &Session) -> std::cmp::Ordering {
+    let bucket_a = a.updated_at.timestamp() / SORT_STABILITY_THRESHOLD_SECS;
+    let bucket_b = b.updated_at.timestamp() / SORT_STABILITY_THRESHOLD_SECS;
+    bucket_b
+        .cmp(&bucket_a)
+        .then_with(|| b.created_at.cmp(&a.created_at))
 }
 
 /// Lists current active sessions from disk, excluding ended and replaced sessions.

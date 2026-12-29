@@ -2,6 +2,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::Serialize;
+use std::borrow::Borrow;
 
 use super::*;
 
@@ -23,13 +24,14 @@ pub(super) struct SessionTreeResponse {
     sessions: Vec<TreeSessionView>,
 }
 
-pub(super) fn session_parent_ids(
-    tree_sessions: &[Session],
+pub(super) fn session_parent_ids<S: Borrow<Session>>(
+    tree_sessions: &[S],
     tree_session_ids: &HashSet<&str>,
 ) -> HashMap<String, Option<String>> {
     let mut parent_ids = tree_sessions
         .iter()
         .map(|session| {
+            let session = session.borrow();
             let parent_id = session
                 .ancestor_session_ids
                 .iter()
@@ -116,7 +118,7 @@ pub(super) async fn session_tree<S: SessionSource>(
                     .any(|ancestor_id| ancestor_id == &root_id)
         })
         .filter(|session| session.status != SessionStatus::Ended)
-        .cloned()
+        .map(|session| session.session().clone())
         .collect::<Vec<_>>();
     let tree_session_ids = tree_sessions
         .iter()

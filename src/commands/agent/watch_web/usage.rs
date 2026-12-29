@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -436,8 +437,8 @@ fn recover_transcript_cache(
     }
 }
 
-fn usage_response(
-    sessions: Vec<Session>,
+fn usage_response<S: Borrow<Session>>(
+    sessions: Vec<S>,
     stored_usage: Vec<crate::commands::agent::usage::model::SessionUsage>,
     stored_quotas: Vec<EngineQuota>,
     transcript_cache: &mut codex::TranscriptCache,
@@ -445,8 +446,8 @@ fn usage_response(
 ) -> UsageResponse {
     let transcript_paths = sessions
         .iter()
-        .filter(|session| session.engine == Engine::Codex)
-        .filter_map(|session| session.transcript_path.clone())
+        .filter(|session| session.borrow().engine == Engine::Codex)
+        .filter_map(|session| session.borrow().transcript_path.clone())
         .collect::<HashSet<_>>();
     transcript_cache.retain(&transcript_paths);
 
@@ -466,6 +467,7 @@ fn usage_response(
     }
 
     for session in sessions {
+        let session = session.borrow();
         let usage = match session.engine {
             Engine::Claude => usage_by_session.remove(&session.session_id),
             Engine::Codex => session.transcript_path.as_deref().and_then(|path| {

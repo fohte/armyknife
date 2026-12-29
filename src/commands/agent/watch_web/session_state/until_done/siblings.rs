@@ -20,8 +20,10 @@ pub(super) async fn active_sibling_session_ids(
     selected_session_id: &str,
 ) -> Result<Vec<String>, LaterError> {
     let sessions_dir = sessions_dir.to_owned();
+    let read_store = state.read_store.clone();
     let (sessions, states, closed_session_ids) = tokio::task::spawn_blocking(move || {
-        let read_store = store::WatchWebReadStore::open(&sessions_dir);
+        let read_store =
+            read_store.unwrap_or_else(|| store::WatchWebReadStore::open(&sessions_dir));
         Ok::<_, anyhow::Error>((
             read_store.list_all_sessions()?,
             read_store.watch_web_session_states()?,
@@ -37,6 +39,7 @@ pub(super) async fn active_sibling_session_ids(
     let active_sessions = sessions
         .into_iter()
         .filter(|session| is_active(session) && !closed_session_ids.contains(&session.session_id))
+        .map(|session| session.as_ref().clone())
         .collect::<Vec<_>>();
     let Some(enrichment) = &state.enrichment else {
         return Ok(Vec::new());

@@ -189,6 +189,7 @@ impl TqEventReceiver for tokio::sync::mpsc::Receiver<TqEvent> {
 async fn forward_tq_events<E: TqEventReceiver + 'static>(
     events: E,
     shutdown: watch::Receiver<bool>,
+    read_store: store::WatchWebReadStore,
     cache: SessionEnrichmentCache,
     session_store_events: broadcast::Receiver<()>,
     resume_pending: actions::PendingSessionResumes,
@@ -218,9 +219,11 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
         session_action_locks,
         move |cache, session_store_events, resume_pending, session_action_locks| {
             let runtime = Arc::clone(&runtime);
+            let read_store = read_store.clone();
             async move {
                 until_done::handle_waits(
                     &cache,
+                    read_store,
                     session_store_events,
                     resume_pending,
                     runtime,
@@ -641,6 +644,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         tokio::spawn(forward_tq_events(
             tq_events,
             output_shutdown_signal.clone(),
+            read_store.clone(),
             session_enrichment.clone(),
             until_done_session_store_events,
             resume_pending.clone(),
@@ -650,6 +654,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let events_command_runs = command_runs.clone();
     let api = Router::new()
         .merge(actions::router_with_restart_dependencies(
+            read_store.clone(),
             loaders.clone(),
             resume_pending,
             session_enrichment.clone(),
@@ -659,6 +664,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             Some(output_shutdown_signal.clone()),
         ))
         .merge(session_state::router(
+            read_store.clone(),
             session_enrichment.clone(),
             session_action_locks.clone(),
         ))
@@ -676,7 +682,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             loaders.clone(),
         ))
         .merge(freeze_profiler::router())
-        .merge(directories::router())
+        .merge(directories::router(read_store.clone()))
         .merge(model_options::router())
         .merge(repository_labels::router())
         .merge(tq_tasks::router())

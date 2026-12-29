@@ -24,7 +24,7 @@ use super::cache::MessageCache;
 use super::{BackgroundTask, SkillSuggestion, question_preview};
 
 pub(super) type SessionLoader = Arc<dyn Fn(&str) -> Result<Option<Session>> + Send + Sync>;
-pub(super) type SessionListLoader = Arc<dyn Fn() -> Result<Vec<Session>> + Send + Sync>;
+pub(super) type SessionListLoader = Arc<dyn Fn() -> Result<Vec<Arc<Session>>> + Send + Sync>;
 pub(super) type UserMarkerLoader = Arc<dyn Fn(&str) -> Result<Option<String>> + Send + Sync>;
 pub(super) type MessagesRouteState = (SessionLoader, UserMarkerLoader, RouteLoaders);
 pub(super) type QueuedPromptLoader =
@@ -55,6 +55,22 @@ type FileEventStreamFactory =
 pub(super) type RepoIdentityLoader = Arc<dyn Fn(&Path) -> Option<(String, String)> + Send + Sync>;
 pub(super) type VibeConfigLoader = Arc<dyn Fn() -> crate::shared::config::Config + Send + Sync>;
 type SkillListingCache = Arc<Mutex<HashMap<String, CachedSkillListing>>>;
+
+pub(in crate::commands::agent::watch_web) trait IntoSharedSession {
+    fn into_shared_session(self) -> Arc<Session>;
+}
+
+impl IntoSharedSession for Session {
+    fn into_shared_session(self) -> Arc<Session> {
+        Arc::new(self)
+    }
+}
+
+impl IntoSharedSession for Arc<Session> {
+    fn into_shared_session(self) -> Arc<Session> {
+        self
+    }
+}
 
 struct CachedSkillListing {
     fingerprint: String,
@@ -281,11 +297,18 @@ impl RouteLoaders {
         self
     }
 
-    pub(in crate::commands::agent::watch_web) fn with_session_list_loader(
+    pub(in crate::commands::agent::watch_web) fn with_session_list_loader<S: IntoSharedSession>(
         mut self,
-        load_sessions: impl Fn() -> Result<Vec<Session>> + Send + Sync + 'static,
+        load_sessions: impl Fn() -> Result<Vec<S>> + Send + Sync + 'static,
     ) -> Self {
-        self.session_list = Arc::new(load_sessions);
+        self.session_list = Arc::new(move || {
+            load_sessions().map(|sessions| {
+                sessions
+                    .into_iter()
+                    .map(IntoSharedSession::into_shared_session)
+                    .collect()
+            })
+        });
         self
     }
 
@@ -303,7 +326,7 @@ impl RouteLoaders {
         (self.background_tasks)(session_id)
     }
 
-    pub(super) fn sessions(&self) -> Result<Vec<Session>> {
+    pub(super) fn sessions(&self) -> Result<Vec<Arc<Session>>> {
         (self.session_list)()
     }
 

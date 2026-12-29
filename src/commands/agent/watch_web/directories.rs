@@ -13,8 +13,8 @@ use crate::commands::agent::store;
 use crate::commands::agent::types::Session;
 use crate::commands::agent::watch_web::paths::{display_path, normalize_directory};
 
-pub(super) fn router() -> Router {
-    router_with_source(Arc::new(LiveDirectorySource))
+pub(super) fn router(read_store: store::WatchWebReadStore) -> Router {
+    router_with_source(Arc::new(LiveDirectorySource { read_store }))
 }
 
 fn router_with_source(source: Arc<dyn DirectorySource>) -> Router {
@@ -29,16 +29,18 @@ struct DirectoryState {
 }
 
 trait DirectorySource: Send + Sync {
-    fn sessions(&self) -> anyhow::Result<Vec<Session>>;
+    fn sessions(&self) -> anyhow::Result<Vec<Arc<Session>>>;
     fn ghq_root(&self) -> Option<PathBuf>;
     fn home_dir(&self) -> Option<PathBuf>;
 }
 
-struct LiveDirectorySource;
+struct LiveDirectorySource {
+    read_store: store::WatchWebReadStore,
+}
 
 impl DirectorySource for LiveDirectorySource {
-    fn sessions(&self) -> anyhow::Result<Vec<Session>> {
-        store::list_all_sessions()
+    fn sessions(&self) -> anyhow::Result<Vec<Arc<Session>>> {
+        self.read_store.list_all_sessions()
     }
 
     fn ghq_root(&self) -> Option<PathBuf> {
@@ -300,8 +302,8 @@ mod tests {
     }
 
     impl DirectorySource for FakeDirectorySource {
-        fn sessions(&self) -> anyhow::Result<Vec<Session>> {
-            Ok(self.sessions.clone())
+        fn sessions(&self) -> anyhow::Result<Vec<Arc<Session>>> {
+            Ok(self.sessions.iter().cloned().map(Arc::new).collect())
         }
 
         fn ghq_root(&self) -> Option<PathBuf> {

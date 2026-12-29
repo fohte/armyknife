@@ -92,6 +92,7 @@ pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
 }
 
 pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
+    read_store: store::WatchWebReadStore,
     message_loaders: RouteLoaders,
     resume_pending: PendingSessionResumes,
     pull_request_cache: SessionEnrichmentCache,
@@ -100,8 +101,10 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
     restart_retries: RestartWhenIdleRetryScheduler,
     restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Router {
+    let close_checks_read_store = read_store.clone();
     router_with_state(ActionState {
         sessions_dir: None,
+        read_store,
         attachment_dir: None,
         runtime: Arc::new(LiveActionRuntime),
         pull_request_cache,
@@ -125,12 +128,20 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
         restart_all_liveness: restart_all::default_inspector(),
         restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
         message_loaders,
-        close_checks_inspector: Arc::new(|request| {
+        close_checks_inspector: Arc::new(move |request| {
+            let read_store = close_checks_read_store.clone();
             Box::pin(async move {
                 let descendants = crate::commands::agent::close::watch_web_children::plan_watch_web_children_to_close(
                         &request.session,
                         request.close_children,
-                        crate::commands::agent::store::list_all_sessions,
+                        || {
+                            read_store.list_all_sessions().map(|sessions| {
+                                sessions
+                                    .iter()
+                                    .map(|session| session.as_ref().clone())
+                                    .collect()
+                            })
+                        },
                     )
                     .unwrap_or_else(|error| {
                         tracing::warn!(
@@ -267,6 +278,7 @@ fn router_with_state(state: ActionState) -> Router {
 #[derive(Clone)]
 struct ActionState {
     sessions_dir: Option<PathBuf>,
+    read_store: store::WatchWebReadStore,
     attachment_dir: Option<PathBuf>,
     runtime: Arc<dyn ActionRuntime>,
     pull_request_cache: SessionEnrichmentCache,
@@ -1056,6 +1068,7 @@ mod tests {
             let (process_is_alive, current_peer_pid) = self.process_resolvers();
             router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
+                read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
                 pull_request_cache: SessionEnrichmentCache::new(self.resume_updates.clone()),
@@ -1089,6 +1102,7 @@ mod tests {
             let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
+                read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
                 pull_request_cache: SessionEnrichmentCache::new(self.resume_updates.clone()),
@@ -1138,6 +1152,7 @@ mod tests {
             let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
+                read_store: store::WatchWebReadStore::open(&self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
                 pull_request_cache,

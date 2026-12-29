@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -328,8 +329,8 @@ struct SessionsResponse {
 
 pub(super) struct SessionSnapshot {
     revision: i64,
-    sessions: Vec<Session>,
-    all_sessions: Vec<Session>,
+    sessions: Vec<SessionRef>,
+    all_sessions: Vec<SessionRef>,
     closed_session_ids: HashSet<String>,
     web_states: Vec<store::WatchWebSessionState>,
     title_by_id: HashMap<String, String>,
@@ -348,6 +349,51 @@ pub(super) struct SessionSnapshot {
     agent_config: AgentConfig,
     vibe_config: Arc<Config>,
     vibe_ancestor_loader: VibeAncestorLoader,
+}
+
+#[derive(Clone)]
+pub(super) struct SessionRef(Arc<Session>);
+
+impl SessionRef {
+    fn session(&self) -> &Session {
+        &self.0
+    }
+
+    fn session_mut(&mut self) -> &mut Session {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl From<Session> for SessionRef {
+    fn from(session: Session) -> Self {
+        Self(Arc::new(session))
+    }
+}
+
+impl From<Arc<Session>> for SessionRef {
+    fn from(session: Arc<Session>) -> Self {
+        Self(session)
+    }
+}
+
+impl Borrow<Session> for SessionRef {
+    fn borrow(&self) -> &Session {
+        self.session()
+    }
+}
+
+impl std::ops::Deref for SessionRef {
+    type Target = Session;
+
+    fn deref(&self) -> &Self::Target {
+        self.session()
+    }
+}
+
+impl std::ops::DerefMut for SessionRef {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.session_mut()
+    }
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -689,14 +735,14 @@ async fn list_sessions<S: SessionSource>(
         }
     };
 
-    let mut response_sessions = snapshot.sessions.clone();
-    let mut response_session_ids = response_sessions
+    let mut response_session_refs = snapshot.sessions.clone();
+    let mut response_session_ids = response_session_refs
         .iter()
         .map(|session| session.session_id.clone())
         .collect::<HashSet<_>>();
     let recent_ended_session_ids =
         recent_ended_session_ids(&snapshot.all_sessions, &snapshot.closed_session_ids);
-    response_sessions.extend(
+    response_session_refs.extend(
         snapshot
             .all_sessions
             .iter()
@@ -717,6 +763,10 @@ async fn list_sessions<S: SessionSource>(
             .filter(|session| response_session_ids.insert(session.session_id.clone()))
             .cloned(),
     );
+    let response_sessions = response_session_refs
+        .iter()
+        .map(|session| session.session().clone())
+        .collect::<Vec<_>>();
     let until_done_state = until_done::load_state_or_default(&source, &response_sessions).await;
     let (task_metadata, _fresh_blocker_task_ids) = source
         .fetch_task_metadata_with_fresh_blocker_ids(&response_sessions)
@@ -761,14 +811,25 @@ async fn list_sessions<S: SessionSource>(
 }
 
 fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<SessionSnapshot> {
-    let mut all_sessions = read_store.list_all_sessions()?;
+    let mut all_sessions = read_store
+        .list_all_sessions()?
+        .into_iter()
+        .map(SessionRef::from)
+        .collect::<Vec<_>>();
     let registry_task_counts = match bg_tasks::tasks_dir() {
         Ok(tasks_root) => include_pending_status_for_snapshot(&mut all_sessions, &tasks_root),
-        Err(_) => all_sessions
+        Err(error) => all_sessions
             .iter_mut()
             .map(|session| {
-                session_status::include_pending_status(session);
-                (session.session_id.clone(), 1)
+                let session_id = session.session_id.clone();
+                session_status::warn_pending_status_registry_error(&session_id, &error);
+                if !session
+                    .pending_bg_task_ids
+                    .contains(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER)
+                {
+                    session_status::mark_pending_status(session.session_mut());
+                }
+                (session_id, 1)
             })
             .collect(),
     };
@@ -893,23 +954,19 @@ fn build_pending_card_revisions(
 }
 
 /// Returns the registry task counts of the sessions that have pending markers.
-fn include_pending_status_for_snapshot(
-    sessions: &mut [Session],
+fn include_pending_status_for_snapshot<S: SnapshotSession>(
+    sessions: &mut [S],
     tasks_root: &std::path::Path,
 ) -> HashMap<String, usize> {
-    let include = |session: &mut Session| {
-        let count = session_status::include_pending_status_in(session, tasks_root);
-        (session.session_id.clone(), count)
-    };
     let session_ids = sessions
         .iter()
-        .map(|session| session.session_id.as_str())
+        .map(|session| session.session().session_id.as_str())
         .collect::<Vec<_>>();
     match bg_tasks::pending_marker_sessions_in(tasks_root, &session_ids) {
         Ok(pending_sessions) => sessions
             .iter_mut()
-            .filter(|session| pending_sessions.contains(&session.session_id))
-            .map(include)
+            .filter(|session| pending_sessions.contains(&session.session().session_id))
+            .map(|session| include_pending_status_for_session(session, tasks_root))
             .collect(),
         Err(error) => {
             tracing::warn!(
@@ -917,20 +974,71 @@ fn include_pending_status_for_snapshot(
                 error = %error,
                 "failed to scan pending task markers; falling back to per-session checks"
             );
-            sessions.iter_mut().map(include).collect()
+            sessions
+                .iter_mut()
+                .map(|session| include_pending_status_for_session(session, tasks_root))
+                .collect()
         }
     }
 }
 
-fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
+fn include_pending_status_for_session<S: SnapshotSession>(
+    session: &mut S,
+    tasks_root: &std::path::Path,
+) -> (String, usize) {
+    let session_id = session.session().session_id.clone();
+    let count = match session_status::pending_task_count_in(&session_id, tasks_root) {
+        Ok(count) => count,
+        Err(error) => {
+            session_status::warn_pending_status_registry_error(&session_id, &error);
+            1
+        }
+    };
+    if count > 0
+        && !session
+            .session()
+            .pending_bg_task_ids
+            .contains(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER)
+    {
+        session_status::mark_pending_status(session.session_mut());
+    }
+    (session_id, count)
+}
+
+trait SnapshotSession: Borrow<Session> {
+    fn session(&self) -> &Session;
+    fn session_mut(&mut self) -> &mut Session;
+}
+
+impl SnapshotSession for Session {
+    fn session(&self) -> &Session {
+        self
+    }
+
+    fn session_mut(&mut self) -> &mut Session {
+        self
+    }
+}
+
+impl SnapshotSession for SessionRef {
+    fn session(&self) -> &Session {
+        &self.0
+    }
+
+    fn session_mut(&mut self) -> &mut Session {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+fn session_tree_related_ids<S: SnapshotSession + Clone>(sessions: &[S]) -> HashSet<String> {
     let tree_sessions = sessions
         .iter()
-        .filter(|session| session.status != SessionStatus::Ended)
+        .filter(|session| session.session().status != SessionStatus::Ended)
         .cloned()
         .collect::<Vec<_>>();
     let tree_session_ids = tree_sessions
         .iter()
-        .map(|session| session.session_id.as_str())
+        .map(|session| session.session().session_id.as_str())
         .collect::<HashSet<_>>();
     let parent_ids = tree::session_parent_ids(&tree_sessions, &tree_session_ids);
 
@@ -1223,8 +1331,18 @@ mod tests {
             );
             Ok(SessionSnapshot {
                 revision,
-                sessions: self.sessions.clone(),
-                all_sessions: self.all_sessions.clone(),
+                sessions: self
+                    .sessions
+                    .iter()
+                    .cloned()
+                    .map(SessionRef::from)
+                    .collect(),
+                all_sessions: self
+                    .all_sessions
+                    .iter()
+                    .cloned()
+                    .map(SessionRef::from)
+                    .collect(),
                 closed_session_ids: self.closed_session_ids.clone(),
                 web_states: self.web_states.clone(),
                 title_by_id: self.title_by_id.clone(),

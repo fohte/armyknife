@@ -2,6 +2,7 @@
 //! screen is connected. CI results, conflicts, and merges made elsewhere reach
 //! this process through no event.
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -20,12 +21,13 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 type PullRequests = HashMap<PullRequestKey, Option<PrProgressInfo>>;
 
 impl SessionEnrichmentCache {
-    pub(in crate::commands::agent::watch_web) async fn poll_open_pull_requests<L>(
+    pub(in crate::commands::agent::watch_web) async fn poll_open_pull_requests<L, S>(
         self,
         load_sessions: L,
         mut shutdown: watch::Receiver<bool>,
     ) where
-        L: Fn() -> anyhow::Result<Vec<Session>> + Clone + Send + 'static,
+        L: Fn() -> anyhow::Result<Vec<S>> + Clone + Send + 'static,
+        S: Borrow<Session> + Send + 'static,
     {
         let updates = self.pull_requests.updates.clone();
         let mut refreshed_at: Option<Instant> = None;
@@ -58,9 +60,10 @@ impl SessionEnrichmentCache {
     /// Refetches the pull requests that the living ones of `sessions` created,
     /// except those known to be merged or closed. Screens are told only when a
     /// cached value changes.
-    async fn refresh_open_pull_requests(&self, sessions: &[Session]) {
+    async fn refresh_open_pull_requests<S: Borrow<Session>>(&self, sessions: &[S]) {
         let living = sessions
             .iter()
+            .map(|session| session.borrow())
             .filter(|session| session.is_living())
             .cloned()
             .collect::<Vec<_>>();

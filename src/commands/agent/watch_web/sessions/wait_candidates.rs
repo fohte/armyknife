@@ -174,14 +174,14 @@ pub(super) async fn wait_candidates<S: SessionSource>(
     Ok(Json(WaitCandidatesResponse { related, search }))
 }
 
-fn related_sessions(snapshot: &SessionSnapshot, session: &Session) -> Vec<Session> {
+fn related_sessions(snapshot: &SessionSnapshot, session: &SessionRef) -> Vec<Session> {
     let available_ids = snapshot
         .all_sessions
         .iter()
         .map(|session| session.session_id.as_str())
         .collect::<HashSet<_>>();
     let parent_ids = super::tree::session_parent_ids(&snapshot.all_sessions, &available_ids);
-    let mut related_sessions = vec![session.clone()];
+    let mut related_sessions = vec![session.session().clone()];
     related_sessions.extend(
         snapshot
             .all_sessions
@@ -190,7 +190,7 @@ fn related_sessions(snapshot: &SessionSnapshot, session: &Session) -> Vec<Sessio
                 parent_ids.get(&child.session_id).and_then(Option::as_deref)
                     == Some(session.session_id.as_str())
             })
-            .cloned(),
+            .map(|child| child.session().clone()),
     );
     related_sessions
 }

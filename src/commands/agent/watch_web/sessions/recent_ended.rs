@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 
@@ -5,12 +6,13 @@ use crate::commands::agent::types::{Session, SessionStatus};
 
 const RECENT_ENDED_SESSION_LIMIT: usize = 10;
 
-pub(super) fn recent_ended_session_ids(
-    sessions: &[Session],
+pub(super) fn recent_ended_session_ids<S: Borrow<Session>>(
+    sessions: &[S],
     closed_session_ids: &HashSet<String>,
 ) -> HashSet<String> {
     let mut recent_ended_sessions = BinaryHeap::with_capacity(RECENT_ENDED_SESSION_LIMIT);
     for session in sessions {
+        let session = session.borrow();
         if session.status != SessionStatus::Ended
             || closed_session_ids.contains(&session.session_id)
         {

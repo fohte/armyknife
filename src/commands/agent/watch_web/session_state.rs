@@ -23,6 +23,7 @@ pub(super) use self::blockers::{
 #[derive(Clone)]
 struct SessionStateStore {
     sessions_dir: Option<PathBuf>,
+    read_store: Option<store::WatchWebReadStore>,
     session_action_locks: super::actions::SessionActionLocks,
     clock: SessionClock,
     tq_blockers: std::sync::Arc<dyn TqBlockerOperations>,
@@ -52,6 +53,7 @@ impl Default for SessionStateStore {
     fn default() -> Self {
         Self {
             sessions_dir: None,
+            read_store: None,
             session_action_locks: super::actions::SessionActionLocks::default(),
             clock: SessionClock::System,
             tq_blockers: std::sync::Arc::new(LiveTqBlockerOperations),
@@ -85,10 +87,12 @@ impl SessionClock {
 }
 
 pub(super) fn router(
+    read_store: store::WatchWebReadStore,
     enrichment: SessionEnrichmentCache,
     session_action_locks: super::actions::SessionActionLocks,
 ) -> Router {
     router_with_store(SessionStateStore {
+        read_store: Some(read_store),
         enrichment: Some(enrichment),
         session_action_locks,
         ..SessionStateStore::default()
@@ -3673,6 +3677,7 @@ mod tests {
         let action_lock = locks.get_or_create(session_id.clone()).await;
         let action_guard = super::super::actions::lock_session_action(&locks, &session_id).await;
         let action_router = super::super::actions::router_with_restart_dependencies(
+            store::WatchWebReadStore::open(saved_session_dir.path()),
             super::super::messages::RouteLoaders::new(
                 |_| Ok(Vec::new()),
                 |_| Ok(Vec::new()),

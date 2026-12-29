@@ -51,7 +51,7 @@ pub(super) async fn lookup<S: SessionSource>(
         .all_sessions
         .iter()
         .filter(|session| requested_ids.contains(&session.session_id.to_ascii_lowercase()))
-        .cloned()
+        .map(|session| session.session().clone())
         .collect::<Vec<_>>();
     if sessions.is_empty() {
         return Ok(Vec::new());

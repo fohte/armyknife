@@ -106,6 +106,7 @@ pub(super) async fn invalidate_blockers_for_tq_event(
 
 pub(super) async fn handle_waits(
     enrichment: &SessionEnrichmentCache,
+    read_store: store::WatchWebReadStore,
     session_store_events: broadcast::Receiver<()>,
     resume_pending: super::actions::PendingSessionResumes,
     runtime: std::sync::Arc<dyn super::actions::ActionRuntime>,
@@ -120,6 +121,7 @@ pub(super) async fn handle_waits(
     };
     handle_waits_from(
         &sessions_dir,
+        read_store,
         enrichment,
         session_store_events,
         resume_pending,
@@ -173,6 +175,7 @@ pub(super) async fn load_waits(
 
 async fn handle_waits_from(
     sessions_dir: &std::path::Path,
+    read_store: store::WatchWebReadStore,
     metadata_source: &impl WaitMetadataSource,
     session_store_events: broadcast::Receiver<()>,
     resume_pending: super::actions::PendingSessionResumes,
@@ -217,7 +220,13 @@ async fn handle_waits_from(
         }
 
         if sibling_context.is_none() {
-            sibling_context = match load_sibling_context(sessions_dir, metadata_source).await {
+            sibling_context = match load_sibling_context(
+                sessions_dir,
+                read_store.clone(),
+                metadata_source,
+            )
+            .await
+            {
                 Ok(context) => Some(context),
                 Err(error) => {
                     tracing::warn!(%error, "failed to load sessions related to an until-done wait");
@@ -340,6 +349,7 @@ async fn handle_waits_from(
 
 async fn load_sibling_context(
     sessions_dir: &std::path::Path,
+    read_store: store::WatchWebReadStore,
     metadata_source: &impl WaitMetadataSource,
 ) -> Result<(
     Vec<Session>,
@@ -349,8 +359,13 @@ async fn load_sibling_context(
     let (sessions, states) = tokio::task::spawn_blocking({
         let sessions_dir = sessions_dir.to_owned();
         move || {
+            let sessions = read_store
+                .list_all_sessions()?
+                .iter()
+                .map(|session| session.as_ref().clone())
+                .collect::<Vec<_>>();
             Ok::<_, anyhow::Error>((
-                store::list_all_sessions_from(&sessions_dir)?,
+                sessions,
                 store::watch_web_session_states_from(&sessions_dir)?,
             ))
         }
@@ -720,6 +735,7 @@ mod tests {
     ) {
         handle_waits_from(
             sessions_dir,
+            store::WatchWebReadStore::open(sessions_dir),
             source,
             runtime.store_events.subscribe(),
             super::super::actions::PendingSessionResumes::new(
