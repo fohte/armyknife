@@ -26,6 +26,7 @@ type UnopenedReply =
 
 // Keeps an item the same object while its session does, for memoized rows.
 const itemsBySession = new WeakMap<Session, InboxItem[]>()
+const knownItemKeysBySession = new WeakMap<Session, string[]>()
 
 export function sessionInboxItems(session: Session): InboxItem[] {
   const cached = itemsBySession.get(session)
@@ -67,7 +68,14 @@ function isStarredSessionNotShown(
 }
 
 export function sessionKnownInboxItemKeys(session: Session): string[] {
-  if (session.isEnded === true) return []
+  const cached = knownItemKeysBySession.get(session)
+  if (cached !== undefined) return cached
+
+  if (session.isEnded === true) {
+    const keys: string[] = []
+    knownItemKeysBySession.set(session, keys)
+    return keys
+  }
 
   const items = [
     ...sessionInboxItems(session),
@@ -75,7 +83,9 @@ export function sessionKnownInboxItemKeys(session: Session): string[] {
     ...keyedItems(session, session.unlistedWaitingItems ?? []),
     ...mergeInboxItems({ ...session, category: 'waiting' }),
   ]
-  return [...new Set(items.map(({ key }) => key))]
+  const keys = [...new Set(items.map(({ key }) => key))]
+  knownItemKeysBySession.set(session, keys)
+  return keys
 }
 
 export function unopenedStarredReplySessionIds(
