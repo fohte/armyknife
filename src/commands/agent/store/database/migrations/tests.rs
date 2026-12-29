@@ -2456,3 +2456,81 @@ fn preserves_revision_when_no_codex_desktop_session_exists(mut database_fixture:
         .expect("revision and session should remain queryable");
     assert_eq!(actual, ("8".to_string(), "codex-pane".to_string()));
 }
+
+#[rstest]
+fn adds_session_revision_index_without_changing_existing_sessions(
+    mut database_fixture: DatabaseFixture,
+) {
+    fn session_rows(connection: &Connection) -> Vec<(String, String, i64)> {
+        let mut statement = connection
+            .prepare("SELECT session_id, data, rev FROM sessions ORDER BY rowid")
+            .expect("session rows should be queryable");
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .expect("session rows should be readable")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("session rows should be collected")
+    }
+
+    let connection = &mut database_fixture.connection;
+    let migration_index = MIGRATION_ENTRIES
+        .iter()
+        .position(|migration| migration.name == "add_sessions_rev_session_id_index")
+        .expect("session revision index migration");
+    migrate_named_entries(connection, &MIGRATION_ENTRIES[..migration_index])
+        .expect("previous schema");
+    connection
+        .execute_batch(
+            "INSERT INTO sessions (session_id, data, rev) VALUES
+                ('fixture-session-maple', '{\"fixture\":\"maple\"}', 11),
+                ('fixture-session-cedar', '{\"fixture\":\"cedar\"}', 17);",
+        )
+        .expect("fixture sessions should be inserted");
+    let before = session_rows(connection);
+
+    migrate_if_needed(connection).expect("session revision index migration should apply");
+
+    let after = session_rows(connection);
+    let index_exists = connection
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM sqlite_master
+                WHERE type = 'index' AND name = 'sessions_rev_session_id'
+            )",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .expect("index should be queryable");
+    let index_columns = {
+        let mut statement = connection
+            .prepare("PRAGMA index_info(sessions_rev_session_id)")
+            .expect("index columns should be queryable");
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(2)?)))
+            .expect("index columns should be readable")
+            .collect::<rusqlite::Result<Vec<(i64, String)>>>()
+            .expect("index columns should be collected")
+    };
+    let expected_rows = vec![
+        (
+            "fixture-session-maple".to_owned(),
+            "{\"fixture\":\"maple\"}".to_owned(),
+            11,
+        ),
+        (
+            "fixture-session-cedar".to_owned(),
+            "{\"fixture\":\"cedar\"}".to_owned(),
+            17,
+        ),
+    ];
+
+    assert_eq!(
+        (before, after, index_exists, index_columns),
+        (
+            expected_rows.clone(),
+            expected_rows,
+            true,
+            vec![(0, "rev".to_owned()), (1, "session_id".to_owned())],
+        ),
+    );
+}
