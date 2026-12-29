@@ -2083,19 +2083,14 @@ mod tests {
         let home_dir = tempfile::TempDir::new().expect("home directory should be created");
         let sessions_dir = tempfile::TempDir::new().expect("sessions directory should be created");
         // Parallel hook tests can refresh the same session-env path under HOME.
-        let temp_home_name = home_dir
-            .path()
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("temporary home directory name should be UTF-8");
-        let session_id = format!("fixture-session-{temp_home_name}");
+        let session_id = "hook-refreshes-only-existing-claude-session-env";
         let default_config_dir = home_dir.path().join(".claude");
         let custom_config_dir = home_dir.path().join("custom-claude");
         let config_root = match config_dir_kind {
             TestClaudeConfigDir::Default | TestClaudeConfigDir::Empty => &default_config_dir,
             TestClaudeConfigDir::Custom => &custom_config_dir,
         };
-        let session_env_dir = config_root.join("session-env").join(&session_id);
+        let session_env_dir = config_root.join("session-env").join(session_id);
         let old_time = SystemTime::now() - Duration::from_secs(60 * 60 * 24);
         if create_session_env {
             fs::create_dir_all(&session_env_dir).expect("session env should be created");
@@ -2105,10 +2100,10 @@ mod tests {
                 .expect("old timestamp should be set");
         }
         let mut session = create_test_session(None);
-        session.session_id = session_id.clone();
+        session.session_id = session_id.to_string();
         store::save_session_to(sessions_dir.path(), &session).expect("session should be saved");
         let mut input = create_test_input(None);
-        input.session_id = session_id;
+        input.session_id = session_id.to_string();
         input.engine = engine;
         let home = home_dir.path().to_str().expect("home path should be UTF-8");
         let custom_config = custom_config_dir
