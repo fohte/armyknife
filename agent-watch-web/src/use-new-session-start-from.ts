@@ -7,14 +7,13 @@ import {
 import type {
   NewSessionStartFrom,
   StartFromBranch,
+  StartFromLoadStatus,
   StartFromPullRequest,
 } from '#new-session-start-from-model'
 
-type LoadStatus = 'idle' | 'loading' | 'loaded' | 'failed'
-
 type DirectoryData<T> = {
   directory: string | null
-  status: LoadStatus
+  status: StartFromLoadStatus
   value: T
 }
 
@@ -28,7 +27,7 @@ export function useNewSessionStartFrom(
 ) {
   const [isOpen, setIsOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const [activeIndex, setActiveIndex] = useState<number | null>(null)
+  const [activeKey, setActiveKey] = useState<string | null>(null)
   const [branchData, setBranchData] = useState<
     DirectoryData<StartFromBranch[]>
   >({ directory: null, status: 'idle', value: emptyBranches })
@@ -51,8 +50,9 @@ export function useNewSessionStartFrom(
         if (branchRequest.current !== request) return
         setBranchData({ directory: path, status: 'loaded', value: branches })
       },
-      () => {
+      (error) => {
         if (branchRequest.current !== request) return
+        console.warn('Failed to load branches', error)
         setBranchData({
           directory: path,
           status: 'failed',
@@ -79,8 +79,9 @@ export function useNewSessionStartFrom(
           value: pullRequests,
         })
       },
-      () => {
+      (error) => {
         if (pullRequestRequest.current !== request) return
+        console.warn('Failed to load pull requests', error)
         setPullRequestData({
           directory: path,
           status: 'failed',
@@ -112,7 +113,7 @@ export function useNewSessionStartFrom(
 
   const open = useCallback(() => {
     setQuery('')
-    setActiveIndex(null)
+    setActiveKey(null)
     if (directory !== null) {
       loadBranches(directory)
       loadPullRequests(directory)
@@ -128,9 +129,8 @@ export function useNewSessionStartFrom(
   const select = useCallback(
     (selection: NewSessionStartFrom) => {
       onSelect(selection)
-      close()
     },
-    [close, onSelect],
+    [onSelect],
   )
 
   const retryPullRequests = useCallback(() => {
@@ -138,7 +138,7 @@ export function useNewSessionStartFrom(
   }, [directory, loadPullRequests])
 
   return {
-    activeIndex,
+    activeKey,
     branches:
       branchData.directory === directory && branchData.status === 'loaded'
         ? branchData.value
@@ -158,7 +158,7 @@ export function useNewSessionStartFrom(
     query,
     retryPullRequests,
     select,
-    setActiveIndex,
+    setActiveKey,
     setQuery,
   }
 }

@@ -42,6 +42,19 @@ it('matches a pull request URL by its number', () => {
   expect(matchesStartFromPullRequest(query, pullRequest)).toEqual(true)
 })
 
+it.each([
+  {
+    name: 'a different repository',
+    query: 'https://github.com/example/another-repository/pull/23/files',
+  },
+  {
+    name: 'a different pull request',
+    query: 'https://github.com/example/repository/pull/24/files',
+  },
+])('does not match a URL for $name', ({ query }) => {
+  expect(matchesStartFromPullRequest(query, pullRequest)).toEqual(false)
+})
+
 it('does not match a branch when the query is a pull request URL', () => {
   const query = 'https://github.com/example/repository/pull/23/files'
   expect(matchesStartFromBranch(query, branch)).toEqual(false)

@@ -53,7 +53,7 @@ type PanelCase = {
     inputLabel: string | null
     inputValue: string | null
     selectedOption: string | null
-    // Engine, Model, Effort and the Start from choice.
+    // Engine, Model, Effort, and whether Start from uses a worktree (on/off).
     settings: (string | null)[]
     selection?: (string | null)[]
     skillOptions?: string[]
@@ -2289,8 +2289,6 @@ it('disables the form while the session is launching', async () => {
   ])
 })
 
-// The Start from field, the message field and the settings, then the send
-// button.
 function disabledControls() {
   return [
     '.new-session-start-from-field',

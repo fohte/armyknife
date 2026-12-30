@@ -76,6 +76,8 @@ let startRequests: LaunchSessionRequest[] = []
 let openedSessionIds: string[] = []
 let branchRequestCount = 0
 let pullRequestRequestCount = 0
+let panelEscapeCount = 0
+let failBranchRequest = false
 let failPullRequestRequest = false
 
 function requestCounts() {
@@ -107,13 +109,13 @@ function StartFromHarness({ isMobile }: { isMobile: boolean }) {
     sessions: [listedSession],
     isOpen: field.isOpen,
     query: field.query,
-    activeIndex: field.activeIndex,
+    activeKey: field.activeKey,
     isMobile,
     disabled: pending,
     onOpen: field.open,
     onClose: field.close,
     onQueryChange: field.setQuery,
-    onActiveIndexChange: field.setActiveIndex,
+    onActiveKeyChange: field.setActiveKey,
     onRetryPullRequests: field.retryPullRequests,
     onSelect: (selection) => {
       field.select(selection)
@@ -123,7 +125,13 @@ function StartFromHarness({ isMobile }: { isMobile: boolean }) {
   }
 
   return (
-    <div className={`new-session-panel${isMobile ? ' is-mobile' : ''}`}>
+    <div
+      className={`new-session-panel${isMobile ? ' is-mobile' : ''}`}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.defaultPrevented)
+          panelEscapeCount += 1
+      }}
+    >
       <NewSessionStartFrom {...props} />
       <textarea aria-label="First message" ref={firstMessageRef} />
       <button
@@ -201,7 +209,11 @@ async function renderHarness(
       const url = new URL(requestUrl(input), window.location.href)
       if (url.pathname === '/api/branches') {
         branchRequestCount += 1
-        return Promise.resolve(response({ branches }))
+        return Promise.resolve(
+          failBranchRequest
+            ? response({ error: 'Unavailable' }, 502)
+            : response({ branches }),
+        )
       }
       if (url.pathname === '/api/pull-requests') {
         pullRequestRequestCount += 1
@@ -237,6 +249,8 @@ afterEach(() => {
   openedSessionIds = []
   branchRequestCount = 0
   pullRequestRequestCount = 0
+  panelEscapeCount = 0
+  failBranchRequest = false
   failPullRequestRequest = false
   container.remove()
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
@@ -330,6 +344,56 @@ it.each([
       initialMessage: '',
     },
   ])
+})
+
+it('uses ArrowDown and Enter to start from the highlighted pull request', async () => {
+  await renderHarness()
+  await userEvent.click(
+    requireElement('[aria-label="Change what to start from"]'),
+  )
+  await vi.waitFor(() => {
+    if (container.querySelectorAll('.new-session-start-from-option').length < 4)
+      throw new Error('Start from options have not loaded')
+  })
+
+  await userEvent.keyboard('{ArrowDown}{Enter}')
+  await userEvent.click(requireElement('[aria-label="Start session"]'))
+
+  expect(startRequests).toEqual([
+    {
+      directory: directory.path,
+      engine: 'claude',
+      worktree: true,
+      branch: 'feature/sample-payload',
+      initialMessage: '',
+    },
+  ])
+})
+
+it('lets one Escape close Start from and the next reach the panel', async () => {
+  await renderHarness()
+  await userEvent.click(
+    requireElement('[aria-label="Change what to start from"]'),
+  )
+  await vi.waitFor(() => {
+    if (container.querySelectorAll('.new-session-start-from-option').length < 4)
+      throw new Error('Start from options have not loaded')
+  })
+
+  await userEvent.keyboard('{Escape}')
+  const afterFirstEscape = {
+    expanded: requireElement(
+      '[aria-label="Change what to start from"]',
+    ).getAttribute('aria-expanded'),
+    panelEscapeCount,
+  }
+  await userEvent.keyboard('{Escape}')
+
+  const snapshot = () => ({ afterFirstEscape, panelEscapeCount })
+  expect(snapshot()).toEqual({
+    afterFirstEscape: { expanded: 'false', panelEscapeCount: 0 },
+    panelEscapeCount: 1,
+  })
 })
 
 it('reuses a worktree without other sessions and keeps the message focused', async () => {
@@ -465,7 +529,7 @@ it('restores a selected pull request and its worktree sharing details', async ()
   ])
 })
 
-it('retries only pull requests and reloads both lists each time the field opens', async () => {
+it('retries only pull requests', async () => {
   failPullRequestRequest = true
   await renderHarness()
   await userEvent.click(
@@ -493,7 +557,17 @@ it('retries only pull requests and reloads both lists each time the field opens'
     branchRequestCount: 1,
     pullRequestRequestCount: 2,
   })
+})
 
+it('reloads both lists each time the field opens', async () => {
+  await renderHarness()
+  await userEvent.click(
+    requireElement('[aria-label="Change what to start from"]'),
+  )
+  await vi.waitFor(() => {
+    if (branchRequestCount !== 1 || pullRequestRequestCount !== 1)
+      throw new Error('Opening did not load both lists')
+  })
   await userEvent.keyboard('{Escape}')
   await userEvent.click(
     requireElement('[aria-label="Change what to start from"]'),
@@ -504,7 +578,37 @@ it('retries only pull requests and reloads both lists each time the field opens'
   })
   expect(requestCounts()).toEqual({
     branchRequestCount: 2,
-    pullRequestRequestCount: 3,
+    pullRequestRequestCount: 2,
+  })
+})
+
+it('keeps the pull request list usable when branches fail to load', async () => {
+  failBranchRequest = true
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  await renderHarness()
+  await userEvent.click(
+    requireElement('[aria-label="Change what to start from"]'),
+  )
+  await vi.waitFor(() => {
+    if (container.querySelectorAll('.new-session-start-from-option').length < 3)
+      throw new Error('Fixed and pull request options have not loaded')
+  })
+
+  await userEvent.type(requireInput('[role="combobox"]'), 'unlisted')
+
+  const snapshot = () => ({
+    headings: Array.from(
+      container.querySelectorAll('.new-session-start-from-group h2'),
+      (heading) => heading.textContent,
+    ),
+    emptyMessage: container.querySelector('.new-session-start-from-empty')
+      ?.textContent,
+    warningCount: warning.mock.calls.length,
+  })
+  expect(snapshot()).toEqual({
+    headings: [],
+    emptyMessage: undefined,
+    warningCount: 1,
   })
 })
 

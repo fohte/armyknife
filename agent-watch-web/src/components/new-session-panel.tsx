@@ -270,13 +270,13 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
               state={state}
             />
             <NewSessionStartFrom
-              activeIndex={startFrom.activeIndex}
+              activeKey={startFrom.activeKey}
               branches={startFrom.branches}
               branchesStatus={startFrom.branchesStatus}
               disabled={locked || state.isProcessingAttachments}
               isMobile={isMobile}
               isOpen={startFrom.isOpen}
-              onActiveIndexChange={startFrom.setActiveIndex}
+              onActiveKeyChange={startFrom.setActiveKey}
               onClose={startFrom.close}
               onOpen={startFrom.open}
               onOpenSession={onOpenSession}

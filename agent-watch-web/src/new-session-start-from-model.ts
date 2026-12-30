@@ -17,6 +17,8 @@ export type StartFromBranch = {
   sessionIds: string[]
 }
 
+export type StartFromLoadStatus = 'idle' | 'loading' | 'loaded' | 'failed'
+
 export type StartFromPullRequest = {
   number: number
   title: string
@@ -117,11 +119,25 @@ export function isNewSessionStartFrom(
 }
 
 export function pullRequestNumberFromUrl(query: string) {
+  const target = pullRequestTargetFromUrl(query)
+  return target?.number ?? null
+}
+
+function pullRequestTargetFromUrl(query: string) {
   const match =
-    /^https?:\/\/github\.com\/[^/]+\/[^/]+\/pull\/(\d+)(?:[/?#].*)?$/i.exec(
+    /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(
       query.trim(),
     )
-  return match?.[1] === undefined ? null : Number(match[1])
+  const owner = match?.[1]
+  const repository = match?.[2]
+  const number = match?.[3]
+  if (owner === undefined || repository === undefined || number === undefined)
+    return null
+  return {
+    owner: owner.toLowerCase(),
+    repository: repository.toLowerCase(),
+    number: Number(number),
+  }
 }
 
 function searchValue(value: string) {
@@ -132,8 +148,16 @@ export function matchesStartFromPullRequest(
   query: string,
   pullRequest: StartFromPullRequest,
 ) {
-  const urlNumber = pullRequestNumberFromUrl(query)
-  if (urlNumber !== null) return pullRequest.number === urlNumber
+  const urlTarget = pullRequestTargetFromUrl(query)
+  if (urlTarget !== null) {
+    const pullRequestUrl = pullRequestTargetFromUrl(pullRequest.url)
+    return (
+      pullRequestUrl !== null &&
+      pullRequestUrl.owner === urlTarget.owner &&
+      pullRequestUrl.repository === urlTarget.repository &&
+      pullRequestUrl.number === urlTarget.number
+    )
+  }
   const normalizedQuery = searchValue(query)
   if (normalizedQuery.length === 0) return true
   return [

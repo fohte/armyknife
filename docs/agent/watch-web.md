@@ -103,7 +103,9 @@ watch-web has no user authentication. Its Host and Origin checks mitigate DNS re
 
 New session marks the default model and effort with **(default)**. For Claude Code, they are the ones `claude` reports for your user settings. watch-web asks it without sending a prompt and outside the chosen directory, so project settings there are not reflected. A value it cannot get shows as **Default**.
 
-Use **Start from** to choose **No worktree**, **New worktree from main**, an open pull request, or a local or remote branch. Starting from a pull request or branch creates a worktree for that branch and reuses an existing worktree when one is available. Sessions sharing a worktree use the same files. Changing the directory resets a selected pull request or branch; the two fixed choices stay selected. The Start from choice is saved with the New session draft.
+## Choosing where a new session starts
+
+Use **Start from** to choose **No worktree**, **New worktree from main**, an open pull request from the same repository (up to the 100 most recently updated), a local branch, or a branch from `origin`. Starting from a pull request or branch creates a worktree for that branch and reuses an existing worktree when one is available. Sessions sharing a worktree use the same files. Changing the directory resets a selected pull request or branch; the two fixed choices stay selected. The Start from choice is saved with the New session draft.
 
 ## Session files and images
 

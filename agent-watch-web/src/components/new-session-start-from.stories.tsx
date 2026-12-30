@@ -116,11 +116,11 @@ const baseArgs: NewSessionStartFromProps = {
   sessions,
   isOpen: true,
   query: '',
-  activeIndex: 1,
+  activeKey: null,
   onOpen: () => undefined,
   onClose: () => undefined,
   onQueryChange: () => undefined,
-  onActiveIndexChange: () => undefined,
+  onActiveKeyChange: () => undefined,
   onRetryPullRequests: () => undefined,
   onSelect: () => undefined,
   onOpenSession: () => undefined,
@@ -141,6 +141,18 @@ const phoneFrame: Decorator = (Story) => (
     style={{ width: 390, height: 844, padding: '28px 16px' }}
   >
     <Story />
+  </div>
+)
+const paletteFrame: Decorator = (Story) => (
+  <div className="new-session-picker-overlay" style={{ minHeight: 520 }}>
+    <div
+      className="new-session-picker is-writing"
+      style={{ width: 680, height: 420 }}
+    >
+      <div className="new-session-panel is-palette" style={{ padding: 16 }}>
+        <Story />
+      </div>
+    </div>
   </div>
 )
 
@@ -204,6 +216,7 @@ export const NoMatches: Story = {
 
 export const PaletteListOpen: Story = {
   name: 'The command palette shows the same open Start from list',
+  decorators: [paletteFrame],
 }
 
 export const IPhoneListOpen: Story = {

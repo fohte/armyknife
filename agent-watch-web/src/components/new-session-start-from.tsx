@@ -4,6 +4,7 @@ import { Folder, GitBranch, GitPullRequest, Plus, Search } from 'lucide-react'
 import { useEffect, useId, useRef } from 'react'
 import { flushSync } from 'react-dom'
 
+import { isImeKey } from '#components/compose-keys'
 import { formatLastUsed } from '#components/format-last-used'
 import { SessionStatus } from '#components/session-status'
 import { useDismissableLayer } from '#components/use-dismissable-layer'
@@ -14,7 +15,7 @@ import {
   pullRequestNumberFromUrl,
   type StartFromBranch,
   startFromBranchForSelection,
-  startFromBranchSummary,
+  type StartFromLoadStatus,
   type StartFromPullRequest,
   startFromPullRequestSubtitle,
   startFromSelectionTitle,
@@ -29,8 +30,6 @@ import {
   type StartFromOption,
 } from '#new-session-start-from-options'
 import type { Session } from '#types'
-
-type LoadStatus = 'idle' | 'loading' | 'loaded' | 'failed'
 
 function selectionIcon(value: NewSessionStartFrom) {
   if (value.kind === 'new-worktree')
@@ -62,7 +61,6 @@ function StartFromOptionRow({
   option,
   selected,
   id,
-  isMobile,
   branchByName,
   now,
   onSelect,
@@ -71,7 +69,6 @@ function StartFromOptionRow({
   option: StartFromOption
   selected: boolean
   id: string
-  isMobile: boolean
   branchByName: ReadonlyMap<string, StartFromBranch>
   now: Date
   onSelect: (option: StartFromOption) => void
@@ -87,7 +84,6 @@ function StartFromOptionRow({
       aria-selected={selected}
       className="new-session-start-from-option"
       data-branch={option.kind === 'branch' ? 'true' : undefined}
-      data-mobile={isMobile ? 'true' : undefined}
       onClick={() => {
         onSelect(option)
       }}
@@ -137,20 +133,20 @@ function StartFromOptionRow({
 export type NewSessionStartFromProps = {
   value: NewSessionStartFrom
   branches: readonly StartFromBranch[]
-  branchesStatus: LoadStatus
+  branchesStatus: StartFromLoadStatus
   pullRequests: readonly StartFromPullRequest[]
-  pullRequestsStatus: LoadStatus
+  pullRequestsStatus: StartFromLoadStatus
   sessions: readonly Session[]
   isOpen: boolean
   query: string
-  activeIndex: number | null
+  activeKey: string | null
   isMobile?: boolean
   disabled?: boolean
   now?: Date
   onOpen: () => void
   onClose: () => void
   onQueryChange: (query: string) => void
-  onActiveIndexChange: (index: number) => void
+  onActiveKeyChange: (key: string | null) => void
   onRetryPullRequests: () => void
   onSelect: (selection: NewSessionStartFrom) => void
   onOpenSession: (id: string) => void
@@ -165,14 +161,14 @@ export function NewSessionStartFrom({
   sessions,
   isOpen,
   query,
-  activeIndex,
+  activeKey,
   isMobile = false,
   disabled = false,
   now,
   onOpen,
   onClose,
   onQueryChange,
-  onActiveIndexChange,
+  onActiveKeyChange,
   onRetryPullRequests,
   onSelect,
   onOpenSession,
@@ -180,6 +176,7 @@ export function NewSessionStartFrom({
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const isSelectingRef = useRef(false)
   const id = useId()
   const listId = `${id}-list`
   const currentTime = now ?? new Date()
@@ -220,7 +217,6 @@ export function NewSessionStartFrom({
     })),
   ]
   const selectedBranch = startFromBranchForSelection(value, branches)
-  const selectedSummary = startFromBranchSummary(selectedBranch)
   const sharingSessions =
     selectedBranch === undefined
       ? []
@@ -233,7 +229,7 @@ export function NewSessionStartFrom({
   const note =
     selectedBranch !== undefined && selectedBranch.sessionIds.length > 0
       ? `${startFromSessionCountText(selectedBranch.sessionIds.length)} already ${selectedBranch.sessionIds.length === 1 ? 'uses' : 'use'} this worktree. The new session shares its files.`
-      : selectedBranch?.hasWorktree === true && selectedSummary !== null
+      : selectedBranch?.hasWorktree === true
         ? 'Reuses the existing worktree of this branch.'
         : null
   const noMatches =
@@ -252,10 +248,29 @@ export function NewSessionStartFrom({
       return selectedOption.branch === value.branch
     return true
   })
+  const activeOptionIndex =
+    activeKey === null
+      ? -1
+      : options.findIndex((option) => optionKey(option) === activeKey)
   const selectedIndex =
-    activeIndex ?? (selectedOptionIndex === -1 ? 0 : selectedOptionIndex)
+    activeOptionIndex === -1
+      ? selectedOptionIndex === -1
+        ? 0
+        : selectedOptionIndex
+      : activeOptionIndex
   const highlightedIndex =
     options.length === 0 ? 0 : Math.min(selectedIndex, options.length - 1)
+  const indexedOptions = options.map((option, index) => ({ option, index }))
+  const fixedOptions = indexedOptions.filter(
+    ({ option }) =>
+      option.kind === 'new-worktree' || option.kind === 'no-worktree',
+  )
+  const pullRequestOptions = indexedOptions.filter(
+    ({ option }) => option.kind === 'pull-request',
+  )
+  const branchOptions = indexedOptions.filter(
+    ({ option }) => option.kind === 'branch',
+  )
 
   useDismissableLayer(isOpen, onClose, [rootRef])
   useEffect(() => {
@@ -265,22 +280,48 @@ export function NewSessionStartFrom({
   }, [highlightedIndex, isOpen])
 
   const selectOption = (option: StartFromOption) => {
+    isSelectingRef.current = true
     flushSync(() => {
       onSelect(optionValue(option))
     })
-    if (isOpen) onClose()
+    isSelectingRef.current = false
+    onClose()
   }
+
+  const renderOption = ({ option, index }: (typeof indexedOptions)[number]) => (
+    <StartFromOptionRow
+      branchByName={branchByName}
+      id={`${id}-option-${String(index)}`}
+      key={optionKey(option)}
+      now={currentTime}
+      onActive={() => {
+        onActiveKeyChange(optionKey(option))
+      }}
+      onSelect={selectOption}
+      option={option}
+      selected={highlightedIndex === index}
+    />
+  )
 
   return (
     <div
       className="new-session-start-from"
       onBlur={(event) => {
         const next = event.relatedTarget
-        if (isOpen && next !== null && !event.currentTarget.contains(next))
+        if (
+          !isSelectingRef.current &&
+          isOpen &&
+          next !== null &&
+          !event.currentTarget.contains(next)
+        )
           onClose()
       }}
       onKeyDown={(event) => {
         if (!isOpen || event.key !== 'Escape') return
+        if (isImeKey(event)) {
+          event.stopPropagation()
+          return
+        }
         event.preventDefault()
         event.stopPropagation()
         flushSync(onClose)
@@ -308,17 +349,18 @@ export function NewSessionStartFrom({
               disabled={disabled}
               onChange={(event) => {
                 onQueryChange(event.currentTarget.value)
-                onActiveIndexChange(0)
+                onActiveKeyChange(null)
               }}
               onKeyDown={(event) => {
+                if (isImeKey(event)) return
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                   event.preventDefault()
                   if (options.length === 0) return
                   const next =
                     highlightedIndex + (event.key === 'ArrowDown' ? 1 : -1)
-                  onActiveIndexChange(
-                    Math.max(0, Math.min(options.length - 1, next)),
-                  )
+                  const option =
+                    options[Math.max(0, Math.min(options.length - 1, next))]
+                  if (option !== undefined) onActiveKeyChange(optionKey(option))
                   return
                 }
                 if (event.key !== 'Enter') return
@@ -366,28 +408,21 @@ export function NewSessionStartFrom({
         {isOpen ? (
           <div
             aria-label="Start from"
-            className={`new-session-start-from-list${isMobile ? ' is-mobile' : ''}`}
+            className="new-session-start-from-list"
+            onMouseDown={(event) => {
+              if (
+                event.target instanceof Element &&
+                event.target.closest('button') !== null
+              )
+                event.preventDefault()
+            }}
             id={listId}
             ref={listRef}
             role="listbox"
           >
             {showFixedOptions ? (
               <div className="new-session-start-from-group">
-                {options.slice(0, 2).map((option, index) => (
-                  <StartFromOptionRow
-                    branchByName={branchByName}
-                    id={`${id}-option-${String(index)}`}
-                    isMobile={isMobile}
-                    key={optionKey(option)}
-                    now={currentTime}
-                    onActive={() => {
-                      onActiveIndexChange(index)
-                    }}
-                    onSelect={selectOption}
-                    option={option}
-                    selected={highlightedIndex === index}
-                  />
-                ))}
+                {fixedOptions.map(renderOption)}
               </div>
             ) : null}
             {showPullRequests ? (
@@ -418,50 +453,14 @@ export function NewSessionStartFrom({
                     </button>
                   </div>
                 ) : (
-                  visiblePullRequests.map((pullRequest, index) => (
-                    <StartFromOptionRow
-                      branchByName={branchByName}
-                      id={`${id}-option-${String((showFixedOptions ? 2 : 0) + index)}`}
-                      isMobile={isMobile}
-                      key={`pr-${String(pullRequest.number)}`}
-                      now={currentTime}
-                      onActive={() => {
-                        onActiveIndexChange((showFixedOptions ? 2 : 0) + index)
-                      }}
-                      onSelect={selectOption}
-                      option={{ kind: 'pull-request', pullRequest }}
-                      selected={
-                        highlightedIndex === (showFixedOptions ? 2 : 0) + index
-                      }
-                    />
-                  ))
+                  pullRequestOptions.map(renderOption)
                 )}
               </section>
             ) : null}
             {showBranches ? (
               <section className="new-session-start-from-group">
                 <h2>BRANCHES</h2>
-                {visibleBranches.map((branch, index) => {
-                  const optionIndex =
-                    (showFixedOptions ? 2 : 0) +
-                    visiblePullRequests.length +
-                    index
-                  return (
-                    <StartFromOptionRow
-                      branchByName={branchByName}
-                      id={`${id}-option-${String(optionIndex)}`}
-                      isMobile={isMobile}
-                      key={`branch-${branch.name}`}
-                      now={currentTime}
-                      onActive={() => {
-                        onActiveIndexChange(optionIndex)
-                      }}
-                      onSelect={selectOption}
-                      option={{ kind: 'branch', branch }}
-                      selected={highlightedIndex === optionIndex}
-                    />
-                  )
-                })}
+                {branchOptions.map(renderOption)}
               </section>
             ) : null}
             {noMatches ? (

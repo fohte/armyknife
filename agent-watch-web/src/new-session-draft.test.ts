@@ -74,6 +74,37 @@ it.each([
 
 it.each([
   {
+    name: 'a branch choice without a branch name',
+    startFrom: { kind: 'branch' },
+  },
+  {
+    name: 'a pull request choice with a string number',
+    startFrom: {
+      kind: 'pull-request',
+      number: '23',
+      title: 'Add an example guard',
+      branch: 'feature/example-guard',
+      isDraft: false,
+    },
+  },
+  {
+    name: 'a pull request choice with a fractional number',
+    startFrom: {
+      kind: 'pull-request',
+      number: 23.5,
+      title: 'Add an example guard',
+      branch: 'feature/example-guard',
+      isDraft: false,
+    },
+  },
+])('rejects $name in a version 2 draft', ({ startFrom }) => {
+  expect(
+    decodeNewSessionDraft(JSON.stringify({ ...validDraft, startFrom })),
+  ).toEqual(null)
+})
+
+it.each([
+  {
     name: 'old main worktree choice',
     worktree: true,
     startFrom: { kind: 'new-worktree' },
