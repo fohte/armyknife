@@ -145,8 +145,6 @@ export function NewSessionStartFrom({
     const selectedOption = optionValue(option)
     if (value.kind === 'branch' && selectedOption.kind === 'pull-request')
       return selectedOption.branch === value.branch
-    if (value.kind === 'pull-request' && selectedOption.kind === 'branch')
-      return selectedOption.branch === value.branch
     if (selectedOption.kind !== value.kind) return false
     if (selectedOption.kind === 'pull-request' && value.kind === 'pull-request')
       return selectedOption.number === value.number
@@ -344,17 +342,15 @@ export function NewSessionStartFrom({
           <div
             aria-label="Start from"
             className="new-session-start-from-list"
-            onClick={(event) => {
-              if (
-                !(event.target instanceof Element) ||
-                event.target.closest('button') === null
-              )
-                closeList()
-            }}
             onMouseDown={(event) => {
+              const list = event.currentTarget
+              const scrollbarWidth = list.offsetWidth - list.clientWidth
+              const scrollbarLeft =
+                list.getBoundingClientRect().right - scrollbarWidth
               if (
-                event.target instanceof Element &&
-                event.target.closest('button') !== null
+                list.scrollHeight <= list.clientHeight ||
+                scrollbarWidth <= 0 ||
+                event.clientX < scrollbarLeft
               )
                 event.preventDefault()
             }}

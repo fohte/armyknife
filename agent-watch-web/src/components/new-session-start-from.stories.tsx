@@ -169,10 +169,7 @@ const phoneFrame: Decorator = (Story) => (
 )
 const paletteFrame: Decorator = (Story) => (
   <div className="new-session-picker-overlay" style={{ minHeight: 520 }}>
-    <div
-      className="new-session-picker is-writing"
-      style={{ width: 680, height: 420 }}
-    >
+    <div className="new-session-picker is-writing" style={{ width: 680 }}>
       <div className="new-session-panel is-palette" style={{ padding: 16 }}>
         <Story />
       </div>
