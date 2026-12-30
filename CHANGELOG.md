@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1321](https://github.com/fohte/armyknife/compare/v0.1.1320...v0.1.1321) (2026-12-30)
+
+
+### Dependencies
+
+* update rust crate thiserror to v2.0.24 ([#3417](https://github.com/fohte/armyknife/issues/3417)) ([0e4e830](https://github.com/fohte/armyknife/commit/0e4e83031d2aa1990247d03ff7fe257dae09c8ee))
+
 ## [0.1.1320](https://github.com/fohte/armyknife/compare/v0.1.1319...v0.1.1320) (2026-12-30)
 
 
