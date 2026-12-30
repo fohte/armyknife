@@ -18,6 +18,7 @@ mod limits;
 mod messages;
 mod model_options;
 mod paths;
+mod pull_requests;
 mod references;
 mod repository_component;
 mod repository_labels;
@@ -33,6 +34,7 @@ mod session_store_watcher;
 mod sessions;
 mod shutdown_signal;
 mod stale_session_cleanup;
+mod start_branches;
 mod tq_tasks;
 mod until_done;
 mod usage;
@@ -681,6 +683,8 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         .merge(directories::router(read_store.clone()))
         .merge(model_options::router())
         .merge(repository_labels::router())
+        .merge(start_branches::router())
+        .merge(pull_requests::router())
         .merge(tq_tasks::router())
         .merge(events::router(
             read_store,

@@ -82,6 +82,28 @@ pub(crate) mod work_type_cmd;
 pub(crate) mod work_types;
 mod worktree_usage;
 
+#[cfg(test)]
+fn session_fixture(
+    session_id: &str,
+    cwd: &std::path::Path,
+    pane_id: Option<&str>,
+) -> types::Session {
+    serde_json::from_value(serde_json::json!({
+        "session_id": session_id,
+        "cwd": cwd,
+        "status": "stopped",
+        "tmux_info": pane_id.map(|pane_id| serde_json::json!({
+            "session_name": "fixture-session",
+            "window_name": "fixture-window",
+            "window_index": 0,
+            "pane_id": pane_id,
+        })),
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    }))
+    .unwrap()
+}
+
 use clap::{Command as ClapCommand, CommandFactory, Subcommand};
 
 use crate::cli::Cli;

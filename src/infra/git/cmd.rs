@@ -44,7 +44,7 @@ where
     check_output(output)
 }
 
-fn check_output(output: Output) -> Result<String> {
+pub(crate) fn check_output(output: Output) -> Result<String> {
     if output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         // Strip both \n and \r so Windows CRLF-style git output doesn't leave
