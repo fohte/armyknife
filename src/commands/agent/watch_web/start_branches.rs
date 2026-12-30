@@ -82,13 +82,16 @@ struct LiveBranchesSource {
     pane_liveness: Box<dyn FnMut(&TmuxInfo) -> Option<bool>>,
 }
 
-fn branch_ref_args() -> [&'static str; 4] {
-    [
-        "for-each-ref",
-        "--format=%(refname)%00%(committerdate:iso-strict)",
-        "refs/heads",
-        "refs/remotes/origin",
-    ]
+fn branch_refs_with<R>(root: &Path, run: impl FnOnce(&Path, [&str; 4]) -> R) -> R {
+    run(
+        root,
+        [
+            "for-each-ref",
+            "--format=%(refname)%00%(committerdate:iso-strict)",
+            "refs/heads",
+            "refs/remotes/origin",
+        ],
+    )
 }
 
 impl LiveBranchesSource {
@@ -116,7 +119,7 @@ impl BranchesSource for LiveBranchesSource {
     }
 
     fn branch_refs(&mut self, root: &Path) -> anyhow::Result<String> {
-        crate::infra::git::cmd::run_git(root, branch_ref_args())
+        branch_refs_with(root, |dir, args| crate::infra::git::cmd::run_git(dir, args))
     }
 
     fn linked_worktrees(&mut self, root: &Path) -> anyhow::Result<Vec<LinkedWorktree>> {
@@ -384,15 +387,22 @@ mod tests {
     }
 
     #[test]
-    fn requests_local_and_origin_branch_refs() {
+    fn passes_local_and_origin_branch_ref_args() {
+        let actual = branch_refs_with(Path::new("/fictional/repo"), |dir, args| {
+            (dir.to_path_buf(), args.map(str::to_owned))
+        });
+
         assert_eq!(
-            branch_ref_args(),
-            [
-                "for-each-ref",
-                "--format=%(refname)%00%(committerdate:iso-strict)",
-                "refs/heads",
-                "refs/remotes/origin",
-            ],
+            actual,
+            (
+                PathBuf::from("/fictional/repo"),
+                [
+                    "for-each-ref".to_owned(),
+                    "--format=%(refname)%00%(committerdate:iso-strict)".to_owned(),
+                    "refs/heads".to_owned(),
+                    "refs/remotes/origin".to_owned(),
+                ],
+            ),
         );
     }
 
