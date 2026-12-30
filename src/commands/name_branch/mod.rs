@@ -136,19 +136,23 @@ mod tests {
     }
 
     #[rstest]
-    #[case::json_with_slash(r#"{"branch_name":"sample/task"}"#)]
-    #[case::prefatory_text("A branch suggestion: sample-task")]
+    #[case::valid_json(r#"{"branch_name":"sample-task"}"#, Some("sample-task"))]
+    #[case::json_with_slash(r#"{"branch_name":"sample/task"}"#, None)]
+    #[case::prefatory_text("A branch suggestion: sample-task", None)]
     #[case::code_block(indoc! {r#"
         ```json
         {"branch_name":"sample-task"}
-        ```"#})]
-    #[case::task_name_prefix("タスク名: sample-task")]
-    fn generate_branch_name_rejects_malformed_structured_values(#[case] response: &'static str) {
+        ```"#}, None)]
+    #[case::task_name_prefix("タスク名: sample-task", None)]
+    fn generate_branch_name_validates_structured_values(
+        #[case] response: &'static str,
+        #[case] expected: Option<&str>,
+    ) {
         let backend = JsonResponseBackend(response);
 
         let result = generate_branch_name("Add a sample feature", &backend);
 
-        assert_eq!(result.ok(), None);
+        assert_eq!(result.ok(), expected.map(str::to_string));
     }
 
     #[rstest]

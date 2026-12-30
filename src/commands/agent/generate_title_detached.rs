@@ -290,6 +290,33 @@ mod tests {
         path
     }
 
+    fn run_title_generation_and_load_label(
+        backend: &dyn Backend,
+        previous_label: Option<&str>,
+    ) -> (bool, Option<String>) {
+        let root = temp_cache_root();
+        let session = create_test_session("s1", previous_label);
+        store::save_session_to(&root.sessions_dir, &session).expect("save should succeed");
+
+        let tmp = TempDir::new().expect("tempdir");
+        let args = GenerateTitleDetachedArgs {
+            session_id: "s1".to_string(),
+            prompt_file: prompt_file(tmp.path()),
+            previous_label: previous_label.map(str::to_string),
+            check_transcript_title: false,
+        };
+
+        let result =
+            temp_env::with_vars([("XDG_CACHE_HOME", Some(root.cache_home.as_str()))], || {
+                generate_and_apply(&args, backend)
+            });
+
+        let reloaded = store::load_session_from(&root.sessions_dir, "s1")
+            .expect("load should succeed")
+            .expect("session exists");
+        (result.is_ok(), reloaded.label)
+    }
+
     #[rstest]
     fn successful_generation_writes_the_label() {
         let root = temp_cache_root();
@@ -476,30 +503,10 @@ mod tests {
         ```"#})]
     #[case::task_name_prefix("タスク名: 例示用タイトル")]
     fn malformed_structured_response_leaves_label_untouched(#[case] response: &'static str) {
-        let root = temp_cache_root();
-        let session = create_test_session("s1", Some("Prior title"));
-        store::save_session_to(&root.sessions_dir, &session).expect("save should succeed");
-
-        let tmp = TempDir::new().expect("tempdir");
-        let args = GenerateTitleDetachedArgs {
-            session_id: "s1".to_string(),
-            prompt_file: prompt_file(tmp.path()),
-            previous_label: Some("Prior title".to_string()),
-            check_transcript_title: false,
-        };
         let backend = JsonResponseBackend(response.to_string());
-
-        let result =
-            temp_env::with_vars([("XDG_CACHE_HOME", Some(root.cache_home.as_str()))], || {
-                generate_and_apply(&args, &backend)
-            });
-
-        let reloaded = store::load_session_from(&root.sessions_dir, "s1")
-            .expect("load should succeed")
-            .expect("session exists");
         assert_eq!(
-            (result.is_err(), reloaded.label),
-            (true, Some("Prior title".to_string())),
+            run_title_generation_and_load_label(&backend, Some("Prior title")),
+            (false, Some("Prior title".to_string())),
         );
     }
 
@@ -512,30 +519,10 @@ mod tests {
         ```"#})]
     #[case::task_name_prefix("タスク名: 例示用タイトル")]
     fn claude_unstructured_response_leaves_label_untouched(#[case] response: &'static str) {
-        let root = temp_cache_root();
-        let session = create_test_session("s1", Some("Prior title"));
-        store::save_session_to(&root.sessions_dir, &session).expect("save should succeed");
-
-        let tmp = TempDir::new().expect("tempdir");
-        let args = GenerateTitleDetachedArgs {
-            session_id: "s1".to_string(),
-            prompt_file: prompt_file(tmp.path()),
-            previous_label: Some("Prior title".to_string()),
-            check_transcript_title: false,
-        };
         let backend = ClaudeResponseBackend(response);
-
-        let result =
-            temp_env::with_vars([("XDG_CACHE_HOME", Some(root.cache_home.as_str()))], || {
-                generate_and_apply(&args, &backend)
-            });
-
-        let reloaded = store::load_session_from(&root.sessions_dir, "s1")
-            .expect("load should succeed")
-            .expect("session exists");
         assert_eq!(
-            (result.is_err(), reloaded.label),
-            (true, Some("Prior title".to_string())),
+            run_title_generation_and_load_label(&backend, Some("Prior title")),
+            (false, Some("Prior title".to_string())),
         );
     }
 
@@ -561,55 +548,18 @@ mod tests {
         #[case] value: String,
         #[case] expected: (bool, Option<String>),
     ) {
-        let root = temp_cache_root();
-        let session = create_test_session("s1", Some("Prior title"));
-        store::save_session_to(&root.sessions_dir, &session).expect("save should succeed");
-
-        let tmp = TempDir::new().expect("tempdir");
-        let args = GenerateTitleDetachedArgs {
-            session_id: "s1".to_string(),
-            prompt_file: prompt_file(tmp.path()),
-            previous_label: Some("Prior title".to_string()),
-            check_transcript_title: false,
-        };
         let backend = JsonResponseBackend(serde_json::json!({ "title": value }).to_string());
-
-        let result =
-            temp_env::with_vars([("XDG_CACHE_HOME", Some(root.cache_home.as_str()))], || {
-                generate_and_apply(&args, &backend)
-            });
-
-        let reloaded = store::load_session_from(&root.sessions_dir, "s1")
-            .expect("load should succeed")
-            .expect("session exists");
-        assert_eq!((result.is_ok(), reloaded.label), expected);
+        assert_eq!(
+            run_title_generation_and_load_label(&backend, Some("Prior title")),
+            expected,
+        );
     }
 
     #[rstest]
     fn valid_json_response_saves_only_the_title_field() {
-        let root = temp_cache_root();
-        let session = create_test_session("s1", None);
-        store::save_session_to(&root.sessions_dir, &session).expect("save should succeed");
-
-        let tmp = TempDir::new().expect("tempdir");
-        let args = GenerateTitleDetachedArgs {
-            session_id: "s1".to_string(),
-            prompt_file: prompt_file(tmp.path()),
-            previous_label: None,
-            check_transcript_title: false,
-        };
         let backend = JsonResponseBackend(r#"{"title":"Example title"}"#.to_string());
-
-        let result =
-            temp_env::with_vars([("XDG_CACHE_HOME", Some(root.cache_home.as_str()))], || {
-                generate_and_apply(&args, &backend)
-            });
-
-        let reloaded = store::load_session_from(&root.sessions_dir, "s1")
-            .expect("load should succeed")
-            .expect("session exists");
         assert_eq!(
-            (result.is_ok(), reloaded.label),
+            run_title_generation_and_load_label(&backend, None),
             (true, Some("Example title".to_string())),
         );
     }
