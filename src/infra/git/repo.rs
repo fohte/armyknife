@@ -215,6 +215,21 @@ pub fn open_repo_at(path: &Path) -> Result<GitRepo> {
     GitRepo::open_at(path)
 }
 
+/// Open the repository containing `path`, returning `None` when it is outside a repository.
+pub fn open_repo_at_if_present(path: &Path) -> Result<Option<GitRepo>> {
+    match run_git(path, ["rev-parse", "--show-toplevel"]) {
+        Ok(_) => open_repo_at(path).map(Some),
+        Err(error)
+            if error
+                .downcast_ref::<GitError>()
+                .is_some_and(|error| matches!(error, GitError::CommandFailed(_))) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Get the main worktree root (the first entry in `git worktree list`).
 pub fn get_repo_root() -> Result<String> {
     let cwd = std::env::current_dir().context("Failed to get current directory")?;
