@@ -11,7 +11,8 @@ use super::worktree::{
     git_worktree_add, repo_branch_exists, rollback_worktree,
 };
 use super::worktree_reuse::{
-    WorktreeAction, prepare_reused_worktree, select_explicit_branch_action, select_worktree_action,
+    PreparedWorktreeAction, WorktreeAction, prepare_worktree_action, select_explicit_branch_action,
+    select_worktree_action,
 };
 use super::worktree_reuse_guard::{ensure_worktree_is_free, inspect_worktree_usage};
 use crate::commands::agent::error::CcError;
@@ -143,12 +144,39 @@ pub(super) fn run_worktree_creation(
             || list_linked_worktrees(&repo),
         )?
     };
-    let reused_worktree = matches!(&action, WorktreeAction::Reuse(_));
+    let action = prepare_worktree_action(
+        action,
+        args.watch_web_explicit_branch,
+        worktree_git_dir,
+        |worktree_path, git_dir| {
+            inspect_worktree_usage(
+                worktree_path,
+                git_dir,
+                store::list_sessions,
+                tmux_pane_liveness(),
+                || {
+                    format!(
+                        "Failed to inspect agent sessions for worktree '{}'",
+                        worktree_path.display()
+                    )
+                },
+            )
+        },
+        |worktree_path, git_dir| {
+            ensure_worktree_is_free(
+                worktree_path,
+                git_dir,
+                store::list_sessions,
+                tmux_pane_liveness(),
+            )
+        },
+    )?;
+    let reused_worktree = matches!(&action, PreparedWorktreeAction::Reuse(_));
     let mut selected_worktree_dir = worktree_dir.clone();
     let mut selected_worktree_name = worktree_name.clone();
     let mut fast_forward_enabled = args.watch_web_explicit_branch;
     let (actual_branch, actual_base, branch_rollback) = match action {
-        WorktreeAction::Force => {
+        PreparedWorktreeAction::Force => {
             std::fs::create_dir_all(&worktrees_dir)
                 .context("Failed to create worktrees directory")?;
             let main_branch = get_main_branch_for_repo(&repo)?;
@@ -183,34 +211,7 @@ pub(super) fn run_worktree_creation(
 
             (branch, Some(base_branch), branch_rollback)
         }
-        reuse_action @ WorktreeAction::Reuse(_) => {
-            let prepared = prepare_reused_worktree(
-                reuse_action,
-                args.watch_web_explicit_branch,
-                worktree_git_dir,
-                |worktree_path, git_dir| {
-                    inspect_worktree_usage(
-                        worktree_path,
-                        git_dir,
-                        store::list_sessions,
-                        tmux_pane_liveness(),
-                        || {
-                            format!(
-                                "Failed to inspect agent sessions for worktree '{}'",
-                                worktree_path.display()
-                            )
-                        },
-                    )
-                },
-                |worktree_path, git_dir| {
-                    ensure_worktree_is_free(
-                        worktree_path,
-                        git_dir,
-                        store::list_sessions,
-                        tmux_pane_liveness(),
-                    )
-                },
-            )?;
+        PreparedWorktreeAction::Reuse(prepared) => {
             fast_forward_enabled = prepared.fast_forward_enabled;
             selected_worktree_dir = prepared.worktree.path.clone();
             selected_worktree_name = prepared.worktree.name;
@@ -220,7 +221,7 @@ pub(super) fn run_worktree_creation(
                 BranchRollback::Keep,
             )
         }
-        WorktreeAction::ExistingBranch(branch) => {
+        PreparedWorktreeAction::ExistingBranch(branch) => {
             std::fs::create_dir_all(&worktrees_dir)
                 .context("Failed to create worktrees directory")?;
             add_worktree_for_branch(&repo, &worktree_dir, &branch)?;
@@ -230,7 +231,7 @@ pub(super) fn run_worktree_creation(
                 BranchRollback::Keep,
             )
         }
-        WorktreeAction::NewBranch(branch) => {
+        PreparedWorktreeAction::NewBranch(branch) => {
             std::fs::create_dir_all(&worktrees_dir)
                 .context("Failed to create worktrees directory")?;
             let main_branch = get_main_branch_for_repo(&repo)?;
@@ -311,8 +312,9 @@ pub(super) fn run_worktree_creation(
 
     let launch_options = super::launch_options::resolve_launch_options(&args.common, config)?;
 
-    // The marker only prevents a duplicate launch, so this one proceeds without it.
+    // A worktree that cannot be verified must not host a session.
     let git_dir = worktree_git_dir(&selected_worktree_dir)?;
+    // The marker only prevents a duplicate launch, so this one proceeds without it.
     let launch_marker = WorktreeLaunchMarker::place(&git_dir)
         .inspect_err(|error| {
             eprintln!("warning: failed to mark the worktree as launching: {error:#}");

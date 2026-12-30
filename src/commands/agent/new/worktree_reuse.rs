@@ -17,6 +17,13 @@ pub(super) struct PreparedReuse {
     pub(super) fast_forward_enabled: bool,
 }
 
+pub(super) enum PreparedWorktreeAction {
+    Force,
+    Reuse(PreparedReuse),
+    ExistingBranch(String),
+    NewBranch(String),
+}
+
 pub(super) fn select_worktree_action(
     name: &str,
     branch_prefix: &str,
@@ -41,13 +48,7 @@ pub(super) fn select_worktree_action(
     };
 
     if let Some(branch) = branch {
-        if let Some(worktree) = list_linked_worktrees()?
-            .into_iter()
-            .find(|worktree| worktree.branch == branch)
-        {
-            return Ok(WorktreeAction::Reuse(worktree));
-        }
-        return Ok(WorktreeAction::ExistingBranch(branch));
+        return existing_branch_action(branch, list_linked_worktrees);
     }
 
     Ok(WorktreeAction::NewBranch(prefixed_branch))
@@ -62,6 +63,13 @@ pub(super) fn select_explicit_branch_action(
         bail!("Branch '{branch}' was not found after fetching from origin");
     }
 
+    existing_branch_action(branch.to_string(), list_linked_worktrees)
+}
+
+fn existing_branch_action(
+    branch: String,
+    list_linked_worktrees: impl FnOnce() -> Result<Vec<LinkedWorktree>>,
+) -> Result<WorktreeAction> {
     if let Some(worktree) = list_linked_worktrees()?
         .into_iter()
         .find(|worktree| worktree.branch == branch)
@@ -69,19 +77,40 @@ pub(super) fn select_explicit_branch_action(
         return Ok(WorktreeAction::Reuse(worktree));
     }
 
-    Ok(WorktreeAction::ExistingBranch(branch.to_string()))
+    Ok(WorktreeAction::ExistingBranch(branch))
 }
 
-pub(super) fn prepare_reused_worktree(
+pub(super) fn prepare_worktree_action(
     action: WorktreeAction,
     explicit_branch: bool,
     validate_worktree: impl FnOnce(&Path) -> Result<PathBuf>,
     inspect_usage: impl FnOnce(&Path, &Path) -> Result<WorktreeUsage>,
     ensure_free: impl FnOnce(&Path, &Path) -> Result<()>,
+) -> Result<PreparedWorktreeAction> {
+    match action {
+        WorktreeAction::Force => Ok(PreparedWorktreeAction::Force),
+        WorktreeAction::ExistingBranch(branch) => {
+            Ok(PreparedWorktreeAction::ExistingBranch(branch))
+        }
+        WorktreeAction::NewBranch(branch) => Ok(PreparedWorktreeAction::NewBranch(branch)),
+        WorktreeAction::Reuse(worktree) => prepare_reused_worktree(
+            worktree,
+            explicit_branch,
+            validate_worktree,
+            inspect_usage,
+            ensure_free,
+        )
+        .map(PreparedWorktreeAction::Reuse),
+    }
+}
+
+fn prepare_reused_worktree(
+    worktree: LinkedWorktree,
+    explicit_branch: bool,
+    validate_worktree: impl FnOnce(&Path) -> Result<PathBuf>,
+    inspect_usage: impl FnOnce(&Path, &Path) -> Result<WorktreeUsage>,
+    ensure_free: impl FnOnce(&Path, &Path) -> Result<()>,
 ) -> Result<PreparedReuse> {
-    let WorktreeAction::Reuse(worktree) = action else {
-        bail!("Expected a reused worktree action");
-    };
     let git_dir = validate_worktree(&worktree.path)?;
     let fast_forward_enabled = if explicit_branch {
         should_fast_forward_reused_worktree(inspect_usage(&worktree.path, &git_dir), &worktree.path)
@@ -99,16 +128,20 @@ pub(super) fn prepare_reused_worktree(
 fn should_fast_forward_reused_worktree(usage: Result<WorktreeUsage>, worktree_path: &Path) -> bool {
     match usage {
         Ok(WorktreeUsage::Free) => true,
-        Ok(usage @ (WorktreeUsage::InUse(_) | WorktreeUsage::LaunchInProgress)) => {
-            let reason = match usage {
-                WorktreeUsage::InUse(_) => "session_in_use",
-                WorktreeUsage::LaunchInProgress => "launch_in_progress",
-                WorktreeUsage::Free => "free",
-            };
+        Ok(WorktreeUsage::InUse(_)) => {
             tracing::info!(
                 event = "agent.new.worktree_fast_forward_skipped",
                 worktree = %worktree_path.display(),
-                reason = reason,
+                reason = "session_in_use",
+                "skipped fast-forward for a reused worktree"
+            );
+            false
+        }
+        Ok(WorktreeUsage::LaunchInProgress) => {
+            tracing::info!(
+                event = "agent.new.worktree_fast_forward_skipped",
+                worktree = %worktree_path.display(),
+                reason = "launch_in_progress",
                 "skipped fast-forward for a reused worktree"
             );
             false
@@ -250,9 +283,13 @@ mod tests {
         let expected_path = linked_worktree.path.clone();
         let usage_inspected = Cell::new(false);
         let free_guard_called = Cell::new(false);
-        let action = WorktreeAction::Reuse(linked_worktree);
-
-        let prepared = prepare_reused_worktree(
+        let action = select_explicit_branch_action(
+            "team-widget",
+            |branch| branch == "team-widget",
+            || Ok(vec![linked_worktree]),
+        )
+        .unwrap();
+        let prepared = prepare_worktree_action(
             action,
             true,
             |_| Ok(PathBuf::from("/fixture/git-dir")),
@@ -265,23 +302,24 @@ mod tests {
                 bail!("busy worktree was rejected")
             },
         )
-        .map(|prepared| {
-            (
+        .map(|action| match action {
+            PreparedWorktreeAction::Reuse(prepared) => Some((
                 prepared.worktree.branch,
                 prepared.worktree.path,
                 prepared.fast_forward_enabled,
-            )
+            )),
+            _ => None,
         })
         .map_err(|error| error.to_string());
 
         assert_eq!(
             (prepared, usage_inspected.get(), free_guard_called.get()),
             (
-                Ok((
+                Ok(Some((
                     "team-widget".to_string(),
                     expected_path,
                     expected_fast_forward,
-                )),
+                ))),
                 true,
                 false,
             ),
@@ -296,7 +334,7 @@ mod tests {
         let usage_inspected = Cell::new(false);
         let free_guard_called = Cell::new(false);
 
-        let result = prepare_reused_worktree(
+        let result = prepare_worktree_action(
             WorktreeAction::Reuse(linked_worktree),
             true,
             |_| Err(anyhow::anyhow!("linked worktree is missing")),
@@ -326,7 +364,7 @@ mod tests {
         let usage_inspected = Cell::new(false);
         let free_guard_called = Cell::new(false);
 
-        let result = prepare_reused_worktree(
+        let result = prepare_worktree_action(
             WorktreeAction::Reuse(linked_worktree),
             false,
             |_| Ok(PathBuf::from("/fixture/git-dir")),

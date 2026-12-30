@@ -27,7 +27,7 @@ pub(crate) fn worktree_git_dir(worktree_path: &Path) -> Result<PathBuf> {
 
 fn worktree_git_dir_with(
     worktree_path: &Path,
-    mut run_git: impl FnMut(&Path, [&str; 2]) -> Result<String>,
+    mut run_git: impl FnMut(&Path, [&'static str; 2]) -> Result<String>,
 ) -> Result<PathBuf> {
     let worktree_path = worktree_path.canonicalize().with_context(|| {
         format!(
@@ -142,31 +142,56 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn refuses_a_missing_worktree_before_running_git() {
-        let parent = tempfile::tempdir().unwrap();
-        let missing_worktree = parent.path().join("missing-worktree");
-        let git_called = std::cell::Cell::new(false);
-
-        let result = worktree_git_dir_with(&missing_worktree, |_, _| {
-            git_called.set(true);
-            Ok(String::new())
-        });
-
-        assert_eq!((result.is_err(), git_called.get()), (true, false));
+    #[derive(Clone, Copy)]
+    enum InvalidWorktree {
+        MissingDirectory,
+        MissingMetadata,
+        MetadataIsDirectory,
     }
 
-    #[test]
-    fn refuses_a_directory_without_linked_worktree_metadata_before_running_git() {
-        let worktree = tempfile::tempdir().unwrap();
+    #[rstest]
+    #[case::missing_directory(
+        InvalidWorktree::MissingDirectory,
+        "Failed to resolve linked worktree directory '<worktree>'"
+    )]
+    #[case::missing_metadata(
+        InvalidWorktree::MissingMetadata,
+        "Failed to inspect linked worktree metadata at '<worktree>/.git'"
+    )]
+    #[case::metadata_is_directory(
+        InvalidWorktree::MetadataIsDirectory,
+        "Expected linked worktree metadata file at '<worktree>/.git'"
+    )]
+    fn refuses_unusable_worktrees_before_running_git(
+        #[case] invalid_worktree: InvalidWorktree,
+        #[case] expected_error: &str,
+    ) {
+        let parent = tempfile::tempdir().unwrap();
+        let worktree_path = match invalid_worktree {
+            InvalidWorktree::MissingDirectory => parent.path().join("missing-worktree"),
+            InvalidWorktree::MissingMetadata | InvalidWorktree::MetadataIsDirectory => {
+                let path = parent.path().join("worktree");
+                std::fs::create_dir(&path).unwrap();
+                if matches!(invalid_worktree, InvalidWorktree::MetadataIsDirectory) {
+                    std::fs::create_dir(path.join(".git")).unwrap();
+                }
+                path
+            }
+        };
         let git_called = std::cell::Cell::new(false);
 
-        let result = worktree_git_dir_with(worktree.path(), |_, _| {
+        let result = worktree_git_dir_with(&worktree_path, |_, _| {
             git_called.set(true);
             Ok(String::new())
-        });
+        })
+        .err()
+        .map(|error| error.to_string())
+        .map(|error| error.replace(worktree_path.to_string_lossy().as_ref(), "<worktree>"));
 
-        assert_eq!((result.is_err(), git_called.get()), (true, false));
+        assert_eq!(
+            (result, git_called.get()),
+            (Some(expected_error.to_string()), false)
+        );
     }
 
     #[test]
@@ -180,11 +205,20 @@ mod tests {
         let result = worktree_git_dir_with(worktree.path(), |_, args| {
             calls.borrow_mut().push(args);
             Ok(parent_repository.path().to_string_lossy().into_owned())
-        });
+        })
+        .err()
+        .map(|error| error.to_string());
 
         assert_eq!(
-            (result.is_err(), calls.into_inner()),
-            (true, vec![["rev-parse", "--show-toplevel"]]),
+            (result, calls.into_inner(),),
+            (
+                Some(format!(
+                    "Git resolved linked worktree '{}' to a different repository root '{}'",
+                    worktree.path().canonicalize().unwrap().display(),
+                    parent_repository.path().canonicalize().unwrap().display(),
+                )),
+                vec![["rev-parse", "--show-toplevel"]],
+            ),
         );
     }
 
