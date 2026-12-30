@@ -10,7 +10,7 @@ use super::worktree::{
     BranchRollback, WorktreeAddMode, add_worktree_for_branch, fast_forward_worktree_to_origin,
     git_worktree_add, repo_branch_exists, rollback_worktree,
 };
-use super::worktree_reuse_guard::ensure_worktree_is_free;
+use super::worktree_reuse_guard::{WorktreeUsage, ensure_worktree_is_free, inspect_worktree_usage};
 use crate::commands::agent::error::CcError;
 use crate::commands::agent::store;
 use crate::commands::agent::worktree_usage::tmux_pane_liveness;
@@ -147,6 +147,37 @@ fn select_explicit_branch_action(
     Ok(WorktreeAction::ExistingBranch(branch.to_string()))
 }
 
+fn should_fast_forward_reused_worktree(usage: Result<WorktreeUsage>, worktree_path: &Path) -> bool {
+    match usage {
+        Ok(WorktreeUsage::Free) => true,
+        Ok(WorktreeUsage::InUse(_) | WorktreeUsage::LaunchInProgress) => false,
+        Err(error) => {
+            eprintln!(
+                "warning: could not determine whether worktree '{}' is in use; skipping fast-forward: {error:#}",
+                worktree_path.display()
+            );
+            false
+        }
+    }
+}
+
+fn reused_worktree_fast_forward_state(
+    explicit_branch: bool,
+    worktree_path: &Path,
+    inspect_usage: impl FnOnce() -> Result<WorktreeUsage>,
+    ensure_free: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
+    if explicit_branch {
+        return Ok(should_fast_forward_reused_worktree(
+            inspect_usage(),
+            worktree_path,
+        ));
+    }
+
+    ensure_free()?;
+    Ok(false)
+}
+
 fn worktree_hook_mode(skip_hooks: bool, reused: bool, worktree_dir: &Path) -> WorktreeHookMode<'_> {
     if skip_hooks {
         WorktreeHookMode::Skipped
@@ -205,6 +236,7 @@ pub(super) fn run_worktree_creation(
     let reused_worktree = matches!(&action, WorktreeAction::Reuse(_));
     let mut selected_worktree_dir = worktree_dir.clone();
     let mut selected_worktree_name = worktree_name.clone();
+    let mut fast_forward_enabled = args.watch_web_explicit_branch;
     let (actual_branch, actual_base, branch_rollback) = match action {
         WorktreeAction::Force => {
             std::fs::create_dir_all(&worktrees_dir)
@@ -242,11 +274,27 @@ pub(super) fn run_worktree_creation(
             (branch, Some(base_branch), branch_rollback)
         }
         WorktreeAction::Reuse(linked_worktree) => {
-            ensure_worktree_is_free(
+            fast_forward_enabled = reused_worktree_fast_forward_state(
+                args.watch_web_explicit_branch,
                 &linked_worktree.path,
-                &worktree_git_dir(&linked_worktree.path)?,
-                store::list_sessions,
-                tmux_pane_liveness(),
+                || {
+                    worktree_git_dir(&linked_worktree.path).and_then(|git_dir| {
+                        inspect_worktree_usage(
+                            &linked_worktree.path,
+                            &git_dir,
+                            store::list_sessions,
+                            tmux_pane_liveness(),
+                        )
+                    })
+                },
+                || {
+                    ensure_worktree_is_free(
+                        &linked_worktree.path,
+                        &worktree_git_dir(&linked_worktree.path)?,
+                        store::list_sessions,
+                        tmux_pane_liveness(),
+                    )
+                },
             )?;
             selected_worktree_dir = linked_worktree.path;
             selected_worktree_name = linked_worktree.name;
@@ -286,7 +334,7 @@ pub(super) fn run_worktree_creation(
         }
     };
 
-    if args.watch_web_explicit_branch
+    if fast_forward_enabled
         && let Err(error) =
             fast_forward_worktree_to_origin(&repo, &selected_worktree_dir, &actual_branch)
     {
@@ -607,7 +655,7 @@ mod tests {
     }
 
     #[rstest]
-    fn explicit_branch_selects_its_exact_linked_worktree(
+    fn explicit_branch_reuses_an_in_use_worktree_without_fast_forward(
         linked_worktree: (tempfile::TempDir, LinkedWorktree),
     ) {
         let (_worktree_dir, linked_worktree) = linked_worktree;
@@ -622,10 +670,59 @@ mod tests {
             WorktreeAction::Reuse(worktree) => worktree,
             _ => unreachable!(),
         };
+        let free_check_called = std::cell::Cell::new(false);
+        let fast_forward_enabled = reused_worktree_fast_forward_state(
+            true,
+            &selected_worktree.path,
+            || Ok(WorktreeUsage::InUse(vec!["fixture-session".to_string()])),
+            || {
+                free_check_called.set(true);
+                anyhow::bail!("busy worktree should be reusable")
+            },
+        )
+        .unwrap();
 
         assert_eq!(
-            (selected_worktree.branch, selected_worktree.path),
-            ("team-widget".to_string(), expected_path),
+            (
+                selected_worktree.branch,
+                selected_worktree.path,
+                fast_forward_enabled,
+                free_check_called.get(),
+            ),
+            ("team-widget".to_string(), expected_path, false, false),
+        );
+    }
+
+    #[rstest]
+    fn explicit_branch_skips_fast_forward_for_a_recent_launch() {
+        let worktree_path = Path::new("/fixture/worktree");
+
+        assert_eq!(
+            should_fast_forward_reused_worktree(Ok(WorktreeUsage::LaunchInProgress), worktree_path,),
+            false,
+        );
+    }
+
+    #[rstest]
+    fn explicit_branch_skips_fast_forward_when_worktree_usage_is_unknown() {
+        let worktree_path = Path::new("/fixture/worktree");
+
+        assert_eq!(
+            should_fast_forward_reused_worktree(
+                Err(anyhow::anyhow!("session store unavailable")),
+                worktree_path,
+            ),
+            false,
+        );
+    }
+
+    #[rstest]
+    fn explicit_branch_fast_forwards_a_free_reused_worktree() {
+        let worktree_path = Path::new("/fixture/worktree");
+
+        assert_eq!(
+            should_fast_forward_reused_worktree(Ok(WorktreeUsage::Free), worktree_path),
+            true,
         );
     }
 

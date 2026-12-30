@@ -37,6 +37,35 @@ pub(super) fn ensure_worktree_is_free(
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WorktreeUsage {
+    Free,
+    InUse(Vec<String>),
+    LaunchInProgress,
+}
+
+pub(super) fn inspect_worktree_usage(
+    worktree_path: &Path,
+    git_dir: &Path,
+    list_sessions: impl FnOnce() -> Result<Vec<Session>>,
+    mut is_pane_alive: impl FnMut(&TmuxInfo) -> Option<bool>,
+) -> Result<WorktreeUsage> {
+    let sessions = list_sessions().with_context(|| {
+        format!(
+            "Failed to inspect agent sessions for worktree '{}'",
+            worktree_path.display()
+        )
+    })?;
+    let session_ids = worktree_user_ids(&sessions, worktree_path, is_pane_alive);
+    if !session_ids.is_empty() {
+        return Ok(WorktreeUsage::InUse(session_ids));
+    }
+    if has_recent_launch(git_dir)? {
+        return Ok(WorktreeUsage::LaunchInProgress);
+    }
+    Ok(WorktreeUsage::Free)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs::File;
@@ -124,6 +153,22 @@ mod tests {
     }
 
     #[rstest]
+    fn reports_a_worktree_in_use_for_an_active_session(worktree: Worktree) {
+        let actual = inspect_worktree_usage(
+            worktree.path.path(),
+            worktree.git_dir.path(),
+            || Ok(vec![session("fixture-session", worktree.path.path())]),
+            |_| Some(true),
+        )
+        .ok();
+
+        assert_eq!(
+            actual,
+            Some(WorktreeUsage::InUse(vec!["fixture-session".to_string()])),
+        );
+    }
+
+    #[rstest]
     #[case::still_running(false)]
     #[case::just_finished(true)]
     fn refuses_a_worktree_with_a_recent_launch_and_no_session_record(
@@ -148,6 +193,22 @@ mod tests {
                 worktree.path.path().display()
             )),
         );
+    }
+
+    #[rstest]
+    fn reports_a_recent_launch_without_blocking_an_explicit_reuse(worktree: Worktree) {
+        let marker = WorktreeLaunchMarker::place(worktree.git_dir.path()).unwrap();
+
+        let actual = inspect_worktree_usage(
+            worktree.path.path(),
+            worktree.git_dir.path(),
+            || Ok(Vec::new()),
+            |_| Some(true),
+        )
+        .ok();
+        drop(marker);
+
+        assert_eq!(actual, Some(WorktreeUsage::LaunchInProgress));
     }
 
     #[rstest]
