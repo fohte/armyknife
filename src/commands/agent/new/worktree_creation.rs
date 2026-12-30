@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use std::path::Path;
 
 use super::NewArgs;
@@ -10,7 +10,10 @@ use super::worktree::{
     BranchRollback, WorktreeAddMode, add_worktree_for_branch, fast_forward_worktree_to_origin,
     git_worktree_add, repo_branch_exists, rollback_worktree,
 };
-use super::worktree_reuse_guard::{WorktreeUsage, ensure_worktree_is_free, inspect_worktree_usage};
+use super::worktree_reuse::{
+    WorktreeAction, prepare_reused_worktree, select_explicit_branch_action, select_worktree_action,
+};
+use super::worktree_reuse_guard::{ensure_worktree_is_free, inspect_worktree_usage};
 use crate::commands::agent::error::CcError;
 use crate::commands::agent::store;
 use crate::commands::agent::worktree_usage::tmux_pane_liveness;
@@ -23,7 +26,7 @@ use crate::infra::git::{
 use crate::shared::config::{Config, ResolvedLaunchOptions};
 use crate::shared::env_var::EnvVars;
 use crate::shared::hooks;
-use crate::shared::worktree::{LinkedWorktree, branch_to_worktree_name, list_linked_worktrees};
+use crate::shared::worktree::{branch_to_worktree_name, list_linked_worktrees};
 
 enum WorktreeHookMode<'a> {
     Skipped,
@@ -83,97 +86,6 @@ fn run_worktree_hooks(
     }
 
     Ok(())
-}
-
-enum WorktreeAction {
-    Force,
-    Reuse(LinkedWorktree),
-    ExistingBranch(String),
-    NewBranch(String),
-}
-
-fn select_worktree_action(
-    name: &str,
-    branch_prefix: &str,
-    force: bool,
-    mut branch_exists: impl FnMut(&str) -> bool,
-    list_linked_worktrees: impl FnOnce() -> Result<Vec<LinkedWorktree>>,
-) -> Result<WorktreeAction> {
-    if force {
-        return Ok(WorktreeAction::Force);
-    }
-
-    let exact_branch_exists = branch_exists(name);
-    let name_no_prefix = name.strip_prefix(branch_prefix).unwrap_or(name);
-    let prefixed_branch = format!("{branch_prefix}{name_no_prefix}");
-    let prefixed_branch_exists = !exact_branch_exists && branch_exists(&prefixed_branch);
-    let branch = if exact_branch_exists {
-        Some(name.to_string())
-    } else if prefixed_branch_exists {
-        Some(prefixed_branch.clone())
-    } else {
-        None
-    };
-
-    if let Some(branch) = branch {
-        if let Some(worktree) = list_linked_worktrees()?
-            .into_iter()
-            .find(|worktree| worktree.branch == branch)
-        {
-            return Ok(WorktreeAction::Reuse(worktree));
-        }
-        return Ok(WorktreeAction::ExistingBranch(branch));
-    }
-
-    Ok(WorktreeAction::NewBranch(prefixed_branch))
-}
-
-fn select_explicit_branch_action(
-    branch: &str,
-    mut branch_exists: impl FnMut(&str) -> bool,
-    list_linked_worktrees: impl FnOnce() -> Result<Vec<LinkedWorktree>>,
-) -> Result<WorktreeAction> {
-    if !branch_exists(branch) {
-        bail!("Branch '{branch}' was not found after fetching from origin");
-    }
-
-    if let Some(worktree) = list_linked_worktrees()?
-        .into_iter()
-        .find(|worktree| worktree.branch == branch)
-    {
-        return Ok(WorktreeAction::Reuse(worktree));
-    }
-
-    Ok(WorktreeAction::ExistingBranch(branch.to_string()))
-}
-
-fn should_fast_forward_reused_worktree(usage: Result<WorktreeUsage>, worktree_path: &Path) -> bool {
-    match usage {
-        Ok(WorktreeUsage::Free) => true,
-        Ok(usage @ (WorktreeUsage::InUse(_) | WorktreeUsage::LaunchInProgress)) => {
-            let reason = match usage {
-                WorktreeUsage::InUse(_) => "session_in_use",
-                WorktreeUsage::LaunchInProgress => "launch_in_progress",
-                WorktreeUsage::Free => "free",
-            };
-            tracing::info!(
-                event = "agent.new.worktree_fast_forward_skipped",
-                worktree = %worktree_path.display(),
-                reason = reason,
-                "skipped fast-forward for a reused worktree"
-            );
-            false
-        }
-        Err(error) => {
-            tracing::warn!(
-                event = "agent.new.worktree_usage_unavailable",
-                worktree = %worktree_path.display(),
-                error = %format!("{error:#}"),
-                "skipped fast-forward because worktree usage could not be determined"
-            );
-            false
-        }
-    }
 }
 
 fn worktree_hook_mode(skip_hooks: bool, reused: bool, worktree_dir: &Path) -> WorktreeHookMode<'_> {
@@ -271,38 +183,39 @@ pub(super) fn run_worktree_creation(
 
             (branch, Some(base_branch), branch_rollback)
         }
-        WorktreeAction::Reuse(linked_worktree) => {
-            let git_dir = worktree_git_dir(&linked_worktree.path);
-            if args.watch_web_explicit_branch {
-                let usage = git_dir.and_then(|git_dir| {
+        reuse_action @ WorktreeAction::Reuse(_) => {
+            let prepared = prepare_reused_worktree(
+                reuse_action,
+                args.watch_web_explicit_branch,
+                worktree_git_dir,
+                |worktree_path, git_dir| {
                     inspect_worktree_usage(
-                        &linked_worktree.path,
-                        &git_dir,
+                        worktree_path,
+                        git_dir,
                         store::list_sessions,
                         tmux_pane_liveness(),
                         || {
                             format!(
                                 "Failed to inspect agent sessions for worktree '{}'",
-                                linked_worktree.path.display()
+                                worktree_path.display()
                             )
                         },
                     )
-                });
-                fast_forward_enabled =
-                    should_fast_forward_reused_worktree(usage, &linked_worktree.path);
-            } else {
-                ensure_worktree_is_free(
-                    &linked_worktree.path,
-                    &git_dir?,
-                    store::list_sessions,
-                    tmux_pane_liveness(),
-                )?;
-                fast_forward_enabled = false;
-            }
-            selected_worktree_dir = linked_worktree.path;
-            selected_worktree_name = linked_worktree.name;
+                },
+                |worktree_path, git_dir| {
+                    ensure_worktree_is_free(
+                        worktree_path,
+                        git_dir,
+                        store::list_sessions,
+                        tmux_pane_liveness(),
+                    )
+                },
+            )?;
+            fast_forward_enabled = prepared.fast_forward_enabled;
+            selected_worktree_dir = prepared.worktree.path.clone();
+            selected_worktree_name = prepared.worktree.name;
             (
-                linked_worktree.branch,
+                prepared.worktree.branch,
                 prompt_base_for_existing_branch(&repo, prompt)?,
                 BranchRollback::Keep,
             )
@@ -399,8 +312,8 @@ pub(super) fn run_worktree_creation(
     let launch_options = super::launch_options::resolve_launch_options(&args.common, config)?;
 
     // The marker only prevents a duplicate launch, so this one proceeds without it.
-    let launch_marker = worktree_git_dir(&selected_worktree_dir)
-        .and_then(|git_dir| WorktreeLaunchMarker::place(&git_dir))
+    let git_dir = worktree_git_dir(&selected_worktree_dir)?;
+    let launch_marker = WorktreeLaunchMarker::place(&git_dir)
         .inspect_err(|error| {
             eprintln!("warning: failed to mark the worktree as launching: {error:#}");
         })
@@ -475,6 +388,7 @@ fn worktree_window_spec(context: WorktreeWindowContext<'_>) -> TmuxWindowSpec<'_
 mod tests {
     use super::*;
     use crate::commands::agent::types::{Engine, ReasoningEffort};
+    use crate::shared::worktree::LinkedWorktree;
     use indoc::indoc;
     use rstest::{fixture, rstest};
     use std::cell::RefCell;
@@ -603,142 +517,6 @@ mod tests {
                 expected_path_str,
                 "widget-worktree".to_string(),
             ),
-        );
-    }
-
-    #[rstest]
-    fn does_not_reuse_the_main_worktree_checkout(
-        linked_worktree: (tempfile::TempDir, LinkedWorktree),
-    ) {
-        let (_worktree_dir, mut linked_worktree) = linked_worktree;
-        linked_worktree.branch = "team-trunk".to_string();
-        let action = select_worktree_action(
-            "trunk",
-            "team-",
-            false,
-            |branch| branch == "trunk" || branch == "team-trunk",
-            || Ok(vec![linked_worktree.clone()]),
-        )
-        .unwrap();
-
-        let selected_branch = match action {
-            WorktreeAction::ExistingBranch(branch) => Some(branch),
-            _ => None,
-        };
-        assert_eq!(selected_branch, Some("trunk".to_string()));
-    }
-
-    #[rstest]
-    fn force_selects_creation_even_when_branch_has_a_linked_worktree(
-        linked_worktree: (tempfile::TempDir, LinkedWorktree),
-    ) {
-        let (_worktree_dir, linked_worktree) = linked_worktree;
-        let action = select_worktree_action(
-            "widget",
-            "team-",
-            true,
-            |_| true,
-            || Ok(vec![linked_worktree.clone()]),
-        )
-        .unwrap();
-
-        let forced = match action {
-            WorktreeAction::Force => Some(()),
-            _ => None,
-        };
-        assert_eq!(forced, Some(()));
-    }
-
-    #[rstest]
-    fn selects_a_new_prefixed_branch_when_no_candidate_exists() {
-        let action =
-            select_worktree_action("widget", "team-", false, |_| false, || Ok(vec![])).unwrap();
-
-        let new_branch = match action {
-            WorktreeAction::NewBranch(branch) => Some(branch),
-            _ => None,
-        };
-        assert_eq!(new_branch, Some("team-widget".to_string()));
-    }
-
-    #[rstest]
-    fn explicit_branch_reuses_an_in_use_worktree_without_fast_forward(
-        linked_worktree: (tempfile::TempDir, LinkedWorktree),
-    ) {
-        let (_worktree_dir, linked_worktree) = linked_worktree;
-        let expected_path = linked_worktree.path.clone();
-        let action = select_explicit_branch_action(
-            "team-widget",
-            |branch| branch == "team-widget",
-            || Ok(vec![linked_worktree]),
-        )
-        .unwrap();
-        let selected_worktree = match action {
-            WorktreeAction::Reuse(worktree) => worktree,
-            _ => unreachable!(),
-        };
-        let fast_forward_enabled = should_fast_forward_reused_worktree(
-            Ok(WorktreeUsage::InUse(vec!["fixture-session".to_string()])),
-            &selected_worktree.path,
-        );
-
-        assert_eq!(
-            (
-                selected_worktree.branch,
-                selected_worktree.path,
-                fast_forward_enabled,
-            ),
-            ("team-widget".to_string(), expected_path, false),
-        );
-    }
-
-    #[rstest]
-    #[case::free(Some(WorktreeUsage::Free), true)]
-    #[case::in_use(Some(WorktreeUsage::InUse(vec!["fixture-session".to_string()])), false)]
-    #[case::launch_in_progress(Some(WorktreeUsage::LaunchInProgress), false)]
-    #[case::unknown(None, false)]
-    fn explicit_branch_fast_forwards_only_a_known_free_worktree(
-        #[case] usage: Option<WorktreeUsage>,
-        #[case] expected: bool,
-    ) {
-        let usage = usage
-            .map(Ok)
-            .unwrap_or_else(|| Err(anyhow::anyhow!("session store unavailable")));
-        let worktree_path = Path::new("/fixture/worktree");
-
-        assert_eq!(
-            should_fast_forward_reused_worktree(usage, worktree_path),
-            expected,
-        );
-    }
-
-    #[rstest]
-    fn explicit_branch_selects_the_exact_existing_branch() {
-        let action = select_explicit_branch_action(
-            "fixture-topic",
-            |branch| branch == "fixture-topic" || branch == "team-fixture-topic",
-            || Ok(vec![]),
-        )
-        .unwrap();
-        let selected_branch = match action {
-            WorktreeAction::ExistingBranch(branch) => Some(branch),
-            _ => None,
-        };
-
-        assert_eq!(selected_branch, Some("fixture-topic".to_string()));
-    }
-
-    #[rstest]
-    fn explicit_branch_does_not_fall_back_to_a_prefixed_branch() {
-        let result = select_explicit_branch_action(
-            "widget",
-            |branch| branch == "team-widget",
-            || Ok(vec![]),
-        );
-
-        assert_eq!(
-            result.err().map(|error| error.to_string()),
-            Some("Branch 'widget' was not found after fetching from origin".to_string()),
         );
     }
 

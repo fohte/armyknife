@@ -22,7 +22,51 @@ const GRACE_PERIOD: Duration = Duration::from_secs(60);
 /// Administrative directory (`<common-dir>/worktrees/<name>`) of the linked
 /// worktree at `worktree_path`.
 pub(crate) fn worktree_git_dir(worktree_path: &Path) -> Result<PathBuf> {
-    run_git(worktree_path, ["rev-parse", "--absolute-git-dir"]).map(PathBuf::from)
+    worktree_git_dir_with(worktree_path, |path, args| run_git(path, args))
+}
+
+fn worktree_git_dir_with(
+    worktree_path: &Path,
+    mut run_git: impl FnMut(&Path, [&str; 2]) -> Result<String>,
+) -> Result<PathBuf> {
+    let worktree_path = worktree_path.canonicalize().with_context(|| {
+        format!(
+            "Failed to resolve linked worktree directory '{}'",
+            worktree_path.display()
+        )
+    })?;
+    let git_entry = worktree_path.join(".git");
+    let git_entry_metadata = std::fs::metadata(&git_entry).with_context(|| {
+        format!(
+            "Failed to inspect linked worktree metadata at '{}'",
+            git_entry.display()
+        )
+    })?;
+    if !git_entry_metadata.is_file() {
+        bail!(
+            "Expected linked worktree metadata file at '{}'",
+            git_entry.display()
+        );
+    }
+
+    let top_level = run_git(&worktree_path, ["rev-parse", "--show-toplevel"])
+        .context("Failed to resolve linked worktree root")?;
+    let top_level = PathBuf::from(top_level).canonicalize().with_context(|| {
+        format!("Failed to resolve linked worktree root reported as '{top_level}'")
+    })?;
+    if top_level != worktree_path {
+        bail!(
+            "Git resolved linked worktree '{}' to a different repository root '{}'",
+            worktree_path.display(),
+            top_level.display()
+        );
+    }
+
+    let git_dir = run_git(&worktree_path, ["rev-parse", "--absolute-git-dir"])
+        .context("Failed to resolve linked worktree Git directory")?;
+    PathBuf::from(&git_dir)
+        .canonicalize()
+        .with_context(|| format!("Failed to resolve linked worktree Git directory '{git_dir}'"))
 }
 
 /// Locked while a launch runs. Dropping it without [`Self::finish`] removes the
@@ -97,6 +141,114 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[test]
+    fn refuses_a_missing_worktree_before_running_git() {
+        let parent = tempfile::tempdir().unwrap();
+        let missing_worktree = parent.path().join("missing-worktree");
+        let git_called = std::cell::Cell::new(false);
+
+        let result = worktree_git_dir_with(&missing_worktree, |_, _| {
+            git_called.set(true);
+            Ok(String::new())
+        });
+
+        assert_eq!((result.is_err(), git_called.get()), (true, false));
+    }
+
+    #[test]
+    fn refuses_a_directory_without_linked_worktree_metadata_before_running_git() {
+        let worktree = tempfile::tempdir().unwrap();
+        let git_called = std::cell::Cell::new(false);
+
+        let result = worktree_git_dir_with(worktree.path(), |_, _| {
+            git_called.set(true);
+            Ok(String::new())
+        });
+
+        assert_eq!((result.is_err(), git_called.get()), (true, false));
+    }
+
+    #[test]
+    fn refuses_a_git_root_outside_the_selected_worktree() {
+        let worktree = tempfile::tempdir().unwrap();
+        let parent_repository = tempfile::tempdir().unwrap();
+        let git_entry = worktree.path().join(".git");
+        std::fs::write(&git_entry, "gitdir: ../.git/worktrees/fixture\n").unwrap();
+        let calls = std::cell::RefCell::new(Vec::new());
+
+        let result = worktree_git_dir_with(worktree.path(), |_, args| {
+            calls.borrow_mut().push(args);
+            Ok(parent_repository.path().to_string_lossy().into_owned())
+        });
+
+        assert_eq!(
+            (result.is_err(), calls.into_inner()),
+            (true, vec![["rev-parse", "--show-toplevel"]]),
+        );
+    }
+
+    #[test]
+    fn returns_an_error_when_linked_worktree_git_metadata_is_broken() {
+        let worktree = tempfile::tempdir().unwrap();
+        std::fs::write(
+            worktree.path().join(".git"),
+            "gitdir: missing-admin-directory\n",
+        )
+        .unwrap();
+
+        let result = worktree_git_dir_with(worktree.path(), |_, _| {
+            Err(anyhow::anyhow!(
+                "linked worktree Git directory is unavailable"
+            ))
+        })
+        .err()
+        .map(|error| format!("{error:#}"));
+
+        assert_eq!(
+            result,
+            Some(
+                "Failed to resolve linked worktree root: linked worktree Git directory is unavailable"
+                    .to_string(),
+            ),
+        );
+    }
+
+    #[test]
+    fn resolves_the_git_directory_only_after_verifying_the_worktree_root() {
+        let worktree = tempfile::tempdir().unwrap();
+        let git_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            worktree.path().join(".git"),
+            "gitdir: ../.git/worktrees/fixture\n",
+        )
+        .unwrap();
+        let mut calls = Vec::new();
+
+        let result = worktree_git_dir_with(worktree.path(), |_, args| {
+            calls.push(args);
+            match args {
+                ["rev-parse", "--show-toplevel"] => {
+                    Ok(worktree.path().to_string_lossy().into_owned())
+                }
+                ["rev-parse", "--absolute-git-dir"] => {
+                    Ok(git_dir.path().to_string_lossy().into_owned())
+                }
+                _ => unreachable!(),
+            }
+        });
+
+        assert_eq!(
+            (result.unwrap(), calls),
+            (
+                git_dir.path().canonicalize().unwrap(),
+                vec![
+                    ["rev-parse", "--show-toplevel"],
+                    ["rev-parse", "--absolute-git-dir"],
+                ],
+            ),
+        );
+    }
 
     enum Launch {
         Absent,
