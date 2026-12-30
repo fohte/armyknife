@@ -150,32 +150,30 @@ fn select_explicit_branch_action(
 fn should_fast_forward_reused_worktree(usage: Result<WorktreeUsage>, worktree_path: &Path) -> bool {
     match usage {
         Ok(WorktreeUsage::Free) => true,
-        Ok(WorktreeUsage::InUse(_) | WorktreeUsage::LaunchInProgress) => false,
+        Ok(usage @ (WorktreeUsage::InUse(_) | WorktreeUsage::LaunchInProgress)) => {
+            let reason = match usage {
+                WorktreeUsage::InUse(_) => "session_in_use",
+                WorktreeUsage::LaunchInProgress => "launch_in_progress",
+                WorktreeUsage::Free => "free",
+            };
+            tracing::info!(
+                event = "agent.new.worktree_fast_forward_skipped",
+                worktree = %worktree_path.display(),
+                reason = reason,
+                "skipped fast-forward for a reused worktree"
+            );
+            false
+        }
         Err(error) => {
-            eprintln!(
-                "warning: could not determine whether worktree '{}' is in use; skipping fast-forward: {error:#}",
-                worktree_path.display()
+            tracing::warn!(
+                event = "agent.new.worktree_usage_unavailable",
+                worktree = %worktree_path.display(),
+                error = %format!("{error:#}"),
+                "skipped fast-forward because worktree usage could not be determined"
             );
             false
         }
     }
-}
-
-fn reused_worktree_fast_forward_state(
-    explicit_branch: bool,
-    worktree_path: &Path,
-    inspect_usage: impl FnOnce() -> Result<WorktreeUsage>,
-    ensure_free: impl FnOnce() -> Result<()>,
-) -> Result<bool> {
-    if explicit_branch {
-        return Ok(should_fast_forward_reused_worktree(
-            inspect_usage(),
-            worktree_path,
-        ));
-    }
-
-    ensure_free()?;
-    Ok(false)
 }
 
 fn worktree_hook_mode(skip_hooks: bool, reused: bool, worktree_dir: &Path) -> WorktreeHookMode<'_> {
@@ -274,28 +272,33 @@ pub(super) fn run_worktree_creation(
             (branch, Some(base_branch), branch_rollback)
         }
         WorktreeAction::Reuse(linked_worktree) => {
-            fast_forward_enabled = reused_worktree_fast_forward_state(
-                args.watch_web_explicit_branch,
-                &linked_worktree.path,
-                || {
-                    worktree_git_dir(&linked_worktree.path).and_then(|git_dir| {
-                        inspect_worktree_usage(
-                            &linked_worktree.path,
-                            &git_dir,
-                            store::list_sessions,
-                            tmux_pane_liveness(),
-                        )
-                    })
-                },
-                || {
-                    ensure_worktree_is_free(
+            let git_dir = worktree_git_dir(&linked_worktree.path);
+            if args.watch_web_explicit_branch {
+                let usage = git_dir.and_then(|git_dir| {
+                    inspect_worktree_usage(
                         &linked_worktree.path,
-                        &worktree_git_dir(&linked_worktree.path)?,
+                        &git_dir,
                         store::list_sessions,
                         tmux_pane_liveness(),
+                        || {
+                            format!(
+                                "Failed to inspect agent sessions for worktree '{}'",
+                                linked_worktree.path.display()
+                            )
+                        },
                     )
-                },
-            )?;
+                });
+                fast_forward_enabled =
+                    should_fast_forward_reused_worktree(usage, &linked_worktree.path);
+            } else {
+                ensure_worktree_is_free(
+                    &linked_worktree.path,
+                    &git_dir?,
+                    store::list_sessions,
+                    tmux_pane_liveness(),
+                )?;
+                fast_forward_enabled = false;
+            }
             selected_worktree_dir = linked_worktree.path;
             selected_worktree_name = linked_worktree.name;
             (
@@ -338,8 +341,12 @@ pub(super) fn run_worktree_creation(
         && let Err(error) =
             fast_forward_worktree_to_origin(&repo, &selected_worktree_dir, &actual_branch)
     {
-        eprintln!(
-            "warning: failed to fast-forward worktree branch '{actual_branch}' to origin: {error:#}"
+        tracing::warn!(
+            event = "agent.new.worktree_fast_forward_failed",
+            branch = %actual_branch,
+            worktree = %selected_worktree_dir.display(),
+            error = %format!("{error:#}"),
+            "failed to fast-forward worktree branch to origin"
         );
     }
 
@@ -670,59 +677,38 @@ mod tests {
             WorktreeAction::Reuse(worktree) => worktree,
             _ => unreachable!(),
         };
-        let free_check_called = std::cell::Cell::new(false);
-        let fast_forward_enabled = reused_worktree_fast_forward_state(
-            true,
+        let fast_forward_enabled = should_fast_forward_reused_worktree(
+            Ok(WorktreeUsage::InUse(vec!["fixture-session".to_string()])),
             &selected_worktree.path,
-            || Ok(WorktreeUsage::InUse(vec!["fixture-session".to_string()])),
-            || {
-                free_check_called.set(true);
-                anyhow::bail!("busy worktree should be reusable")
-            },
-        )
-        .unwrap();
+        );
 
         assert_eq!(
             (
                 selected_worktree.branch,
                 selected_worktree.path,
                 fast_forward_enabled,
-                free_check_called.get(),
             ),
-            ("team-widget".to_string(), expected_path, false, false),
+            ("team-widget".to_string(), expected_path, false),
         );
     }
 
     #[rstest]
-    fn explicit_branch_skips_fast_forward_for_a_recent_launch() {
+    #[case::free(Some(WorktreeUsage::Free), true)]
+    #[case::in_use(Some(WorktreeUsage::InUse(vec!["fixture-session".to_string()])), false)]
+    #[case::launch_in_progress(Some(WorktreeUsage::LaunchInProgress), false)]
+    #[case::unknown(None, false)]
+    fn explicit_branch_fast_forwards_only_a_known_free_worktree(
+        #[case] usage: Option<WorktreeUsage>,
+        #[case] expected: bool,
+    ) {
+        let usage = usage
+            .map(Ok)
+            .unwrap_or_else(|| Err(anyhow::anyhow!("session store unavailable")));
         let worktree_path = Path::new("/fixture/worktree");
 
         assert_eq!(
-            should_fast_forward_reused_worktree(Ok(WorktreeUsage::LaunchInProgress), worktree_path,),
-            false,
-        );
-    }
-
-    #[rstest]
-    fn explicit_branch_skips_fast_forward_when_worktree_usage_is_unknown() {
-        let worktree_path = Path::new("/fixture/worktree");
-
-        assert_eq!(
-            should_fast_forward_reused_worktree(
-                Err(anyhow::anyhow!("session store unavailable")),
-                worktree_path,
-            ),
-            false,
-        );
-    }
-
-    #[rstest]
-    fn explicit_branch_fast_forwards_a_free_reused_worktree() {
-        let worktree_path = Path::new("/fixture/worktree");
-
-        assert_eq!(
-            should_fast_forward_reused_worktree(Ok(WorktreeUsage::Free), worktree_path),
-            true,
+            should_fast_forward_reused_worktree(usage, worktree_path),
+            expected,
         );
     }
 

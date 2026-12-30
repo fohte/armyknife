@@ -141,7 +141,7 @@ pub struct NewArgs {
     #[arg(skip)]
     pub(crate) watch_web_prompt_cache: Option<Option<String>>,
 
-    /// Requires watch-web to use an exact branch and fast-forward it from origin when available.
+    /// Makes watch-web use an exact branch and skip origin refresh when a reused worktree is busy or unknown.
     #[arg(skip)]
     pub(crate) watch_web_explicit_branch: bool,
 

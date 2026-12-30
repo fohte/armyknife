@@ -17,24 +17,22 @@ pub(super) fn ensure_worktree_is_free(
     list_sessions: impl FnOnce() -> Result<Vec<Session>>,
     is_pane_alive: impl FnMut(&TmuxInfo) -> Option<bool>,
 ) -> Result<()> {
-    let sessions = list_sessions().with_context(|| {
+    match inspect_worktree_usage(worktree_path, git_dir, list_sessions, is_pane_alive, || {
         format!(
             "Failed to list agent sessions, so worktree '{}' is not reused",
             worktree_path.display()
         )
-    })?;
-    let session_ids = worktree_user_ids(&sessions, worktree_path, is_pane_alive);
-    if !session_ids.is_empty() {
-        return Err(CcError::WorktreeInUse {
+    })? {
+        WorktreeUsage::Free => Ok(()),
+        WorktreeUsage::InUse(session_ids) => Err(CcError::WorktreeInUse {
             path: worktree_path.to_path_buf(),
             session_ids,
         }
-        .into());
+        .into()),
+        WorktreeUsage::LaunchInProgress => {
+            Err(CcError::WorktreeLaunchInProgress(worktree_path.to_path_buf()).into())
+        }
     }
-    if has_recent_launch(git_dir)? {
-        return Err(CcError::WorktreeLaunchInProgress(worktree_path.to_path_buf()).into());
-    }
-    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -49,13 +47,9 @@ pub(super) fn inspect_worktree_usage(
     git_dir: &Path,
     list_sessions: impl FnOnce() -> Result<Vec<Session>>,
     mut is_pane_alive: impl FnMut(&TmuxInfo) -> Option<bool>,
+    session_list_error: impl FnOnce() -> String,
 ) -> Result<WorktreeUsage> {
-    let sessions = list_sessions().with_context(|| {
-        format!(
-            "Failed to inspect agent sessions for worktree '{}'",
-            worktree_path.display()
-        )
-    })?;
+    let sessions = list_sessions().with_context(session_list_error)?;
     let session_ids = worktree_user_ids(&sessions, worktree_path, is_pane_alive);
     if !session_ids.is_empty() {
         return Ok(WorktreeUsage::InUse(session_ids));
@@ -159,6 +153,7 @@ mod tests {
             worktree.git_dir.path(),
             || Ok(vec![session("fixture-session", worktree.path.path())]),
             |_| Some(true),
+            || "Failed to inspect fixture session state".to_string(),
         )
         .ok();
 
@@ -204,6 +199,7 @@ mod tests {
             worktree.git_dir.path(),
             || Ok(Vec::new()),
             |_| Some(true),
+            || "Failed to inspect fixture session state".to_string(),
         )
         .ok();
         drop(marker);
