@@ -186,6 +186,8 @@ export function AppWorkspace({
               mobileUpdateNotice={mobileUpdateNotice}
               onClose={actions.closeNewSession}
               onStart={actions.onStart}
+              onOpenSession={actions.openSessionFromNavigation}
+              sessions={state.sessions}
               state={newSession}
             />
           ) : undefined
@@ -350,6 +352,8 @@ export function AppWorkspace({
             }}
             onClose={actions.closeNewSession}
             onStart={actions.onStart}
+            onOpenSession={actions.openSessionFromNavigation}
+            sessions={state.sessions}
             state={newSession}
           />
         ) : null}

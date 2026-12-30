@@ -8,7 +8,7 @@ import {
 } from '#new-session-draft'
 
 const validDraft: NewSessionDraft = {
-  version: 1,
+  version: 2,
   savedAt: '2026-05-06T12:03:00.000Z',
   directory: { path: '/example/project', source: 'recent' },
   directoryQuery: 'project',
@@ -17,7 +17,13 @@ const validDraft: NewSessionDraft = {
     claude: { model: null, effort: null },
     codex: { model: 'fixture-model-orbit', effort: 'high' },
   },
-  worktree: true,
+  startFrom: {
+    kind: 'pull-request',
+    number: 23,
+    title: 'Add an example guard',
+    branch: 'feature/example-guard',
+    isDraft: false,
+  },
   initialMessage: 'Continue the setup.',
 }
 
@@ -49,7 +55,7 @@ it.each([
   { name: 'broken JSON', raw: '{broken', expected: null },
   {
     name: 'another version',
-    raw: JSON.stringify({ ...validDraft, version: 2 }),
+    raw: JSON.stringify({ ...validDraft, version: 3 }),
     expected: null,
   },
   {
@@ -65,6 +71,74 @@ it.each([
 ])('decodes $name', ({ raw, expected }) => {
   expect(decodeNewSessionDraft(raw)).toEqual(expected)
 })
+
+it.each([
+  {
+    name: 'a branch choice without a branch name',
+    startFrom: { kind: 'branch' },
+  },
+  {
+    name: 'a pull request choice with a string number',
+    startFrom: {
+      kind: 'pull-request',
+      number: '23',
+      title: 'Add an example guard',
+      branch: 'feature/example-guard',
+      isDraft: false,
+    },
+  },
+  {
+    name: 'a pull request choice with a fractional number',
+    startFrom: {
+      kind: 'pull-request',
+      number: 23.5,
+      title: 'Add an example guard',
+      branch: 'feature/example-guard',
+      isDraft: false,
+    },
+  },
+])('rejects $name in a version 2 draft', ({ startFrom }) => {
+  expect(
+    decodeNewSessionDraft(JSON.stringify({ ...validDraft, startFrom })),
+  ).toEqual(null)
+})
+
+it.each([
+  {
+    name: 'old main worktree choice',
+    worktree: true,
+    startFrom: { kind: 'new-worktree' },
+  },
+  {
+    name: 'old no-worktree choice',
+    worktree: false,
+    startFrom: { kind: 'no-worktree' },
+  },
+])(
+  'restores $name without losing the other fields',
+  ({ worktree, startFrom }) => {
+    const legacy = {
+      version: 1,
+      savedAt: validDraft.savedAt,
+      directory: validDraft.directory,
+      directoryQuery: validDraft.directoryQuery,
+      engine: validDraft.engine,
+      selections: validDraft.selections,
+      worktree,
+      initialMessage: validDraft.initialMessage,
+    }
+    expect(decodeNewSessionDraft(JSON.stringify(legacy))).toEqual({
+      version: 2,
+      savedAt: validDraft.savedAt,
+      directory: validDraft.directory,
+      directoryQuery: validDraft.directoryQuery,
+      engine: validDraft.engine,
+      selections: validDraft.selections,
+      startFrom,
+      initialMessage: validDraft.initialMessage,
+    })
+  },
+)
 
 it('encodes the default values as an empty draft', () => {
   expect(

@@ -4,6 +4,8 @@ import {
   getSessionDirectories,
   getSessionModelOptions,
   getSessionSkillSuggestions,
+  getStartFromBranches,
+  getStartFromPullRequests,
   launchSession,
 } from '#new-session-api'
 
@@ -153,6 +155,87 @@ it('loads the model catalog for the selected engine', async () => {
   })
 })
 
+it('loads branches and pull requests for the selected directory', async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          branches: [
+            {
+              name: 'feature/example',
+              lastCommittedAt: '2026-05-06T11:00:00Z',
+              hasWorktree: true,
+              sessionIds: ['session-example'],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          pullRequests: [
+            {
+              number: 23,
+              title: 'Add an example guard',
+              url: 'https://github.com/example/repository/pull/23',
+              branch: 'feature/example',
+              isDraft: false,
+              updatedAt: '2026-05-06T12:00:00Z',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    )
+  vi.stubGlobal('fetch', fetcher)
+
+  const branches = await getStartFromBranches('/example/project path')
+  const pullRequests = await getStartFromPullRequests('/example/project path')
+
+  const snapshot = () => ({
+    results: [
+      branches.match(
+        (value) => value,
+        (error) => error.message,
+      ),
+      pullRequests.match(
+        (value) => value,
+        (error) => error.message,
+      ),
+    ],
+    requests: fetcher.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    results: [
+      [
+        {
+          name: 'feature/example',
+          lastCommittedAt: '2026-05-06T11:00:00Z',
+          hasWorktree: true,
+          sessionIds: ['session-example'],
+        },
+      ],
+      [
+        {
+          number: 23,
+          title: 'Add an example guard',
+          url: 'https://github.com/example/repository/pull/23',
+          branch: 'feature/example',
+          isDraft: false,
+          updatedAt: '2026-05-06T12:00:00Z',
+        },
+      ],
+    ],
+    requests: [
+      ['/api/branches?directory=%2Fexample%2Fproject+path'],
+      ['/api/pull-requests?directory=%2Fexample%2Fproject+path'],
+    ],
+  })
+})
+
 it('launches the selected engine and omits a blank initial message', async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
     new Response(JSON.stringify({ launchId: 'launch-fixture' }), {
@@ -166,6 +249,7 @@ it('launches the selected engine and omits a blank initial message', async () =>
     directory: '/Users/example/work/service',
     engine: 'codex',
     worktree: true,
+    branch: 'feature/example',
     initialMessage: '  ',
   })
 
@@ -188,6 +272,7 @@ it('launches the selected engine and omits a blank initial message', async () =>
             directory: '/Users/example/work/service',
             engine: 'codex',
             worktree: true,
+            branch: 'feature/example',
           }),
         },
       ],

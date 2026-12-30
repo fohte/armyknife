@@ -7,6 +7,7 @@ import { NewSessionPanel } from '#components/new-session-panel'
 import { NewSessionStarting } from '#components/new-session-starting'
 import { useNewSessionFileDrop } from '#components/use-new-session-file-drop'
 import type { LaunchSessionRequest } from '#new-session-api'
+import type { Session } from '#types'
 import type { NewSessionState } from '#use-new-session'
 import type { PendingLaunchView } from '#use-session-launch'
 
@@ -19,6 +20,8 @@ type NewSessionFormProps = {
   onClose: () => void
   onStart: (request: LaunchSessionRequest) => void
   mobileUpdateNotice?: ReactNode
+  sessions?: readonly Session[]
+  onOpenSession?: (id: string) => void
 }
 
 export function NewSessionForm({
@@ -30,6 +33,8 @@ export function NewSessionForm({
   onClose,
   onStart,
   mobileUpdateNotice,
+  sessions = [],
+  onOpenSession = () => undefined,
 }: NewSessionFormProps) {
   const launchPending = pendingLaunch !== null
   const { dropIndicator, fileDropHandlers } = useNewSessionFileDrop(state, {
@@ -70,6 +75,8 @@ export function NewSessionForm({
         <NewSessionPanel
           place="pane"
           state={state}
+          sessions={sessions}
+          onOpenSession={onOpenSession}
           isMobile={isMobile}
           autoFocus={!isMobile}
           {...(now === undefined ? {} : { now })}

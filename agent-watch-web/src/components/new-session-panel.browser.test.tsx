@@ -19,6 +19,11 @@ import {
   type NewSessionDraftFields,
 } from '#new-session-draft'
 import type { NewSessionModelSelection } from '#new-session-selection'
+import type {
+  NewSessionStartFrom,
+  StartFromBranch,
+  StartFromPullRequest,
+} from '#new-session-start-from-model'
 import {
   exampleModelOptions,
   exampleSessionDirectories,
@@ -30,7 +35,7 @@ type PanelInitial = {
   selectedDirectory?: SessionDirectory | null
   engine?: SessionEngine
   selections?: Record<SessionEngine, NewSessionModelSelection>
-  worktree?: boolean
+  startFrom?: NewSessionStartFrom
   initialMessage?: string
   restoredAt?: string
 }
@@ -52,7 +57,7 @@ type PanelCase = {
     inputLabel: string | null
     inputValue: string | null
     selectedOption: string | null
-    // Engine, Model, Effort and the worktree checkbox.
+    // Engine, Model, Effort, and whether Start from uses a worktree (on/off).
     settings: (string | null)[]
     selection?: (string | null)[]
     skillOptions?: string[]
@@ -150,7 +155,7 @@ function storeInitialDraft(initial: PanelInitial | undefined) {
       claude: { model: null, effort: null },
       codex: { model: null, effort: null },
     },
-    worktree: initial?.worktree ?? false,
+    startFrom: initial?.startFrom ?? { kind: 'no-worktree' },
     initialMessage: initial?.initialMessage ?? '',
   }
   const draft = encodeNewSessionDraft(
@@ -232,10 +237,12 @@ function requireInput() {
 }
 
 function settingValues() {
-  const worktree = container.querySelector<HTMLInputElement>(
-    '.new-session-worktree input',
+  const startFromField = container.querySelector(
+    '.new-session-start-from-field',
   )
-  if (worktree === null) return []
+  const startFrom = currentState?.startFrom
+  if (startFromField === null || startFrom === undefined) return []
+  const worktree = startFrom.kind === 'no-worktree' ? 'off' : 'on'
   return [
     ...Array.from(
       container.querySelectorAll('.new-session-setting-value'),
@@ -243,7 +250,7 @@ function settingValues() {
         value.querySelector('select')?.selectedOptions[0]?.textContent ??
         value.textContent,
     ),
-    worktree.checked ? 'on' : 'off',
+    worktree,
   ]
 }
 
@@ -474,16 +481,20 @@ function mockApi() {
           }
         : url.pathname === '/api/model-options'
           ? modelOptionsResponse
-          : url.pathname === '/api/skill-suggestions'
-            ? {
-                skills:
-                  skillSuggestionsByEngine[
-                    url.searchParams.get('engine') === 'codex'
-                      ? 'codex'
-                      : 'claude'
-                  ],
-              }
-            : { skills: [] }
+          : url.pathname === '/api/branches'
+            ? { branches: startFromBranches }
+            : url.pathname === '/api/pull-requests'
+              ? { pullRequests: startFromPullRequests }
+              : url.pathname === '/api/skill-suggestions'
+                ? {
+                    skills:
+                      skillSuggestionsByEngine[
+                        url.searchParams.get('engine') === 'codex'
+                          ? 'codex'
+                          : 'claude'
+                      ],
+                  }
+                : { skills: [] }
     return Promise.resolve(
       new Response(JSON.stringify(body), {
         status: 200,
@@ -522,6 +533,30 @@ afterEach(() => {
 })
 
 const selectedDirectory = exampleSessionDirectories[0] ?? null
+const startFromBranches: StartFromBranch[] = [
+  {
+    name: 'feature/sample-payload',
+    lastCommittedAt: '2026-05-06T11:00:00Z',
+    hasWorktree: true,
+    sessionIds: [],
+  },
+  {
+    name: 'feature/sample-sharing',
+    lastCommittedAt: '2026-05-05T10:00:00Z',
+    hasWorktree: true,
+    sessionIds: ['session-example-one'],
+  },
+]
+const startFromPullRequests: StartFromPullRequest[] = [
+  {
+    number: 23,
+    title: 'Review a sample payload',
+    url: 'https://github.com/example/repository/pull/23',
+    branch: 'feature/sample-payload',
+    isDraft: false,
+    updatedAt: '2026-05-06T11:30:00Z',
+  },
+]
 const claudeSettings = [
   'Claude Code',
   'Orbit (default)',
@@ -529,6 +564,66 @@ const claudeSettings = [
   'off',
 ]
 const codexSettings = ['Codex', 'Orbit (default)', 'medium (default)', 'off']
+
+async function findStartFromOption(label: string) {
+  return vi.waitFor(() => {
+    const option = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '.new-session-start-from-option',
+      ),
+    ).find(({ textContent }) => textContent.includes(label))
+    if (option === undefined)
+      throw new Error(`Expected Start from option: ${label}`)
+    return option
+  })
+}
+
+it.each([
+  {
+    name: 'desktop PR',
+    isMobile: false,
+    choice: 'Review a sample payload',
+    branch: 'feature/sample-payload',
+  },
+  {
+    name: 'desktop branch shared with another session',
+    isMobile: false,
+    choice: 'feature/sample-sharing',
+    branch: 'feature/sample-sharing',
+  },
+  {
+    name: 'iPhone PR',
+    isMobile: true,
+    choice: 'Review a sample payload',
+    branch: 'feature/sample-payload',
+  },
+  {
+    name: 'iPhone branch shared with another session',
+    isMobile: true,
+    choice: 'feature/sample-sharing',
+    branch: 'feature/sample-sharing',
+  },
+])(
+  'starts from a $name through NewSessionPanel',
+  async ({ isMobile, choice, branch }) => {
+    await renderPanel({
+      place: 'pane',
+      initial: { selectedDirectory },
+      isMobile,
+    })
+    await userEvent.click(
+      requireElement('[aria-label="Change what to start from"]'),
+    )
+    await userEvent.click(await findStartFromOption(choice))
+    await userEvent.click(requireElement('[aria-label="Start session"]'))
+
+    await vi.waitFor(() => {
+      expect(start.mock.calls).toEqual([
+        [{ ...startRequest(), worktree: true, branch }],
+      ])
+    })
+  },
+)
 
 it('announces a launch error through the status line', async () => {
   await renderPanel({ initial: { selectedDirectory } })
@@ -1226,37 +1321,37 @@ const clickCases: PanelCase[] = [
     },
   },
   {
-    name: 'Enter on the worktree checkbox does not start a session',
+    name: 'Enter on Start from opens its choices without starting a session',
     initial: { selectedDirectory },
     action: async () => {
-      requireElement('input[type="checkbox"]').focus()
+      requireElement('[aria-label="Change what to start from"]').focus()
       await userEvent.keyboard('{Enter}')
     },
     expected: {
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
-      inputLabel: 'First message',
+      inputLabel: 'Start from',
       inputValue: '',
       selectedOption: null,
       settings: claudeSettings,
     },
   },
   {
-    name: 'Space turns the worktree checkbox on without starting',
+    name: 'Space on Start from opens its choices without changing the selection',
     initial: { selectedDirectory },
     action: async () => {
-      requireElement('input[type="checkbox"]').focus()
+      requireElement('[aria-label="Change what to start from"]').focus()
       await userEvent.keyboard(' ')
     },
     expected: {
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
-      inputLabel: 'First message',
+      inputLabel: 'Start from',
       inputValue: '',
       selectedOption: null,
-      settings: ['Claude Code', 'Orbit (default)', 'medium (default)', 'on'],
+      settings: ['Claude Code', 'Orbit (default)', 'medium (default)', 'off'],
     },
   },
   {
@@ -1498,7 +1593,7 @@ const clickCases: PanelCase[] = [
     },
     snapshotFields: ['focused'],
     expected: {
-      focused: 'New worktree from main',
+      focused: 'Change what to start from',
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
@@ -2278,7 +2373,7 @@ it('disables the form while the session is launching', async () => {
     ),
   ).toEqual([
     ['Change directory, currently /Users/example/work/service', true],
-    ['New worktree from main', true],
+    ['Change what to start from', true],
     ['First message', true],
     ['Attach files', true],
     ['Engine', true],
@@ -2289,11 +2384,9 @@ it('disables the form while the session is launching', async () => {
   ])
 })
 
-// The worktree checkbox, the message field and the settings, then the send
-// button.
 function disabledControls() {
   return [
-    '.new-session-worktree input',
+    '.new-session-start-from-field',
     ...['First message', 'Engine', 'Model', 'Effort', 'Start session'].map(
       (name) => `[aria-label="${name}"]`,
     ),
@@ -2485,6 +2578,15 @@ it.each([
     hints: chooseHints,
   },
   {
+    name: 'while Start from is open',
+    initial: { selectedDirectory },
+    act: () =>
+      userEvent.click(
+        requireElement('[aria-label="Change what to start from"]'),
+      ),
+    hints: chooseHints,
+  },
+  {
     name: 'while a list is open',
     initial: { selectedDirectory },
     act: async () => {
@@ -2515,12 +2617,14 @@ it.each([
     name: 'after the focus leaves every control',
     initial: { selectedDirectory },
     act: () => {
-      const checkbox = requireElement('input[type="checkbox"]')
-      checkbox.focus()
-      checkbox.blur()
+      const startFrom = requireElement(
+        '[aria-label="Change what to start from"]',
+      )
+      startFrom.focus()
+      startFrom.blur()
       return Promise.resolve()
     },
-    hints: ['Space Toggle', 'Tab Next field', 'Esc Close'],
+    hints: ['Space Open', 'Tab Next field', 'Esc Close'],
   },
 ])('the key hints $name', async (testCase) => {
   await renderPanel(testCase)
@@ -2537,8 +2641,8 @@ it.each([
   },
   { target: '[aria-label="Start session"]', hints: ['↵ Start', 'Esc Close'] },
   {
-    target: 'input[type="checkbox"]',
-    hints: ['Space Toggle', 'Tab Next field', 'Esc Close'],
+    target: '[aria-label="Change what to start from"]',
+    hints: ['Space Open', 'Tab Next field', 'Esc Close'],
   },
   {
     target: '[aria-label="Engine"]',
@@ -2562,4 +2666,24 @@ it.each([
   })
 
   expect(keyHints()).toEqual(hints)
+})
+
+it('opens Start from with Space and switches to list hints', async () => {
+  await renderPanel({ initial: { selectedDirectory } })
+  const field = requireElement('[aria-label="Change what to start from"]')
+  act(() => {
+    field.focus()
+  })
+
+  expect(keyHints()).toEqual(['Space Open', 'Tab Next field', 'Esc Close'])
+  await userEvent.keyboard(' ')
+  await vi.waitFor(() => {
+    if (
+      container.querySelector('[role="combobox"][aria-expanded="true"]') ===
+      null
+    )
+      throw new Error('Space did not open Start from')
+  })
+
+  expect(keyHints()).toEqual(chooseHints)
 })

@@ -1,4 +1,5 @@
 import type { SessionDirectory, SessionModelOptions } from '#new-session-api'
+import { DEFAULT_NEW_SESSION_START_FROM } from '#new-session-start-from-model'
 import type { NewSessionState } from '#use-new-session'
 
 export const exampleModelOptions: SessionModelOptions = {
@@ -65,7 +66,7 @@ export function createNewSessionStoryState(
         activeModelOption: exampleModelOptions.models[0],
       },
     },
-    worktree: false,
+    startFrom: DEFAULT_NEW_SESSION_START_FROM,
     initialMessage: '',
     attachments: [],
     attachmentError: null,
@@ -83,7 +84,7 @@ export function createNewSessionStoryState(
     chooseModelFor: () => undefined,
     chooseEffortFor: () => undefined,
     retryModelOptions: () => undefined,
-    setWorktree: () => undefined,
+    setStartFrom: () => undefined,
     setInitialMessage: () => undefined,
     addAttachments: () => undefined,
     removeAttachment: () => undefined,

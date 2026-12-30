@@ -224,8 +224,11 @@ export const LongMessage: Story = {
 }
 
 export const WorktreeIsOn: Story = {
-  name: 'New worktree from main is on',
-  args: { ...paneArgs, state: writingState({ worktree: true }) },
+  name: 'The form starts from a new worktree from main',
+  args: {
+    ...paneArgs,
+    state: writingState({ startFrom: { kind: 'new-worktree' } }),
+  },
 }
 
 export const ThreeImages: Story = {

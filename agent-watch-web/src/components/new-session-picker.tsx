@@ -7,6 +7,7 @@ import { NewSessionPanel } from '#components/new-session-panel'
 import { useFocusTrap } from '#components/use-focus-trap'
 import { useNewSessionFileDrop } from '#components/use-new-session-file-drop'
 import type { LaunchSessionRequest } from '#new-session-api'
+import type { Session } from '#types'
 import type { NewSessionState } from '#use-new-session'
 
 type NewSessionPickerProps = {
@@ -18,6 +19,8 @@ type NewSessionPickerProps = {
   onOpenForm: () => void
   onClose: () => void
   onStart: (request: LaunchSessionRequest) => void
+  sessions?: readonly Session[]
+  onOpenSession?: (id: string) => void
 }
 
 export function NewSessionPicker({
@@ -29,6 +32,8 @@ export function NewSessionPicker({
   onOpenForm,
   onClose,
   onStart,
+  sessions = [],
+  onOpenSession = () => undefined,
 }: NewSessionPickerProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLElement | null>(null)
@@ -84,6 +89,8 @@ export function NewSessionPicker({
           onStart={onStart}
           place="palette"
           state={state}
+          sessions={sessions}
+          onOpenSession={onOpenSession}
         />
       </div>
     </div>
