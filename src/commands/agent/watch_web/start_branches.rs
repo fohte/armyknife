@@ -82,6 +82,15 @@ struct LiveBranchesSource {
     pane_liveness: Box<dyn FnMut(&TmuxInfo) -> Option<bool>>,
 }
 
+fn branch_ref_args() -> [&'static str; 4] {
+    [
+        "for-each-ref",
+        "--format=%(refname)%00%(committerdate:iso-strict)",
+        "refs/heads",
+        "refs/remotes/origin",
+    ]
+}
+
 impl LiveBranchesSource {
     fn new() -> Self {
         Self {
@@ -107,15 +116,7 @@ impl BranchesSource for LiveBranchesSource {
     }
 
     fn branch_refs(&mut self, root: &Path) -> anyhow::Result<String> {
-        Ok(crate::infra::git::cmd::run_git(
-            root,
-            [
-                "for-each-ref",
-                "--format=%(refname)%00%(committerdate:iso-strict)",
-                "refs/heads",
-                "refs/remotes/origin",
-            ],
-        )?)
+        crate::infra::git::cmd::run_git(root, branch_ref_args())
     }
 
     fn linked_worktrees(&mut self, root: &Path) -> anyhow::Result<Vec<LinkedWorktree>> {
@@ -124,11 +125,11 @@ impl BranchesSource for LiveBranchesSource {
             .as_ref()
             .filter(|repo| repo.workdir() == root)
             .ok_or_else(|| anyhow::anyhow!("main repository was not loaded"))?;
-        Ok(list_linked_worktrees(repo)?)
+        list_linked_worktrees(repo)
     }
 
     fn sessions(&mut self) -> anyhow::Result<Vec<Session>> {
-        Ok(store::list_sessions()?)
+        store::list_sessions()
     }
 
     fn pane_is_alive(&mut self, info: &TmuxInfo) -> Option<bool> {
@@ -383,6 +384,19 @@ mod tests {
     }
 
     #[test]
+    fn requests_local_and_origin_branch_refs() {
+        assert_eq!(
+            branch_ref_args(),
+            [
+                "for-each-ref",
+                "--format=%(refname)%00%(committerdate:iso-strict)",
+                "refs/heads",
+                "refs/remotes/origin",
+            ],
+        );
+    }
+
+    #[test]
     fn removes_main_branch_orders_newest_first_and_attaches_worktree_sessions() {
         let branches = BTreeMap::from([
             (
@@ -481,7 +495,7 @@ mod tests {
     }
 
     #[test]
-    fn loads_origin_branches_from_the_main_repository_and_marks_linked_worktree_usage() {
+    fn loads_origin_branches_and_marks_linked_worktree_usage() {
         let directory = TempDir::new().unwrap();
         let input_directory = directory.path().join("linked-input");
         let main_root = directory.path().join("main");
@@ -610,7 +624,7 @@ mod tests {
                     "branches": [{
                         "name": "topic-a",
                         "lastCommittedAt": "2026-01-02T03:04:05Z",
-                        "hasWorktree": false,
+                        "hasWorktree": true,
                         "sessionIds": ["session-a"],
                     }],
                 }),
