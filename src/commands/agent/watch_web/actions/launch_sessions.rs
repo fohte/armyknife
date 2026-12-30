@@ -238,7 +238,7 @@ async fn launch_session(
                 remove_initial_prompt_row(sessions_dir, &launch_session_id, prompt_id).await;
             }
             super::messages::remove_attachments(attachment_paths).await;
-            return Err(ApiError::operation(error));
+            return Err(ApiError::launch_operation(error));
         }
         Err(error) => {
             if let (Some(sessions_dir), Some(prompt_id)) = (&sessions_dir, queued_prompt_id) {
@@ -309,6 +309,7 @@ fn branch_name_for_time(now: chrono::DateTime<Utc>, launch_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::Context;
     use axum::body::{Body, to_bytes};
     use axum::http::{Request, StatusCode};
     use base64::Engine as _;
@@ -357,7 +358,8 @@ mod tests {
         fn launch(&self, args: NewArgs) -> Result<()> {
             self.calls.lock().unwrap().push(args);
             if self.fail {
-                anyhow::bail!("launch failed");
+                return Err(anyhow::anyhow!("branch is already checked out")
+                    .context("Failed to add worktree"));
             }
             Ok(())
         }
@@ -526,7 +528,7 @@ mod tests {
             storage.path().to_path_buf(),
             sessions.path().to_path_buf(),
         );
-        let (status, _) = request(
+        let (status, response) = request(
             &router,
             json!({
                 "directory": directory.path(),
@@ -546,6 +548,7 @@ mod tests {
         assert_eq!(
             (
                 status,
+                response,
                 args.watch_web_prompt_cache,
                 std::fs::read_dir(storage.path())
                     .unwrap()
@@ -555,6 +558,7 @@ mod tests {
             ),
             (
                 StatusCode::BAD_GATEWAY,
+                json!({"error": "Failed to add worktree: branch is already checked out"}),
                 Some(Some("Recover this request.".to_string())),
                 vec![],
                 vec![],
