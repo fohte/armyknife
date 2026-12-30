@@ -141,6 +141,10 @@ pub struct NewArgs {
     #[arg(skip)]
     pub(crate) watch_web_prompt_cache: Option<Option<String>>,
 
+    /// Requires watch-web to use an exact branch and fast-forward it from origin when available.
+    #[arg(skip)]
+    pub(crate) watch_web_explicit_branch: bool,
+
     #[command(flatten)]
     pub common: CommonNewArgs,
 

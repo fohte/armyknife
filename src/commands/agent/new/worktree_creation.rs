@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use std::path::Path;
 
 use super::NewArgs;
@@ -7,8 +7,8 @@ use super::session_context::resolve_prompt;
 use super::tmux::{TmuxWindowSpec, setup_tmux_window};
 use super::tmux_launch_inputs;
 use super::worktree::{
-    BranchRollback, WorktreeAddMode, add_worktree_for_branch, git_worktree_add, repo_branch_exists,
-    rollback_worktree,
+    BranchRollback, WorktreeAddMode, add_worktree_for_branch, fast_forward_worktree_to_origin,
+    git_worktree_add, repo_branch_exists, rollback_worktree,
 };
 use super::worktree_reuse_guard::ensure_worktree_is_free;
 use crate::commands::agent::error::CcError;
@@ -128,6 +128,25 @@ fn select_worktree_action(
     Ok(WorktreeAction::NewBranch(prefixed_branch))
 }
 
+fn select_explicit_branch_action(
+    branch: &str,
+    mut branch_exists: impl FnMut(&str) -> bool,
+    list_linked_worktrees: impl FnOnce() -> Result<Vec<LinkedWorktree>>,
+) -> Result<WorktreeAction> {
+    if !branch_exists(branch) {
+        bail!("Branch '{branch}' was not found after fetching from origin");
+    }
+
+    if let Some(worktree) = list_linked_worktrees()?
+        .into_iter()
+        .find(|worktree| worktree.branch == branch)
+    {
+        return Ok(WorktreeAction::Reuse(worktree));
+    }
+
+    Ok(WorktreeAction::ExistingBranch(branch.to_string()))
+}
+
 fn worktree_hook_mode(skip_hooks: bool, reused: bool, worktree_dir: &Path) -> WorktreeHookMode<'_> {
     if skip_hooks {
         WorktreeHookMode::Skipped
@@ -168,13 +187,21 @@ pub(super) fn run_worktree_creation(
     // The hook may update shared Git config, so keep the lock through the hook and rollback.
     let creation_lock = WorktreeCreationLock::acquire(&repo)?;
 
-    let action = select_worktree_action(
-        name,
-        branch_prefix,
-        args.force,
-        |branch| repo_branch_exists(&repo, branch),
-        || list_linked_worktrees(&repo),
-    )?;
+    let action = if args.watch_web_explicit_branch {
+        select_explicit_branch_action(
+            name,
+            |branch| repo_branch_exists(&repo, branch),
+            || list_linked_worktrees(&repo),
+        )?
+    } else {
+        select_worktree_action(
+            name,
+            branch_prefix,
+            args.force,
+            |branch| repo_branch_exists(&repo, branch),
+            || list_linked_worktrees(&repo),
+        )?
+    };
     let reused_worktree = matches!(&action, WorktreeAction::Reuse(_));
     let mut selected_worktree_dir = worktree_dir.clone();
     let mut selected_worktree_name = worktree_name.clone();
@@ -258,6 +285,15 @@ pub(super) fn run_worktree_creation(
             (branch, Some(base_branch), BranchRollback::Delete)
         }
     };
+
+    if args.watch_web_explicit_branch
+        && let Err(error) =
+            fast_forward_worktree_to_origin(&repo, &selected_worktree_dir, &actual_branch)
+    {
+        eprintln!(
+            "warning: failed to fast-forward worktree branch '{actual_branch}' to origin: {error:#}"
+        );
+    }
 
     let final_prompt = if prompt.is_some() {
         let delegator_cwd = std::env::current_dir()
@@ -568,6 +604,59 @@ mod tests {
             _ => None,
         };
         assert_eq!(new_branch, Some("team-widget".to_string()));
+    }
+
+    #[rstest]
+    fn explicit_branch_selects_its_exact_linked_worktree(
+        linked_worktree: (tempfile::TempDir, LinkedWorktree),
+    ) {
+        let (_worktree_dir, linked_worktree) = linked_worktree;
+        let expected_path = linked_worktree.path.clone();
+        let action = select_explicit_branch_action(
+            "team-widget",
+            |branch| branch == "team-widget",
+            || Ok(vec![linked_worktree]),
+        )
+        .unwrap();
+        let selected_worktree = match action {
+            WorktreeAction::Reuse(worktree) => worktree,
+            _ => unreachable!(),
+        };
+
+        assert_eq!(
+            (selected_worktree.branch, selected_worktree.path),
+            ("team-widget".to_string(), expected_path),
+        );
+    }
+
+    #[rstest]
+    fn explicit_branch_selects_the_exact_existing_branch() {
+        let action = select_explicit_branch_action(
+            "fixture-topic",
+            |branch| branch == "fixture-topic" || branch == "team-fixture-topic",
+            || Ok(vec![]),
+        )
+        .unwrap();
+        let selected_branch = match action {
+            WorktreeAction::ExistingBranch(branch) => Some(branch),
+            _ => None,
+        };
+
+        assert_eq!(selected_branch, Some("fixture-topic".to_string()));
+    }
+
+    #[rstest]
+    fn explicit_branch_does_not_fall_back_to_a_prefixed_branch() {
+        let result = select_explicit_branch_action(
+            "widget",
+            |branch| branch == "team-widget",
+            || Ok(vec![]),
+        );
+
+        assert_eq!(
+            result.err().map(|error| error.to_string()),
+            Some("Branch 'widget' was not found after fetching from origin".to_string()),
+        );
     }
 
     #[rstest]
