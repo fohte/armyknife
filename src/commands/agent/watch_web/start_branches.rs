@@ -21,6 +21,7 @@ use crate::shared::worktree::{LinkedWorktree, list_linked_worktrees};
 
 type BranchesFuture = Pin<Box<dyn Future<Output = anyhow::Result<Vec<Branch>>> + Send>>;
 type BranchesLookup = Arc<dyn Fn(PathBuf) -> BranchesFuture + Send + Sync>;
+type PaneLiveness = dyn FnMut(&TmuxInfo) -> Option<bool>;
 
 pub(super) fn router() -> Router {
     router_with_lookup(Arc::new(|directory| {
@@ -79,7 +80,7 @@ trait BranchesSource {
 
 struct LiveBranchesSource {
     repo: Option<GitRepo>,
-    pane_liveness: Box<dyn FnMut(&TmuxInfo) -> Option<bool>>,
+    pane_liveness: Box<PaneLiveness>,
 }
 
 fn branch_refs_with<R>(root: &Path, run: impl FnOnce(&Path, [&str; 4]) -> R) -> R {
