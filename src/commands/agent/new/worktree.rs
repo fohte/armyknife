@@ -97,9 +97,7 @@ pub(super) fn fast_forward_worktree_to_origin(
         worktree_dir,
         branch,
         |remote_branch| repo.remote_branch_exists(remote_branch),
-        |worktree_dir, remote_branch| {
-            run_git(worktree_dir, ["merge", "--ff-only", remote_branch]).map(|_| ())
-        },
+        |worktree_dir, args| run_git(worktree_dir, args).map(|_| ()),
     )
 }
 
@@ -107,14 +105,14 @@ fn fast_forward_worktree_to_origin_with(
     worktree_dir: &Path,
     branch: &str,
     remote_branch_exists: impl FnOnce(&str) -> bool,
-    fast_forward: impl FnOnce(&Path, &str) -> Result<()>,
+    run: impl FnOnce(&Path, [&str; 3]) -> Result<()>,
 ) -> Result<()> {
     let remote_branch = format!("origin/{branch}");
     if !remote_branch_exists(&remote_branch) {
         return Ok(());
     }
 
-    fast_forward(worktree_dir, &remote_branch)
+    run(worktree_dir, ["merge", "--ff-only", &remote_branch])
         .with_context(|| format!("Failed to fast-forward branch '{branch}' to origin"))
 }
 
@@ -373,10 +371,10 @@ mod tests {
                 remote_branch.replace(Some(branch.to_string()));
                 true
             },
-            |worktree, branch| {
+            |worktree, args| {
                 invocation.replace(Some((
                     worktree.to_path_buf(),
-                    format!("git merge --ff-only {branch}"),
+                    args.map(|arg| arg.to_string()),
                 )));
                 Ok(())
             },
@@ -393,7 +391,11 @@ mod tests {
                 Some("origin/fixture-topic".to_string()),
                 Some((
                     worktree_dir,
-                    "git merge --ff-only origin/fixture-topic".to_string(),
+                    [
+                        "merge".to_string(),
+                        "--ff-only".to_string(),
+                        "origin/fixture-topic".to_string(),
+                    ],
                 )),
             ),
         );
@@ -408,8 +410,11 @@ mod tests {
             &worktree_dir,
             "fixture-topic",
             |_| false,
-            |worktree, branch| {
-                invocation.replace(Some((worktree.to_path_buf(), branch.to_string())));
+            |worktree, args| {
+                invocation.replace(Some((
+                    worktree.to_path_buf(),
+                    args.map(|arg| arg.to_string()),
+                )));
                 Ok(())
             },
         );
