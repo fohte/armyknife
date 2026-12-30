@@ -72,45 +72,6 @@
   gap: 14px;
 }
 
-.new-session-worktree {
-  display: flex;
-  min-height: 32px;
-  align-self: flex-start;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  font-size: 13px;
-}
-
-.new-session-worktree input {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  margin: 0;
-  border: 1px solid var(--aw-border-dashed);
-  border-radius: var(--aw-radius);
-  appearance: none;
-  background: transparent;
-  cursor: inherit;
-}
-
-.new-session-worktree input:checked {
-  border-color: var(--aw-text-primary);
-  background: var(--aw-text-primary)
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230a0a0a' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
-    center / 13px no-repeat;
-}
-
-.new-session-worktree input:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-.new-session-worktree:has(input:disabled) {
-  cursor: default;
-  opacity: 0.5;
-}
-
 .new-session-message {
   display: flex;
   flex-direction: column;
@@ -335,16 +296,6 @@
 
 .new-session-panel.is-mobile .new-session-message-label {
   font-size: 13.5px;
-}
-
-.new-session-panel.is-mobile .new-session-worktree {
-  min-height: 44px;
-  font-size: 14px;
-}
-
-.new-session-panel.is-mobile .new-session-worktree input {
-  width: 20px;
-  height: 20px;
 }
 
 .new-session-panel.is-mobile .composer-shell .composer-box {

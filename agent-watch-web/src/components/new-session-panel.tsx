@@ -22,6 +22,7 @@ import {
   type NewSessionSetting,
   NewSessionSettings,
 } from '#components/new-session-settings'
+import { NewSessionStartFrom } from '#components/new-session-start-from'
 import {
   skillCompletionTextareaAttributes,
   SkillSuggestionList,
@@ -33,7 +34,9 @@ import {
   useNewSessionMessageLayout,
 } from '#components/use-new-session-message-layout'
 import type { LaunchSessionRequest, SessionDirectory } from '#new-session-api'
+import type { Session } from '#types'
 import type { NewSessionState } from '#use-new-session'
+import { useNewSessionStartFrom } from '#use-new-session-start-from'
 
 type NewSessionPanelBaseProps = {
   state: NewSessionState
@@ -44,6 +47,8 @@ type NewSessionPanelBaseProps = {
   defaultChangingDirectory?: boolean
   defaultOpenSetting?: NewSessionSetting
   defaultFocusedSetting?: NewSessionSetting
+  sessions?: readonly Session[]
+  onOpenSession?: (id: string) => void
   onClose: () => void
   onStart: (request: LaunchSessionRequest) => void
 }
@@ -65,6 +70,8 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     defaultChangingDirectory = false,
     defaultOpenSetting,
     defaultFocusedSetting,
+    sessions = [],
+    onOpenSession = () => undefined,
     onClose,
     onStart,
   } = props
@@ -79,6 +86,11 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
   const [focusedMode, setFocusedMode] =
     useState<NewSessionKeyHintMode>('message')
   const choosingDirectory = state.selectedDirectory === null
+  const startFrom = useNewSessionStartFrom(
+    state.selectedDirectory?.path ?? null,
+    state.startFrom,
+    state.setStartFrom,
+  )
   const inputValue = state.initialMessage
   const locked = launchPending || state.isPreparingLaunch
   const statusText =
@@ -257,17 +269,30 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
               open={isChangingDirectory}
               state={state}
             />
-            <label className="new-session-worktree">
-              <input
-                checked={state.worktree}
-                disabled={locked}
-                onChange={(event) => {
-                  state.setWorktree(event.currentTarget.checked)
-                }}
-                type="checkbox"
-              />
-              New worktree from main
-            </label>
+            <NewSessionStartFrom
+              activeIndex={startFrom.activeIndex}
+              branches={startFrom.branches}
+              branchesStatus={startFrom.branchesStatus}
+              disabled={locked || state.isProcessingAttachments}
+              isMobile={isMobile}
+              isOpen={startFrom.isOpen}
+              onActiveIndexChange={startFrom.setActiveIndex}
+              onClose={startFrom.close}
+              onOpen={startFrom.open}
+              onOpenSession={onOpenSession}
+              onQueryChange={startFrom.setQuery}
+              onRetryPullRequests={startFrom.retryPullRequests}
+              onSelect={(selection) => {
+                startFrom.select(selection)
+                inputRef.current?.focus()
+              }}
+              pullRequests={startFrom.pullRequests}
+              pullRequestsStatus={startFrom.pullRequestsStatus}
+              query={startFrom.query}
+              sessions={sessions}
+              value={state.startFrom}
+              {...(now === undefined ? {} : { now })}
+            />
             <div className="new-session-message">
               <span className="new-session-message-label">First message</span>
               <Composer

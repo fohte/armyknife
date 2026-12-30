@@ -6,6 +6,11 @@ import {
   type SessionEngine,
 } from '#new-session-api'
 import type { NewSessionModelSelection } from '#new-session-selection'
+import {
+  DEFAULT_NEW_SESSION_START_FROM,
+  isNewSessionStartFrom,
+  type NewSessionStartFrom,
+} from '#new-session-start-from-model'
 
 export const NEW_SESSION_DRAFT_STORAGE_KEY = 'agent-watch-web:new-session-draft'
 
@@ -14,13 +19,24 @@ export type NewSessionDraftFields = {
   directoryQuery: string
   engine: SessionEngine
   selections: Record<SessionEngine, NewSessionModelSelection>
-  worktree: boolean
+  startFrom: NewSessionStartFrom
   initialMessage: string
 }
 
 export type NewSessionDraft = NewSessionDraftFields & {
+  version: 2
+  savedAt: string
+}
+
+type LegacyNewSessionDraft = {
   version: 1
   savedAt: string
+  directory: SessionDirectory | null
+  directoryQuery: string
+  engine: SessionEngine
+  selections: Record<SessionEngine, NewSessionModelSelection>
+  worktree: boolean
+  initialMessage: string
 }
 
 const defaultSelections: Record<SessionEngine, NewSessionModelSelection> = {
@@ -44,10 +60,8 @@ function isModelSelection(value: unknown): value is NewSessionModelSelection {
   )
 }
 
-function isNewSessionDraft(value: unknown): value is NewSessionDraft {
+function isDraftFields(value: Record<string, unknown>) {
   return (
-    isRecord(value) &&
-    value['version'] === 1 &&
     typeof value['savedAt'] === 'string' &&
     !Number.isNaN(Date.parse(value['savedAt'])) &&
     (value['directory'] === null || isSessionDirectory(value['directory'])) &&
@@ -56,8 +70,27 @@ function isNewSessionDraft(value: unknown): value is NewSessionDraft {
     isRecord(value['selections']) &&
     isModelSelection(value['selections']['claude']) &&
     isModelSelection(value['selections']['codex']) &&
-    typeof value['worktree'] === 'boolean' &&
     typeof value['initialMessage'] === 'string'
+  )
+}
+
+function isNewSessionDraft(value: unknown): value is NewSessionDraft {
+  return (
+    isRecord(value) &&
+    value['version'] === 2 &&
+    isDraftFields(value) &&
+    isNewSessionStartFrom(value['startFrom'])
+  )
+}
+
+function isLegacyNewSessionDraft(
+  value: unknown,
+): value is LegacyNewSessionDraft {
+  return (
+    isRecord(value) &&
+    value['version'] === 1 &&
+    isDraftFields(value) &&
+    typeof value['worktree'] === 'boolean'
   )
 }
 
@@ -66,7 +99,18 @@ export function decodeNewSessionDraft(raw: string): NewSessionDraft | null {
     () => JSON.parse(raw) as unknown,
     (error: unknown) => error,
   )().match(
-    (value) => (isNewSessionDraft(value) ? value : null),
+    (value) => {
+      if (isNewSessionDraft(value)) return value
+      if (!isLegacyNewSessionDraft(value)) return null
+      const { worktree, ...fields } = value
+      return {
+        ...fields,
+        version: 2,
+        startFrom: worktree
+          ? { kind: 'new-worktree' }
+          : DEFAULT_NEW_SESSION_START_FROM,
+      }
+    },
     () => null,
   )
 }
@@ -80,7 +124,7 @@ export function isDefaultNewSessionDraft(fields: NewSessionDraftFields) {
     fields.selections.claude.effort === null &&
     fields.selections.codex.model === null &&
     fields.selections.codex.effort === null &&
-    !fields.worktree &&
+    fields.startFrom.kind === 'no-worktree' &&
     fields.initialMessage === ''
   )
 }
@@ -91,7 +135,7 @@ export function encodeNewSessionDraft(
 ) {
   if (isDefaultNewSessionDraft(fields)) return ''
   return JSON.stringify({
-    version: 1,
+    version: 2,
     savedAt,
     ...fields,
   } satisfies NewSessionDraft)
@@ -106,7 +150,7 @@ export function emptyNewSessionDraftFields(): NewSessionDraftFields {
       claude: { ...defaultSelections.claude },
       codex: { ...defaultSelections.codex },
     },
-    worktree: false,
+    startFrom: DEFAULT_NEW_SESSION_START_FROM,
     initialMessage: '',
   }
 }

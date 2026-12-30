@@ -411,7 +411,7 @@ it('restores a saved draft and clears it back to defaults', async () => {
     engine: currentState?.engine,
     model: currentEngineOptions()?.selectedModel,
     effort: currentEngineOptions()?.selectedEffort,
-    worktree: currentState?.worktree,
+    startFrom: currentState?.startFrom,
     initialMessage: currentState?.initialMessage,
     restoredAt: currentState?.restoredAt,
   })
@@ -421,7 +421,7 @@ it('restores a saved draft and clears it back to defaults', async () => {
     engine: 'claude',
     model: 'fixture-model-orbit',
     effort: 'high',
-    worktree: true,
+    startFrom: { kind: 'new-worktree' },
     initialMessage: 'Continue the setup.',
     restoredAt: savedAt,
   })
@@ -432,7 +432,7 @@ it('restores a saved draft and clears it back to defaults', async () => {
     directory: currentState?.selectedDirectory,
     directoryQuery: currentState?.directoryQuery,
     engine: currentState?.engine,
-    worktree: currentState?.worktree,
+    startFrom: currentState?.startFrom,
     initialMessage: currentState?.initialMessage,
     restoredAt: currentState?.restoredAt,
     modelOptions: currentEngineOptions()?.modelOptions,
@@ -442,11 +442,58 @@ it('restores a saved draft and clears it back to defaults', async () => {
     directory: null,
     directoryQuery: '',
     engine: 'claude',
-    worktree: false,
+    startFrom: { kind: 'no-worktree' },
     initialMessage: '',
     restoredAt: null,
     modelOptions: exampleModelOptions,
     storedDraft: null,
+  })
+})
+
+it.each([
+  {
+    name: 'a selected pull request returns to No worktree',
+    startFrom: {
+      kind: 'pull-request',
+      number: 23,
+      title: 'Review the sample payload',
+      branch: 'feature/sample-payload',
+      isDraft: false,
+    } as const,
+    expected: { kind: 'no-worktree' },
+  },
+  {
+    name: 'a selected branch returns to No worktree',
+    startFrom: { kind: 'branch', branch: 'feature/sample-payload' } as const,
+    expected: { kind: 'no-worktree' },
+  },
+  {
+    name: 'New worktree from main remains selected',
+    startFrom: { kind: 'new-worktree' } as const,
+    expected: { kind: 'new-worktree' },
+  },
+  {
+    name: 'No worktree remains selected',
+    startFrom: { kind: 'no-worktree' } as const,
+    expected: { kind: 'no-worktree' },
+  },
+])('$name when the directory changes', async ({ startFrom, expected }) => {
+  await renderReadyNewSession()
+  act(() => currentState?.setStartFrom(startFrom))
+  act(() =>
+    currentState?.chooseDirectory({
+      path: '/fixture/other-project',
+      source: 'path',
+    }),
+  )
+
+  const snapshot = () => ({
+    directory: currentState?.selectedDirectory,
+    startFrom: currentState?.startFrom,
+  })
+  expect(snapshot()).toEqual({
+    directory: { path: '/fixture/other-project', source: 'path' },
+    startFrom: expected,
   })
 })
 
@@ -488,11 +535,19 @@ it.each([
 
   act(() => currentState?.setDirectoryQuery('service'))
 
-  expect(
-    decodeNewSessionDraft(
-      window.localStorage.getItem(NEW_SESSION_DRAFT_STORAGE_KEY) ?? '',
-    ),
-  ).toEqual({ ...saved, ...expected })
+  const decoded = decodeNewSessionDraft(
+    window.localStorage.getItem(NEW_SESSION_DRAFT_STORAGE_KEY) ?? '',
+  )
+  expect(decoded).toEqual({
+    version: 2,
+    savedAt: expected.savedAt,
+    directory: saved.directory,
+    directoryQuery: expected.directoryQuery,
+    engine: saved.engine,
+    selections: saved.selections,
+    startFrom: { kind: 'no-worktree' },
+    initialMessage: saved.initialMessage,
+  })
 })
 
 it('keeps the saved time when unavailable model choices are reconciled', async () => {
@@ -951,7 +1006,7 @@ it('changes Codex model and effort without changing Claude and stores the draft'
       },
     },
     storedDraft: {
-      version: 1,
+      version: 2,
       savedAt: '<normalized timestamp>',
       directory: null,
       directoryQuery: '',
@@ -960,7 +1015,7 @@ it('changes Codex model and effort without changing Claude and stores the draft'
         claude: { model: null, effort: null },
         codex: { model: 'fixture-model-codex', effort: 'xhigh' },
       },
-      worktree: false,
+      startFrom: { kind: 'no-worktree' },
       initialMessage: '',
     },
   })

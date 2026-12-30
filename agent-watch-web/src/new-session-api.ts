@@ -1,6 +1,10 @@
 import { requestJson } from '#api-requests'
 import type { EncodedAttachment } from '#components/use-attachments'
 import { postNewSession } from '#new-session-http'
+import type {
+  StartFromBranch,
+  StartFromPullRequest,
+} from '#new-session-start-from-model'
 import type { SkillSuggestion } from '#types'
 
 export type SessionDirectory = {
@@ -30,6 +34,7 @@ export type LaunchSessionRequest = {
   directory: string
   engine: SessionEngine
   worktree: boolean
+  branch?: string
   model?: string
   reasoningEffort?: string
   initialMessage?: string
@@ -108,6 +113,50 @@ function isSessionModelOptions(value: unknown): value is SessionModelOptions {
   )
 }
 
+function isStartFromBranch(value: unknown): value is StartFromBranch {
+  return (
+    isRecord(value) &&
+    typeof value['name'] === 'string' &&
+    typeof value['lastCommittedAt'] === 'string' &&
+    typeof value['hasWorktree'] === 'boolean' &&
+    Array.isArray(value['sessionIds']) &&
+    value['sessionIds'].every((id) => typeof id === 'string')
+  )
+}
+
+function isStartFromPullRequest(value: unknown): value is StartFromPullRequest {
+  return (
+    isRecord(value) &&
+    typeof value['number'] === 'number' &&
+    Number.isInteger(value['number']) &&
+    typeof value['title'] === 'string' &&
+    typeof value['url'] === 'string' &&
+    typeof value['branch'] === 'string' &&
+    typeof value['isDraft'] === 'boolean' &&
+    typeof value['updatedAt'] === 'string'
+  )
+}
+
+function isStartFromBranchesResponse(
+  value: unknown,
+): value is { branches: StartFromBranch[] } {
+  return (
+    isRecord(value) &&
+    Array.isArray(value['branches']) &&
+    value['branches'].every(isStartFromBranch)
+  )
+}
+
+function isStartFromPullRequestsResponse(
+  value: unknown,
+): value is { pullRequests: StartFromPullRequest[] } {
+  return (
+    isRecord(value) &&
+    Array.isArray(value['pullRequests']) &&
+    value['pullRequests'].every(isStartFromPullRequest)
+  )
+}
+
 export function getSessionDirectories(query: string) {
   const search = new URLSearchParams()
   if (query.length > 0) search.set('q', query)
@@ -135,6 +184,22 @@ export function getSessionModelOptions(engine: SessionEngine) {
     `/api/model-options?${search.toString()}`,
     isSessionModelOptions,
   )
+}
+
+export function getStartFromBranches(directory: string) {
+  const search = new URLSearchParams({ directory })
+  return requestJson(
+    `/api/branches?${search.toString()}`,
+    isStartFromBranchesResponse,
+  ).map(({ branches }) => branches)
+}
+
+export function getStartFromPullRequests(directory: string) {
+  const search = new URLSearchParams({ directory })
+  return requestJson(
+    `/api/pull-requests?${search.toString()}`,
+    isStartFromPullRequestsResponse,
+  ).map(({ pullRequests }) => pullRequests)
 }
 
 export function launchSession(request: LaunchSessionRequest) {

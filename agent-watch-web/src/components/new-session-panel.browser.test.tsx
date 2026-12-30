@@ -19,6 +19,7 @@ import {
   type NewSessionDraftFields,
 } from '#new-session-draft'
 import type { NewSessionModelSelection } from '#new-session-selection'
+import type { NewSessionStartFrom } from '#new-session-start-from-model'
 import {
   exampleModelOptions,
   exampleSessionDirectories,
@@ -30,7 +31,7 @@ type PanelInitial = {
   selectedDirectory?: SessionDirectory | null
   engine?: SessionEngine
   selections?: Record<SessionEngine, NewSessionModelSelection>
-  worktree?: boolean
+  startFrom?: NewSessionStartFrom
   initialMessage?: string
   restoredAt?: string
 }
@@ -52,7 +53,7 @@ type PanelCase = {
     inputLabel: string | null
     inputValue: string | null
     selectedOption: string | null
-    // Engine, Model, Effort and the worktree checkbox.
+    // Engine, Model, Effort and the Start from choice.
     settings: (string | null)[]
     selection?: (string | null)[]
     skillOptions?: string[]
@@ -150,7 +151,7 @@ function storeInitialDraft(initial: PanelInitial | undefined) {
       claude: { model: null, effort: null },
       codex: { model: null, effort: null },
     },
-    worktree: initial?.worktree ?? false,
+    startFrom: initial?.startFrom ?? { kind: 'no-worktree' },
     initialMessage: initial?.initialMessage ?? '',
   }
   const draft = encodeNewSessionDraft(
@@ -232,10 +233,9 @@ function requireInput() {
 }
 
 function settingValues() {
-  const worktree = container.querySelector<HTMLInputElement>(
-    '.new-session-worktree input',
-  )
-  if (worktree === null) return []
+  const startFrom = currentState?.startFrom
+  if (startFrom === undefined) return []
+  const worktree = startFrom.kind === 'no-worktree' ? 'off' : 'on'
   return [
     ...Array.from(
       container.querySelectorAll('.new-session-setting-value'),
@@ -243,7 +243,7 @@ function settingValues() {
         value.querySelector('select')?.selectedOptions[0]?.textContent ??
         value.textContent,
     ),
-    worktree.checked ? 'on' : 'off',
+    worktree,
   ]
 }
 
@@ -1226,37 +1226,37 @@ const clickCases: PanelCase[] = [
     },
   },
   {
-    name: 'Enter on the worktree checkbox does not start a session',
+    name: 'Enter on Start from opens its choices without starting a session',
     initial: { selectedDirectory },
     action: async () => {
-      requireElement('input[type="checkbox"]').focus()
+      requireElement('[aria-label="Change what to start from"]').focus()
       await userEvent.keyboard('{Enter}')
     },
     expected: {
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
-      inputLabel: 'First message',
+      inputLabel: 'Start from',
       inputValue: '',
       selectedOption: null,
       settings: claudeSettings,
     },
   },
   {
-    name: 'Space turns the worktree checkbox on without starting',
+    name: 'Space on Start from opens its choices without changing the selection',
     initial: { selectedDirectory },
     action: async () => {
-      requireElement('input[type="checkbox"]').focus()
+      requireElement('[aria-label="Change what to start from"]').focus()
       await userEvent.keyboard(' ')
     },
     expected: {
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
-      inputLabel: 'First message',
+      inputLabel: 'Start from',
       inputValue: '',
       selectedOption: null,
-      settings: ['Claude Code', 'Orbit (default)', 'medium (default)', 'on'],
+      settings: ['Claude Code', 'Orbit (default)', 'medium (default)', 'off'],
     },
   },
   {
@@ -1498,7 +1498,7 @@ const clickCases: PanelCase[] = [
     },
     snapshotFields: ['focused'],
     expected: {
-      focused: 'New worktree from main',
+      focused: 'Change what to start from',
       startCalls: [],
       openFormCalls: [],
       closeCalls: [],
@@ -2278,7 +2278,7 @@ it('disables the form while the session is launching', async () => {
     ),
   ).toEqual([
     ['Change directory, currently /Users/example/work/service', true],
-    ['New worktree from main', true],
+    ['Change what to start from', true],
     ['First message', true],
     ['Attach files', true],
     ['Engine', true],
@@ -2289,11 +2289,11 @@ it('disables the form while the session is launching', async () => {
   ])
 })
 
-// The worktree checkbox, the message field and the settings, then the send
+// The Start from field, the message field and the settings, then the send
 // button.
 function disabledControls() {
   return [
-    '.new-session-worktree input',
+    '.new-session-start-from-field',
     ...['First message', 'Engine', 'Model', 'Effort', 'Start session'].map(
       (name) => `[aria-label="${name}"]`,
     ),

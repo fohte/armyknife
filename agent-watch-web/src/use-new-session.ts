@@ -21,6 +21,12 @@ import {
   type NewSessionDraftFields,
 } from '#new-session-draft'
 import type { NewSessionModelSelection } from '#new-session-selection'
+import {
+  DEFAULT_NEW_SESSION_START_FROM,
+  type NewSessionStartFrom,
+  startFromBranch,
+  startFromWorktree,
+} from '#new-session-start-from-model'
 import type { SkillSuggestion } from '#types'
 import { useNewSessionModelOptions } from '#use-new-session-model-options'
 
@@ -61,8 +67,8 @@ export function useNewSession(active: boolean) {
         codex: { model: null, effort: null },
       },
   )
-  const [worktree, setWorktree] = useState(
-    () => initialDraft?.worktree ?? false,
+  const [startFrom, setStartFrom] = useState<NewSessionStartFrom>(
+    () => initialDraft?.startFrom ?? DEFAULT_NEW_SESSION_START_FROM,
   )
   const [initialMessage, setInitialMessage] = useState(
     () => initialDraft?.initialMessage ?? '',
@@ -84,7 +90,7 @@ export function useNewSession(active: boolean) {
             directoryQuery: initialDraft.directoryQuery,
             engine: initialDraft.engine,
             selections: initialDraft.selections,
-            worktree: initialDraft.worktree,
+            startFrom: initialDraft.startFrom,
             initialMessage: initialDraft.initialMessage,
           },
     ),
@@ -100,7 +106,7 @@ export function useNewSession(active: boolean) {
     directoryQuery: draftQuery,
     engine,
     selections,
-    worktree,
+    startFrom,
     initialMessage,
   }
   const draftFieldsRef = useRef(currentFields)
@@ -119,7 +125,7 @@ export function useNewSession(active: boolean) {
       directoryQuery: draftQuery,
       engine,
       selections,
-      worktree,
+      startFrom,
       initialMessage,
     }
     const serializedFields = JSON.stringify(fields)
@@ -138,7 +144,7 @@ export function useNewSession(active: boolean) {
     selectedDirectory,
     selections,
     updateDraft,
-    worktree,
+    startFrom,
   ])
 
   const updateSelection = useCallback(
@@ -246,7 +252,7 @@ export function useNewSession(active: boolean) {
     }
     selectionsRef.current = emptySelections
     setSelections(emptySelections)
-    setWorktree(false)
+    setStartFrom(DEFAULT_NEW_SESSION_START_FROM)
     setInitialMessage('')
     setLaunchError(null)
     setRestoredAt(null)
@@ -272,11 +278,20 @@ export function useNewSession(active: boolean) {
     [engine, retryFailedModelOptionsFor],
   )
 
-  const chooseDirectory = useCallback((directory: SessionDirectory) => {
-    setSelectedDirectory(directory)
-    setDirectoryQuery('')
-    setLaunchError(null)
-  }, [])
+  const chooseDirectory = useCallback(
+    (directory: SessionDirectory) => {
+      if (
+        selectedDirectory?.path !== directory.path &&
+        (startFrom.kind === 'branch' || startFrom.kind === 'pull-request')
+      ) {
+        setStartFrom(DEFAULT_NEW_SESSION_START_FROM)
+      }
+      setSelectedDirectory(directory)
+      setDirectoryQuery('')
+      setLaunchError(null)
+    },
+    [selectedDirectory?.path, startFrom],
+  )
 
   const start = useCallback(
     async (onStart: (request: LaunchSessionRequest) => void) => {
@@ -301,11 +316,13 @@ export function useNewSession(active: boolean) {
       const launchEffort =
         launchSelection.effort ??
         (launchModel === null ? null : (chosenModel?.defaultEffort ?? null))
+      const branch = startFromBranch(startFrom)
       setLaunchError(null)
       const request: LaunchSessionRequest = {
         directory: selectedDirectory.path,
         engine,
-        worktree,
+        worktree: startFromWorktree(startFrom),
+        ...(branch === undefined ? {} : { branch }),
         ...(launchModel === null ? {} : { model: launchModel }),
         ...(launchEffort === null ? {} : { reasoningEffort: launchEffort }),
         initialMessage,
@@ -335,7 +352,7 @@ export function useNewSession(active: boolean) {
       isProcessingAttachments,
       selectedDirectory,
       sendWithAttachments,
-      worktree,
+      startFrom,
     ],
   )
 
@@ -345,7 +362,7 @@ export function useNewSession(active: boolean) {
     selectedDirectory,
     engine,
     engineOptions,
-    worktree,
+    startFrom,
     initialMessage,
     attachments,
     attachmentError,
@@ -363,7 +380,7 @@ export function useNewSession(active: boolean) {
     chooseModelFor,
     chooseEffortFor,
     retryModelOptions: retryFailedModelOptionsFor,
-    setWorktree,
+    setStartFrom,
     setInitialMessage,
     addAttachments: onPasteFiles,
     removeAttachment,
