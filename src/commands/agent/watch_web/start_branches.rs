@@ -50,6 +50,7 @@ struct BranchesQuery {
 struct Branch {
     name: String,
     last_committed_at: DateTime<Utc>,
+    has_worktree: bool,
     session_ids: Vec<String>,
 }
 
@@ -142,6 +143,7 @@ fn finalize_branches(
     branches.remove(checked_out_branch);
     for (branch_name, branch) in &mut branches {
         if let Some(session_ids) = worktree_users.get(branch_name) {
+            branch.has_worktree = true;
             branch.session_ids.clone_from(session_ids);
         }
     }
@@ -180,6 +182,7 @@ fn parse_branch_refs(refs: &str) -> anyhow::Result<BTreeMap<String, Branch>> {
             .or_insert_with(|| Branch {
                 name: name.to_owned(),
                 last_committed_at,
+                has_worktree: false,
                 session_ids: Vec::new(),
             });
     }
@@ -252,6 +255,7 @@ mod tests {
                     Branch {
                         name: "topic-a".to_owned(),
                         last_committed_at: "2026-01-03T03:04:05Z".parse().unwrap(),
+                        has_worktree: false,
                         session_ids: Vec::new(),
                     },
                 ),
@@ -260,6 +264,7 @@ mod tests {
                     Branch {
                         name: "topic-b".to_owned(),
                         last_committed_at: "2026-01-01T03:04:05Z".parse().unwrap(),
+                        has_worktree: false,
                         session_ids: Vec::new(),
                     },
                 ),
@@ -275,6 +280,7 @@ mod tests {
                 Branch {
                     name: "checked-out".to_owned(),
                     last_committed_at: "2026-01-04T03:04:05Z".parse().unwrap(),
+                    has_worktree: false,
                     session_ids: Vec::new(),
                 },
             ),
@@ -283,6 +289,7 @@ mod tests {
                 Branch {
                     name: "topic-a".to_owned(),
                     last_committed_at: "2026-01-02T03:04:05Z".parse().unwrap(),
+                    has_worktree: false,
                     session_ids: Vec::new(),
                 },
             ),
@@ -291,6 +298,16 @@ mod tests {
                 Branch {
                     name: "topic-b".to_owned(),
                     last_committed_at: "2026-01-03T03:04:05Z".parse().unwrap(),
+                    has_worktree: false,
+                    session_ids: Vec::new(),
+                },
+            ),
+            (
+                "topic-c".to_owned(),
+                Branch {
+                    name: "topic-c".to_owned(),
+                    last_committed_at: "2026-01-01T03:04:05Z".parse().unwrap(),
+                    has_worktree: false,
                     session_ids: Vec::new(),
                 },
             ),
@@ -300,18 +317,29 @@ mod tests {
             finalize_branches(
                 branches,
                 "checked-out",
-                &BTreeMap::from([("topic-a".to_owned(), vec!["session-a".to_owned()])]),
+                &BTreeMap::from([
+                    ("topic-a".to_owned(), vec!["session-a".to_owned()]),
+                    ("topic-c".to_owned(), Vec::new()),
+                ]),
             ),
             vec![
                 Branch {
                     name: "topic-b".to_owned(),
                     last_committed_at: "2026-01-03T03:04:05Z".parse().unwrap(),
+                    has_worktree: false,
                     session_ids: Vec::new(),
                 },
                 Branch {
                     name: "topic-a".to_owned(),
                     last_committed_at: "2026-01-02T03:04:05Z".parse().unwrap(),
+                    has_worktree: true,
                     session_ids: vec!["session-a".to_owned()],
+                },
+                Branch {
+                    name: "topic-c".to_owned(),
+                    last_committed_at: "2026-01-01T03:04:05Z".parse().unwrap(),
+                    has_worktree: true,
+                    session_ids: Vec::new(),
                 },
             ],
         );
@@ -350,6 +378,7 @@ mod tests {
             Ok(vec![Branch {
                 name: "topic-a".to_owned(),
                 last_committed_at: "2026-01-02T03:04:05Z".parse().unwrap(),
+                has_worktree: false,
                 session_ids: vec!["session-a".to_owned()],
             }]),
             recorded.clone(),
@@ -366,6 +395,7 @@ mod tests {
                     "branches": [{
                         "name": "topic-a",
                         "lastCommittedAt": "2026-01-02T03:04:05Z",
+                        "hasWorktree": false,
                         "sessionIds": ["session-a"],
                     }],
                 }),
