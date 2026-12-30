@@ -387,7 +387,7 @@ fn worktree_window_spec(context: WorktreeWindowContext<'_>) -> TmuxWindowSpec<'_
 
 #[cfg(test)]
 mod tests {
-    use super::worktree_reuse::WorktreeAction;
+    use super::super::worktree_reuse::WorktreeAction;
     use super::*;
     use crate::commands::agent::types::{Engine, ReasoningEffort};
     use crate::shared::worktree::LinkedWorktree;
