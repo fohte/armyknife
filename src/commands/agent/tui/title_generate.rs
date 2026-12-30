@@ -90,9 +90,7 @@ pub(in crate::commands::agent) fn build_prompt(
 
         <latest-assistant-message>
         {last_assistant_message}
-        </latest-assistant-message>
-
-        IMPORTANT: Output ONLY the title. Do not explain."#}
+        </latest-assistant-message>"#}
 }
 
 /// Spawns `a agent internal generate-title-detached` as a fully detached
@@ -227,9 +225,7 @@ mod tests {
 
                 <latest-assistant-message>
                 I've updated auth.rs
-                </latest-assistant-message>
-
-                IMPORTANT: Output ONLY the title. Do not explain."#}
+                </latest-assistant-message>"#}
         );
     }
 

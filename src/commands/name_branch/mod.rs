@@ -57,7 +57,7 @@ pub fn generate_branch_name(
     backend: &(impl Backend + ?Sized),
 ) -> Result<String> {
     let prompt = build_prompt(description);
-    let name = backend.generate(&prompt)?;
+    let name = backend.generate(&prompt, "branch_name", r"^[a-z0-9]+(-[a-z0-9]+){1,5}$")?;
     let name = sanitize_branch_name(&name);
     validate_branch_name(&name)?;
     Ok(name)
@@ -74,9 +74,7 @@ fn build_prompt(description: &str) -> String {
 
         <user-task-description>
         {description}
-        </user-task-description>
-
-        IMPORTANT: Output ONLY the branch name. Do not analyze, explain, or investigate the task. Just generate the name."#
+        </user-task-description>"#
     }
 }
 
@@ -125,8 +123,37 @@ fn validate_branch_name(name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::structured_output;
     use indoc::indoc;
     use rstest::rstest;
+
+    struct JsonResponseBackend(&'static str);
+
+    impl Backend for JsonResponseBackend {
+        fn generate(&self, _prompt: &str, field_name: &str, pattern: &str) -> Result<String> {
+            structured_output::parse_json_field(self.0.as_bytes(), field_name, pattern)
+        }
+    }
+
+    #[rstest]
+    #[case::valid_json(r#"{"branch_name":"sample-task"}"#, Some("sample-task"))]
+    #[case::json_with_slash(r#"{"branch_name":"sample/task"}"#, None)]
+    #[case::prefatory_text("A branch suggestion: sample-task", None)]
+    #[case::code_block(indoc! {r#"
+        ```json
+        {"branch_name":"sample-task"}
+        ```"#}, None)]
+    #[case::task_name_prefix("タスク名: sample-task", None)]
+    fn generate_branch_name_validates_structured_values(
+        #[case] response: &'static str,
+        #[case] expected: Option<&str>,
+    ) {
+        let backend = JsonResponseBackend(response);
+
+        let result = generate_branch_name("Add a sample feature", &backend);
+
+        assert_eq!(result.ok(), expected.map(str::to_string));
+    }
 
     #[rstest]
     #[case::simple("fix-login", "fix-login")]

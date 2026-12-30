@@ -21,6 +21,7 @@ pub(crate) mod repo_language;
 pub mod repos_root;
 pub mod run_journal;
 pub mod sanitize;
+pub(crate) mod structured_output;
 pub mod table;
 #[cfg(test)]
 pub mod testing;

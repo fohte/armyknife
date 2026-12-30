@@ -15,7 +15,7 @@ use crate::shared::command::is_command_available;
 ///
 /// This abstraction allows swapping LLM backends (Claude Code, Codex, Gemini CLI, etc.)
 pub trait Backend {
-    fn generate(&self, prompt: &str) -> Result<String>;
+    fn generate(&self, prompt: &str, field_name: &str, pattern: &str) -> Result<String>;
 }
 
 /// Detect and return the best available backend.
@@ -41,22 +41,6 @@ pub(super) fn check_command_status(output: &Output, command_name: &str) -> Resul
     Ok(())
 }
 
-/// Extract the first non-empty line from stdout.
-pub(super) fn extract_first_line(stdout: &[u8], command_name: &str) -> Result<String> {
-    let result = String::from_utf8_lossy(stdout)
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-
-    if result.is_empty() {
-        bail!("{command_name} returned empty output");
-    }
-
-    Ok(result)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,7 +51,7 @@ mod tests {
     }
 
     impl Backend for MockBackend {
-        fn generate(&self, _prompt: &str) -> Result<String> {
+        fn generate(&self, _prompt: &str, _field_name: &str, _pattern: &str) -> Result<String> {
             Ok(self.response.clone())
         }
     }
@@ -77,7 +61,9 @@ mod tests {
         let backend = MockBackend {
             response: "fix-login-bug".to_string(),
         };
-        let result = backend.generate("test prompt").unwrap();
+        let result = backend
+            .generate("test prompt", "title", r"^\S[^\r\n]{0,39}$")
+            .unwrap();
         assert_eq!(result, "fix-login-bug");
     }
 
