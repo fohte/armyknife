@@ -2,7 +2,6 @@ use anyhow::{Context, Result};
 use std::future::Future;
 use std::time::Duration;
 
-use super::session_context::resolve_prompt;
 use super::worktree_reuse::PreparedWorktreeAction;
 use crate::infra::git::{GitRepo, get_main_branch_for_repo, github_owner_and_repo};
 use crate::infra::github::GitHubClient;
@@ -110,6 +109,7 @@ async fn query_open_pr_base(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::agent::new::session_context::resolve_prompt;
     use crate::commands::agent::new::worktree_reuse::{
         PreparedWorktreeAction, prepare_worktree_action, select_explicit_branch_action,
         select_worktree_action,
