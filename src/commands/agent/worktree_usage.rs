@@ -82,26 +82,7 @@ fn canonicalize_or_keep(path: &Path) -> std::path::PathBuf {
 mod tests {
     use std::cell::Cell;
 
-    use serde_json::json;
-
     use super::*;
-
-    fn session(session_id: &str, cwd: &Path, pane_id: Option<&str>) -> Session {
-        serde_json::from_value(json!({
-            "session_id": session_id,
-            "cwd": cwd,
-            "status": "stopped",
-            "tmux_info": pane_id.map(|pane_id| json!({
-                "session_name": "fixture-session",
-                "window_name": "fixture-window",
-                "window_index": 0,
-                "pane_id": pane_id,
-            })),
-            "created_at": "2026-01-01T00:00:00Z",
-            "updated_at": "2026-01-01T00:00:00Z",
-        }))
-        .unwrap()
-    }
 
     #[cfg(unix)]
     #[test]
@@ -115,11 +96,11 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         std::os::unix::fs::symlink(&outer, &outer_alias).unwrap();
         let sessions = [
-            session("session-live", &inner, Some("%1")),
-            session("session-dead", &outer, Some("%2")),
-            session("session-unknown", &inner, Some("%4")),
-            session("session-no-tmux", &inner, None),
-            session("session-outside", &outside, Some("%3")),
+            crate::commands::agent::session_fixture("session-live", &inner, Some("%1")),
+            crate::commands::agent::session_fixture("session-dead", &outer, Some("%2")),
+            crate::commands::agent::session_fixture("session-unknown", &inner, Some("%4")),
+            crate::commands::agent::session_fixture("session-no-tmux", &inner, None),
+            crate::commands::agent::session_fixture("session-outside", &outside, Some("%3")),
         ];
         let liveness_checks = Cell::new(0);
 

@@ -78,12 +78,14 @@ trait BranchesSource {
 }
 
 struct LiveBranchesSource {
+    repo: Option<GitRepo>,
     pane_liveness: Box<dyn FnMut(&TmuxInfo) -> Option<bool>>,
 }
 
 impl LiveBranchesSource {
     fn new() -> Self {
         Self {
+            repo: None,
             pane_liveness: Box::new(tmux_pane_liveness()),
         }
     }
@@ -91,13 +93,16 @@ impl LiveBranchesSource {
 
 impl BranchesSource for LiveBranchesSource {
     fn main_repository(&mut self, directory: &Path) -> anyhow::Result<Option<MainRepository>> {
+        self.repo = None;
         let Some(repo) = open_repo_at_if_present(directory)? else {
             return Ok(None);
         };
         let repo = repo.main_repo()?;
+        let checked_out_branch = repo.current_branch()?;
+        self.repo = Some(repo.clone());
         Ok(Some(MainRepository {
             root: repo.workdir().to_path_buf(),
-            checked_out_branch: repo.current_branch()?,
+            checked_out_branch,
         }))
     }
 
@@ -114,7 +119,12 @@ impl BranchesSource for LiveBranchesSource {
     }
 
     fn linked_worktrees(&mut self, root: &Path) -> anyhow::Result<Vec<LinkedWorktree>> {
-        Ok(list_linked_worktrees(&GitRepo::open_at(root)?)?)
+        let repo = self
+            .repo
+            .as_ref()
+            .filter(|repo| repo.workdir() == root)
+            .ok_or_else(|| anyhow::anyhow!("main repository was not loaded"))?;
+        Ok(list_linked_worktrees(repo)?)
     }
 
     fn sessions(&mut self) -> anyhow::Result<Vec<Session>> {
@@ -326,23 +336,6 @@ mod tests {
         }
     }
 
-    fn session(session_id: &str, cwd: &Path, pane_id: Option<&str>) -> Session {
-        serde_json::from_value(json!({
-            "session_id": session_id,
-            "cwd": cwd,
-            "status": "stopped",
-            "tmux_info": pane_id.map(|pane_id| json!({
-                "session_name": "fixture-session",
-                "window_name": "fixture-window",
-                "window_index": 0,
-                "pane_id": pane_id,
-            })),
-            "created_at": "2026-01-01T00:00:00Z",
-            "updated_at": "2026-01-01T00:00:00Z",
-        }))
-        .unwrap()
-    }
-
     async fn get(router: &Router, uri: &str) -> (StatusCode, Value) {
         let response = router
             .clone()
@@ -525,10 +518,22 @@ mod tests {
                 },
             ],
             sessions: vec![
-                session("session-live", &active_child, Some("%live")),
-                session("session-dead", &active_worktree, Some("%dead")),
-                session("session-unknown", &active_worktree, Some("%unknown")),
-                session("session-no-tmux", &active_worktree, None),
+                crate::commands::agent::session_fixture(
+                    "session-live",
+                    &active_child,
+                    Some("%live"),
+                ),
+                crate::commands::agent::session_fixture(
+                    "session-dead",
+                    &active_worktree,
+                    Some("%dead"),
+                ),
+                crate::commands::agent::session_fixture(
+                    "session-unknown",
+                    &active_worktree,
+                    Some("%unknown"),
+                ),
+                crate::commands::agent::session_fixture("session-no-tmux", &active_worktree, None),
             ],
             pane_liveness: std::collections::HashMap::from([
                 ("%live".to_owned(), Some(true)),
