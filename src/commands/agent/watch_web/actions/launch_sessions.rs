@@ -85,6 +85,7 @@ struct LaunchRequest {
     directory: String,
     engine: String,
     worktree: bool,
+    branch: Option<String>,
     model: Option<String>,
     reasoning_effort: Option<String>,
     initial_message: Option<String>,
@@ -110,6 +111,16 @@ async fn launch_session(
         "codex" => Engine::Codex,
         _ => return Err(ApiError::bad_request("engine must be claude or codex")),
     };
+    if request.branch.is_some() && !request.worktree {
+        return Err(ApiError::bad_request("branch requires worktree"));
+    }
+    if request
+        .branch
+        .as_deref()
+        .is_some_and(|branch| branch.trim().is_empty())
+    {
+        return Err(ApiError::bad_request("branch must not be empty"));
+    }
     let reasoning_effort = request
         .reasoning_effort
         .as_deref()
@@ -176,11 +187,12 @@ async fn launch_session(
     }
     let prompt = (!prompt.trim().is_empty()).then_some(prompt);
     let args = NewArgs {
-        worktree: request.worktree.then_some(None),
+        worktree: request.worktree.then_some(request.branch.clone()),
         from: None,
         force: false,
         vibe: false,
         watch_web_prompt_cache: has_attachments.then(|| initial_message.clone()),
+        watch_web_explicit_branch: request.branch.is_some(),
         common: CommonNewArgs {
             watch_web_launch_id: Some(launch_id.clone()),
             watch_web_directory: (!request.worktree).then_some(directory.clone()),
@@ -206,14 +218,16 @@ async fn launch_session(
     let branch_launch_id = launch_id.clone();
     let launch_result = tokio::task::spawn_blocking(move || {
         let mut args = args;
-        args.worktree = resolve_worktree(
-            args.worktree.is_some(),
-            branch_message.as_deref(),
-            has_attachments,
-            &branch_launch_id,
-            launch_time,
-            |message| branch_name_for_message(message),
-        )?;
+        if !args.watch_web_explicit_branch {
+            args.worktree = resolve_worktree(
+                args.worktree.is_some(),
+                branch_message.as_deref(),
+                has_attachments,
+                &branch_launch_id,
+                launch_time,
+                |message| branch_name_for_message(message),
+            )?;
+        }
         host.launch(args)
     })
     .await;
@@ -224,7 +238,7 @@ async fn launch_session(
                 remove_initial_prompt_row(sessions_dir, &launch_session_id, prompt_id).await;
             }
             super::messages::remove_attachments(attachment_paths).await;
-            return Err(ApiError::operation(error));
+            return Err(ApiError::operation(format!("{error:#}")));
         }
         Err(error) => {
             if let (Some(sessions_dir), Some(prompt_id)) = (&sessions_dir, queued_prompt_id) {
@@ -320,6 +334,7 @@ mod tests {
         model: Option<String>,
         reasoning_effort: Option<ReasoningEffort>,
         worktree: Option<Option<String>>,
+        watch_web_explicit_branch: bool,
     }
 
     impl From<NewArgs> for LaunchCapture {
@@ -333,6 +348,7 @@ mod tests {
                 model: args.common.model,
                 reasoning_effort: args.common.reasoning_effort,
                 worktree: args.worktree,
+                watch_web_explicit_branch: args.watch_web_explicit_branch,
             }
         }
     }
@@ -341,7 +357,8 @@ mod tests {
         fn launch(&self, args: NewArgs) -> Result<()> {
             self.calls.lock().unwrap().push(args);
             if self.fail {
-                anyhow::bail!("launch failed");
+                return Err(anyhow::anyhow!("branch is already checked out")
+                    .context("Failed to add worktree"));
             }
             Ok(())
         }
@@ -406,6 +423,7 @@ mod tests {
                     model: None,
                     reasoning_effort: None,
                     worktree: None,
+                    watch_web_explicit_branch: false,
                 },
             ),
         );
@@ -509,7 +527,7 @@ mod tests {
             storage.path().to_path_buf(),
             sessions.path().to_path_buf(),
         );
-        let (status, _) = request(
+        let (status, response) = request(
             &router,
             json!({
                 "directory": directory.path(),
@@ -529,6 +547,7 @@ mod tests {
         assert_eq!(
             (
                 status,
+                response,
                 args.watch_web_prompt_cache,
                 std::fs::read_dir(storage.path())
                     .unwrap()
@@ -538,6 +557,7 @@ mod tests {
             ),
             (
                 StatusCode::BAD_GATEWAY,
+                json!({"error": "Failed to add worktree: branch is already checked out"}),
                 Some(Some("Recover this request.".to_string())),
                 vec![],
                 vec![],
@@ -629,6 +649,105 @@ mod tests {
                 ),
                 Some(Some("Update the dashboard layout".to_string())),
             ),
+        );
+    }
+
+    #[tokio::test]
+    async fn worktree_launch_uses_the_explicit_branch_with_a_message_and_attachment() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        let sessions = tempfile::tempdir().unwrap();
+        let host = Arc::new(FakeLaunchHost::default());
+        let router = router_with_host_and_attachment_dir(
+            host.clone(),
+            storage.path().to_path_buf(),
+            sessions.path().to_path_buf(),
+        );
+        let (status, _) = request(
+            &router,
+            json!({
+                "directory": directory.path(),
+                "engine": "codex",
+                "worktree": true,
+                "branch": "review/fixture-change",
+                "initialMessage": "Inspect this fixture.",
+                "attachments": [image_request("fixture.png", PNG_SIGNATURE)],
+            }),
+        )
+        .await;
+        let args = LaunchCapture::from(host.calls.lock().unwrap().pop().unwrap());
+
+        assert_eq!(
+            (
+                status,
+                args.worktree,
+                args.watch_web_explicit_branch,
+                std::fs::read_dir(storage.path()).unwrap().count(),
+            ),
+            (
+                StatusCode::OK,
+                Some(Some("review/fixture-change".to_string())),
+                true,
+                1,
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn worktree_launch_uses_the_explicit_branch_without_a_message() {
+        let directory = tempfile::tempdir().unwrap();
+        let host = Arc::new(FakeLaunchHost::default());
+        let router = router_with_host(host.clone());
+        let (status, _) = request(
+            &router,
+            json!({
+                "directory": directory.path(),
+                "engine": "claude",
+                "worktree": true,
+                "branch": "fixture-topic",
+            }),
+        )
+        .await;
+        let args = LaunchCapture::from(host.calls.lock().unwrap().pop().unwrap());
+
+        assert_eq!(
+            (
+                status,
+                args.worktree,
+                args.watch_web_explicit_branch,
+                args.prompt,
+            ),
+            (
+                StatusCode::OK,
+                Some(Some("fixture-topic".to_string())),
+                true,
+                None,
+            ),
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::branch_requires_worktree(json!({"branch":"fixture-topic","worktree":false}))]
+    #[case::empty_branch(json!({"branch":"","worktree":true}))]
+    #[case::whitespace_branch(json!({"branch":" \t ","worktree":true}))]
+    #[tokio::test]
+    async fn rejects_invalid_explicit_branch_requests_without_launching(#[case] fields: Value) {
+        let directory = tempfile::tempdir().unwrap();
+        let host = Arc::new(FakeLaunchHost::default());
+        let router = router_with_host(host.clone());
+        let mut body = json!({
+            "directory": directory.path(),
+            "engine": "claude",
+        });
+        body.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+
+        let (status, _) = request(&router, body).await;
+
+        assert_eq!(
+            (status, host.calls.lock().unwrap().len()),
+            (StatusCode::BAD_REQUEST, 0),
         );
     }
 

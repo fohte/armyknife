@@ -7,10 +7,14 @@ use super::session_context::resolve_prompt;
 use super::tmux::{TmuxWindowSpec, setup_tmux_window};
 use super::tmux_launch_inputs;
 use super::worktree::{
-    BranchRollback, WorktreeAddMode, add_worktree_for_branch, git_worktree_add, repo_branch_exists,
-    rollback_worktree,
+    BranchRollback, WorktreeAddMode, add_worktree_for_branch, fast_forward_worktree_to_origin,
+    git_worktree_add, repo_branch_exists, rollback_worktree,
 };
-use super::worktree_reuse_guard::ensure_worktree_is_free;
+use super::worktree_reuse::{
+    PreparedWorktreeAction, prepare_worktree_action, select_explicit_branch_action,
+    select_worktree_action,
+};
+use super::worktree_reuse_guard::{ensure_worktree_is_free, inspect_worktree_usage};
 use crate::commands::agent::error::CcError;
 use crate::commands::agent::store;
 use crate::commands::agent::worktree_usage::tmux_pane_liveness;
@@ -23,7 +27,7 @@ use crate::infra::git::{
 use crate::shared::config::{Config, ResolvedLaunchOptions};
 use crate::shared::env_var::EnvVars;
 use crate::shared::hooks;
-use crate::shared::worktree::{LinkedWorktree, branch_to_worktree_name, list_linked_worktrees};
+use crate::shared::worktree::{branch_to_worktree_name, list_linked_worktrees};
 
 enum WorktreeHookMode<'a> {
     Skipped,
@@ -85,49 +89,6 @@ fn run_worktree_hooks(
     Ok(())
 }
 
-enum WorktreeAction {
-    Force,
-    Reuse(LinkedWorktree),
-    ExistingBranch(String),
-    NewBranch(String),
-}
-
-fn select_worktree_action(
-    name: &str,
-    branch_prefix: &str,
-    force: bool,
-    mut branch_exists: impl FnMut(&str) -> bool,
-    list_linked_worktrees: impl FnOnce() -> Result<Vec<LinkedWorktree>>,
-) -> Result<WorktreeAction> {
-    if force {
-        return Ok(WorktreeAction::Force);
-    }
-
-    let exact_branch_exists = branch_exists(name);
-    let name_no_prefix = name.strip_prefix(branch_prefix).unwrap_or(name);
-    let prefixed_branch = format!("{branch_prefix}{name_no_prefix}");
-    let prefixed_branch_exists = !exact_branch_exists && branch_exists(&prefixed_branch);
-    let branch = if exact_branch_exists {
-        Some(name.to_string())
-    } else if prefixed_branch_exists {
-        Some(prefixed_branch.clone())
-    } else {
-        None
-    };
-
-    if let Some(branch) = branch {
-        if let Some(worktree) = list_linked_worktrees()?
-            .into_iter()
-            .find(|worktree| worktree.branch == branch)
-        {
-            return Ok(WorktreeAction::Reuse(worktree));
-        }
-        return Ok(WorktreeAction::ExistingBranch(branch));
-    }
-
-    Ok(WorktreeAction::NewBranch(prefixed_branch))
-}
-
 fn worktree_hook_mode(skip_hooks: bool, reused: bool, worktree_dir: &Path) -> WorktreeHookMode<'_> {
     if skip_hooks {
         WorktreeHookMode::Skipped
@@ -168,18 +129,54 @@ pub(super) fn run_worktree_creation(
     // The hook may update shared Git config, so keep the lock through the hook and rollback.
     let creation_lock = WorktreeCreationLock::acquire(&repo)?;
 
-    let action = select_worktree_action(
-        name,
-        branch_prefix,
-        args.force,
-        |branch| repo_branch_exists(&repo, branch),
-        || list_linked_worktrees(&repo),
+    let action = if args.watch_web_explicit_branch {
+        select_explicit_branch_action(
+            name,
+            |branch| repo_branch_exists(&repo, branch),
+            || list_linked_worktrees(&repo),
+        )?
+    } else {
+        select_worktree_action(
+            name,
+            branch_prefix,
+            args.force,
+            |branch| repo_branch_exists(&repo, branch),
+            || list_linked_worktrees(&repo),
+        )?
+    };
+    let action = prepare_worktree_action(
+        action,
+        args.watch_web_explicit_branch,
+        worktree_git_dir,
+        |worktree_path, git_dir| {
+            inspect_worktree_usage(
+                worktree_path,
+                git_dir,
+                store::list_sessions,
+                tmux_pane_liveness(),
+                || {
+                    format!(
+                        "Failed to inspect agent sessions for worktree '{}'",
+                        worktree_path.display()
+                    )
+                },
+            )
+        },
+        |worktree_path, git_dir| {
+            ensure_worktree_is_free(
+                worktree_path,
+                git_dir,
+                store::list_sessions,
+                tmux_pane_liveness(),
+            )
+        },
     )?;
-    let reused_worktree = matches!(&action, WorktreeAction::Reuse(_));
+    let reused_worktree = matches!(&action, PreparedWorktreeAction::Reuse(_));
     let mut selected_worktree_dir = worktree_dir.clone();
     let mut selected_worktree_name = worktree_name.clone();
+    let mut fast_forward_enabled = args.watch_web_explicit_branch;
     let (actual_branch, actual_base, branch_rollback) = match action {
-        WorktreeAction::Force => {
+        PreparedWorktreeAction::Force => {
             std::fs::create_dir_all(&worktrees_dir)
                 .context("Failed to create worktrees directory")?;
             let main_branch = get_main_branch_for_repo(&repo)?;
@@ -214,22 +211,17 @@ pub(super) fn run_worktree_creation(
 
             (branch, Some(base_branch), branch_rollback)
         }
-        WorktreeAction::Reuse(linked_worktree) => {
-            ensure_worktree_is_free(
-                &linked_worktree.path,
-                &worktree_git_dir(&linked_worktree.path)?,
-                store::list_sessions,
-                tmux_pane_liveness(),
-            )?;
-            selected_worktree_dir = linked_worktree.path;
-            selected_worktree_name = linked_worktree.name;
+        PreparedWorktreeAction::Reuse(prepared) => {
+            fast_forward_enabled = prepared.fast_forward_enabled;
+            selected_worktree_dir = prepared.worktree.path.clone();
+            selected_worktree_name = prepared.worktree.name;
             (
-                linked_worktree.branch,
+                prepared.worktree.branch,
                 prompt_base_for_existing_branch(&repo, prompt)?,
                 BranchRollback::Keep,
             )
         }
-        WorktreeAction::ExistingBranch(branch) => {
+        PreparedWorktreeAction::ExistingBranch(branch) => {
             std::fs::create_dir_all(&worktrees_dir)
                 .context("Failed to create worktrees directory")?;
             add_worktree_for_branch(&repo, &worktree_dir, &branch)?;
@@ -239,7 +231,7 @@ pub(super) fn run_worktree_creation(
                 BranchRollback::Keep,
             )
         }
-        WorktreeAction::NewBranch(branch) => {
+        PreparedWorktreeAction::NewBranch(branch) => {
             std::fs::create_dir_all(&worktrees_dir)
                 .context("Failed to create worktrees directory")?;
             let main_branch = get_main_branch_for_repo(&repo)?;
@@ -258,6 +250,19 @@ pub(super) fn run_worktree_creation(
             (branch, Some(base_branch), BranchRollback::Delete)
         }
     };
+
+    if fast_forward_enabled
+        && let Err(error) =
+            fast_forward_worktree_to_origin(&repo, &selected_worktree_dir, &actual_branch)
+    {
+        tracing::warn!(
+            event = "agent.new.worktree_fast_forward_failed",
+            branch = %actual_branch,
+            worktree = %selected_worktree_dir.display(),
+            error = %format!("{error:#}"),
+            "failed to fast-forward worktree branch to origin"
+        );
+    }
 
     let final_prompt = if prompt.is_some() {
         let delegator_cwd = std::env::current_dir()
@@ -382,8 +387,10 @@ fn worktree_window_spec(context: WorktreeWindowContext<'_>) -> TmuxWindowSpec<'_
 
 #[cfg(test)]
 mod tests {
+    use super::super::worktree_reuse::WorktreeAction;
     use super::*;
     use crate::commands::agent::types::{Engine, ReasoningEffort};
+    use crate::shared::worktree::LinkedWorktree;
     use indoc::indoc;
     use rstest::{fixture, rstest};
     use std::cell::RefCell;
@@ -513,61 +520,6 @@ mod tests {
                 "widget-worktree".to_string(),
             ),
         );
-    }
-
-    #[rstest]
-    fn does_not_reuse_the_main_worktree_checkout(
-        linked_worktree: (tempfile::TempDir, LinkedWorktree),
-    ) {
-        let (_worktree_dir, mut linked_worktree) = linked_worktree;
-        linked_worktree.branch = "team-trunk".to_string();
-        let action = select_worktree_action(
-            "trunk",
-            "team-",
-            false,
-            |branch| branch == "trunk" || branch == "team-trunk",
-            || Ok(vec![linked_worktree.clone()]),
-        )
-        .unwrap();
-
-        let selected_branch = match action {
-            WorktreeAction::ExistingBranch(branch) => Some(branch),
-            _ => None,
-        };
-        assert_eq!(selected_branch, Some("trunk".to_string()));
-    }
-
-    #[rstest]
-    fn force_selects_creation_even_when_branch_has_a_linked_worktree(
-        linked_worktree: (tempfile::TempDir, LinkedWorktree),
-    ) {
-        let (_worktree_dir, linked_worktree) = linked_worktree;
-        let action = select_worktree_action(
-            "widget",
-            "team-",
-            true,
-            |_| true,
-            || Ok(vec![linked_worktree.clone()]),
-        )
-        .unwrap();
-
-        let forced = match action {
-            WorktreeAction::Force => Some(()),
-            _ => None,
-        };
-        assert_eq!(forced, Some(()));
-    }
-
-    #[rstest]
-    fn selects_a_new_prefixed_branch_when_no_candidate_exists() {
-        let action =
-            select_worktree_action("widget", "team-", false, |_| false, || Ok(vec![])).unwrap();
-
-        let new_branch = match action {
-            WorktreeAction::NewBranch(branch) => Some(branch),
-            _ => None,
-        };
-        assert_eq!(new_branch, Some("team-widget".to_string()));
     }
 
     #[rstest]

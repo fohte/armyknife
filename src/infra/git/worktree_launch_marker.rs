@@ -22,7 +22,23 @@ const GRACE_PERIOD: Duration = Duration::from_secs(60);
 /// Administrative directory (`<common-dir>/worktrees/<name>`) of the linked
 /// worktree at `worktree_path`.
 pub(crate) fn worktree_git_dir(worktree_path: &Path) -> Result<PathBuf> {
-    run_git(worktree_path, ["rev-parse", "--absolute-git-dir"]).map(PathBuf::from)
+    let git_entry = worktree_path.join(".git");
+    let git_entry_metadata = std::fs::metadata(&git_entry).with_context(|| {
+        format!(
+            "Failed to inspect linked worktree metadata at '{}'",
+            git_entry.display()
+        )
+    })?;
+    if !git_entry_metadata.is_file() {
+        bail!(
+            "Expected linked worktree metadata file at '{}'",
+            git_entry.display()
+        );
+    }
+
+    let git_dir = run_git(worktree_path, ["rev-parse", "--absolute-git-dir"])
+        .context("Failed to resolve linked worktree Git directory")?;
+    Ok(PathBuf::from(git_dir))
 }
 
 /// Locked while a launch runs. Dropping it without [`Self::finish`] removes the
@@ -97,6 +113,51 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[derive(Clone, Copy)]
+    enum InvalidWorktree {
+        MissingDirectory,
+        MissingMetadata,
+        MetadataIsDirectory,
+    }
+
+    #[rstest]
+    #[case::missing_directory(
+        InvalidWorktree::MissingDirectory,
+        "Failed to inspect linked worktree metadata at '<worktree>/.git'"
+    )]
+    #[case::missing_metadata(
+        InvalidWorktree::MissingMetadata,
+        "Failed to inspect linked worktree metadata at '<worktree>/.git'"
+    )]
+    #[case::metadata_is_directory(
+        InvalidWorktree::MetadataIsDirectory,
+        "Expected linked worktree metadata file at '<worktree>/.git'"
+    )]
+    fn refuses_unusable_worktrees_before_running_git(
+        #[case] invalid_worktree: InvalidWorktree,
+        #[case] expected_error: &str,
+    ) {
+        let parent = tempfile::tempdir().unwrap();
+        let worktree_path = match invalid_worktree {
+            InvalidWorktree::MissingDirectory => parent.path().join("missing-worktree"),
+            InvalidWorktree::MissingMetadata | InvalidWorktree::MetadataIsDirectory => {
+                let path = parent.path().join("worktree");
+                std::fs::create_dir(&path).unwrap();
+                if matches!(invalid_worktree, InvalidWorktree::MetadataIsDirectory) {
+                    std::fs::create_dir(path.join(".git")).unwrap();
+                }
+                path
+            }
+        };
+
+        let result = worktree_git_dir(&worktree_path)
+            .err()
+            .map(|error| error.to_string())
+            .map(|error| error.replace(worktree_path.to_string_lossy().as_ref(), "<worktree>"));
+
+        assert_eq!(result, Some(expected_error.to_string()));
+    }
 
     enum Launch {
         Absent,

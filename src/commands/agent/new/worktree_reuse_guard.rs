@@ -17,24 +17,47 @@ pub(super) fn ensure_worktree_is_free(
     list_sessions: impl FnOnce() -> Result<Vec<Session>>,
     is_pane_alive: impl FnMut(&TmuxInfo) -> Option<bool>,
 ) -> Result<()> {
-    let sessions = list_sessions().with_context(|| {
+    match inspect_worktree_usage(worktree_path, git_dir, list_sessions, is_pane_alive, || {
         format!(
             "Failed to list agent sessions, so worktree '{}' is not reused",
             worktree_path.display()
         )
-    })?;
-    let session_ids = worktree_user_ids(&sessions, worktree_path, is_pane_alive);
-    if !session_ids.is_empty() {
-        return Err(CcError::WorktreeInUse {
+    })? {
+        WorktreeUsage::Free => Ok(()),
+        WorktreeUsage::InUse(session_ids) => Err(CcError::WorktreeInUse {
             path: worktree_path.to_path_buf(),
             session_ids,
         }
-        .into());
+        .into()),
+        WorktreeUsage::LaunchInProgress => {
+            Err(CcError::WorktreeLaunchInProgress(worktree_path.to_path_buf()).into())
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WorktreeUsage {
+    Free,
+    InUse(Vec<String>),
+    LaunchInProgress,
+}
+
+pub(super) fn inspect_worktree_usage(
+    worktree_path: &Path,
+    git_dir: &Path,
+    list_sessions: impl FnOnce() -> Result<Vec<Session>>,
+    is_pane_alive: impl FnMut(&TmuxInfo) -> Option<bool>,
+    session_list_error: impl FnOnce() -> String,
+) -> Result<WorktreeUsage> {
+    let sessions = list_sessions().with_context(session_list_error)?;
+    let session_ids = worktree_user_ids(&sessions, worktree_path, is_pane_alive);
+    if !session_ids.is_empty() {
+        return Ok(WorktreeUsage::InUse(session_ids));
     }
     if has_recent_launch(git_dir)? {
-        return Err(CcError::WorktreeLaunchInProgress(worktree_path.to_path_buf()).into());
+        return Ok(WorktreeUsage::LaunchInProgress);
     }
-    Ok(())
+    Ok(WorktreeUsage::Free)
 }
 
 #[cfg(test)]
@@ -124,6 +147,23 @@ mod tests {
     }
 
     #[rstest]
+    fn reports_a_worktree_in_use_for_an_active_session(worktree: Worktree) {
+        let actual = inspect_worktree_usage(
+            worktree.path.path(),
+            worktree.git_dir.path(),
+            || Ok(vec![session("fixture-session", worktree.path.path())]),
+            |_| Some(true),
+            || "Failed to inspect fixture session state".to_string(),
+        )
+        .ok();
+
+        assert_eq!(
+            actual,
+            Some(WorktreeUsage::InUse(vec!["fixture-session".to_string()])),
+        );
+    }
+
+    #[rstest]
     #[case::still_running(false)]
     #[case::just_finished(true)]
     fn refuses_a_worktree_with_a_recent_launch_and_no_session_record(
@@ -148,6 +188,23 @@ mod tests {
                 worktree.path.path().display()
             )),
         );
+    }
+
+    #[rstest]
+    fn reports_a_recent_launch_without_blocking_an_explicit_reuse(worktree: Worktree) {
+        let marker = WorktreeLaunchMarker::place(worktree.git_dir.path()).unwrap();
+
+        let actual = inspect_worktree_usage(
+            worktree.path.path(),
+            worktree.git_dir.path(),
+            || Ok(Vec::new()),
+            |_| Some(true),
+            || "Failed to inspect fixture session state".to_string(),
+        )
+        .ok();
+        drop(marker);
+
+        assert_eq!(actual, Some(WorktreeUsage::LaunchInProgress));
     }
 
     #[rstest]

@@ -88,6 +88,43 @@ pub(super) fn add_worktree_for_branch(
     }
 }
 
+pub(super) fn fast_forward_worktree_to_origin(
+    repo: &GitRepo,
+    worktree_dir: &Path,
+    branch: &str,
+) -> Result<()> {
+    fast_forward_worktree_to_origin_with(
+        worktree_dir,
+        branch,
+        |remote_branch| repo.remote_branch_exists(remote_branch),
+        |worktree_dir, args| run_git(worktree_dir, args).map(|_| ()),
+    )
+}
+
+fn fast_forward_worktree_to_origin_with(
+    worktree_dir: &Path,
+    branch: &str,
+    remote_branch_exists: impl FnOnce(&str) -> bool,
+    run: impl FnOnce(&Path, [&str; 5]) -> Result<()>,
+) -> Result<()> {
+    let remote_branch = format!("origin/{branch}");
+    if !remote_branch_exists(&remote_branch) {
+        return Ok(());
+    }
+
+    run(
+        worktree_dir,
+        [
+            "merge",
+            "--ff-only",
+            "--no-overwrite-ignore",
+            "--no-autostash",
+            &remote_branch,
+        ],
+    )
+    .with_context(|| format!("Failed to fast-forward branch '{branch}' to origin"))
+}
+
 /// How to roll back the branch associated with a worktree after a
 /// worktree creation hook failure.
 pub(super) enum BranchRollback {
@@ -169,6 +206,7 @@ mod tests {
     use super::*;
     use crate::shared::testing::TestRepo;
     use rstest::{fixture, rstest};
+    use std::cell::RefCell;
     use std::path::PathBuf;
     use std::process::Command;
 
@@ -327,6 +365,91 @@ mod tests {
         add_worktree_for_branch(&repo, &worktree_dir, "remote-branch").unwrap();
         assert!(worktree_dir.exists());
         assert!(repo.local_branch_exists("remote-branch"));
+    }
+
+    #[test]
+    fn fast_forward_worktree_to_origin_uses_ff_only_for_an_existing_remote_branch() {
+        let worktree_dir = PathBuf::from("/fixture/worktree");
+        let remote_branch = RefCell::new(None);
+        let invocation = RefCell::new(None);
+
+        let result = fast_forward_worktree_to_origin_with(
+            &worktree_dir,
+            "fixture-topic",
+            |branch| {
+                remote_branch.replace(Some(branch.to_string()));
+                true
+            },
+            |worktree, args| {
+                invocation.replace(Some((
+                    worktree.to_path_buf(),
+                    args.map(|arg| arg.to_string()),
+                )));
+                Ok(())
+            },
+        );
+
+        assert_eq!(
+            (
+                result.is_ok(),
+                remote_branch.into_inner(),
+                invocation.into_inner(),
+            ),
+            (
+                true,
+                Some("origin/fixture-topic".to_string()),
+                Some((
+                    worktree_dir,
+                    [
+                        "merge".to_string(),
+                        "--ff-only".to_string(),
+                        "--no-overwrite-ignore".to_string(),
+                        "--no-autostash".to_string(),
+                        "origin/fixture-topic".to_string(),
+                    ],
+                )),
+            ),
+        );
+    }
+
+    #[test]
+    fn fast_forward_worktree_to_origin_skips_a_missing_remote_branch() {
+        let worktree_dir = PathBuf::from("/fixture/worktree");
+        let invocation = RefCell::new(None);
+
+        let result = fast_forward_worktree_to_origin_with(
+            &worktree_dir,
+            "fixture-topic",
+            |_| false,
+            |worktree, args| {
+                invocation.replace(Some((
+                    worktree.to_path_buf(),
+                    args.map(|arg| arg.to_string()),
+                )));
+                Ok(())
+            },
+        );
+
+        assert_eq!((result.is_ok(), invocation.into_inner()), (true, None));
+    }
+
+    #[test]
+    fn fast_forward_worktree_to_origin_returns_merge_failures_for_warning_handling() {
+        let worktree_dir = PathBuf::from("/fixture/worktree");
+
+        let error = fast_forward_worktree_to_origin_with(
+            &worktree_dir,
+            "fixture-topic",
+            |_| true,
+            |_, _| anyhow::bail!("merge refused"),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert_eq!(
+            error,
+            "Failed to fast-forward branch 'fixture-topic' to origin",
+        );
     }
 
     struct RollbackEnv {

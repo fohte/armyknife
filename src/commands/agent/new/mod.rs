@@ -21,6 +21,7 @@ mod session_start_hook;
 mod tmux;
 mod worktree;
 mod worktree_creation;
+mod worktree_reuse;
 mod worktree_reuse_guard;
 
 use child_launch_guard::ensure_caller_may_launch_children;
@@ -140,6 +141,10 @@ pub struct NewArgs {
     /// Keeps prompt recovery independent of files removed after a failed watch-web launch.
     #[arg(skip)]
     pub(crate) watch_web_prompt_cache: Option<Option<String>>,
+
+    /// Makes watch-web use an exact branch and skip origin refresh when a reused worktree is busy or unknown.
+    #[arg(skip)]
+    pub(crate) watch_web_explicit_branch: bool,
 
     #[command(flatten)]
     pub common: CommonNewArgs,
