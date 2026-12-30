@@ -166,7 +166,7 @@ mod tests {
         }
     }
 
-    struct JsonResponseBackend(&'static str);
+    struct JsonResponseBackend(String);
 
     impl Backend for JsonResponseBackend {
         fn generate(
@@ -487,7 +487,7 @@ mod tests {
             previous_label: Some("Prior title".to_string()),
             check_transcript_title: false,
         };
-        let backend = JsonResponseBackend(response);
+        let backend = JsonResponseBackend(response.to_string());
 
         let result =
             temp_env::with_vars([("XDG_CACHE_HOME", Some(root.cache_home.as_str()))], || {
@@ -540,6 +540,52 @@ mod tests {
     }
 
     #[rstest]
+    #[case::maximum_length(
+        "x".repeat(40),
+        (true, Some("x".repeat(40)))
+    )]
+    #[case::over_maximum_length(
+        "x".repeat(41),
+        (false, Some("Prior title".to_string()))
+    )]
+    #[case::multiline(
+        indoc! {"
+            Example
+            Title"}.to_string(),
+        (false, Some("Prior title".to_string()))
+    )]
+    #[case::empty(String::new(), (false, Some("Prior title".to_string())))]
+    #[case::whitespace_only(" ".to_string(), (false, Some("Prior title".to_string())))]
+    #[case::leading_whitespace(" Example title".to_string(), (false, Some("Prior title".to_string())))]
+    fn title_pattern_enforces_length_and_line_boundaries(
+        #[case] value: String,
+        #[case] expected: (bool, Option<String>),
+    ) {
+        let root = temp_cache_root();
+        let session = create_test_session("s1", Some("Prior title"));
+        store::save_session_to(&root.sessions_dir, &session).expect("save should succeed");
+
+        let tmp = TempDir::new().expect("tempdir");
+        let args = GenerateTitleDetachedArgs {
+            session_id: "s1".to_string(),
+            prompt_file: prompt_file(tmp.path()),
+            previous_label: Some("Prior title".to_string()),
+            check_transcript_title: false,
+        };
+        let backend = JsonResponseBackend(serde_json::json!({ "title": value }).to_string());
+
+        let result =
+            temp_env::with_vars([("XDG_CACHE_HOME", Some(root.cache_home.as_str()))], || {
+                generate_and_apply(&args, &backend)
+            });
+
+        let reloaded = store::load_session_from(&root.sessions_dir, "s1")
+            .expect("load should succeed")
+            .expect("session exists");
+        assert_eq!((result.is_ok(), reloaded.label), expected);
+    }
+
+    #[rstest]
     fn valid_json_response_saves_only_the_title_field() {
         let root = temp_cache_root();
         let session = create_test_session("s1", None);
@@ -552,7 +598,7 @@ mod tests {
             previous_label: None,
             check_transcript_title: false,
         };
-        let backend = JsonResponseBackend(r#"{"title":"Example title"}"#);
+        let backend = JsonResponseBackend(r#"{"title":"Example title"}"#.to_string());
 
         let result =
             temp_env::with_vars([("XDG_CACHE_HOME", Some(root.cache_home.as_str()))], || {

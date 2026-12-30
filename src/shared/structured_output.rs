@@ -63,7 +63,6 @@ fn validate_field(value: &Value, field_name: &str, pattern: &str) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use indoc::indoc;
     use rstest::rstest;
 
     #[test]
@@ -117,27 +116,6 @@ mod tests {
         assert_eq!(
             parse_json_field(response.as_bytes(), field_name, pattern).ok(),
             expected.map(str::to_string),
-        );
-    }
-
-    #[rstest]
-    #[case::maximum_length("x".repeat(40), true)]
-    #[case::over_maximum_length("x".repeat(41), false)]
-    #[case::multiline(indoc! {"
-        Example
-        Title"}.to_string(), false)]
-    #[case::empty(String::new(), false)]
-    #[case::whitespace_only(" ".to_string(), false)]
-    #[case::leading_whitespace(" Example title".to_string(), false)]
-    fn title_pattern_enforces_length_and_line_boundaries(
-        #[case] value: String,
-        #[case] expected_valid: bool,
-    ) {
-        let response = json!({ "title": value }).to_string();
-
-        assert_eq!(
-            parse_json_field(response.as_bytes(), "title", r"^\S[^\r\n]{0,39}$").is_ok(),
-            expected_valid,
         );
     }
 
