@@ -67,11 +67,16 @@ async fn pull_requests(
         StatusCode::BAD_REQUEST
     })?;
 
+    let directory_label = directory.display().to_string();
     (state.lookup)(directory)
         .await
         .map(|pull_requests| Json(PullRequestsResponse { pull_requests }))
         .map_err(|error| {
-            tracing::warn!(%error, "failed to load pull requests");
+            tracing::warn!(
+                directory = %directory_label,
+                error = %format!("{error:#}"),
+                "failed to load pull requests"
+            );
             StatusCode::BAD_GATEWAY
         })
 }
@@ -83,18 +88,18 @@ fn repository_identity(directory: &std::path::Path) -> anyhow::Result<Option<(St
     let repo = repo.main_repo()?;
     match github_owner_and_repo(&repo) {
         Ok(identity) => Ok(Some(identity)),
-        Err(error)
-            if error.downcast_ref::<GitError>().is_some_and(|error| {
-                matches!(
-                    error,
-                    GitError::NoOriginRemote | GitError::InvalidGitHubUrl(_)
-                )
-            }) =>
-        {
-            Ok(None)
-        }
+        Err(error) if is_unsupported_origin(&error) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+fn is_unsupported_origin(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<GitError>().is_some_and(|error| {
+        matches!(
+            error,
+            GitError::NoOriginRemote | GitError::InvalidGitHubUrl(_)
+        )
+    })
 }
 
 #[cfg(test)]
@@ -103,11 +108,38 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
+    use rstest::rstest;
     use serde_json::{Value, json};
     use tempfile::TempDir;
     use tower::ServiceExt;
 
     use super::*;
+
+    #[derive(Clone, Copy)]
+    enum OriginFailure {
+        Missing,
+        NonGitHub,
+        GitCommand,
+    }
+
+    #[rstest]
+    #[case::missing_remote(OriginFailure::Missing, true)]
+    #[case::non_github_remote(OriginFailure::NonGitHub, true)]
+    #[case::git_command_failure(OriginFailure::GitCommand, false)]
+    fn classifies_only_missing_or_non_github_origins_as_empty(
+        #[case] failure: OriginFailure,
+        #[case] expected: bool,
+    ) {
+        let error: anyhow::Error = match failure {
+            OriginFailure::Missing => GitError::NoOriginRemote.into(),
+            OriginFailure::NonGitHub => GitError::InvalidGitHubUrl("fixture-url".to_owned()).into(),
+            OriginFailure::GitCommand => {
+                GitError::CommandFailed("fixture failure".to_owned()).into()
+            }
+        };
+
+        assert_eq!(is_unsupported_origin(&error), expected);
+    }
 
     #[derive(Default)]
     struct RecordedLookup {

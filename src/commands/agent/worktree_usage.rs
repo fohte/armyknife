@@ -11,19 +11,11 @@ use crate::infra::tmux;
 pub(super) fn worktree_user_ids<'a>(
     sessions: impl IntoIterator<Item = &'a Session>,
     worktree_root: &Path,
-    mut is_pane_alive: impl FnMut(&TmuxInfo) -> Option<bool>,
+    is_pane_alive: impl FnMut(&TmuxInfo) -> Option<bool>,
 ) -> Vec<String> {
-    sessions
-        .into_iter()
-        .filter(|session| {
-            path_is_within_worktree(&session.cwd, worktree_root)
-                && !session
-                    .tmux_info
-                    .as_ref()
-                    .is_some_and(|info| is_pane_alive(info) == Some(false))
-        })
-        .map(|session| session.session_id.clone())
-        .collect()
+    worktree_user_ids_by_root(sessions, &[worktree_root.to_path_buf()], is_pane_alive)
+        .remove(worktree_root)
+        .unwrap_or_default()
 }
 
 /// IDs of sessions using each linked worktree, canonicalizing session paths once.
@@ -34,20 +26,19 @@ pub(super) fn worktree_user_ids_by_root<'a>(
 ) -> HashMap<std::path::PathBuf, Vec<String>> {
     let roots = worktree_roots
         .iter()
-        .map(|root| canonicalize_or_keep(root))
+        .map(|root| (root.clone(), canonicalize_or_keep(root)))
         .collect::<Vec<_>>();
     let mut users = roots
         .iter()
-        .cloned()
-        .map(|root| (root, Vec::new()))
+        .map(|(root, _)| (root.clone(), Vec::new()))
         .collect::<HashMap<_, _>>();
 
     for session in sessions {
         let cwd = canonicalize_or_keep(&session.cwd);
         let matching_roots = roots
             .iter()
-            .filter(|root| cwd.starts_with(root.as_path()))
-            .cloned()
+            .filter(|(_, canonical_root)| cwd.starts_with(canonical_root))
+            .map(|(root, _)| root.clone())
             .collect::<Vec<_>>();
         if matching_roots.is_empty()
             || session
@@ -58,9 +49,10 @@ pub(super) fn worktree_user_ids_by_root<'a>(
             continue;
         }
         for root in matching_roots {
-            if let Some(ids) = users.get_mut(&root) {
-                ids.push(session.session_id.clone());
-            }
+            users
+                .entry(root)
+                .or_default()
+                .push(session.session_id.clone());
         }
     }
     users
@@ -111,40 +103,69 @@ mod tests {
         .unwrap()
     }
 
+    #[cfg(unix)]
     #[test]
     fn groups_live_sessions_by_worktree_with_the_reuse_guard_predicate() {
         let directory = tempfile::tempdir().unwrap();
         let outer = directory.path().join("outer");
         let inner = outer.join("inner");
         let outside = directory.path().join("outside");
+        let outer_alias = directory.path().join("outer-alias");
         std::fs::create_dir_all(&inner).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outer, &outer_alias).unwrap();
         let sessions = [
             session("session-live", &inner, Some("%1")),
             session("session-dead", &outer, Some("%2")),
+            session("session-unknown", &inner, Some("%4")),
+            session("session-no-tmux", &inner, None),
             session("session-outside", &outside, Some("%3")),
         ];
         let liveness_checks = Cell::new(0);
 
-        let users = worktree_user_ids_by_root(&sessions, &[outer.clone(), inner.clone()], |info| {
-            liveness_checks.set(liveness_checks.get() + 1);
-            Some(info.pane_id != "%2")
-        });
+        let users = worktree_user_ids_by_root(
+            &sessions,
+            &[outer.clone(), outer_alias.clone(), inner.clone()],
+            |info| {
+                liveness_checks.set(liveness_checks.get() + 1);
+                match info.pane_id.as_str() {
+                    "%2" => Some(false),
+                    "%4" => None,
+                    _ => Some(true),
+                }
+            },
+        );
 
         assert_eq!(
             (users, liveness_checks.get()),
             (
                 HashMap::from([
                     (
-                        outer.canonicalize().unwrap(),
-                        vec!["session-live".to_owned()]
+                        outer,
+                        vec![
+                            "session-live".to_owned(),
+                            "session-unknown".to_owned(),
+                            "session-no-tmux".to_owned(),
+                        ],
                     ),
                     (
-                        inner.canonicalize().unwrap(),
-                        vec!["session-live".to_owned()]
+                        outer_alias,
+                        vec![
+                            "session-live".to_owned(),
+                            "session-unknown".to_owned(),
+                            "session-no-tmux".to_owned(),
+                        ],
+                    ),
+                    (
+                        inner,
+                        vec![
+                            "session-live".to_owned(),
+                            "session-unknown".to_owned(),
+                            "session-no-tmux".to_owned(),
+                        ],
                     ),
                 ]),
-                2,
+                3,
             ),
         );
     }

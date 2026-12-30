@@ -15,8 +15,14 @@ pub struct OpenPullRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PullRequestRepository {
     pull_requests: PullRequestConnection,
+}
+
+#[derive(Debug, Deserialize)]
+struct PullRequestData {
+    repository: PullRequestRepository,
 }
 
 #[derive(Debug, Deserialize)]
@@ -32,13 +38,7 @@ struct PullRequestNode {
     head_ref_name: String,
     is_draft: bool,
     updated_at: DateTime<Utc>,
-    head_repository: Option<HeadRepository>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HeadRepository {
-    name_with_owner: String,
+    is_cross_repository: bool,
 }
 
 const LIST_OPEN_PULL_REQUESTS_QUERY: &str = r#"
@@ -51,9 +51,7 @@ query($owner: String!, $name: String!) {
         headRefName
         isDraft
         updatedAt
-        headRepository {
-          nameWithOwner
-        }
+        isCrossRepository
       }
     }
   }
@@ -67,23 +65,18 @@ impl GitHubClient {
         owner: &str,
         repo: &str,
     ) -> Result<Vec<OpenPullRequest>> {
-        let response: PullRequestRepository = self
+        let response: PullRequestData = self
             .graphql(
                 LIST_OPEN_PULL_REQUESTS_QUERY,
                 serde_json::json!({ "owner": owner, "name": repo }),
             )
             .await?;
-        let expected_repository = format!("{owner}/{repo}");
-        let mut pull_requests = response
+        let pull_requests = response
+            .repository
             .pull_requests
             .nodes
             .into_iter()
-            .filter(|pull_request| {
-                pull_request.head_repository.as_ref().is_some_and(|head| {
-                    head.name_with_owner
-                        .eq_ignore_ascii_case(&expected_repository)
-                })
-            })
+            .filter(|pull_request| !pull_request.is_cross_repository)
             .map(|pull_request| OpenPullRequest {
                 number: pull_request.number,
                 title: pull_request.title,
@@ -92,8 +85,6 @@ impl GitHubClient {
                 updated_at: pull_request.updated_at,
             })
             .collect::<Vec<_>>();
-        pull_requests.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-        pull_requests.truncate(100);
         Ok(pull_requests)
     }
 }
@@ -115,6 +106,8 @@ mod tests {
             .and(body_string_contains("pullRequests(first: 100"))
             .and(body_string_contains("states: [OPEN]"))
             .and(body_string_contains("field: UPDATED_AT"))
+            .and(body_string_contains("\"owner\":\"sample-owner\""))
+            .and(body_string_contains("\"name\":\"sample-repo\""))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "repository": {
@@ -126,7 +119,7 @@ mod tests {
                                     "headRefName": "topic-a",
                                     "isDraft": false,
                                     "updatedAt": "2026-01-02T03:04:05Z",
-                                    "headRepository": { "nameWithOwner": "sample-owner/sample-repo" }
+                                    "isCrossRepository": false
                                 },
                                 {
                                     "number": 13,
@@ -134,7 +127,7 @@ mod tests {
                                     "headRefName": "topic-b",
                                     "isDraft": true,
                                     "updatedAt": "2026-01-01T03:04:05Z",
-                                    "headRepository": { "nameWithOwner": "contributor/sample-repo" }
+                                    "isCrossRepository": true
                                 }
                             ]
                         }

@@ -16,7 +16,7 @@ use crate::commands::agent::store;
 use crate::commands::agent::watch_web::paths::normalize_directory;
 use crate::commands::agent::worktree_usage::{tmux_pane_liveness, worktree_user_ids_by_root};
 use crate::infra::git::open_repo_at_if_present;
-use crate::shared::worktree::list_linked_worktrees;
+use crate::shared::worktree::{LinkedWorktree, list_linked_worktrees};
 
 type BranchesFuture = Pin<Box<dyn Future<Output = anyhow::Result<Vec<Branch>>> + Send>>;
 type BranchesLookup = Arc<dyn Fn(PathBuf) -> BranchesFuture + Send + Sync>;
@@ -71,11 +71,16 @@ async fn branches(
             },
         )?;
 
+    let directory_label = directory.display().to_string();
     (state.lookup)(directory)
         .await
         .map(|branches| Json(BranchesResponse { branches }))
         .map_err(|error| {
-            tracing::warn!(%error, "failed to load branches");
+            tracing::warn!(
+                directory = %directory_label,
+                error = %format!("{error:#}"),
+                "failed to load branches"
+            );
             StatusCode::BAD_GATEWAY
         })
 }
@@ -104,24 +109,29 @@ fn load_branches(directory: &Path) -> anyhow::Result<Vec<Branch>> {
     let worktree_sessions =
         worktree_user_ids_by_root(&sessions, &worktree_roots, tmux_pane_liveness());
 
-    let worktree_users = linked_worktrees
-        .iter()
-        .map(|worktree| {
-            let root = worktree
-                .path
-                .canonicalize()
-                .unwrap_or_else(|_| worktree.path.clone());
-            (
-                worktree.branch.clone(),
-                worktree_sessions.get(&root).cloned().unwrap_or_default(),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
     Ok(finalize_branches(
         parse_branch_refs(&refs)?,
         &checked_out_branch,
-        &worktree_users,
+        &worktree_users_by_branch(&linked_worktrees, &worktree_sessions),
     ))
+}
+
+fn worktree_users_by_branch(
+    linked_worktrees: &[LinkedWorktree],
+    users_by_root: &std::collections::HashMap<PathBuf, Vec<String>>,
+) -> BTreeMap<String, Vec<String>> {
+    linked_worktrees
+        .iter()
+        .map(|worktree| {
+            (
+                worktree.branch.clone(),
+                users_by_root
+                    .get(&worktree.path)
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        })
+        .collect()
 }
 
 fn finalize_branches(
@@ -180,6 +190,7 @@ fn parse_branch_refs(refs: &str) -> anyhow::Result<BTreeMap<String, Branch>> {
 mod tests {
     use std::sync::Mutex;
 
+    use crate::shared::worktree::LinkedWorktree;
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
     use indoc::indoc;
@@ -303,6 +314,31 @@ mod tests {
                     session_ids: vec!["session-a".to_owned()],
                 },
             ],
+        );
+    }
+
+    #[test]
+    fn matches_sessions_to_branches_using_the_worktree_path_key() {
+        let root = PathBuf::from("/fixture/worktree/alias");
+        let linked_worktrees = vec![LinkedWorktree {
+            name: "alias".to_owned(),
+            path: root.clone(),
+            branch: "topic-a".to_owned(),
+            commit: "deadbee".to_owned(),
+        }];
+
+        assert_eq!(
+            worktree_users_by_branch(
+                &linked_worktrees,
+                &std::collections::HashMap::from([(
+                    root,
+                    vec!["session-a".to_owned(), "session-b".to_owned()],
+                )]),
+            ),
+            BTreeMap::from([(
+                "topic-a".to_owned(),
+                vec!["session-a".to_owned(), "session-b".to_owned()],
+            )]),
         );
     }
 

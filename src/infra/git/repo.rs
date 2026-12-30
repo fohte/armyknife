@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
-use super::cmd::{run_git, run_git_optional};
+use super::cmd::{check_output, git_at, run_git, run_git_optional};
 use super::error::{GitError, Result};
 use super::fetch_lock::{FETCH_TTL, fetch_with_coalescing};
 use super::github::get_owner_repo;
@@ -217,16 +217,44 @@ pub fn open_repo_at(path: &Path) -> Result<GitRepo> {
 
 /// Open the repository containing `path`, returning `None` when it is outside a repository.
 pub fn open_repo_at_if_present(path: &Path) -> Result<Option<GitRepo>> {
-    match run_git(path, ["rev-parse", "--show-toplevel"]) {
+    let mut command = git_at(path);
+    command
+        .args(["rev-parse", "--show-toplevel"])
+        .env("LC_ALL", "C");
+    let output = command.output().map_err(GitError::SpawnFailed)?;
+    match check_output(output) {
         Ok(_) => open_repo_at(path).map(Some),
-        Err(error)
-            if error
-                .downcast_ref::<GitError>()
-                .is_some_and(|error| matches!(error, GitError::CommandFailed(_))) =>
-        {
-            Ok(None)
-        }
+        Err(error) if is_not_repository_error(&error) => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+fn is_not_repository_error(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<GitError>().is_some_and(|error| {
+        matches!(error, GitError::CommandFailed(message) if message.contains("not a git repository"))
+    })
+}
+
+#[cfg(test)]
+mod repository_probe_tests {
+    use super::*;
+
+    #[test]
+    fn only_classifies_git_not_repository_errors_as_absent_repositories() {
+        assert_eq!(
+            [
+                is_not_repository_error(
+                    &GitError::CommandFailed("fatal: not a git repository".to_owned()).into()
+                ),
+                is_not_repository_error(
+                    &GitError::CommandFailed("fatal: detected dubious ownership".to_owned()).into()
+                ),
+                is_not_repository_error(
+                    &GitError::SpawnFailed(std::io::Error::other("git unavailable")).into()
+                ),
+            ],
+            [true, false, false],
+        );
     }
 }
 
