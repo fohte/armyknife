@@ -76,6 +76,7 @@ export function NewSessionStartFrom({
 }: NewSessionStartFromProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const isSelectingRef = useRef(false)
   const id = useId()
@@ -142,6 +143,10 @@ export function NewSessionStartFrom({
     branchesStatus !== 'loading'
   const selectedOptionIndex = options.findIndex((option) => {
     const selectedOption = optionValue(option)
+    if (value.kind === 'branch' && selectedOption.kind === 'pull-request')
+      return selectedOption.branch === value.branch
+    if (value.kind === 'pull-request' && selectedOption.kind === 'branch')
+      return selectedOption.branch === value.branch
     if (selectedOption.kind !== value.kind) return false
     if (selectedOption.kind === 'pull-request' && value.kind === 'pull-request')
       return selectedOption.number === value.number
@@ -153,9 +158,19 @@ export function NewSessionStartFrom({
     activeKey === null
       ? -1
       : options.findIndex((option) => optionKey(option) === activeKey)
+  const matchingPullRequestIndex =
+    activeKey === null || activeOptionIndex !== -1
+      ? -1
+      : options.findIndex(
+          (option) =>
+            option.kind === 'pull-request' &&
+            `branch-${option.pullRequest.branch}` === activeKey,
+        )
+  const resolvedActiveOptionIndex =
+    activeOptionIndex === -1 ? matchingPullRequestIndex : activeOptionIndex
   const selectedIndex =
-    activeKey !== null && activeOptionIndex !== -1
-      ? activeOptionIndex
+    resolvedActiveOptionIndex !== -1
+      ? resolvedActiveOptionIndex
       : selectedOptionIndex !== -1
         ? selectedOptionIndex
         : query.trim().length === 0
@@ -191,6 +206,11 @@ export function NewSessionStartFrom({
     })
     isSelectingRef.current = false
     onClose()
+  }
+
+  const closeList = () => {
+    flushSync(onClose)
+    buttonRef.current?.focus()
   }
 
   const renderOption = ({ option, index }: (typeof indexedOptions)[number]) => (
@@ -229,8 +249,7 @@ export function NewSessionStartFrom({
         }
         event.preventDefault()
         event.stopPropagation()
-        flushSync(onClose)
-        buttonRef.current?.focus()
+        closeList()
       }}
       ref={rootRef}
     >
@@ -252,6 +271,7 @@ export function NewSessionStartFrom({
               autoComplete="off"
               autoFocus
               disabled={disabled}
+              ref={searchInputRef}
               onChange={(event) => {
                 onQueryChange(event.currentTarget.value)
                 onActiveKeyChange(null)
@@ -329,12 +349,12 @@ export function NewSessionStartFrom({
                 !(event.target instanceof Element) ||
                 event.target.closest('button') === null
               )
-                onClose()
+                closeList()
             }}
             onMouseDown={(event) => {
               if (
                 event.target instanceof Element &&
-                event.target.closest('.new-session-start-from-option') !== null
+                event.target.closest('button') !== null
               )
                 event.preventDefault()
             }}
@@ -371,7 +391,13 @@ export function NewSessionStartFrom({
                 ) : pullRequestsStatus === 'failed' ? (
                   <div className="new-session-start-from-error">
                     <p role="alert">Could not load pull requests.</p>
-                    <button onClick={onRetryPullRequests} type="button">
+                    <button
+                      onClick={() => {
+                        onRetryPullRequests()
+                        searchInputRef.current?.focus()
+                      }}
+                      type="button"
+                    >
                       Retry
                     </button>
                   </div>

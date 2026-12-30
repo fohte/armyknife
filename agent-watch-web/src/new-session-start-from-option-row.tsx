@@ -79,25 +79,7 @@ export function StartFromOptionRow({
       tabIndex={-1}
       type="button"
     >
-      {option.kind === 'pull-request' ? (
-        <GitPullRequest
-          aria-hidden="true"
-          className={
-            option.pullRequest.isDraft
-              ? 'new-session-start-from-pr-icon is-draft'
-              : 'new-session-start-from-pr-icon'
-          }
-          size={15}
-        />
-      ) : option.kind === 'branch' ? (
-        <GitBranch
-          aria-hidden="true"
-          className="new-session-start-from-branch-icon"
-          size={15}
-        />
-      ) : (
-        startFromSelectionIcon(value)
-      )}
+      {startFromSelectionIcon(value)}
       <span className="new-session-start-from-option-copy">
         <span className="new-session-start-from-option-title">
           {optionLabel(option)}

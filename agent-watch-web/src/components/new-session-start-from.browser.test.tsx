@@ -52,6 +52,7 @@ const pullRequests: StartFromPullRequest[] = [
     updatedAt: '2026-05-06T11:30:00Z',
   },
 ]
+let pullRequestResponse = pullRequests
 const listedSession: Session = {
   id: 'session-example-one',
   category: 'in_progress',
@@ -116,6 +117,7 @@ function StartFromHarness({ isMobile }: { isMobile: boolean }) {
     activeKey: field.activeKey,
     isMobile,
     disabled: pending,
+    now: new Date('2026-05-06T12:00:00Z'),
     onOpen: field.open,
     onClose: field.close,
     onQueryChange: field.setQuery,
@@ -177,6 +179,30 @@ function option(title: string) {
   return row
 }
 
+function optionSnapshot(row: Element) {
+  const icon = row.querySelector('svg')
+  return {
+    icon:
+      icon?.classList.contains('new-session-start-from-pr-icon') === true
+        ? icon.classList.contains('is-draft')
+          ? 'draft-pull-request'
+          : 'pull-request'
+        : icon?.classList.contains('new-session-start-from-branch-icon') ===
+            true
+          ? 'branch'
+          : 'fixed',
+    title:
+      row.querySelector('.new-session-start-from-option-title')?.textContent ??
+      '',
+    subtitle:
+      row.querySelector('.new-session-start-from-option-subtitle')
+        ?.textContent ?? null,
+    updatedAt:
+      row.querySelector('.new-session-start-from-option-when')?.textContent ??
+      null,
+  }
+}
+
 function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -232,7 +258,7 @@ async function renderHarness(
         return Promise.resolve(
           failPullRequestRequest
             ? response({ error: 'Unavailable' }, 502)
-            : response({ pullRequests }),
+            : response({ pullRequests: pullRequestResponse }),
         )
       }
       if (url.pathname === '/api/model-options')
@@ -268,6 +294,7 @@ afterEach(() => {
   resolvePullRequestRequest = null
   failBranchRequest = false
   failPullRequestRequest = false
+  pullRequestResponse = pullRequests
   container.remove()
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   vi.unstubAllGlobals()
@@ -386,6 +413,71 @@ it('uses ArrowDown and Enter to start from the highlighted pull request', async 
   ])
 })
 
+it('moves through pull requests with the same branch', async () => {
+  pullRequestResponse = [
+    ...pullRequests,
+    {
+      number: 24,
+      title: 'Adapt the sample payload for another target',
+      url: 'https://github.com/example/repository/pull/24',
+      branch: 'feature/sample-payload',
+      isDraft: true,
+      updatedAt: '2026-05-06T11:45:00Z',
+    },
+  ]
+  await renderHarness()
+  await userEvent.click(
+    requireElement('[aria-label="Change what to start from"]'),
+  )
+  await vi.waitFor(() => {
+    if (!option('another target').isConnected)
+      throw new Error('The second pull request has not loaded')
+  })
+
+  await userEvent.keyboard('{ArrowDown}{ArrowDown}')
+
+  const secondPullRequestSelected =
+    option('another target').getAttribute('aria-selected')
+  await userEvent.keyboard('{ArrowDown}')
+  const followingBranchSelected = option(
+    'maintenance/sample-cleanup',
+  ).getAttribute('aria-selected')
+
+  const snapshot = () => ({
+    secondPullRequestSelected,
+    followingBranchSelected,
+  })
+  expect(snapshot()).toEqual({
+    secondPullRequestSelected: 'true',
+    followingBranchSelected: 'true',
+  })
+})
+
+it('starts from the first matching branch after filtering and pressing Enter', async () => {
+  await renderHarness()
+  await userEvent.click(
+    requireElement('[aria-label="Change what to start from"]'),
+  )
+  await vi.waitFor(() => {
+    if (container.querySelectorAll('.new-session-start-from-option').length < 4)
+      throw new Error('Start from options have not loaded')
+  })
+
+  await userEvent.type(requireInput('[role="combobox"]'), 'cleanup')
+  await userEvent.keyboard('{Enter}')
+  await userEvent.click(requireElement('[aria-label="Start session"]'))
+
+  expect(startRequests).toEqual([
+    {
+      directory: directory.path,
+      engine: 'claude',
+      worktree: true,
+      branch: 'maintenance/sample-cleanup',
+      initialMessage: '',
+    },
+  ])
+})
+
 it('lets one Escape close Start from and the next reach the panel', async () => {
   await renderHarness()
   await userEvent.click(
@@ -465,7 +557,7 @@ it('does not choose a fixed option while the selected pull request is loading', 
       container.querySelectorAll(
         '.new-session-start-from-option[aria-selected="true"]',
       ),
-      (row) => row.textContent.replaceAll(/\s+/g, ' ').trim(),
+      optionSnapshot,
     ),
     startRequests,
   })
@@ -473,7 +565,12 @@ it('does not choose a fixed option while the selected pull request is loading', 
     initialHighlight: null,
     remainedOpen: true,
     activeRows: [
-      'Review the sample payload #23 feature/sample-payload · 2 sessions',
+      {
+        icon: 'pull-request',
+        title: 'Review the sample payload',
+        subtitle: '#23 feature/sample-payload · 2 sessions',
+        updatedAt: '30m ago',
+      },
     ],
     startRequests: [],
   })
@@ -552,17 +649,82 @@ it('keeps the active branch highlighted when its pull request loads', async () =
 
   const matchingRows = Array.from(
     container.querySelectorAll('.new-session-start-from-option'),
-    (row) => row.textContent.replaceAll(/\s+/g, ' ').trim(),
-  ).filter((text) => text.includes('feature/sample-payload'))
+    optionSnapshot,
+  ).filter(
+    ({ subtitle }) => subtitle?.includes('feature/sample-payload') === true,
+  )
   const snapshot = () => ({
     matchingRows,
     active: option('Review the sample payload').getAttribute('aria-selected'),
   })
   expect(snapshot()).toEqual({
     matchingRows: [
-      'Review the sample payload #23 feature/sample-payload · 2 sessions',
+      {
+        icon: 'pull-request',
+        title: 'Review the sample payload',
+        subtitle: '#23 feature/sample-payload · 2 sessions',
+        updatedAt: '30m ago',
+      },
     ],
     active: 'true',
+  })
+})
+
+it('keeps the selected branch highlighted as its pull request loads', async () => {
+  holdPullRequestRequest = true
+  await renderHarness(false, {
+    kind: 'branch',
+    branch: 'feature/sample-payload',
+  })
+  await userEvent.click(
+    requireElement('[aria-label="Change what to start from"]'),
+  )
+  await vi.waitFor(() => {
+    if (
+      !option('feature/sample-payload').isConnected ||
+      resolvePullRequestRequest === null
+    )
+      throw new Error('The selected branch has not loaded')
+  })
+
+  const branchSelected = option('feature/sample-payload').getAttribute(
+    'aria-selected',
+  )
+  await act(async () => {
+    resolvePullRequestRequest?.(response({ pullRequests }))
+    await Promise.resolve()
+  })
+  await vi.waitFor(() => {
+    if (
+      option('Review the sample payload').getAttribute('aria-selected') !==
+      'true'
+    )
+      throw new Error('The matching pull request is not highlighted')
+  })
+
+  const snapshot = () => ({
+    branchSelected,
+    pullRequestSelected: option('Review the sample payload').getAttribute(
+      'aria-selected',
+    ),
+    matchingBranchRows: Array.from(
+      container.querySelectorAll('.new-session-start-from-option'),
+      optionSnapshot,
+    ).filter(
+      ({ subtitle }) => subtitle?.includes('feature/sample-payload') === true,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    branchSelected: 'true',
+    pullRequestSelected: 'true',
+    matchingBranchRows: [
+      {
+        icon: 'pull-request',
+        title: 'Review the sample payload',
+        subtitle: '#23 feature/sample-payload · 2 sessions',
+        updatedAt: '30m ago',
+      },
+    ],
   })
 })
 
@@ -614,8 +776,10 @@ it('shows all sharing sessions in the count but links only listed sessions', asy
   })
   const duplicateBranchRows = Array.from(
     container.querySelectorAll('.new-session-start-from-option'),
-    (row) => row.textContent.replaceAll(/\s+/g, ' ').trim(),
-  ).filter((text) => text.includes('feature/sample-payload'))
+    optionSnapshot,
+  ).filter(
+    ({ subtitle }) => subtitle?.includes('feature/sample-payload') === true,
+  )
   await userEvent.click(option('Review the sample payload'))
 
   const snapshot = () => ({
@@ -628,7 +792,12 @@ it('shows all sharing sessions in the count but links only listed sessions', asy
   })
   expect(snapshot()).toEqual({
     duplicateBranchRows: [
-      'Review the sample payload #23 feature/sample-payload · 2 sessions',
+      {
+        icon: 'pull-request',
+        title: 'Review the sample payload',
+        subtitle: '#23 feature/sample-payload · 2 sessions',
+        updatedAt: '30m ago',
+      },
     ],
     note: '2 sessions already use this worktree. The new session shares its files.',
     sharingSessions: ['Review the first sample'],
@@ -749,13 +918,20 @@ it('retries only pull requests', async () => {
     if (container.querySelectorAll('.new-session-start-from-option').length < 4)
       throw new Error('Retried pull requests have not loaded')
   })
-  if (
-    container.querySelector('[role="combobox"][aria-expanded="true"]') === null
-  )
-    throw new Error('Retry closed the list')
-  expect(requestCounts()).toEqual({
-    branchRequestCount: 1,
-    pullRequestRequestCount: 2,
+  const snapshot = () => ({
+    listOpen:
+      container.querySelector('[role="combobox"][aria-expanded="true"]') !==
+      null,
+    focusedLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+    requestCounts: requestCounts(),
+  })
+  expect(snapshot()).toEqual({
+    listOpen: true,
+    focusedLabel: 'Start from',
+    requestCounts: {
+      branchRequestCount: 1,
+      pullRequestRequestCount: 2,
+    },
   })
 })
 
@@ -778,8 +954,13 @@ it('closes the list when its heading is clicked', async () => {
     field:
       container.querySelector('[aria-label="Change what to start from"]') !==
       null,
+    focusedLabel: document.activeElement?.getAttribute('aria-label') ?? null,
   })
-  expect(snapshot()).toEqual({ inputOpen: false, field: true })
+  expect(snapshot()).toEqual({
+    inputOpen: false,
+    field: true,
+    focusedLabel: 'Change what to start from',
+  })
 })
 
 it('closes the list when a loading row is clicked', async () => {
@@ -802,9 +983,16 @@ it('closes the list when a loading row is clicked', async () => {
     await Promise.resolve()
   })
 
-  expect(
-    container.querySelector('[role="combobox"][aria-expanded="true"]'),
-  ).toBeNull()
+  const snapshot = () => ({
+    inputOpen:
+      container.querySelector('[role="combobox"][aria-expanded="true"]') !==
+      null,
+    focusedLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+  })
+  expect(snapshot()).toEqual({
+    inputOpen: false,
+    focusedLabel: 'Change what to start from',
+  })
 })
 
 it('closes the list when the pull request failure message is clicked', async () => {
@@ -820,9 +1008,16 @@ it('closes the list when the pull request failure message is clicked', async () 
 
   await userEvent.click(requireElement('[role="alert"]'))
 
-  expect(
-    container.querySelector('[role="combobox"][aria-expanded="true"]'),
-  ).toBeNull()
+  const snapshot = () => ({
+    inputOpen:
+      container.querySelector('[role="combobox"][aria-expanded="true"]') !==
+      null,
+    focusedLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+  })
+  expect(snapshot()).toEqual({
+    inputOpen: false,
+    focusedLabel: 'Change what to start from',
+  })
 })
 
 it('keeps rows out of the Tab order and leaves Retry reachable', async () => {
@@ -857,6 +1052,28 @@ it('keeps rows out of the Tab order and leaves Retry reachable', async () => {
     optionTabIndexes: [-1, -1, -1, -1],
     retryTabIndex: 0,
     retryFocused: true,
+  })
+
+  failPullRequestRequest = false
+  await userEvent.keyboard('{Enter}')
+  await vi.waitFor(() => {
+    if (container.querySelectorAll('.new-session-start-from-option').length < 4)
+      throw new Error('Retried pull requests have not loaded')
+  })
+  const snapshot = () => ({
+    listOpen:
+      container.querySelector('[role="combobox"][aria-expanded="true"]') !==
+      null,
+    focusedLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+    requestCounts: requestCounts(),
+  })
+  expect(snapshot()).toEqual({
+    listOpen: true,
+    focusedLabel: 'Start from',
+    requestCounts: {
+      branchRequestCount: 1,
+      pullRequestRequestCount: 2,
+    },
   })
 })
 

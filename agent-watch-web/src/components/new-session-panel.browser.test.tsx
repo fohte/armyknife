@@ -2664,3 +2664,23 @@ it.each([
 
   expect(keyHints()).toEqual(hints)
 })
+
+it('opens Start from with Space and switches to list hints', async () => {
+  await renderPanel({ initial: { selectedDirectory } })
+  const field = requireElement('[aria-label="Change what to start from"]')
+  act(() => {
+    field.focus()
+  })
+
+  expect(keyHints()).toEqual(['Space Open', 'Tab Next field', 'Esc Close'])
+  await userEvent.keyboard(' ')
+  await vi.waitFor(() => {
+    if (
+      container.querySelector('[role="combobox"][aria-expanded="true"]') ===
+      null
+    )
+      throw new Error('Space did not open Start from')
+  })
+
+  expect(keyHints()).toEqual(chooseHints)
+})

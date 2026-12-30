@@ -29,11 +29,6 @@ export const Setting: Story = {
   args: { mode: 'open' },
 }
 
-export const Checkbox: Story = {
-  name: 'The checkbox hints at Space to toggle it',
-  args: { mode: 'toggle' },
-}
-
 export const StartButton: Story = {
   name: 'The send button hints at Enter to start',
   args: { mode: 'start' },
