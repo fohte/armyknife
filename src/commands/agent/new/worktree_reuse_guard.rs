@@ -46,7 +46,7 @@ pub(super) fn inspect_worktree_usage(
     worktree_path: &Path,
     git_dir: &Path,
     list_sessions: impl FnOnce() -> Result<Vec<Session>>,
-    mut is_pane_alive: impl FnMut(&TmuxInfo) -> Option<bool>,
+    is_pane_alive: impl FnMut(&TmuxInfo) -> Option<bool>,
     session_list_error: impl FnOnce() -> String,
 ) -> Result<WorktreeUsage> {
     let sessions = list_sessions().with_context(session_list_error)?;
