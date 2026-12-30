@@ -64,15 +64,6 @@ impl ApiError {
         }
     }
 
-    pub(super) fn launch_operation(error: anyhow::Error) -> Self {
-        Self {
-            status: StatusCode::BAD_GATEWAY,
-            message: format!("{error:#}"),
-            code: None,
-            checks: None,
-        }
-    }
-
     pub(super) fn internal(error: impl std::fmt::Display) -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,

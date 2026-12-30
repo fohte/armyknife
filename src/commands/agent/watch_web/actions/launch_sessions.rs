@@ -238,7 +238,7 @@ async fn launch_session(
                 remove_initial_prompt_row(sessions_dir, &launch_session_id, prompt_id).await;
             }
             super::messages::remove_attachments(attachment_paths).await;
-            return Err(ApiError::launch_operation(error));
+            return Err(ApiError::operation(format!("{error:#}")));
         }
         Err(error) => {
             if let (Some(sessions_dir), Some(prompt_id)) = (&sessions_dir, queued_prompt_id) {
