@@ -101,7 +101,7 @@ mod tests {
     )]
     #[case::missing_field(r#"{"summary":"Example title"}"#, "title", r"^[^\r\n]{1,40}$", None)]
     #[case::non_string_field(r#"{"title":42}"#, "title", r"^[^\r\n]{1,40}$", None)]
-    #[case::invalid_pattern(
+    #[case::value_does_not_match_pattern(
         r#"{"branch_name":"demo/task"}"#,
         "branch_name",
         r"^[a-z0-9]+(-[a-z0-9]+){1,5}$",
@@ -116,6 +116,37 @@ mod tests {
         assert_eq!(
             parse_json_field(response.as_bytes(), field_name, pattern).ok(),
             expected.map(str::to_string),
+        );
+    }
+
+    #[test]
+    fn title_pattern_enforces_length_and_line_boundaries() {
+        let pattern = r"^[^\r\n]{1,40}$";
+        let max_length = "x".repeat(40);
+        let too_long = "x".repeat(41);
+        let multiline = "Example\nTitle".to_string();
+        let empty = String::new();
+        let whitespace_only = " ".to_string();
+        let padded = " Example title ".to_string();
+        let validate = |value| validate_field(&Value::String(value), "title", pattern).ok();
+
+        assert_eq!(
+            (
+                validate(max_length.clone()),
+                validate(too_long),
+                validate(multiline),
+                validate(empty),
+                validate(whitespace_only.clone()),
+                validate(padded.clone()),
+            ),
+            (
+                Some(max_length),
+                None,
+                None,
+                None,
+                Some(whitespace_only),
+                Some(padded),
+            ),
         );
     }
 
