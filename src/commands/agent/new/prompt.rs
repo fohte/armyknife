@@ -156,7 +156,12 @@ mod tests {
     }
 
     impl Backend for MockBackend {
-        fn generate(&self, _prompt: &str) -> NameBranchResult<String> {
+        fn generate(
+            &self,
+            _prompt: &str,
+            _field_name: &str,
+            _pattern: &str,
+        ) -> NameBranchResult<String> {
             Ok(self.response.clone())
         }
     }

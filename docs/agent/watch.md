@@ -38,7 +38,7 @@ For when the unread mark is cleared and how to configure tmux focus handling, se
 
 Press `e` on a session to edit its title. While editing, `Ctrl+g` asks the installed and authenticated `claude` CLI, or `opencode` as a fallback, to generate a title from the transcript's first user message and latest assistant message. Generation runs in the background and returns to the session list immediately; a generated title is ignored if the session was renamed again before it finished.
 
-An untitled Claude Code session whose first prompt came from a peer also gets a one-time generated title after its first stop. Existing manual or generated titles are kept.
+An untitled Claude Code session whose first prompt came from a peer also gets a one-time generated title after its first stop. Existing manual or generated titles are kept. If generation does not produce a valid title, the current title stays unchanged.
 
 Run `a agent title set <TITLE>` from a tracked Claude Code or Codex session to set a title from the command line. A blank title restores the automatic title. The TUI, CLI, and watch-web edit the same title, so the latest change wins.
 

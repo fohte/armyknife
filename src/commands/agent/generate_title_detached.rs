@@ -16,6 +16,9 @@ use clap::Args;
 use crate::commands::agent::{claude_sessions, store, window_status};
 use crate::commands::name_branch::{Backend, detect_backend};
 
+const TITLE_FIELD_NAME: &str = "title";
+const TITLE_PATTERN: &str = r"^[^\r\n]{1,40}$";
+
 /// Tracing target for events emitted by this subcommand.
 const EVENT_TARGET: &str = "armyknife::commands::agent::generate_title";
 
@@ -81,14 +84,16 @@ fn generate_and_apply(args: &GenerateTitleDetachedArgs, backend: &dyn Backend) -
         return Ok(());
     }
 
-    let title = backend.generate(&prompt).inspect_err(|e| {
-        tracing::warn!(
-            target: EVENT_TARGET,
-            event = "agent.generate_title.backend_err",
-            session_id = %args.session_id,
-            msg = format!("{e:#}"),
-        );
-    })?;
+    let title = backend
+        .generate(&prompt, TITLE_FIELD_NAME, TITLE_PATTERN)
+        .inspect_err(|e| {
+            tracing::warn!(
+                target: EVENT_TARGET,
+                event = "agent.generate_title.backend_err",
+                session_id = %args.session_id,
+                msg = format!("{e:#}"),
+            );
+        })?;
 
     // Claude writes the transcript outside the session database, so recheck after generation.
     if args.check_transcript_title && transcript_has_title(&args.session_id)? {
@@ -140,6 +145,8 @@ fn transcript_has_title(session_id: &str) -> Result<bool> {
 mod tests {
     use super::*;
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
+    use crate::shared::structured_output;
+    use indoc::indoc;
     use rstest::rstest;
     use std::path::{Path, PathBuf};
     use tempfile::TempDir;
@@ -149,15 +156,38 @@ mod tests {
     struct StubBackend(std::result::Result<String, String>);
 
     impl Backend for StubBackend {
-        fn generate(&self, _prompt: &str) -> anyhow::Result<String> {
+        fn generate(
+            &self,
+            _prompt: &str,
+            _field_name: &str,
+            _pattern: &str,
+        ) -> anyhow::Result<String> {
             self.0.clone().map_err(|e| anyhow::anyhow!(e))
+        }
+    }
+
+    struct JsonResponseBackend(&'static str);
+
+    impl Backend for JsonResponseBackend {
+        fn generate(
+            &self,
+            _prompt: &str,
+            field_name: &str,
+            pattern: &str,
+        ) -> anyhow::Result<String> {
+            structured_output::parse_json_field(self.0.as_bytes(), field_name, pattern)
         }
     }
 
     struct TranscriptTitleBackend(PathBuf);
 
     impl Backend for TranscriptTitleBackend {
-        fn generate(&self, _prompt: &str) -> anyhow::Result<String> {
+        fn generate(
+            &self,
+            _prompt: &str,
+            _field_name: &str,
+            _pattern: &str,
+        ) -> anyhow::Result<String> {
             fs::write(
                 &self.0,
                 r#"{"type":"custom-title","customTitle":"Human title"}"#,
@@ -421,6 +451,71 @@ mod tests {
             .expect("load should succeed")
             .expect("session exists");
         assert_eq!((result.is_err(), reloaded.label), (true, None));
+    }
+
+    #[rstest]
+    #[case::json_without_title(r#"{"summary":"Example title"}"#)]
+    #[case::prefixed_text("A title suggestion: Example title")]
+    #[case::code_block(indoc! {r#"
+        ```json
+        {"title":"Example title"}
+        ```"#})]
+    #[case::task_name_prefix("タスク名: 例示用タイトル")]
+    fn malformed_structured_response_leaves_label_untouched(#[case] response: &'static str) {
+        let root = temp_cache_root();
+        let session = create_test_session("s1", Some("Prior title"));
+        store::save_session_to(&root.sessions_dir, &session).expect("save should succeed");
+
+        let tmp = TempDir::new().expect("tempdir");
+        let args = GenerateTitleDetachedArgs {
+            session_id: "s1".to_string(),
+            prompt_file: prompt_file(tmp.path()),
+            previous_label: Some("Prior title".to_string()),
+            check_transcript_title: false,
+        };
+        let backend = JsonResponseBackend(response);
+
+        let result =
+            temp_env::with_vars([("XDG_CACHE_HOME", Some(root.cache_home.as_str()))], || {
+                generate_and_apply(&args, &backend)
+            });
+
+        let reloaded = store::load_session_from(&root.sessions_dir, "s1")
+            .expect("load should succeed")
+            .expect("session exists");
+        assert_eq!(
+            (result.is_err(), reloaded.label),
+            (true, Some("Prior title".to_string())),
+        );
+    }
+
+    #[rstest]
+    fn valid_json_response_saves_only_the_title_field() {
+        let root = temp_cache_root();
+        let session = create_test_session("s1", None);
+        store::save_session_to(&root.sessions_dir, &session).expect("save should succeed");
+
+        let tmp = TempDir::new().expect("tempdir");
+        let args = GenerateTitleDetachedArgs {
+            session_id: "s1".to_string(),
+            prompt_file: prompt_file(tmp.path()),
+            previous_label: None,
+            check_transcript_title: false,
+        };
+        let backend = JsonResponseBackend(r#"{"title":"Example title"}"#);
+
+        let result =
+            temp_env::with_vars([("XDG_CACHE_HOME", Some(root.cache_home.as_str()))], || {
+                generate_and_apply(&args, &backend)
+            });
+
+        let reloaded = store::load_session_from(&root.sessions_dir, "s1")
+            .expect("load should succeed")
+            .expect("session exists");
+        assert_eq!(
+            (result.is_ok(), reloaded.label),
+            (true, Some("Example title".to_string())),
+        );
     }
 
     #[rstest]
