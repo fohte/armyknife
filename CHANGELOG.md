@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1322](https://github.com/fohte/armyknife/compare/v0.1.1321...v0.1.1322) (2026-12-30)
+
+
+### Features
+
+* **agent/watch-web:** add branch and PR APIs ([#3420](https://github.com/fohte/armyknife/issues/3420)) ([79d334c](https://github.com/fohte/armyknife/commit/79d334cbc200e5eccc1aba876547274315bf5355))
+
 ## [0.1.1321](https://github.com/fohte/armyknife/compare/v0.1.1320...v0.1.1321) (2026-12-30)
 
 
