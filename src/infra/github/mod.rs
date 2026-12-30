@@ -12,6 +12,7 @@ mod merge_readiness;
 pub(crate) mod mock;
 pub(crate) mod post_attempt;
 mod pr;
+mod pr_base;
 mod pr_merge;
 mod pr_number;
 mod pr_stack;

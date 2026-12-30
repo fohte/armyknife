@@ -21,6 +21,7 @@ mod session_start_hook;
 mod tmux;
 mod worktree;
 mod worktree_creation;
+mod worktree_prompt;
 mod worktree_reuse;
 mod worktree_reuse_guard;
 
