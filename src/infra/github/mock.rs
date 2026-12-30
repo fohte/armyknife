@@ -243,6 +243,20 @@ fn mock_pull_request(
     })
 }
 
+fn mock_pull_request_with_base(
+    owner: &str,
+    repo: &str,
+    pr_number: u64,
+    title: &str,
+    body: &str,
+    head: &str,
+    base_branch: &str,
+) -> serde_json::Value {
+    let mut pull_request = mock_pull_request(owner, repo, pr_number, title, body, head);
+    pull_request["base"]["ref"] = json!(base_branch);
+    pull_request
+}
+
 /// Remote sub-issue definition for test setup.
 #[derive(Clone)]
 pub struct RemoteSubIssue<'a> {
@@ -949,6 +963,99 @@ impl<'a> MockRepoContext<'a> {
                     owner, repo, pr_number, title, body, head
                 )])),
             )
+            .mount(self.server)
+            .await;
+    }
+
+    /// Mock open PRs for a branch with their base branches in response order.
+    pub async fn list_open_pull_requests_with_bases(&self, head: &str, base_branches: &[&str]) {
+        let owner = self.owner;
+        let repo = self.repo;
+        let pull_requests = base_branches
+            .iter()
+            .map(|base_branch| {
+                mock_pull_request_with_base(
+                    owner,
+                    repo,
+                    1,
+                    "Example change",
+                    "Body",
+                    head,
+                    base_branch,
+                )
+            })
+            .collect::<Vec<_>>();
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/{owner}/{repo}/pulls")))
+            .and(query_param("head", format!("{owner}:{head}")))
+            .and(query_param("state", "open"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!(pull_requests)))
+            .mount(self.server)
+            .await;
+    }
+
+    /// Mock open PRs with their head repositories and base branches in response order.
+    pub async fn list_open_pull_requests_with_head_repositories_and_bases(
+        &self,
+        head: &str,
+        pull_requests: &[(&str, &str)],
+    ) {
+        let owner = self.owner;
+        let repo = self.repo;
+        let pull_requests = pull_requests
+            .iter()
+            .enumerate()
+            .map(|(index, (head_repository, base_branch))| {
+                let mut pull_request = mock_pull_request_with_base(
+                    owner,
+                    repo,
+                    index as u64 + 1,
+                    "Example change",
+                    "Body",
+                    head,
+                    base_branch,
+                );
+                pull_request["head"]["repo"]["full_name"] = json!(head_repository);
+                pull_request
+            })
+            .collect::<Vec<_>>();
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/{owner}/{repo}/pulls")))
+            .and(query_param("head", format!("{owner}:{head}")))
+            .and(query_param("state", "open"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!(pull_requests)))
+            .mount(self.server)
+            .await;
+    }
+
+    /// Mock a delayed open PR response for a branch.
+    pub async fn list_open_pull_requests_with_delay(&self, head: &str, delay: std::time::Duration) {
+        let owner = self.owner;
+        let repo = self.repo;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/{owner}/{repo}/pulls")))
+            .and(query_param("head", format!("{owner}:{head}")))
+            .and(query_param("state", "open"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(delay)
+                    .set_body_json(json!([])),
+            )
+            .mount(self.server)
+            .await;
+    }
+
+    /// Mock an open PR API error for a branch.
+    pub async fn list_open_pull_requests_error_for_branch(&self, head: &str, status: u16) {
+        let owner = self.owner;
+        let repo = self.repo;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/{owner}/{repo}/pulls")))
+            .and(query_param("head", format!("{owner}:{head}")))
+            .and(query_param("state", "open"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({
+                "message": "Example API failure"
+            })))
             .mount(self.server)
             .await;
     }
