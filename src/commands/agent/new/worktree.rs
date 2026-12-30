@@ -105,15 +105,24 @@ fn fast_forward_worktree_to_origin_with(
     worktree_dir: &Path,
     branch: &str,
     remote_branch_exists: impl FnOnce(&str) -> bool,
-    run: impl FnOnce(&Path, [&str; 3]) -> Result<()>,
+    run: impl FnOnce(&Path, [&str; 5]) -> Result<()>,
 ) -> Result<()> {
     let remote_branch = format!("origin/{branch}");
     if !remote_branch_exists(&remote_branch) {
         return Ok(());
     }
 
-    run(worktree_dir, ["merge", "--ff-only", &remote_branch])
-        .with_context(|| format!("Failed to fast-forward branch '{branch}' to origin"))
+    run(
+        worktree_dir,
+        [
+            "merge",
+            "--ff-only",
+            "--no-overwrite-ignore",
+            "--no-autostash",
+            &remote_branch,
+        ],
+    )
+    .with_context(|| format!("Failed to fast-forward branch '{branch}' to origin"))
 }
 
 /// How to roll back the branch associated with a worktree after a
@@ -394,6 +403,8 @@ mod tests {
                     [
                         "merge".to_string(),
                         "--ff-only".to_string(),
+                        "--no-overwrite-ignore".to_string(),
+                        "--no-autostash".to_string(),
                         "origin/fixture-topic".to_string(),
                     ],
                 )),
