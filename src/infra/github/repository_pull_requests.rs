@@ -10,6 +10,7 @@ pub struct OpenPullRequest {
     pub number: u64,
     pub title: String,
     pub branch: String,
+    pub url: String,
     pub is_draft: bool,
     pub updated_at: DateTime<Utc>,
 }
@@ -36,6 +37,7 @@ struct PullRequestNode {
     number: u64,
     title: String,
     head_ref_name: String,
+    url: String,
     is_draft: bool,
     updated_at: DateTime<Utc>,
     is_cross_repository: bool,
@@ -49,6 +51,7 @@ query($owner: String!, $name: String!) {
         number
         title
         headRefName
+        url
         isDraft
         updatedAt
         isCrossRepository
@@ -81,6 +84,7 @@ impl GitHubClient {
                 number: pull_request.number,
                 title: pull_request.title,
                 branch: pull_request.head_ref_name,
+                url: pull_request.url,
                 is_draft: pull_request.is_draft,
                 updated_at: pull_request.updated_at,
             })
@@ -92,7 +96,7 @@ impl GitHubClient {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::matchers::{body_partial_json, body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -105,18 +109,34 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("pullRequests(first: 100"))
             .and(body_string_contains("states: [OPEN]"))
-            .and(body_string_contains("field: UPDATED_AT"))
-            .and(body_string_contains("\"owner\":\"sample-owner\""))
-            .and(body_string_contains("\"name\":\"sample-repo\""))
+            .and(body_string_contains(
+                "orderBy: {field: UPDATED_AT, direction: DESC}",
+            ))
+            .and(body_partial_json(json!({
+                "variables": {
+                    "owner": "sample-owner",
+                    "name": "sample-repo",
+                },
+            })))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "repository": {
                         "pullRequests": {
                             "nodes": [
                                 {
+                                    "number": 14,
+                                    "title": "Recent sample change",
+                                    "headRefName": "topic-b",
+                                    "url": "https://github.com/sample-owner/sample-repo/pull/14",
+                                    "isDraft": true,
+                                    "updatedAt": "2026-01-03T03:04:05Z",
+                                    "isCrossRepository": false
+                                },
+                                {
                                     "number": 12,
                                     "title": "Sample change",
                                     "headRefName": "topic-a",
+                                    "url": "https://github.com/sample-owner/sample-repo/pull/12",
                                     "isDraft": false,
                                     "updatedAt": "2026-01-02T03:04:05Z",
                                     "isCrossRepository": false
@@ -125,6 +145,7 @@ mod tests {
                                     "number": 13,
                                     "title": "Sample fork change",
                                     "headRefName": "topic-b",
+                                    "url": "https://github.com/other-owner/sample-repo/pull/13",
                                     "isDraft": true,
                                     "updatedAt": "2026-01-01T03:04:05Z",
                                     "isCrossRepository": true
@@ -145,13 +166,24 @@ mod tests {
 
         assert_eq!(
             pull_requests,
-            vec![OpenPullRequest {
-                number: 12,
-                title: "Sample change".to_owned(),
-                branch: "topic-a".to_owned(),
-                is_draft: false,
-                updated_at: "2026-01-02T03:04:05Z".parse().unwrap(),
-            }],
+            vec![
+                OpenPullRequest {
+                    number: 14,
+                    title: "Recent sample change".to_owned(),
+                    branch: "topic-b".to_owned(),
+                    url: "https://github.com/sample-owner/sample-repo/pull/14".to_owned(),
+                    is_draft: true,
+                    updated_at: "2026-01-03T03:04:05Z".parse().unwrap(),
+                },
+                OpenPullRequest {
+                    number: 12,
+                    title: "Sample change".to_owned(),
+                    branch: "topic-a".to_owned(),
+                    url: "https://github.com/sample-owner/sample-repo/pull/12".to_owned(),
+                    is_draft: false,
+                    updated_at: "2026-01-02T03:04:05Z".parse().unwrap(),
+                },
+            ],
         );
     }
 
