@@ -8,11 +8,16 @@ import { page, userEvent } from 'vitest/browser'
 import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
 import { NewSessionForm } from '#components/new-session-form'
 import { NewSessionPicker } from '#components/new-session-picker'
+import type { LaunchSessionRequest } from '#new-session-api'
 import {
   emptyNewSessionDraftFields,
   encodeNewSessionDraft,
   NEW_SESSION_DRAFT_STORAGE_KEY,
 } from '#new-session-draft'
+import type {
+  StartFromBranch,
+  StartFromPullRequest,
+} from '#new-session-start-from-model'
 import {
   exampleModelOptions,
   exampleSessionDirectories,
@@ -25,7 +30,7 @@ let currentState: NewSessionState | null = null
 
 const noop = () => undefined
 
-let start = vi.fn<() => void>()
+let start = vi.fn<(request: LaunchSessionRequest) => void>()
 let modelOptionsFail = false
 
 function Harness({
@@ -152,10 +157,28 @@ const manyDirectories = [
     source: 'repo' as const,
   })),
 ]
+const pickerBranches: StartFromBranch[] = [
+  {
+    name: 'feature/sample-payload',
+    lastCommittedAt: '2026-05-06T11:00:00Z',
+    hasWorktree: true,
+    sessionIds: [],
+  },
+]
+const pickerPullRequests: StartFromPullRequest[] = [
+  {
+    number: 23,
+    title: 'Review a sample payload',
+    url: 'https://github.com/example/repository/pull/23',
+    branch: 'feature/sample-payload',
+    isDraft: false,
+    updatedAt: '2026-05-06T11:30:00Z',
+  },
+]
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  start = vi.fn<() => void>()
+  start = vi.fn<(request: LaunchSessionRequest) => void>()
   modelOptionsFail = false
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   container = document.createElement('div')
@@ -168,7 +191,11 @@ beforeEach(() => {
         ? { directories: manyDirectories }
         : url.includes('/api/model-options')
           ? exampleModelOptions
-          : { skills: [] }
+          : url.includes('/api/branches')
+            ? { branches: pickerBranches }
+            : url.includes('/api/pull-requests')
+              ? { pullRequests: pickerPullRequests }
+              : { skills: [] }
       return Promise.resolve(
         modelOptionsFail && url.includes('/api/model-options')
           ? Response.json({ error: 'Fixture failure' }, { status: 503 })
@@ -218,6 +245,40 @@ function storeChosenDirectory() {
     ),
   )
 }
+
+it('starts from a pull request through the command palette', async () => {
+  storeChosenDirectory()
+  await openPicker()
+  await userEvent.click(
+    requireElement('[aria-label="Change what to start from"]'),
+  )
+  const pullRequestOption = await vi.waitFor(() => {
+    const option = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '.new-session-start-from-option',
+      ),
+    ).find(({ textContent }) => textContent.includes('Review a sample payload'))
+    if (option === undefined)
+      throw new Error('The pull request option is missing')
+    return option
+  })
+  await userEvent.click(pullRequestOption)
+  await userEvent.click(requireElement('[aria-label="Start session"]'))
+
+  await vi.waitFor(() => {
+    expect(start.mock.calls).toEqual([
+      [
+        {
+          directory: exampleSessionDirectories[0]?.path ?? '',
+          engine: 'claude',
+          worktree: true,
+          branch: 'feature/sample-payload',
+          initialMessage: '',
+        },
+      ],
+    ])
+  })
+})
 
 function dispatchDrag(selector: string, type: string) {
   const dataTransfer = new DataTransfer()
@@ -292,10 +353,9 @@ it('keeps Tab and Shift+Tab inside the dialog while writing', async () => {
   await openPicker()
   const field = 'Change directory, currently /Users/example/work/service'
 
-  // The checkbox is named by its label, so it has no text of its own.
   expect(await focusAfter(shiftTab, shiftTab, shiftTab, tab)).toEqual([
     'First message',
-    '',
+    'Change what to start from',
     field,
     'Clear',
     field,

@@ -1,3 +1,6 @@
+import '#components/new-session.css'
+import '#components/new-session-panel.css'
+
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
 import type { NewSessionStartFromProps } from '#components/new-session-start-from'
@@ -46,8 +49,8 @@ const sharedBranch: StartFromBranch = {
 const maintenanceBranch: StartFromBranch = {
   name: 'maintenance/sample-cleanup',
   lastCommittedAt: '2026-04-30T10:00:00Z',
-  hasWorktree: false,
-  sessionIds: [],
+  hasWorktree: true,
+  sessionIds: ['session-example-three'],
 }
 const existingWorktreeBranch: StartFromBranch = {
   name: 'feature/sample-response',
@@ -55,7 +58,11 @@ const existingWorktreeBranch: StartFromBranch = {
   hasWorktree: true,
   sessionIds: [],
 }
-const branches: StartFromBranch[] = [sharedBranch, maintenanceBranch]
+const branches: StartFromBranch[] = [
+  sharedBranch,
+  maintenanceBranch,
+  existingWorktreeBranch,
+]
 
 const sessions: Session[] = [
   {
@@ -90,9 +97,26 @@ const sessions: Session[] = [
     ancestorSessionIds: [],
     pullRequest: null,
   },
+  {
+    id: 'session-example-three',
+    category: 'in_progress',
+    isPaused: false,
+    kind: null,
+    title: 'Review the sample cleanup',
+    preview: null,
+    elapsedSeconds: 60,
+    unread: false,
+    task: null,
+    repo: 'example/repository',
+    project: 'example/repository',
+    parent: null,
+    ancestorSessionIds: [],
+    pullRequest: null,
+  },
 ]
 
 const choice = { kind: 'no-worktree' } as const
+const newWorktreeChoice = { kind: 'new-worktree' } as const
 const selectedPullRequest = {
   kind: 'pull-request',
   number: 23,
@@ -182,6 +206,11 @@ export const PullRequestSelected: Story = {
   args: { ...baseArgs, value: selectedPullRequest, isOpen: false },
 }
 
+export const NewWorktreeFromMainSelected: Story = {
+  name: 'New worktree from main is selected',
+  args: { ...baseArgs, value: newWorktreeChoice, isOpen: false },
+}
+
 export const ExistingWorktreeSelected: Story = {
   name: 'The selected pull request reuses its existing worktree',
   args: {
@@ -195,7 +224,7 @@ export const ExistingWorktreeSelected: Story = {
 }
 
 export const SharedWorktreeSelected: Story = {
-  name: 'The selected branch explains that two sessions share its worktree',
+  name: 'The selected pull request explains that two sessions share its worktree',
   args: { ...baseArgs, value: selectedPullRequest, isOpen: false },
 }
 
@@ -246,6 +275,17 @@ export const IPhonePullRequestSelected: Story = {
   decorators: [phoneFrame],
 }
 
+export const IPhoneNewWorktreeFromMainSelected: Story = {
+  name: 'On iPhone New worktree from main is selected',
+  args: {
+    ...baseArgs,
+    value: newWorktreeChoice,
+    isOpen: false,
+    isMobile: true,
+  },
+  decorators: [phoneFrame],
+}
+
 export const IPhoneExistingWorktreeSelected: Story = {
   name: 'On iPhone the selected pull request reuses its existing worktree',
   args: {
@@ -261,7 +301,7 @@ export const IPhoneExistingWorktreeSelected: Story = {
 }
 
 export const IPhoneSharedWorktreeSelected: Story = {
-  name: 'On iPhone the selected branch shows its sharing sessions',
+  name: 'On iPhone the selected pull request shows its sharing sessions',
   args: {
     ...baseArgs,
     value: selectedPullRequest,

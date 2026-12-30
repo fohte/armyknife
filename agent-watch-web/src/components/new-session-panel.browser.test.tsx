@@ -19,7 +19,11 @@ import {
   type NewSessionDraftFields,
 } from '#new-session-draft'
 import type { NewSessionModelSelection } from '#new-session-selection'
-import type { NewSessionStartFrom } from '#new-session-start-from-model'
+import type {
+  NewSessionStartFrom,
+  StartFromBranch,
+  StartFromPullRequest,
+} from '#new-session-start-from-model'
 import {
   exampleModelOptions,
   exampleSessionDirectories,
@@ -474,16 +478,20 @@ function mockApi() {
           }
         : url.pathname === '/api/model-options'
           ? modelOptionsResponse
-          : url.pathname === '/api/skill-suggestions'
-            ? {
-                skills:
-                  skillSuggestionsByEngine[
-                    url.searchParams.get('engine') === 'codex'
-                      ? 'codex'
-                      : 'claude'
-                  ],
-              }
-            : { skills: [] }
+          : url.pathname === '/api/branches'
+            ? { branches: startFromBranches }
+            : url.pathname === '/api/pull-requests'
+              ? { pullRequests: startFromPullRequests }
+              : url.pathname === '/api/skill-suggestions'
+                ? {
+                    skills:
+                      skillSuggestionsByEngine[
+                        url.searchParams.get('engine') === 'codex'
+                          ? 'codex'
+                          : 'claude'
+                      ],
+                  }
+                : { skills: [] }
     return Promise.resolve(
       new Response(JSON.stringify(body), {
         status: 200,
@@ -522,6 +530,30 @@ afterEach(() => {
 })
 
 const selectedDirectory = exampleSessionDirectories[0] ?? null
+const startFromBranches: StartFromBranch[] = [
+  {
+    name: 'feature/sample-payload',
+    lastCommittedAt: '2026-05-06T11:00:00Z',
+    hasWorktree: true,
+    sessionIds: [],
+  },
+  {
+    name: 'feature/sample-sharing',
+    lastCommittedAt: '2026-05-05T10:00:00Z',
+    hasWorktree: true,
+    sessionIds: ['session-example-one'],
+  },
+]
+const startFromPullRequests: StartFromPullRequest[] = [
+  {
+    number: 23,
+    title: 'Review a sample payload',
+    url: 'https://github.com/example/repository/pull/23',
+    branch: 'feature/sample-payload',
+    isDraft: false,
+    updatedAt: '2026-05-06T11:30:00Z',
+  },
+]
 const claudeSettings = [
   'Claude Code',
   'Orbit (default)',
@@ -529,6 +561,66 @@ const claudeSettings = [
   'off',
 ]
 const codexSettings = ['Codex', 'Orbit (default)', 'medium (default)', 'off']
+
+async function findStartFromOption(label: string) {
+  return vi.waitFor(() => {
+    const option = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '.new-session-start-from-option',
+      ),
+    ).find(({ textContent }) => textContent.includes(label))
+    if (option === undefined)
+      throw new Error(`Expected Start from option: ${label}`)
+    return option
+  })
+}
+
+it.each([
+  {
+    name: 'desktop PR',
+    isMobile: false,
+    choice: 'Review a sample payload',
+    branch: 'feature/sample-payload',
+  },
+  {
+    name: 'desktop branch shared with another session',
+    isMobile: false,
+    choice: 'feature/sample-sharing',
+    branch: 'feature/sample-sharing',
+  },
+  {
+    name: 'iPhone PR',
+    isMobile: true,
+    choice: 'Review a sample payload',
+    branch: 'feature/sample-payload',
+  },
+  {
+    name: 'iPhone branch shared with another session',
+    isMobile: true,
+    choice: 'feature/sample-sharing',
+    branch: 'feature/sample-sharing',
+  },
+])(
+  'starts from a $name through NewSessionPanel',
+  async ({ isMobile, choice, branch }) => {
+    await renderPanel({
+      place: 'pane',
+      initial: { selectedDirectory },
+      isMobile,
+    })
+    await userEvent.click(
+      requireElement('[aria-label="Change what to start from"]'),
+    )
+    await userEvent.click(await findStartFromOption(choice))
+    await userEvent.click(requireElement('[aria-label="Start session"]'))
+
+    await vi.waitFor(() => {
+      expect(start.mock.calls).toEqual([
+        [{ ...startRequest(), worktree: true, branch }],
+      ])
+    })
+  },
+)
 
 it('announces a launch error through the status line', async () => {
   await renderPanel({ initial: { selectedDirectory } })
@@ -2483,6 +2575,15 @@ it.each([
     hints: chooseHints,
   },
   {
+    name: 'while Start from is open',
+    initial: { selectedDirectory },
+    act: () =>
+      userEvent.click(
+        requireElement('[aria-label="Change what to start from"]'),
+      ),
+    hints: chooseHints,
+  },
+  {
     name: 'while a list is open',
     initial: { selectedDirectory },
     act: async () => {
@@ -2513,12 +2614,14 @@ it.each([
     name: 'after the focus leaves every control',
     initial: { selectedDirectory },
     act: () => {
-      const checkbox = requireElement('input[type="checkbox"]')
-      checkbox.focus()
-      checkbox.blur()
+      const startFrom = requireElement(
+        '[aria-label="Change what to start from"]',
+      )
+      startFrom.focus()
+      startFrom.blur()
       return Promise.resolve()
     },
-    hints: ['Space Toggle', 'Tab Next field', 'Esc Close'],
+    hints: ['Space Open', 'Tab Next field', 'Esc Close'],
   },
 ])('the key hints $name', async (testCase) => {
   await renderPanel(testCase)
@@ -2535,8 +2638,8 @@ it.each([
   },
   { target: '[aria-label="Start session"]', hints: ['↵ Start', 'Esc Close'] },
   {
-    target: 'input[type="checkbox"]',
-    hints: ['Space Toggle', 'Tab Next field', 'Esc Close'],
+    target: '[aria-label="Change what to start from"]',
+    hints: ['Space Open', 'Tab Next field', 'Esc Close'],
   },
   {
     target: '[aria-label="Engine"]',

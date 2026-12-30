@@ -406,7 +406,8 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
               ? 'locked'
               : choosingDirectory ||
                   isChangingDirectory ||
-                  skillCompletion.isOpen
+                  skillCompletion.isOpen ||
+                  startFrom.isOpen
                 ? 'choose'
                 : openSetting === null
                   ? focusedMode

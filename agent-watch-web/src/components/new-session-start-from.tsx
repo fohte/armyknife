@@ -1,11 +1,10 @@
 import '#components/new-session-start-from.css'
 
-import { Folder, GitBranch, GitPullRequest, Plus, Search } from 'lucide-react'
+import { Search } from 'lucide-react'
 import { useEffect, useId, useRef } from 'react'
 import { flushSync } from 'react-dom'
 
 import { isImeKey } from '#components/compose-keys'
-import { formatLastUsed } from '#components/format-last-used'
 import { SessionStatus } from '#components/session-status'
 import { useDismissableLayer } from '#components/use-dismissable-layer'
 import {
@@ -22,113 +21,15 @@ import {
   startFromSessionCountText,
 } from '#new-session-start-from-model'
 import {
+  StartFromOptionRow,
+  startFromSelectionIcon,
+} from '#new-session-start-from-option-row'
+import {
   optionKey,
-  optionLabel,
-  optionSubtitle,
-  optionUpdatedAt,
   optionValue,
   type StartFromOption,
 } from '#new-session-start-from-options'
 import type { Session } from '#types'
-
-function selectionIcon(value: NewSessionStartFrom) {
-  if (value.kind === 'new-worktree')
-    return <Plus aria-hidden="true" size={15} />
-  if (value.kind === 'no-worktree')
-    return <Folder aria-hidden="true" size={15} />
-  if (value.kind === 'branch')
-    return (
-      <GitBranch
-        aria-hidden="true"
-        className="new-session-start-from-branch-icon"
-        size={15}
-      />
-    )
-  return (
-    <GitPullRequest
-      aria-hidden="true"
-      className={
-        value.isDraft
-          ? 'new-session-start-from-pr-icon is-draft'
-          : 'new-session-start-from-pr-icon'
-      }
-      size={15}
-    />
-  )
-}
-
-function StartFromOptionRow({
-  option,
-  selected,
-  id,
-  branchByName,
-  now,
-  onSelect,
-  onActive,
-}: {
-  option: StartFromOption
-  selected: boolean
-  id: string
-  branchByName: ReadonlyMap<string, StartFromBranch>
-  now: Date
-  onSelect: (option: StartFromOption) => void
-  onActive: () => void
-}) {
-  const value = optionValue(option)
-  const lastUsed = optionUpdatedAt(option)
-  const sub = optionSubtitle(option, branchByName)
-
-  return (
-    <button
-      id={id}
-      aria-selected={selected}
-      className="new-session-start-from-option"
-      data-branch={option.kind === 'branch' ? 'true' : undefined}
-      onClick={() => {
-        onSelect(option)
-      }}
-      onMouseDown={(event) => {
-        event.preventDefault()
-      }}
-      onMouseMove={onActive}
-      role="option"
-      type="button"
-    >
-      {option.kind === 'pull-request' ? (
-        <GitPullRequest
-          aria-hidden="true"
-          className={
-            option.pullRequest.isDraft
-              ? 'new-session-start-from-pr-icon is-draft'
-              : 'new-session-start-from-pr-icon'
-          }
-          size={15}
-        />
-      ) : option.kind === 'branch' ? (
-        <GitBranch
-          aria-hidden="true"
-          className="new-session-start-from-branch-icon"
-          size={15}
-        />
-      ) : (
-        selectionIcon(value)
-      )}
-      <span className="new-session-start-from-option-copy">
-        <span className="new-session-start-from-option-title">
-          {optionLabel(option)}
-        </span>
-        {sub.length === 0 ? null : (
-          <span className="new-session-start-from-option-subtitle">{sub}</span>
-        )}
-      </span>
-      {lastUsed === null ? null : (
-        <span className="new-session-start-from-option-when">
-          {formatLastUsed(lastUsed, now)}
-        </span>
-      )}
-    </button>
-  )
-}
 
 export type NewSessionStartFromProps = {
   value: NewSessionStartFrom
@@ -238,7 +139,7 @@ export function NewSessionStartFrom({
     visibleBranches.length === 0 &&
     pullRequestsStatus !== 'loading' &&
     pullRequestsStatus !== 'failed' &&
-    branchesStatus === 'loaded'
+    branchesStatus !== 'loading'
   const selectedOptionIndex = options.findIndex((option) => {
     const selectedOption = optionValue(option)
     if (selectedOption.kind !== value.kind) return false
@@ -253,13 +154,17 @@ export function NewSessionStartFrom({
       ? -1
       : options.findIndex((option) => optionKey(option) === activeKey)
   const selectedIndex =
-    activeOptionIndex === -1
-      ? selectedOptionIndex === -1
-        ? 0
-        : selectedOptionIndex
-      : activeOptionIndex
+    activeKey !== null && activeOptionIndex !== -1
+      ? activeOptionIndex
+      : selectedOptionIndex !== -1
+        ? selectedOptionIndex
+        : query.trim().length === 0
+          ? -1
+          : 0
   const highlightedIndex =
-    options.length === 0 ? 0 : Math.min(selectedIndex, options.length - 1)
+    options.length === 0 || selectedIndex === -1
+      ? -1
+      : Math.min(selectedIndex, options.length - 1)
   const indexedOptions = options.map((option, index) => ({ option, index }))
   const fixedOptions = indexedOptions.filter(
     ({ option }) =>
@@ -356,10 +261,20 @@ export function NewSessionStartFrom({
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                   event.preventDefault()
                   if (options.length === 0) return
-                  const next =
-                    highlightedIndex + (event.key === 'ArrowDown' ? 1 : -1)
-                  const option =
-                    options[Math.max(0, Math.min(options.length - 1, next))]
+                  const nextIndex =
+                    highlightedIndex === -1
+                      ? event.key === 'ArrowDown'
+                        ? 0
+                        : options.length - 1
+                      : Math.max(
+                          0,
+                          Math.min(
+                            options.length - 1,
+                            highlightedIndex +
+                              (event.key === 'ArrowDown' ? 1 : -1),
+                          ),
+                        )
+                  const option = options[nextIndex]
                   if (option !== undefined) onActiveKeyChange(optionKey(option))
                   return
                 }
@@ -391,16 +306,16 @@ export function NewSessionStartFrom({
             role="combobox"
             type="button"
           >
-            {selectionIcon(value)}
+            {startFromSelectionIcon(value)}
             <span className="new-session-start-from-current">
               <span className="new-session-start-from-current-title">
                 {startFromSelectionTitle(value)}
+                {startFromPullRequestSubtitle(value) === null ? null : (
+                  <span className="new-session-start-from-current-subtitle">
+                    {startFromPullRequestSubtitle(value)}
+                  </span>
+                )}
               </span>
-              {startFromPullRequestSubtitle(value) === null ? null : (
-                <span className="new-session-start-from-current-subtitle">
-                  {startFromPullRequestSubtitle(value)}
-                </span>
-              )}
             </span>
             <span className="new-session-start-from-change">Change</span>
           </button>
@@ -409,16 +324,24 @@ export function NewSessionStartFrom({
           <div
             aria-label="Start from"
             className="new-session-start-from-list"
+            onClick={(event) => {
+              if (
+                !(event.target instanceof Element) ||
+                event.target.closest('button') === null
+              )
+                onClose()
+            }}
             onMouseDown={(event) => {
               if (
                 event.target instanceof Element &&
-                event.target.closest('button') !== null
+                event.target.closest('.new-session-start-from-option') !== null
               )
                 event.preventDefault()
             }}
             id={listId}
             ref={listRef}
             role="listbox"
+            tabIndex={-1}
           >
             {showFixedOptions ? (
               <div className="new-session-start-from-group">
@@ -434,13 +357,13 @@ export function NewSessionStartFrom({
                     className="new-session-start-from-loading"
                     role="status"
                   >
-                    {[0, 1, 2].map((index) => (
+                    {(['46%', '34%', '52%'] as const).map((width, index) => (
                       <div
                         className="new-session-start-from-skeleton"
                         key={index}
                       >
                         <span />
-                        <span />
+                        <span style={{ width }} />
                         <span />
                       </div>
                     ))}
@@ -471,10 +394,10 @@ export function NewSessionStartFrom({
           </div>
         ) : null}
       </div>
-      {note === null ? null : (
+      {!isOpen && note !== null ? (
         <p className="new-session-start-from-note">{note}</p>
-      )}
-      {sharingSessions.length === 0 ? null : (
+      ) : null}
+      {!isOpen && sharingSessions.length > 0 ? (
         <div className="new-session-start-from-sharers">
           {sharingSessions.map((session) => (
             <button
@@ -491,7 +414,7 @@ export function NewSessionStartFrom({
             </button>
           ))}
         </div>
-      )}
+      ) : null}
     </div>
   )
 }

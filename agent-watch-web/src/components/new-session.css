@@ -204,6 +204,11 @@
   .new-session-picker.is-writing {
     height: auto;
   }
+
+  .new-session-picker.is-writing:has(.new-session-start-from-list) {
+    height: min(640px, 76vh);
+    max-height: min(640px, 76vh);
+  }
 }
 
 @media (max-width: 760px) {

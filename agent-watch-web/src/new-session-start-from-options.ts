@@ -56,7 +56,7 @@ export function optionUpdatedAt(option: StartFromOption) {
 
 export function optionKey(option: StartFromOption) {
   if (option.kind === 'pull-request')
-    return `pr-${String(option.pullRequest.number)}`
+    return `branch-${option.pullRequest.branch}`
   if (option.kind === 'branch') return `branch-${option.branch.name}`
   return option.kind
 }
