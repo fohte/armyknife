@@ -309,7 +309,6 @@ fn branch_name_for_time(now: chrono::DateTime<Utc>, launch_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyhow::Context;
     use axum::body::{Body, to_bytes};
     use axum::http::{Request, StatusCode};
     use base64::Engine as _;

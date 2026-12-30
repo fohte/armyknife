@@ -11,7 +11,7 @@ use super::worktree::{
     git_worktree_add, repo_branch_exists, rollback_worktree,
 };
 use super::worktree_reuse::{
-    PreparedWorktreeAction, WorktreeAction, prepare_worktree_action, select_explicit_branch_action,
+    PreparedWorktreeAction, prepare_worktree_action, select_explicit_branch_action,
     select_worktree_action,
 };
 use super::worktree_reuse_guard::{ensure_worktree_is_free, inspect_worktree_usage};
@@ -312,10 +312,9 @@ pub(super) fn run_worktree_creation(
 
     let launch_options = super::launch_options::resolve_launch_options(&args.common, config)?;
 
-    // A worktree that cannot be verified must not host a session.
-    let git_dir = worktree_git_dir(&selected_worktree_dir)?;
     // The marker only prevents a duplicate launch, so this one proceeds without it.
-    let launch_marker = WorktreeLaunchMarker::place(&git_dir)
+    let launch_marker = worktree_git_dir(&selected_worktree_dir)
+        .and_then(|git_dir| WorktreeLaunchMarker::place(&git_dir))
         .inspect_err(|error| {
             eprintln!("warning: failed to mark the worktree as launching: {error:#}");
         })
@@ -388,6 +387,7 @@ fn worktree_window_spec(context: WorktreeWindowContext<'_>) -> TmuxWindowSpec<'_
 
 #[cfg(test)]
 mod tests {
+    use super::worktree_reuse::WorktreeAction;
     use super::*;
     use crate::commands::agent::types::{Engine, ReasoningEffort};
     use crate::shared::worktree::LinkedWorktree;
