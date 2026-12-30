@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1320](https://github.com/fohte/armyknife/compare/v0.1.1319...v0.1.1320) (2026-12-30)
+
+
+### Bug Fixes
+
+* **agent:** validate generated names ([#3416](https://github.com/fohte/armyknife/issues/3416)) ([5ba77e1](https://github.com/fohte/armyknife/commit/5ba77e1c315f2062d448279600b208cf57d3399d))
+
 ## [0.1.1319](https://github.com/fohte/armyknife/compare/v0.1.1318...v0.1.1319) (2026-12-30)
 
 
