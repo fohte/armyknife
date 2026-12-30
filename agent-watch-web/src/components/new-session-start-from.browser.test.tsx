@@ -169,6 +169,10 @@ function requireInput(selector: string) {
   return element
 }
 
+function startFromInputIsFocused() {
+  return document.activeElement === requireInput('[role="combobox"]')
+}
+
 function option(title: string) {
   const row = Array.from(
     container.querySelectorAll<HTMLButtonElement>(
@@ -1010,12 +1014,12 @@ it('retries only pull requests', async () => {
     listOpen:
       container.querySelector('[role="combobox"][aria-expanded="true"]') !==
       null,
-    focusedLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+    inputFocused: startFromInputIsFocused(),
     requestCounts: requestCounts(),
   })
   expect(snapshot()).toEqual({
     listOpen: true,
-    focusedLabel: 'Start from',
+    inputFocused: true,
     requestCounts: {
       branchRequestCount: 1,
       pullRequestRequestCount: 2,
@@ -1042,12 +1046,12 @@ it('keeps the list open and focused when its heading is clicked', async () => {
     field:
       container.querySelector('[aria-label="Change what to start from"]') !==
       null,
-    focusedLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+    inputFocused: startFromInputIsFocused(),
   })
   expect(snapshot()).toEqual({
     inputOpen: true,
     field: false,
-    focusedLabel: 'Start from',
+    inputFocused: true,
   })
 })
 
@@ -1075,11 +1079,11 @@ it('keeps the list open and focused when a loading row is clicked', async () => 
     inputOpen:
       container.querySelector('[role="combobox"][aria-expanded="true"]') !==
       null,
-    focusedLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+    inputFocused: startFromInputIsFocused(),
   })
   expect(snapshot()).toEqual({
     inputOpen: true,
-    focusedLabel: 'Start from',
+    inputFocused: true,
   })
 })
 
@@ -1100,11 +1104,11 @@ it('keeps the list open and focused when the pull request failure is clicked', a
     inputOpen:
       container.querySelector('[role="combobox"][aria-expanded="true"]') !==
       null,
-    focusedLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+    inputFocused: startFromInputIsFocused(),
   })
   expect(snapshot()).toEqual({
     inputOpen: true,
-    focusedLabel: 'Start from',
+    inputFocused: true,
   })
 })
 
@@ -1126,9 +1130,9 @@ it('keeps the list open and focused when its blank area is clicked', async () =>
     inputOpen:
       container.querySelector('[role="combobox"][aria-expanded="true"]') !==
       null,
-    focusedLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+    inputFocused: startFromInputIsFocused(),
   })
-  expect(snapshot()).toEqual({ inputOpen: true, focusedLabel: 'Start from' })
+  expect(snapshot()).toEqual({ inputOpen: true, inputFocused: true })
 })
 
 it('keeps scrollbar dragging available while preventing content selection', async () => {
@@ -1223,12 +1227,12 @@ it('keeps rows out of the Tab order and leaves Retry reachable', async () => {
     listOpen:
       container.querySelector('[role="combobox"][aria-expanded="true"]') !==
       null,
-    focusedLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+    inputFocused: startFromInputIsFocused(),
     requestCounts: requestCounts(),
   })
   expect(retrySnapshot()).toEqual({
     listOpen: true,
-    focusedLabel: 'Start from',
+    inputFocused: true,
     requestCounts: {
       branchRequestCount: 1,
       pullRequestRequestCount: 2,

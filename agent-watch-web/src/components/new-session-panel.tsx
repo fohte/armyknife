@@ -273,7 +273,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
               activeKey={startFrom.activeKey}
               branches={startFrom.branches}
               branchesStatus={startFrom.branchesStatus}
-              disabled={locked || state.isProcessingAttachments}
+              disabled={locked}
               isMobile={isMobile}
               isOpen={startFrom.isOpen}
               onActiveKeyChange={startFrom.setActiveKey}
