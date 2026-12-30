@@ -259,6 +259,10 @@ export const IPhonePullRequestUrlPasted: Story = {
     query: 'https://github.com/example/repository/pull/23/files',
   },
   decorators: [phoneFrame],
+  parameters: {
+    // A pasted URL scrolls inside the input.
+    overflowCheck: { ignoreSelectors: ['.new-session-start-from-field input'] },
+  },
 }
 
 export const IPhonePullRequestSelected: Story = {
