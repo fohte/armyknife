@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1318](https://github.com/fohte/armyknife/compare/v0.1.1317...v0.1.1318) (2026-12-30)
+
+
+### Dependencies
+
+* update rust crate zstd to v0.14.6 ([#3412](https://github.com/fohte/armyknife/issues/3412)) ([3cf7663](https://github.com/fohte/armyknife/commit/3cf7663ceee5e3ddf98cf30d1c563b1e647b38c1))
+
 ## [0.1.1317](https://github.com/fohte/armyknife/compare/v0.1.1316...v0.1.1317) (2026-12-29)
 
 
