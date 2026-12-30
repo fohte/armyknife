@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1324](https://github.com/fohte/armyknife/compare/v0.1.1323...v0.1.1324) (2026-12-30)
+
+
+### Features
+
+* **agent-watch-web:** start from a PR or branch ([#3424](https://github.com/fohte/armyknife/issues/3424)) ([46d2e96](https://github.com/fohte/armyknife/commit/46d2e963a6b32463e04701ffbe62fc4722adfb96))
+
 ## [0.1.1323](https://github.com/fohte/armyknife/compare/v0.1.1322...v0.1.1323) (2026-12-30)
 
 
