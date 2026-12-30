@@ -10,7 +10,7 @@ use super::worktree::{
     BranchRollback, WorktreeAddMode, add_worktree_for_branch, fast_forward_worktree_to_origin,
     git_worktree_add, repo_branch_exists, rollback_worktree,
 };
-use super::worktree_prompt::prompt_base_for_existing_branch;
+use super::worktree_prompt::prompt_base_for_action;
 use super::worktree_reuse::{
     PreparedWorktreeAction, prepare_worktree_action, select_explicit_branch_action,
     select_worktree_action,
@@ -163,6 +163,7 @@ pub(super) fn run_worktree_creation(
             )
         },
     )?;
+    let prompt_base = prompt_base_for_action(&repo, &action, prompt);
     let reused_worktree = matches!(&action, PreparedWorktreeAction::Reuse(_));
     let mut selected_worktree_dir = worktree_dir.clone();
     let mut selected_worktree_name = worktree_name.clone();
@@ -208,15 +209,13 @@ pub(super) fn run_worktree_creation(
             selected_worktree_dir = prepared.worktree.path.clone();
             selected_worktree_name = prepared.worktree.name;
             let branch = prepared.worktree.branch;
-            let base = prompt_base_for_existing_branch(&repo, &branch, prompt);
-            (branch, base, BranchRollback::Keep)
+            (branch, prompt_base, BranchRollback::Keep)
         }
         PreparedWorktreeAction::ExistingBranch(branch) => {
             std::fs::create_dir_all(&worktrees_dir)
                 .context("Failed to create worktrees directory")?;
             add_worktree_for_branch(&repo, &worktree_dir, &branch)?;
-            let base = prompt_base_for_existing_branch(&repo, &branch, prompt);
-            (branch, base, BranchRollback::Keep)
+            (branch, prompt_base, BranchRollback::Keep)
         }
         PreparedWorktreeAction::NewBranch(branch) => {
             std::fs::create_dir_all(&worktrees_dir)

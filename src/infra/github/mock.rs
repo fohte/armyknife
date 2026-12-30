@@ -994,6 +994,40 @@ impl<'a> MockRepoContext<'a> {
             .await;
     }
 
+    /// Mock open PRs with their head repositories and base branches in response order.
+    pub async fn list_open_pull_requests_with_head_repositories_and_bases(
+        &self,
+        head: &str,
+        pull_requests: &[(&str, &str)],
+    ) {
+        let owner = self.owner;
+        let repo = self.repo;
+        let pull_requests = pull_requests
+            .iter()
+            .enumerate()
+            .map(|(index, (head_repository, base_branch))| {
+                let mut pull_request = mock_pull_request_with_base(
+                    owner,
+                    repo,
+                    index as u64 + 1,
+                    "Example change",
+                    "Body",
+                    head,
+                    base_branch,
+                );
+                pull_request["head"]["repo"]["full_name"] = json!(head_repository);
+                pull_request
+            })
+            .collect::<Vec<_>>();
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/{owner}/{repo}/pulls")))
+            .and(query_param("head", format!("{owner}:{head}")))
+            .and(query_param("state", "open"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!(pull_requests)))
+            .mount(self.server)
+            .await;
+    }
+
     /// Mock a delayed open PR response for a branch.
     pub async fn list_open_pull_requests_with_delay(&self, head: &str, delay: std::time::Duration) {
         let owner = self.owner;

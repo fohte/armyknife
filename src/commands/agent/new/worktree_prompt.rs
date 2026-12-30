@@ -3,22 +3,38 @@ use std::future::Future;
 use std::time::Duration;
 
 use super::session_context::resolve_prompt;
+use super::worktree_reuse::PreparedWorktreeAction;
 use crate::infra::git::{GitRepo, get_main_branch_for_repo, github_owner_and_repo};
 use crate::infra::github::GitHubClient;
 
 const PR_BASE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(super) fn prompt_base_for_existing_branch(
+pub(super) fn prompt_base_for_action(
     repo: &GitRepo,
-    branch: &str,
+    action: &PreparedWorktreeAction,
     prompt: Option<&str>,
 ) -> Option<String> {
-    resolve_prompt_base_with(
+    prompt_base_for_action_with(
+        action,
         prompt,
-        branch,
         |branch| get_open_pr_base_for_branch(repo, branch),
         || get_main_branch_for_repo(repo),
     )
+}
+
+fn prompt_base_for_action_with(
+    action: &PreparedWorktreeAction,
+    prompt: Option<&str>,
+    get_pr_base: impl FnOnce(&str) -> Result<Option<String>>,
+    get_main_branch: impl FnOnce() -> Result<String>,
+) -> Option<String> {
+    let branch = match action {
+        PreparedWorktreeAction::Reuse(prepared) => &prepared.worktree.branch,
+        PreparedWorktreeAction::ExistingBranch(branch) => branch,
+        PreparedWorktreeAction::Force | PreparedWorktreeAction::NewBranch(_) => return None,
+    };
+
+    resolve_prompt_base_with(prompt, branch, get_pr_base, get_main_branch)
 }
 
 fn resolve_prompt_base_with(
@@ -95,11 +111,13 @@ async fn query_open_pr_base(
 mod tests {
     use super::*;
     use crate::commands::agent::new::worktree_reuse::{
-        WorktreeAction, select_explicit_branch_action, select_worktree_action,
+        PreparedWorktreeAction, prepare_worktree_action, select_explicit_branch_action,
+        select_worktree_action,
     };
+    use crate::commands::agent::new::worktree_reuse_guard::WorktreeUsage;
     use crate::infra::github::GitHubMockServer;
     use crate::shared::worktree::LinkedWorktree;
-    use indoc::indoc;
+    use indoc::formatdoc;
     use rstest::rstest;
     use std::path::PathBuf;
 
@@ -108,6 +126,13 @@ mod tests {
     const PARENT_CWD: &str = "/workspace/sample-repo";
     const NEW_WORKTREE_CWD: &str = "/workspace/sample-repo/.worktrees/team-topic-example";
     const REUSED_WORKTREE_CWD: &str = "/workspace/sample-repo/.worktrees/existing-topic";
+
+    #[derive(Clone, Copy, Debug)]
+    enum PullRequestLookupCase {
+        NoOpenPullRequest,
+        ApiError,
+        Timeout,
+    }
 
     fn linked_worktree() -> LinkedWorktree {
         LinkedWorktree {
@@ -118,10 +143,10 @@ mod tests {
         }
     }
 
-    fn select_existing_branch_action(
+    fn select_and_prepare_existing_branch_action(
         watch_web_explicit_branch: bool,
         reuse_existing_worktree: bool,
-    ) -> WorktreeAction {
+    ) -> PreparedWorktreeAction {
         let linked_worktree = linked_worktree();
         let list_linked_worktrees = || {
             if reuse_existing_worktree {
@@ -131,7 +156,7 @@ mod tests {
             }
         };
 
-        if watch_web_explicit_branch {
+        let action = if watch_web_explicit_branch {
             select_explicit_branch_action(BRANCH, |branch| branch == BRANCH, list_linked_worktrees)
                 .expect("explicit branch selection should succeed")
         } else {
@@ -143,25 +168,69 @@ mod tests {
                 list_linked_worktrees,
             )
             .expect("CLI branch selection should succeed")
-        }
+        };
+
+        prepare_worktree_action(
+            action,
+            watch_web_explicit_branch,
+            |path| Ok(path.to_path_buf()),
+            |_, _| Ok(WorktreeUsage::Free),
+            |_, _| Ok(()),
+        )
+        .expect("selected worktree action should be prepared")
     }
 
-    fn action_branch_and_cwd(action: WorktreeAction) -> Option<(String, &'static str)> {
+    fn action_branch_and_cwd(action: &PreparedWorktreeAction) -> Option<(String, String)> {
         match action {
-            WorktreeAction::Reuse(worktree) => Some((worktree.branch, REUSED_WORKTREE_CWD)),
-            WorktreeAction::ExistingBranch(branch) => Some((branch, NEW_WORKTREE_CWD)),
-            WorktreeAction::Force | WorktreeAction::NewBranch(_) => None,
+            PreparedWorktreeAction::Reuse(prepared) => Some((
+                prepared.worktree.branch.clone(),
+                prepared.worktree.path.to_string_lossy().into_owned(),
+            )),
+            PreparedWorktreeAction::ExistingBranch(branch) => {
+                Some((branch.clone(), NEW_WORKTREE_CWD.to_string()))
+            }
+            PreparedWorktreeAction::Force | PreparedWorktreeAction::NewBranch(_) => None,
         }
     }
 
-    fn resolve_existing_branch_prompt(
-        branch: &str,
-        cwd: &str,
+    fn resolve_selected_branch_prompt(
+        action: &PreparedWorktreeAction,
         get_pr_base: impl FnOnce(&str) -> Result<Option<String>>,
         get_main_branch: impl FnOnce() -> Result<String>,
     ) -> Option<String> {
-        let base = resolve_prompt_base_with(Some(PROMPT), branch, get_pr_base, get_main_branch);
-        resolve_prompt(Some(PROMPT), Some(branch), base.as_deref(), PARENT_CWD, cwd)
+        let (branch, cwd) = action_branch_and_cwd(action)?;
+        let base = prompt_base_for_action_with(action, Some(PROMPT), get_pr_base, get_main_branch);
+        resolve_prompt(
+            Some(PROMPT),
+            Some(&branch),
+            base.as_deref(),
+            PARENT_CWD,
+            &cwd,
+        )
+    }
+
+    fn expected_prompt(cwd: &str, base: Option<&str>) -> String {
+        let context = if let Some(base) = base {
+            formatdoc! {"
+                - Working directory: {cwd}
+                - Branch: team-topic-example
+                - Base: {base}
+                - Parent working directory: /workspace/sample-repo"
+            }
+        } else {
+            formatdoc! {"
+                - Working directory: {cwd}
+                - Branch: team-topic-example
+                - Parent working directory: /workspace/sample-repo"
+            }
+        };
+        formatdoc! {"
+            Continue the example change
+
+            <session-context>
+            {context}
+            </session-context>"
+        }
     }
 
     #[rstest]
@@ -178,40 +247,37 @@ mod tests {
         let server = GitHubMockServer::start().await;
         server
             .repo("sample-owner", "sample-repo")
-            .list_open_pull_requests_with_bases(BRANCH, &["stack-base-first", "stack-base-second"])
+            .list_open_pull_requests_with_head_repositories_and_bases(
+                BRANCH,
+                &[
+                    ("contributor/sample-repo", "fork-base"),
+                    ("sample-owner/sample-repo", "stack-base-first"),
+                    ("sample-owner/sample-repo", "stack-base-second"),
+                ],
+            )
             .await;
         let client = server.client();
 
-        let action =
-            select_existing_branch_action(watch_web_explicit_branch, reuse_existing_worktree);
-        let (branch, cwd) = action_branch_and_cwd(action).expect("existing branch action expected");
-        let pr_base = block_on_prompt_base_lookup(query_open_pr_base(
-            &client,
-            "sample-owner",
-            "sample-repo",
-            &branch,
-            PR_BASE_LOOKUP_TIMEOUT,
-        ))
-        .expect("open pull request lookup should succeed");
-
-        let prompt = resolve_existing_branch_prompt(
-            &branch,
-            cwd,
-            |_| Ok(pr_base),
+        let action = select_and_prepare_existing_branch_action(
+            watch_web_explicit_branch,
+            reuse_existing_worktree,
+        );
+        let prompt = resolve_selected_branch_prompt(
+            &action,
+            |branch| {
+                block_on_prompt_base_lookup(query_open_pr_base(
+                    &client,
+                    "sample-owner",
+                    "sample-repo",
+                    branch,
+                    PR_BASE_LOOKUP_TIMEOUT,
+                ))
+            },
             || Ok("main".to_string()),
         );
 
-        let expected = indoc::formatdoc! {"
-            Continue the example change
-
-            <session-context>
-            - Working directory: {expected_cwd}
-            - Branch: team-topic-example
-            - Base: origin/stack-base-first
-            - Parent working directory: /workspace/sample-repo
-            </session-context>"
-        };
-        assert_eq!(prompt.as_deref(), Some(expected.as_str()));
+        let expected = expected_prompt(expected_cwd, Some("origin/stack-base-first"));
+        assert_eq!(prompt, Some(expected));
     }
 
     #[rstest]
@@ -242,140 +308,74 @@ mod tests {
 
     #[rstest]
     fn origin_lookup_failure_keeps_the_prompt_launchable_without_a_base() {
-        let prompt = resolve_existing_branch_prompt(
-            BRANCH,
-            NEW_WORKTREE_CWD,
+        let action = PreparedWorktreeAction::ExistingBranch(BRANCH.to_string());
+        let prompt = resolve_selected_branch_prompt(
+            &action,
             |_| Err(anyhow::anyhow!("origin remote is unavailable")),
             || Ok("main".to_string()),
         );
 
-        let expected = indoc! {"
-            Continue the example change
-
-            <session-context>
-            - Working directory: /workspace/sample-repo/.worktrees/team-topic-example
-            - Branch: team-topic-example
-            - Parent working directory: /workspace/sample-repo
-            </session-context>"};
-        assert_eq!(prompt.as_deref(), Some(expected));
+        assert_eq!(prompt, Some(expected_prompt(NEW_WORKTREE_CWD, None)));
     }
 
     #[rstest]
-    #[tokio::test]
-    async fn pull_request_lookup_timeout_returns_a_prompt_without_a_base() {
+    #[case::no_open_pull_request(PullRequestLookupCase::NoOpenPullRequest, Some("origin/main"))]
+    #[case::api_error(PullRequestLookupCase::ApiError, None)]
+    #[case::timeout(PullRequestLookupCase::Timeout, None)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pull_request_lookup_outcomes_keep_the_prompt_launchable(
+        #[case] lookup_case: PullRequestLookupCase,
+        #[case] expected_base: Option<&str>,
+    ) {
         let server = GitHubMockServer::start().await;
-        server
-            .repo("sample-owner", "sample-repo")
-            .list_open_pull_requests_with_delay(BRANCH, Duration::from_millis(100))
-            .await;
+        let repo = server.repo("sample-owner", "sample-repo");
+        let timeout = match lookup_case {
+            PullRequestLookupCase::NoOpenPullRequest => {
+                repo.list_open_pull_requests_empty_for_branch(BRANCH).await;
+                PR_BASE_LOOKUP_TIMEOUT
+            }
+            PullRequestLookupCase::ApiError => {
+                repo.list_open_pull_requests_error_for_branch(BRANCH, 500)
+                    .await;
+                PR_BASE_LOOKUP_TIMEOUT
+            }
+            PullRequestLookupCase::Timeout => {
+                repo.list_open_pull_requests_with_delay(BRANCH, Duration::from_millis(100))
+                    .await;
+                Duration::from_millis(1)
+            }
+        };
 
         let client = server.client();
-        let pr_base = query_open_pr_base(
-            &client,
-            "sample-owner",
-            "sample-repo",
-            BRANCH,
-            Duration::from_millis(1),
-        )
-        .await;
-        let prompt = resolve_existing_branch_prompt(
-            BRANCH,
-            NEW_WORKTREE_CWD,
-            |_| pr_base,
+        let action = PreparedWorktreeAction::ExistingBranch(BRANCH.to_string());
+        let prompt = resolve_selected_branch_prompt(
+            &action,
+            |branch| {
+                block_on_prompt_base_lookup(query_open_pr_base(
+                    &client,
+                    "sample-owner",
+                    "sample-repo",
+                    branch,
+                    timeout,
+                ))
+            },
             || Ok("main".to_string()),
         );
 
-        let expected = indoc! {"
-            Continue the example change
-
-            <session-context>
-            - Working directory: /workspace/sample-repo/.worktrees/team-topic-example
-            - Branch: team-topic-example
-            - Parent working directory: /workspace/sample-repo
-            </session-context>"};
-        assert_eq!(prompt.as_deref(), Some(expected));
-    }
-
-    #[rstest]
-    #[tokio::test]
-    async fn api_error_keeps_the_prompt_launchable_without_a_base() {
-        let server = GitHubMockServer::start().await;
-        server
-            .repo("sample-owner", "sample-repo")
-            .list_open_pull_requests_error_for_branch(BRANCH, 500)
-            .await;
-
-        let client = server.client();
-        let pr_base = query_open_pr_base(
-            &client,
-            "sample-owner",
-            "sample-repo",
-            BRANCH,
-            PR_BASE_LOOKUP_TIMEOUT,
-        )
-        .await;
-        let prompt = resolve_existing_branch_prompt(
-            BRANCH,
-            NEW_WORKTREE_CWD,
-            |_| pr_base,
-            || Ok("main".to_string()),
+        assert_eq!(
+            prompt,
+            Some(expected_prompt(NEW_WORKTREE_CWD, expected_base))
         );
-
-        let expected = indoc! {"
-            Continue the example change
-
-            <session-context>
-            - Working directory: /workspace/sample-repo/.worktrees/team-topic-example
-            - Branch: team-topic-example
-            - Parent working directory: /workspace/sample-repo
-            </session-context>"};
-        assert_eq!(prompt.as_deref(), Some(expected));
-    }
-
-    #[rstest]
-    #[tokio::test]
-    async fn missing_pull_request_uses_the_main_branch_in_the_prompt() {
-        let server = GitHubMockServer::start().await;
-        server
-            .repo("sample-owner", "sample-repo")
-            .list_open_pull_requests_empty_for_branch(BRANCH)
-            .await;
-
-        let client = server.client();
-        let pr_base = query_open_pr_base(
-            &client,
-            "sample-owner",
-            "sample-repo",
-            BRANCH,
-            PR_BASE_LOOKUP_TIMEOUT,
-        )
-        .await;
-        let prompt = resolve_existing_branch_prompt(
-            BRANCH,
-            NEW_WORKTREE_CWD,
-            |_| pr_base,
-            || Ok("main".to_string()),
-        );
-
-        let expected = indoc! {"
-            Continue the example change
-
-            <session-context>
-            - Working directory: /workspace/sample-repo/.worktrees/team-topic-example
-            - Branch: team-topic-example
-            - Base: origin/main
-            - Parent working directory: /workspace/sample-repo
-            </session-context>"};
-        assert_eq!(prompt.as_deref(), Some(expected));
     }
 
     #[rstest]
     fn promptless_start_does_not_query_for_a_pull_request() {
         let mut pr_lookup_called = false;
+        let action = PreparedWorktreeAction::ExistingBranch(BRANCH.to_string());
 
-        let base = resolve_prompt_base_with(
+        let base = prompt_base_for_action_with(
+            &action,
             None,
-            BRANCH,
             |_| {
                 pr_lookup_called = true;
                 Ok(Some("stack-base-example".to_string()))

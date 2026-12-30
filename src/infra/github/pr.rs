@@ -161,24 +161,31 @@ pub trait PrBodyClient: Send + Sync {
 
 /// REST API response for PR create/update/list.
 #[derive(Debug, Deserialize)]
-struct PrResponse {
-    number: u64,
-    title: Option<String>,
-    state: Option<String>,
-    html_url: Option<String>,
-    merged_at: Option<String>,
-    body: Option<String>,
-    head: Option<PrHeadResponse>,
+pub(super) struct PrResponse {
+    pub(super) number: u64,
+    pub(super) title: Option<String>,
+    pub(super) state: Option<String>,
+    pub(super) html_url: Option<String>,
+    pub(super) merged_at: Option<String>,
+    pub(super) body: Option<String>,
+    pub(super) head: Option<PrHeadResponse>,
+    pub(super) base: Option<PrBaseResponse>,
 }
 
 #[derive(Debug, Deserialize)]
-struct PrHeadResponse {
-    repo: Option<PrHeadRepoResponse>,
+pub(super) struct PrHeadResponse {
+    pub(super) repo: Option<PrHeadRepoResponse>,
 }
 
 #[derive(Debug, Deserialize)]
-struct PrHeadRepoResponse {
-    full_name: String,
+pub(super) struct PrHeadRepoResponse {
+    pub(super) full_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct PrBaseResponse {
+    #[serde(rename = "ref")]
+    pub(super) branch: String,
 }
 
 impl PrClient for GitHubClient {
@@ -251,22 +258,11 @@ impl PrClient for GitHubClient {
         repo: &str,
         branch: &str,
     ) -> Result<Option<PrInfo>> {
-        let route = format!("/repos/{owner}/{repo}/pulls");
-        let head = format!("{owner}:{branch}");
-        let pulls: Vec<PrResponse> = self
-            .rest_get_with_query(&route, &[("head", &head), ("state", "open")])
-            .await?;
-
-        let expected_repository = format!("{owner}/{repo}");
-        Ok(pulls
-            .into_iter()
-            .find(|pr| {
-                pr.head
-                    .as_ref()
-                    .and_then(|head| head.repo.as_ref())
-                    .is_some_and(|repo| repo.full_name.eq_ignore_ascii_case(&expected_repository))
-            })
-            .map(pr_info_from_response))
+        Ok(
+            super::pr_base::get_open_pr_response_for_branch(self, owner, repo, branch)
+                .await?
+                .map(pr_info_from_response),
+        )
     }
 }
 
