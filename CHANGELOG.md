@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1323](https://github.com/fohte/armyknife/compare/v0.1.1322...v0.1.1323) (2026-12-30)
+
+
+### Features
+
+* **agent/watch-web:** launch from chosen branch ([#3421](https://github.com/fohte/armyknife/issues/3421)) ([eef2f4e](https://github.com/fohte/armyknife/commit/eef2f4ef8968b4ce8046d551d3edebb5cd477a75))
+
 ## [0.1.1322](https://github.com/fohte/armyknife/compare/v0.1.1321...v0.1.1322) (2026-12-30)
 
 
