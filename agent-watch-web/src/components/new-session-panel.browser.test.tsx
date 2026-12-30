@@ -237,8 +237,11 @@ function requireInput() {
 }
 
 function settingValues() {
+  const startFromField = container.querySelector(
+    '.new-session-start-from-field',
+  )
   const startFrom = currentState?.startFrom
-  if (startFrom === undefined) return []
+  if (startFromField === null || startFrom === undefined) return []
   const worktree = startFrom.kind === 'no-worktree' ? 'off' : 'on'
   return [
     ...Array.from(
