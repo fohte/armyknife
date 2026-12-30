@@ -17,7 +17,7 @@ use crate::commands::agent::{claude_sessions, store, window_status};
 use crate::commands::name_branch::{Backend, detect_backend};
 
 const TITLE_FIELD_NAME: &str = "title";
-const TITLE_PATTERN: &str = r"^[^\r\n]{1,40}$";
+const TITLE_PATTERN: &str = r"^\S[^\r\n]{0,39}$";
 
 /// Tracing target for events emitted by this subcommand.
 const EVENT_TARGET: &str = "armyknife::commands::agent::generate_title";
@@ -176,6 +176,20 @@ mod tests {
             pattern: &str,
         ) -> anyhow::Result<String> {
             structured_output::parse_json_field(self.0.as_bytes(), field_name, pattern)
+        }
+    }
+
+    struct ClaudeResponseBackend(&'static str);
+
+    impl Backend for ClaudeResponseBackend {
+        fn generate(
+            &self,
+            _prompt: &str,
+            field_name: &str,
+            pattern: &str,
+        ) -> anyhow::Result<String> {
+            let response = serde_json::json!({ "result": self.0 }).to_string();
+            structured_output::parse_claude_response(response.as_bytes(), field_name, pattern)
         }
     }
 
@@ -474,6 +488,42 @@ mod tests {
             check_transcript_title: false,
         };
         let backend = JsonResponseBackend(response);
+
+        let result =
+            temp_env::with_vars([("XDG_CACHE_HOME", Some(root.cache_home.as_str()))], || {
+                generate_and_apply(&args, &backend)
+            });
+
+        let reloaded = store::load_session_from(&root.sessions_dir, "s1")
+            .expect("load should succeed")
+            .expect("session exists");
+        assert_eq!(
+            (result.is_err(), reloaded.label),
+            (true, Some("Prior title".to_string())),
+        );
+    }
+
+    #[rstest]
+    #[case::json(r#"{"title":"Example title"}"#)]
+    #[case::prefatory_text("A title suggestion: Example title")]
+    #[case::code_block(indoc! {r#"
+        ```json
+        {"title":"Example title"}
+        ```"#})]
+    #[case::task_name_prefix("タスク名: 例示用タイトル")]
+    fn claude_unstructured_response_leaves_label_untouched(#[case] response: &'static str) {
+        let root = temp_cache_root();
+        let session = create_test_session("s1", Some("Prior title"));
+        store::save_session_to(&root.sessions_dir, &session).expect("save should succeed");
+
+        let tmp = TempDir::new().expect("tempdir");
+        let args = GenerateTitleDetachedArgs {
+            session_id: "s1".to_string(),
+            prompt_file: prompt_file(tmp.path()),
+            previous_label: Some("Prior title".to_string()),
+            check_transcript_title: false,
+        };
+        let backend = ClaudeResponseBackend(response);
 
         let result =
             temp_env::with_vars([("XDG_CACHE_HOME", Some(root.cache_home.as_str()))], || {

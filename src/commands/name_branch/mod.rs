@@ -136,8 +136,14 @@ mod tests {
     }
 
     #[rstest]
-    #[case::slash_separated(r#"{"branch_name":"demo/task"}"#)]
-    fn generate_branch_name_rejects_invalid_structured_values(#[case] response: &'static str) {
+    #[case::json_with_slash(r#"{"branch_name":"sample/task"}"#)]
+    #[case::prefatory_text("A branch suggestion: sample-task")]
+    #[case::code_block(indoc! {r#"
+        ```json
+        {"branch_name":"sample-task"}
+        ```"#})]
+    #[case::task_name_prefix("タスク名: sample-task")]
+    fn generate_branch_name_rejects_malformed_structured_values(#[case] response: &'static str) {
         let backend = JsonResponseBackend(response);
 
         let result = generate_branch_name("Add a sample feature", &backend);

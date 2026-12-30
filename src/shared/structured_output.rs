@@ -39,14 +39,14 @@ pub(crate) fn parse_claude_response(
     extract_field(structured_output, field_name, pattern)
 }
 
-pub(crate) fn extract_field(value: &Value, field_name: &str, pattern: &str) -> Result<String> {
+fn extract_field(value: &Value, field_name: &str, pattern: &str) -> Result<String> {
     let field = value
         .get(field_name)
         .with_context(|| format!("structured output is missing field '{field_name}'"))?;
     validate_field(field, field_name, pattern)
 }
 
-pub(crate) fn validate_field(value: &Value, field_name: &str, pattern: &str) -> Result<String> {
+fn validate_field(value: &Value, field_name: &str, pattern: &str) -> Result<String> {
     let value = value
         .as_str()
         .with_context(|| format!("structured output field '{field_name}' is not a string"))?;
@@ -63,11 +63,12 @@ pub(crate) fn validate_field(value: &Value, field_name: &str, pattern: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use indoc::indoc;
     use rstest::rstest;
 
     #[test]
     fn json_schema_uses_the_requested_field_and_pattern() {
-        let schema: Value = serde_json::from_str(&json_schema("title", r"^[^\r\n]{1,40}$"))
+        let schema: Value = serde_json::from_str(&json_schema("title", r"^\S[^\r\n]{0,39}$"))
             .expect("schema should be valid JSON");
 
         assert_eq!(
@@ -77,7 +78,7 @@ mod tests {
                 "properties": {
                     "title": {
                         "type": "string",
-                        "pattern": r"^[^\r\n]{1,40}$",
+                        "pattern": r"^\S[^\r\n]{0,39}$",
                     },
                 },
                 "required": ["title"],
@@ -90,7 +91,7 @@ mod tests {
     #[case::valid_title(
         r#"{"title":"Example title"}"#,
         "title",
-        r"^[^\r\n]{1,40}$",
+        r"^\S[^\r\n]{0,39}$",
         Some("Example title")
     )]
     #[case::valid_branch(
@@ -99,8 +100,8 @@ mod tests {
         r"^[a-z0-9]+(-[a-z0-9]+){1,5}$",
         Some("fix-auth-flow")
     )]
-    #[case::missing_field(r#"{"summary":"Example title"}"#, "title", r"^[^\r\n]{1,40}$", None)]
-    #[case::non_string_field(r#"{"title":42}"#, "title", r"^[^\r\n]{1,40}$", None)]
+    #[case::missing_field(r#"{"summary":"Example title"}"#, "title", r"^\S[^\r\n]{0,39}$", None)]
+    #[case::non_string_field(r#"{"title":42}"#, "title", r"^\S[^\r\n]{0,39}$", None)]
     #[case::value_does_not_match_pattern(
         r#"{"branch_name":"demo/task"}"#,
         "branch_name",
@@ -119,34 +120,24 @@ mod tests {
         );
     }
 
-    #[test]
-    fn title_pattern_enforces_length_and_line_boundaries() {
-        let pattern = r"^[^\r\n]{1,40}$";
-        let max_length = "x".repeat(40);
-        let too_long = "x".repeat(41);
-        let multiline = "Example\nTitle".to_string();
-        let empty = String::new();
-        let whitespace_only = " ".to_string();
-        let padded = " Example title ".to_string();
-        let validate = |value| validate_field(&Value::String(value), "title", pattern).ok();
+    #[rstest]
+    #[case::maximum_length("x".repeat(40), true)]
+    #[case::over_maximum_length("x".repeat(41), false)]
+    #[case::multiline(indoc! {"
+        Example
+        Title"}.to_string(), false)]
+    #[case::empty(String::new(), false)]
+    #[case::whitespace_only(" ".to_string(), false)]
+    #[case::leading_whitespace(" Example title".to_string(), false)]
+    fn title_pattern_enforces_length_and_line_boundaries(
+        #[case] value: String,
+        #[case] expected_valid: bool,
+    ) {
+        let response = json!({ "title": value }).to_string();
 
         assert_eq!(
-            (
-                validate(max_length.clone()),
-                validate(too_long),
-                validate(multiline),
-                validate(empty),
-                validate(whitespace_only.clone()),
-                validate(padded.clone()),
-            ),
-            (
-                Some(max_length),
-                None,
-                None,
-                None,
-                Some(whitespace_only),
-                Some(padded),
-            ),
+            parse_json_field(response.as_bytes(), "title", r"^\S[^\r\n]{0,39}$").is_ok(),
+            expected_valid,
         );
     }
 
@@ -162,7 +153,7 @@ mod tests {
         #[case] expected: Option<&str>,
     ) {
         assert_eq!(
-            parse_claude_response(response, "title", r"^[^\r\n]{1,40}$").ok(),
+            parse_claude_response(response, "title", r"^\S[^\r\n]{0,39}$").ok(),
             expected.map(str::to_string),
         );
     }

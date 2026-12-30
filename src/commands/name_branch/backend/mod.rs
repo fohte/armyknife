@@ -62,7 +62,7 @@ mod tests {
             response: "fix-login-bug".to_string(),
         };
         let result = backend
-            .generate("test prompt", "title", r"^[^\r\n]{1,40}$")
+            .generate("test prompt", "title", r"^\S[^\r\n]{0,39}$")
             .unwrap();
         assert_eq!(result, "fix-login-bug");
     }
