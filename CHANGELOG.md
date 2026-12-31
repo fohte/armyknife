@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1325](https://github.com/fohte/armyknife/compare/v0.1.1324...v0.1.1325) (2026-12-31)
+
+
+### Bug Fixes
+
+* **agent:** use the PR base in the initial prompt ([#3427](https://github.com/fohte/armyknife/issues/3427)) ([8a6169c](https://github.com/fohte/armyknife/commit/8a6169c648de1a03cb8b2f24f5fce1cd21c03c55))
+
 ## [0.1.1324](https://github.com/fohte/armyknife/compare/v0.1.1323...v0.1.1324) (2026-12-30)
 
 
