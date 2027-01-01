@@ -108,9 +108,11 @@ export function searchWaitCandidates({
       candidate.kind === 'task' && candidate.reference !== ownTaskId,
   )
   return [
-    ...uniqueCandidates([...tasks, ...serverTasks]).filter(
-      ({ reference }) =>
-        reference === undefined || !sessionTaskReferences.has(reference),
+    ...uniqueCandidates([...tasks, ...serverTasks]).map((candidate) =>
+      candidate.reference !== undefined &&
+      sessionTaskReferences.has(candidate.reference)
+        ? { ...candidate, listedAsSession: true }
+        : candidate,
     ),
     ...links,
     ...matchedSessions,

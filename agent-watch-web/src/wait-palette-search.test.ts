@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { visibleCandidateGroups } from '#components/wait-palette-groups'
 import type { WaitCandidate } from '#components/wait-palette-types'
 import type { Session } from '#types'
 import { rankLinkableTasks, searchWaitCandidates } from '#wait-palette-search'
@@ -55,9 +56,20 @@ function waitable(value: Session) {
       kind: 'session' as const,
       title: value.title,
       status: 'needs action',
+      ...(value.task === null ? {} : { reference: value.task.id }),
     },
   }
 }
+
+const ovenSession = waitable({
+  ...session('baking', 'Bake the bread'),
+  task: {
+    id: 'oven',
+    number: 31,
+    title: 'Calibrate the oven timer',
+    priority: null,
+  },
+})
 
 function search(
   text: string,
@@ -100,6 +112,64 @@ describe('searching what to wait for', () => {
         searchRecords: [shelves, pantry, oven],
       }),
     ).toEqual(['task:oven', 'task:shelves', 'task:pantry'])
+  })
+
+  it('searches only the tasks when limited to them', () => {
+    expect(search('', { taskOnly: true })).toEqual([
+      'task:oven',
+      'task:shelves',
+    ])
+  })
+
+  it("leaves out the session's own task and the sessions on it", () => {
+    expect(
+      search('', {
+        searchRecords: [oven],
+        sessions: [ovenSession],
+        ownTaskId: 'oven',
+      }),
+    ).toEqual(['task:shelves', 'pull_request:lamp'])
+  })
+
+  it.each([
+    {
+      name: 'a matching session stands for its task under All',
+      scope: 'all' as const,
+      related: [oven],
+      expected: ['session:baking'],
+    },
+    {
+      name: 'the task stays under the task tab',
+      scope: 'tasks' as const,
+      related: [oven],
+      expected: ['task:oven'],
+    },
+    {
+      name: 'a related session keeps the task row',
+      scope: 'all' as const,
+      related: [oven, ovenSession.candidate],
+      expected: ['task:oven', 'session:baking'],
+    },
+  ])('$name', ({ scope, related, expected }) => {
+    const candidates = searchWaitCandidates({
+      text: '31',
+      taskOnly: false,
+      relatedCandidates: related,
+      searchRecords: [],
+      sessions: [ovenSession],
+      ownTaskId: null,
+      recentSessionIds: [],
+    })
+
+    expect(
+      visibleCandidateGroups({
+        searching: true,
+        scope,
+        candidates,
+        relatedCandidates: related,
+        recentCandidates: [],
+      }).flatMap((group) => group.candidates.map(({ id }) => id)),
+    ).toEqual(expected)
   })
 
   it('lists the recently opened of two equal sessions first', () => {

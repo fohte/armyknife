@@ -38,7 +38,9 @@ export function visibleCandidateGroups({
             title: 'TQ TASKS',
             candidates: candidates.filter(
               (candidate) =>
-                candidate.kind === 'task' && matchesScope(candidate),
+                candidate.kind === 'task' &&
+                matchesScope(candidate) &&
+                (scope !== 'all' || candidate.listedAsSession !== true),
             ),
           },
           {

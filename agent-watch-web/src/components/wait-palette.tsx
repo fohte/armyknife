@@ -192,8 +192,9 @@ export function WaitPalette({
     setScope(value)
     setActiveCandidateWasNavigated(false)
     onActiveCandidateChange?.(null)
-    if (value !== 'tasks' && splitScopePrefix(query).scope === 'tasks') {
-      onQueryChange?.(query.replace(/^\s*[#＃]\s*/, ''))
+    const prefixed = splitScopePrefix(query)
+    if (value !== 'tasks' && prefixed.scope === 'tasks') {
+      onQueryChange?.(prefixed.rest)
     }
   }
   const openList = () => {

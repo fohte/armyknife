@@ -113,8 +113,8 @@ function InteractivePalette({
   )
 }
 
-function TaskPrefixPalette() {
-  const [query, setQuery] = useState('#imaginary')
+function TaskPrefixPalette({ initialQuery }: { initialQuery: string }) {
+  const [query, setQuery] = useState(initialQuery)
   return (
     <WaitPalette
       sessionTitle="Prepare an imaginary announcement"
@@ -379,42 +379,45 @@ it.each([
   },
 )
 
-it('removes the task prefix when a different scope tab is selected', async () => {
-  root = createRoot(container)
-  act(() => {
-    root?.render(<TaskPrefixPalette />)
-  })
-  const input = container.querySelector<HTMLInputElement>(
-    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
-  )
-  const sessionsTab = Array.from(
-    container.querySelectorAll<HTMLButtonElement>('.wait-palette-tab'),
-  ).find((tab) => tab.textContent === 'Sessions')
-  if (input === null) throw new Error('WaitPalette search was not rendered')
-  if (sessionsTab === undefined)
-    throw new Error('Sessions tab was not rendered')
+it.each(['#imaginary', '＃imaginary'])(
+  'removes the task prefix of %s when a different scope tab is selected',
+  async (initialQuery) => {
+    root = createRoot(container)
+    act(() => {
+      root?.render(<TaskPrefixPalette initialQuery={initialQuery} />)
+    })
+    const input = container.querySelector<HTMLInputElement>(
+      '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+    )
+    const sessionsTab = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.wait-palette-tab'),
+    ).find((tab) => tab.textContent === 'Sessions')
+    if (input === null) throw new Error('WaitPalette search was not rendered')
+    if (sessionsTab === undefined)
+      throw new Error('Sessions tab was not rendered')
 
-  await userEvent.click(sessionsTab)
+    await userEvent.click(sessionsTab)
 
-  const snapshot = () => ({
-    query: input.value,
-    selectedTab: sessionsTab.getAttribute('aria-pressed'),
-    groups: Array.from(
-      container.querySelectorAll('.wait-palette-group'),
-      (group) => group.getAttribute('aria-label'),
-    ),
-    candidates: Array.from(
-      container.querySelectorAll('[role="option"]'),
-      candidateName,
-    ),
-  })
-  expect(snapshot()).toEqual({
-    query: 'imaginary',
-    selectedTab: 'true',
-    groups: ['SESSIONS'],
-    candidates: ['Review an imaginary plan'],
-  })
-})
+    const snapshot = () => ({
+      query: input.value,
+      selectedTab: sessionsTab.getAttribute('aria-pressed'),
+      groups: Array.from(
+        container.querySelectorAll('.wait-palette-group'),
+        (group) => group.getAttribute('aria-label'),
+      ),
+      candidates: Array.from(
+        container.querySelectorAll('[role="option"]'),
+        candidateName,
+      ),
+    })
+    expect(snapshot()).toEqual({
+      query: 'imaginary',
+      selectedTab: 'true',
+      groups: ['SESSIONS'],
+      candidates: ['Review an imaginary plan'],
+    })
+  },
+)
 
 it('shows Wait and the empty state when nothing is selected', () => {
   renderPalette({ candidates: [], relatedCandidates: [], recentCandidates: [] })
