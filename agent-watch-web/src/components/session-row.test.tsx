@@ -593,3 +593,73 @@ it.each([
     fill,
   })
 })
+
+it('shows the hidden task a search matched and counts the others', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionRow
+        session={session}
+        density="compact"
+        hits={[
+          {
+            term: { text: 'document', joined: 'document', number: null },
+            typos: false,
+          },
+        ]}
+      />,
+    )
+  })
+
+  expect(
+    container.querySelector('.session-task')?.getAttribute('title'),
+  ).toEqual('— tq-18 Document the retry policy +1')
+})
+
+it('highlights a match across the owner and the repository name', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionRow
+        session={session}
+        density="compact"
+        hits={[
+          {
+            term: {
+              text: 'sample service',
+              joined: 'sampleservice',
+              number: null,
+            },
+            typos: false,
+          },
+        ]}
+      />,
+    )
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.session-repo mark'),
+      (mark) => mark.textContent,
+    ),
+  ).toEqual(['sample', '/', 'service'])
+})
+
+it('highlights the matched digits of the task number', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionRow
+        session={session}
+        density="compact"
+        hits={[
+          { term: { text: '17', joined: '17', number: '17' }, typos: false },
+        ]}
+      />,
+    )
+  })
+
+  expect(
+    Array.from(container.querySelectorAll('mark'), (mark) => mark.textContent),
+  ).toEqual(['17'])
+})
