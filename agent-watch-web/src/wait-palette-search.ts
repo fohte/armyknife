@@ -8,13 +8,23 @@ import {
 import type { OpenTqTask } from '#session-task-api'
 import type { Session } from '#types'
 
-// tq matches full-width letters and symbols against nothing.
-export function toHalfWidth(text: string) {
+// What to send to tq, which does not match full-width input against half-width
+// text and reads a number only in the forms `12`, `#12` and `tq-12`.
+export function serverQuery(text: string) {
+  const [term, ...rest] = parseSearchTerms(text)
+  if (rest.length === 0 && typeof term?.number === 'string') return term.number
   return text
     .replace(/[\uff01-\uff5e]/g, (char) =>
       String.fromCharCode(char.charCodeAt(0) - 0xfee0),
     )
     .replaceAll('\u3000', ' ')
+}
+
+// For a task tq returned: every word is somewhere in it, maybe in text not shown
+// here. The input itself makes that an exact match, which keeps the task and
+// forgives no typo beside it, weighted to rank below any match on screen.
+function tqMatch(query: string) {
+  return [0.1, query] as const
 }
 
 function uniqueCandidates(candidates: readonly WaitCandidate[]) {
@@ -26,13 +36,18 @@ function uniqueCandidates(candidates: readonly WaitCandidate[]) {
   })
 }
 
-function describeRecord(candidate: WaitCandidate): SearchDocument {
+function describeRecord(
+  candidate: WaitCandidate,
+  // Null unless tq returned it.
+  tqQuery: string | null,
+): SearchDocument {
   return {
     title: candidate.title,
     fields: [
       [8, candidate.title],
       [2, candidate.repository],
       [1, candidate.status],
+      ...(tqQuery === null ? [] : [tqMatch(tqQuery)]),
     ],
     numbers: candidate.number === undefined ? [] : [candidate.number],
     githubNumbers: candidate.kind !== 'task',
@@ -69,9 +84,12 @@ export function searchWaitCandidates({
   const sessionsById = new Map(
     sessions.map(({ session, candidate }) => [candidate.id, session]),
   )
+  const tqIds = new Set(searchRecords.map(({ id }) => id))
   const describe = (candidate: WaitCandidate) => {
     const session = sessionsById.get(candidate.id)
-    if (session === undefined) return describeRecord(candidate)
+    if (session === undefined) {
+      return describeRecord(candidate, tqIds.has(candidate.id) ? text : null)
+    }
     const document = describeSession(session, recentSessionIds)
     return {
       ...document,
@@ -82,6 +100,7 @@ export function searchWaitCandidates({
       ],
     }
   }
+  const terms = parseSearchTerms(text)
   const [tasks = [], links = [], matchedSessions = []] = searchGroups(
     [
       records.filter((candidate) => candidate.kind === 'task'),
@@ -92,7 +111,7 @@ export function searchWaitCandidates({
             .map(({ candidate }) => candidate)
             .filter((candidate) => candidate.reference !== ownTaskId),
     ],
-    parseSearchTerms(text),
+    terms,
     describe,
   )
   const relatedIds = new Set(relatedCandidates.map(({ id }) => id))
@@ -102,15 +121,12 @@ export function searchWaitCandidates({
       reference === undefined || relatedIds.has(id) ? [] : [reference],
     ),
   )
-  // tq also matches descriptions and pages, so what it returned stays.
-  const serverTasks = searchRecords.filter(
-    (candidate) =>
-      candidate.kind === 'task' && candidate.reference !== ownTaskId,
-  )
   return [
-    ...uniqueCandidates([...tasks, ...serverTasks]).map((candidate) =>
+    ...tasks.map((candidate) =>
       candidate.reference !== undefined &&
-      sessionTaskReferences.has(candidate.reference)
+      sessionTaskReferences.has(candidate.reference) &&
+      // A search by its number asks for the task itself.
+      !terms.some(({ number }) => number === String(candidate.number))
         ? { ...candidate, listedAsSession: true }
         : candidate,
     ),
@@ -119,23 +135,20 @@ export function searchWaitCandidates({
   ]
 }
 
-// Keeps every task, as the server also matches what is not shown here.
+// `tasks` are those tq returned for `query`, so none is dropped.
 export function rankLinkableTasks(
   tasks: readonly OpenTqTask[],
   query: string,
-): OpenTqTask[] {
-  const [matched = []] = searchGroups(
+): readonly OpenTqTask[] {
+  const [ranked = []] = searchGroups(
     [tasks],
     parseSearchTerms(query),
     (task) => ({
       title: task.title,
-      fields: [
-        [8, task.title],
-        [2, task.project],
-      ],
+      fields: [[8, task.title], [2, task.project], tqMatch(query)],
       numbers: [task.number],
       tiesKeepOrder: true,
     }),
   )
-  return [...new Set([...matched, ...tasks])]
+  return ranked
 }

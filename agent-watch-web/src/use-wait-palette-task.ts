@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { WaitPaletteTaskSetup } from '#components/wait-palette-types'
 import { getOpenTqTasks, type OpenTqTask } from '#session-task-api'
 import type { SessionTaskSetups } from '#use-session-task-setup'
-import { rankLinkableTasks, toHalfWidth } from '#wait-palette-search'
+import { rankLinkableTasks, serverQuery } from '#wait-palette-search'
 
 type TaskListResult =
   | { status: 'loading' }
@@ -41,7 +41,7 @@ export function useWaitPaletteTask({
     let isLatest = true
     const timeout = window.setTimeout(
       () => {
-        void getOpenTqTasks(toHalfWidth(query)).match(
+        void getOpenTqTasks(serverQuery(query)).match(
           (tasks) => {
             if (isLatest) setResult({ status: 'ready', tasks })
           },

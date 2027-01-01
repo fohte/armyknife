@@ -12,7 +12,7 @@ import {
   getWaitCandidates,
   type WaitCandidateRecord,
 } from '#wait-candidates-api'
-import { searchWaitCandidates, toHalfWidth } from '#wait-palette-search'
+import { searchWaitCandidates, serverQuery } from '#wait-palette-search'
 
 type UseWaitPaletteOptions = {
   sessionId: string | null
@@ -259,9 +259,8 @@ export function useWaitPalette({
     if (sessionId === null) return
 
     const currentRequestId = ++requestId.current
-    // tq's search finds a task by its bare number only.
     const { taskOnly, text } = normalizedQuery(query)
-    const requestQuery = toHalfWidth(text).replace(/^tq-(?=\d+$)/i, '')
+    const requestQuery = serverQuery(text)
     const timeout = window.setTimeout(
       () => {
         setIsLoading(true)

@@ -3,7 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { visibleCandidateGroups } from '#components/wait-palette-groups'
 import type { WaitCandidate } from '#components/wait-palette-types'
 import type { Session } from '#types'
-import { rankLinkableTasks, searchWaitCandidates } from '#wait-palette-search'
+import {
+  rankLinkableTasks,
+  searchWaitCandidates,
+  serverQuery,
+} from '#wait-palette-search'
 
 function task(id: string, number: number, title: string): WaitCandidate {
   return {
@@ -95,8 +99,9 @@ describe('searching what to wait for', () => {
     { query: 'らんぷ', expected: ['pull_request:lamp'] },
     { query: 'ovne', expected: ['task:oven'] },
     { query: '31', expected: ['task:oven'] },
-    { query: '#12', expected: ['pull_request:lamp'] },
+    { query: '12', expected: ['pull_request:lamp'] },
     { query: 'tq-12', expected: [] },
+    { query: 'open', expected: ['pull_request:lamp'] },
     { query: 'codex', expected: ['session:fence'] },
     { query: 'needs action', expected: ['session:fence'] },
     { query: 'garden fence', expected: ['session:fence'] },
@@ -112,6 +117,41 @@ describe('searching what to wait for', () => {
         searchRecords: [shelves, pantry, oven],
       }),
     ).toEqual(['task:oven', 'task:shelves', 'task:pantry'])
+  })
+
+  it('forgives no typo when tq matched a task', () => {
+    const parts = task('parts', 34, 'Order parts')
+    expect(
+      search('lamp', {
+        relatedCandidates: [task('marinate', 35, 'Marinate the lamb')],
+        searchRecords: [parts],
+        sessions: [waitable(session('cook', 'Cook the lamb'))],
+      }),
+    ).toEqual(['task:parts'])
+  })
+
+  it('shows a related task that only tq matched as a related one', () => {
+    const related = { ...shelves, parentTaskNumber: 30 }
+    expect(
+      searchWaitCandidates({
+        text: 'cupboard',
+        taskOnly: false,
+        relatedCandidates: [related],
+        searchRecords: [shelves],
+        sessions: [],
+        ownTaskId: null,
+        recentSessionIds: [],
+      }),
+    ).toEqual([related])
+  })
+
+  it('keeps the given order of equal matches, whatever the title length', () => {
+    const long = task('long', 36, 'Polish the copper kettle')
+    const short = task('short', 37, 'Polish the pan')
+    expect(search('polish', { relatedCandidates: [long, short] })).toEqual([
+      'task:long',
+      'task:short',
+    ])
   })
 
   it('searches only the tasks when limited to them', () => {
@@ -134,25 +174,42 @@ describe('searching what to wait for', () => {
   it.each([
     {
       name: 'a matching session stands for its task under All',
+      text: 'calibrate',
       scope: 'all' as const,
       related: [oven],
       expected: ['session:baking'],
     },
     {
       name: 'the task stays under the task tab',
+      text: 'calibrate',
       scope: 'tasks' as const,
       related: [oven],
       expected: ['task:oven'],
     },
     {
       name: 'a related session keeps the task row',
+      text: 'calibrate',
       scope: 'all' as const,
       related: [oven, ovenSession.candidate],
       expected: ['task:oven', 'session:baking'],
     },
-  ])('$name', ({ scope, related, expected }) => {
-    const candidates = searchWaitCandidates({
+    {
+      name: 'a search by number keeps the task row',
       text: '31',
+      scope: 'all' as const,
+      related: [oven],
+      expected: ['task:oven', 'session:baking'],
+    },
+    {
+      name: 'a search by tq number keeps the task row',
+      text: 'tq-31',
+      scope: 'all' as const,
+      related: [oven],
+      expected: ['task:oven', 'session:baking'],
+    },
+  ])('$name', ({ text, scope, related, expected }) => {
+    const candidates = searchWaitCandidates({
+      text,
       taskOnly: false,
       relatedCandidates: related,
       searchRecords: [],
@@ -208,4 +265,18 @@ it.each([
   expect(rankLinkableTasks([kite, pantry, kitchen], params.query)).toEqual(
     params.expected,
   )
+})
+
+it('keeps the order of equally matching tasks to link', () => {
+  expect(rankLinkableTasks([kitchen, pantry], 'the')).toEqual([kitchen, pantry])
+})
+
+it.each([
+  { input: 'tq 31', expected: '31' },
+  { input: 'ｔｑー３１', expected: '31' },
+  { input: 'tq-31', expected: '31' },
+  { input: 'ｏｖｅｎ　ｔｉｍｅｒ', expected: 'oven timer' },
+  { input: 'oven 31', expected: 'oven 31' },
+])('sends $input to tq as $expected', ({ input, expected }) => {
+  expect(serverQuery(input)).toEqual(expected)
 })
