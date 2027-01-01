@@ -253,6 +253,64 @@ it('forgives a typo only when nothing matches exactly', () => {
   expect(search('timer', list)).toEqual({ SESSIONS: ['timer'] })
 })
 
+function ordered(query: string, list: readonly Session[]) {
+  return buildCommandPaletteGroups(list, query, 'all', []).map((group) => [
+    group.heading,
+    group.items.map((item) => item.id),
+  ])
+}
+
+const restartCommands = [
+  'restart-all-now',
+  'restart-all-when-idle',
+  'cancel-all-restarts',
+]
+
+it.each(['restart all', 'ＲＥＳＴＡＲＴ　ＡＬＬ'])(
+  'lists the kinds by their first rows, then by a title starting with %s',
+  (query) => {
+    const list = [
+      session('dialog', '全体の Restart all を見直す', {
+        branch: 'restart-all-dialog',
+        task: task('2064', 2064, 'Restart all を待つあいだの表示'),
+      }),
+      session('workers', '送信ワーカーを入れ直す', {
+        branch: 'restart-all-workers',
+        task: task('2058', 2058, 'ワーカーの入れ替え'),
+      }),
+    ]
+
+    expect(ordered(query, list)).toEqual([
+      ['COMMANDS', restartCommands],
+      ['TQ TASKS', ['task:2064']],
+      ['SESSIONS', ['dialog', 'workers']],
+    ])
+  },
+)
+
+it('keeps a session above a command when both titles start with the input', () => {
+  const list = [session('kiosk', 'Restart the kiosk')]
+
+  expect(ordered('restart', list)).toEqual([
+    ['SESSIONS', ['kiosk']],
+    ['COMMANDS', restartCommands],
+  ])
+})
+
+it('lists a tq task matched by title above a session matched by branch', () => {
+  const list = [
+    session('branch', 'Tidy up', { branch: 'descale' }),
+    session('linked', 'Clean the counter', {
+      task: task('a', 11, 'Descale kettle'),
+    }),
+  ]
+
+  expect(ordered('descale', list)).toEqual([
+    ['TQ TASKS', ['task:a']],
+    ['SESSIONS', ['linked', 'branch']],
+  ])
+})
+
 describe('the number of rows in a group', () => {
   const many = Array.from({ length: 60 }, (_, index) =>
     session(`mop-${String(index)}`, 'Mop floor'),

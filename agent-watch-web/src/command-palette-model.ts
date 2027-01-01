@@ -284,16 +284,12 @@ function searchPaletteGroups(
   recentSessionIds: readonly string[],
 ): PaletteGroup[] {
   const terms = parseSearchTerms(input)
-  const results = searchGroups(
-    groups.map((group) => group.items),
-    terms,
-    (item) => describeItem(item, recentSessionIds),
-  )
-  return groups.flatMap(({ heading }, index) => {
-    const found = results[index] ?? []
-    const items =
-      terms.length === 0 ? [...found] : found.slice(0, SEARCH_RESULT_LIMIT)
-    return items.length === 0 ? [] : [{ heading, items }]
+  return searchGroups(groups, terms, (item) =>
+    describeItem(item, recentSessionIds),
+  ).flatMap(({ heading, items }) => {
+    const shown =
+      terms.length === 0 ? [...items] : items.slice(0, SEARCH_RESULT_LIMIT)
+    return shown.length === 0 ? [] : [{ heading, items: shown }]
   })
 }
 
@@ -343,6 +339,7 @@ export function buildCommandPaletteGroups(
     return groups.filter((group) => group.items.length > 0)
   }
 
+  // Groups whose first rows tie are listed in this order.
   const candidates: Array<PaletteGroup & { scope: PaletteScope }> = [
     {
       scope: 'sessions',
@@ -353,13 +350,13 @@ export function buildCommandPaletteGroups(
         session,
       })),
     },
-    { scope: 'tasks', heading: 'TQ TASKS', items: taskItems(sessions) },
-    { scope: 'projects', heading: 'PROJECTS', items: projectItems(sessions) },
     {
       scope: 'commands',
       heading: 'COMMANDS',
       items: baseCommands(closeSessionCommands(sessions, openSessionId)),
     },
+    { scope: 'tasks', heading: 'TQ TASKS', items: taskItems(sessions) },
+    { scope: 'projects', heading: 'PROJECTS', items: projectItems(sessions) },
   ]
   return searchPaletteGroups(
     candidates.filter((group) => scope === 'all' || scope === group.scope),

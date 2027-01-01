@@ -176,7 +176,10 @@ function score(
   const coverage = covered.size / Math.max(1, title.joined.length)
   if (coverage === 1) total += 2
   if (title.text.includes(terms.map((term) => term.text).join(' '))) total += 1
-  return { total, coverage }
+  const leads = title.joined.startsWith(
+    terms.map((term) => term.joined).join(''),
+  )
+  return { total, coverage, leads }
 }
 
 function rank<T>(
@@ -196,6 +199,7 @@ function rank<T>(
               {
                 item,
                 total: result.total,
+                leads: result.leads,
                 coverage: document.tiesKeepOrder === true ? 0 : result.coverage,
                 ended: document.ended === true,
                 recentRank: document.recentRank ?? Number.MAX_SAFE_INTEGER,
@@ -210,20 +214,36 @@ function rank<T>(
           a.recentRank - b.recentRank ||
           b.coverage - a.coverage,
       )
-      .map(({ item }) => item)
   )
 }
 
-// Filters and ranks each group on its own. Typos are forgiven only when no group
-// has an exact match. Without terms the groups are returned as they are.
+type SearchGroup<T> = { heading: string; items: readonly T[] }
+
+// Filters and ranks each group, then lists the groups by their first rows: by
+// score, then a title that starts with the input, then the order of `groups`.
+// Typos are forgiven only when no group has an exact match. Without terms the
+// groups are returned as they are.
 export function searchGroups<T>(
-  groups: ReadonlyArray<readonly T[]>,
+  groups: ReadonlyArray<SearchGroup<T>>,
   terms: readonly SearchTerm[],
   describe: (item: T) => SearchDocument,
-): Array<readonly T[]> {
+): Array<SearchGroup<T>> {
   if (terms.length === 0) return [...groups]
-  const exact = groups.map((items) => rank(items, terms, describe, false))
-  return exact.some((items) => items.length > 0)
-    ? exact
-    : groups.map((items) => rank(items, terms, describe, true))
+  const search = (typos: boolean) =>
+    groups.map(({ heading, items }) => ({
+      heading,
+      hits: rank(items, terms, describe, typos),
+    }))
+  const exact = search(false)
+  const found = exact.some(({ hits }) => hits.length > 0) ? exact : search(true)
+  return found
+    .sort(
+      (a, b) =>
+        (b.hits[0]?.total ?? 0) - (a.hits[0]?.total ?? 0) ||
+        Number(b.hits[0]?.leads === true) - Number(a.hits[0]?.leads === true),
+    )
+    .map(({ heading, hits }) => ({
+      heading,
+      items: hits.map(({ item }) => item),
+    }))
 }
