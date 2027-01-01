@@ -163,14 +163,17 @@ function score(
   let total = 0
   for (const term of terms) {
     const inTitle = strength(term, title, typos)
+    const numbered = numberStrength(term, document)
     const best = Math.max(
-      numberStrength(term, document) * NUMBER_WEIGHT,
+      numbered * NUMBER_WEIGHT,
       ...fields.map(
         (field) => strength(term, field.value, typos) * field.weight,
       ),
     )
     if (best === 0) return null
     total += best
+    // Outranks the bonus of a title that only contains the number.
+    if (numbered === WHOLE) total += 2
     if (inTitle === 0) continue
     for (
       let i = title.joined.indexOf(term.joined);
