@@ -787,26 +787,39 @@ it('leaves Space activation to a focused non-candidate button', () => {
   })
 })
 
-it('ignores navigation and selection keys while an IME composition is active', () => {
+it.each([
+  ['composing keys', { isComposing: true }],
+  ['keys that confirm a composition', { keyCode: 229 }],
+])('ignores the palette operations of %s', (_name, ime) => {
   const onActiveCandidateChange = vi.fn<(id: string | null) => void>()
   const onToggleCandidate = vi.fn<(candidate: WaitCandidate) => void>()
+  const onCancel = vi.fn<() => void>()
+  const onWait = vi.fn<() => void>()
   renderPalette({
     activeCandidateId: task.id,
+    selectedCandidates: [pullRequest],
     onActiveCandidateChange,
     onToggleCandidate,
+    onCancel,
+    onWait,
   })
   const input = container.querySelector<HTMLInputElement>(
     '[aria-label="Search sessions, tasks, issues, and pull requests"]',
   )
   if (input === null) throw new Error('WaitPalette search was not rendered')
 
-  let arrowEvent: KeyboardEvent | undefined
-  let spaceEvent: KeyboardEvent | undefined
-  let enterEvent: KeyboardEvent | undefined
+  let events: KeyboardEvent[] = []
   act(() => {
-    arrowEvent = pressKey(input, 'ArrowDown', { isComposing: true })
-    spaceEvent = pressKey(input, ' ', { isComposing: true })
-    enterEvent = pressKey(input, 'Enter', { isComposing: true })
+    events = [
+      pressKey(input, 'ArrowDown', ime),
+      pressKey(input, 'ArrowUp', ime),
+      pressKey(input, ' ', ime),
+      pressKey(input, 'Enter', ime),
+      pressKey(input, 'Enter', { ...ime, metaKey: true }),
+      pressKey(input, 'Tab', ime),
+      pressKey(input, 'Tab', { ...ime, shiftKey: true }),
+      pressKey(input, 'Escape', ime),
+    ]
   })
 
   const snapshot = () => ({
@@ -814,19 +827,24 @@ it('ignores navigation and selection keys while an IME composition is active', (
       container
         .querySelector('.wait-palette-row[data-active="true"]')
         ?.getAttribute('data-candidate-id') ?? null,
+    scope: container.querySelector('.wait-palette-tab[aria-pressed="true"]')
+      ?.textContent,
+    searchFocused: document.activeElement === input,
     activeChanges: onActiveCandidateChange.mock.calls,
     toggledCandidates: onToggleCandidate.mock.calls,
-    defaultPrevented: [
-      arrowEvent?.defaultPrevented,
-      spaceEvent?.defaultPrevented,
-      enterEvent?.defaultPrevented,
-    ],
+    cancelled: onCancel.mock.calls,
+    waited: onWait.mock.calls,
+    defaultPrevented: events.map((event) => event.defaultPrevented),
   })
   expect(snapshot()).toEqual({
     activeCandidateId: task.id,
+    scope: 'All',
+    searchFocused: true,
     activeChanges: [],
     toggledCandidates: [],
-    defaultPrevented: [false, false, false],
+    cancelled: [],
+    waited: [],
+    defaultPrevented: [false, false, false, false, false, false, false, false],
   })
 })
 
