@@ -18,6 +18,8 @@ export type WaitCandidate = {
   status?: string
   disabled?: boolean
   condition?: PullRequestCondition
+  // A matching session stands for this task where sessions are listed too.
+  listedAsSession?: boolean
   sessionDetails?: SessionRowData
 }
 

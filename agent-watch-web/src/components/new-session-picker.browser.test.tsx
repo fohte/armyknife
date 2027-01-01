@@ -154,9 +154,9 @@ const manyDirectories = [
   ...exampleSessionDirectories,
   ...Array.from({ length: 30 }, (_, index) => ({
     path: `/Users/example/work/project-${String(index)}`,
-    source: 'repo' as const,
   })),
-]
+  // All recent, as an empty search lists only those.
+].map((directory) => ({ ...directory, source: 'recent' as const }))
 const pickerBranches: StartFromBranch[] = [
   {
     name: 'feature/sample-payload',
@@ -245,6 +245,20 @@ function storeChosenDirectory() {
     ),
   )
 }
+
+it('shows a scrolled directory list from its top after typing', async () => {
+  await openPicker()
+  const list = requireElement('[aria-label="Directories"]')
+  list.scrollTop = list.scrollHeight
+  const scrolled = list.scrollTop > 0
+
+  await act(async () => {
+    await userEvent.type(requireElement('input[role="combobox"]'), 'project')
+  })
+
+  const snapshot = () => ({ scrolled, scrollTop: list.scrollTop })
+  expect(snapshot()).toEqual({ scrolled: true, scrollTop: 0 })
+})
 
 it('starts from a pull request through the command palette', async () => {
   storeChosenDirectory()

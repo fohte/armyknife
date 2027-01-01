@@ -218,33 +218,38 @@ function baseCommands(
   ]
 }
 
+export function describeSession(
+  session: Session,
+  recentSessionIds: readonly string[],
+): SearchDocument {
+  const searched = sessionSearchFields(session)
+  const tasks = getSessionTasks(session)
+  const recentRank = recentSessionIds.indexOf(session.id)
+  return {
+    title: session.title,
+    fields: [
+      [8, searched.title],
+      [6, searched.role],
+      [6, searched.navRole],
+      ...tasks.map((task) => [4, task.title] as const),
+      [2, searched.branch],
+      [2, searched.repo],
+      [2, searched.project],
+      [1, searched.state],
+    ],
+    numbers: tasks.map((task) => task.number),
+    ended: session.isEnded === true,
+    ...(recentRank < 0 ? {} : { recentRank }),
+  }
+}
+
 function describeItem(
   item: PaletteItem,
   recentSessionIds: readonly string[],
 ): SearchDocument {
   switch (item.type) {
-    case 'session': {
-      const { session } = item
-      const searched = sessionSearchFields(session)
-      const tasks = getSessionTasks(session)
-      const recentRank = recentSessionIds.indexOf(session.id)
-      return {
-        title: session.title,
-        fields: [
-          [8, searched.title],
-          [6, searched.role],
-          [6, searched.navRole],
-          ...tasks.map((task) => [4, task.title] as const),
-          [2, searched.branch],
-          [2, searched.repo],
-          [2, searched.project],
-          [1, searched.state],
-        ],
-        numbers: tasks.map((task) => task.number),
-        ended: session.isEnded === true,
-        ...(recentRank < 0 ? {} : { recentRank }),
-      }
-    }
+    case 'session':
+      return describeSession(item.session, recentSessionIds)
     case 'task':
       return {
         title: item.task.title,

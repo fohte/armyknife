@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1336](https://github.com/fohte/armyknife/compare/v0.1.1335...v0.1.1336) (2027-01-01)
+
+
+### Features
+
+* **agent/watch-web:** search directories the same way as the ⌘K list ([#3454](https://github.com/fohte/armyknife/issues/3454)) ([ea784ca](https://github.com/fohte/armyknife/commit/ea784ca8d53b07d1d3f24ab18194875ed1697146))
+* **agent/watch-web:** show why ⌘K results match ([#3456](https://github.com/fohte/armyknife/issues/3456)) ([3ec9428](https://github.com/fohte/armyknife/commit/3ec94286a83ae6878e451f23ce9c2dbe2082d0ee))
+
 ## [0.1.1335](https://github.com/fohte/armyknife/compare/v0.1.1334...v0.1.1335) (2027-01-01)
 
 

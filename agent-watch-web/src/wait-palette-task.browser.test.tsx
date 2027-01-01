@@ -465,6 +465,31 @@ it.each([
   })
 })
 
+it('links the first row of the ranked list with Enter', async () => {
+  const requested: string[] = []
+  listTasks = (url) => {
+    requested.push(url)
+    return Promise.resolve(json({ tasks: [plantTask, kiteTask] }))
+  }
+  await render()
+  await openList()
+  await waitForText('.wait-palette-row-detail', 'tq task')
+  await userEvent.fill(find('input[role="combobox"]'), 'ｋｉｔｅ')
+  await waitForText('.wait-palette-row-detail', 'tq task')
+  const rows = listScreen().rows
+  await userEvent.keyboard('{Enter}')
+
+  const snapshot = () => ({ requested, rows, posted })
+  expect(snapshot()).toEqual({
+    requested: ['/api/tq-tasks', '/api/tq-tasks?q=kite'],
+    rows: [
+      'tq-65Fly the fictional kitetq task',
+      'tq-64Water the fictional plantstq task · P2 · paper-boat',
+    ],
+    posted: [{ type: 'link', taskId: 'task-imaginary-kite' }],
+  })
+})
+
 it('links a task picked from the list with the keyboard', async () => {
   await render()
   await openList()
