@@ -103,8 +103,13 @@ pub(super) fn build_task_search_args(query: &str) -> Vec<String> {
     args.extend([
         "--context".to_string(),
         "all".to_string(),
+        // Done tasks must not use up the limit: the only caller offers open ones.
         "--status".to_string(),
-        "all".to_string(),
+        "todo".to_string(),
+        "--sort-by".to_string(),
+        "updated".to_string(),
+        "--order".to_string(),
+        "desc".to_string(),
         "--limit".to_string(),
         "50".to_string(),
         "--".to_string(),
@@ -474,14 +479,28 @@ mod tests {
     }
 
     #[rstest]
-    #[case::query("sample query", vec![
-        "task", "search", "--context", "all", "--status", "all", "--limit", "50", "--", "sample query",
-    ])]
-    #[case::leading_option_like_query("-foo", vec![
-        "task", "search", "--context", "all", "--status", "all", "--limit", "50", "--", "-foo",
-    ])]
-    fn builds_task_search_args(#[case] query: &str, #[case] expected: Vec<&str>) {
-        assert_eq!(build_task_search_args(query), expected);
+    #[case::query("sample query")]
+    #[case::leading_option_like_query("-foo")]
+    fn builds_task_search_args(#[case] query: &str) {
+        assert_eq!(
+            build_task_search_args(query),
+            [
+                "task",
+                "search",
+                "--context",
+                "all",
+                "--status",
+                "todo",
+                "--sort-by",
+                "updated",
+                "--order",
+                "desc",
+                "--limit",
+                "50",
+                "--",
+                query,
+            ],
+        );
     }
 
     #[test]
