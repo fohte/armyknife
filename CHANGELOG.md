@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1340](https://github.com/fohte/armyknife/compare/v0.1.1339...v0.1.1340) (2027-01-01)
+
+
+### Bug Fixes
+
+* **agent/watch-web:** ignore IME-canceling Escape ([#3466](https://github.com/fohte/armyknife/issues/3466)) ([e8cb539](https://github.com/fohte/armyknife/commit/e8cb5390dd035d8990d2da0166134d910503c4f2))
+
 ## [0.1.1339](https://github.com/fohte/armyknife/compare/v0.1.1338...v0.1.1339) (2027-01-01)
 
 
