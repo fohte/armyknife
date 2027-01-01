@@ -116,8 +116,17 @@ it.each([
   },
   { query: 'pm oven', expected: {} },
   { query: 'garden kitchen', expected: {} },
+  // A typo needs the first letter right and four letters or more.
+  { query: 'xven', expected: {} },
+  { query: 'ovn', expected: {} },
 ])('finds by every word typed as $query', ({ query, expected }) => {
   expect(search(query)).toEqual(expected)
+})
+
+it('does not forgive a typo in a number', () => {
+  const list = [session('port', 'Open port 8080')]
+
+  expect(search('8081', list)).toEqual({})
 })
 
 it.each(['>session', '>ses', '>close'])(
@@ -269,6 +278,7 @@ describe('the number of rows in a group', () => {
 
 it.each([
   { query: 'pm kitchen', expected: kitchenPm },
+  { query: 'tq-905', expected: timer },
   { query: '', expected: { SESSIONS: ['ended-pm', 'kitchen-pm', 'timer'] } },
 ])(
   'searches the sessions of a picked project by the same rules: "$query"',
