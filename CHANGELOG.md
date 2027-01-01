@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1337](https://github.com/fohte/armyknife/compare/v0.1.1336...v0.1.1337) (2027-01-01)
+
+
+### Features
+
+* **agent/watch-web:** align rows in the ⌘K lists ([#3459](https://github.com/fohte/armyknife/issues/3459)) ([ca16db7](https://github.com/fohte/armyknife/commit/ca16db71072c83c0a4d834873d1af082c3d82d8c))
+* **agent/watch-web:** list the best-matching kind first in ⌘K ([#3453](https://github.com/fohte/armyknife/issues/3453)) ([d3e0bbc](https://github.com/fohte/armyknife/commit/d3e0bbc3f7e2f695dc3ecdb4c14d0d9e0d075093))
+* **agent/watch-web:** match the wait target and tq task searches by word ([#3455](https://github.com/fohte/armyknife/issues/3455)) ([7f95f2f](https://github.com/fohte/armyknife/commit/7f95f2f66dba07e505070d039c07b38aa8697d59))
+
 ## [0.1.1336](https://github.com/fohte/armyknife/compare/v0.1.1335...v0.1.1336) (2027-01-01)
 
 
