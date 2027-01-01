@@ -1,5 +1,6 @@
 import '#index.css'
 import '#components/command-palette.css'
+import '#components/mobile-inbox-layout.css'
 import '#components/wait-palette-mobile.css'
 
 import { act, type ReactNode } from 'react'
@@ -43,6 +44,7 @@ const tasklessSession: Session = {
   category: 'needs_action',
   kind: 'Plan',
   title: 'Sketch a fictional lighthouse',
+  unread: true,
   elapsedSeconds: 7200,
   task: null,
 }
@@ -108,7 +110,8 @@ function render(children: ReactNode) {
   })
 }
 
-// Distances from the row's edges, so rows of every kind compare directly.
+// Positions are distances from the row's edges, so rows of every kind compare
+// directly.
 function rowLayouts() {
   return Array.from(
     container.querySelectorAll('[role="option"], .wait-palette-task-skeleton'),
@@ -119,6 +122,7 @@ function rowLayouts() {
         : row.querySelector(
             '.session-title, .wait-palette-row-title, .command-palette-item-main',
           )
+      const meta = row.querySelector('.session-meta-line')
       const age = row.querySelector('.session-age')?.getBoundingClientRect()
       const check = row
         .querySelector('.session-row-picked, .wait-palette-row-check')
@@ -136,17 +140,40 @@ function rowLayouts() {
                 right: Math.round(box.right - check.right),
                 belowAge: age === undefined ? null : check.top >= age.bottom,
               },
+        sessionText:
+          title === null || meta === null
+            ? null
+            : {
+                titleColor: getComputedStyle(title).color,
+                metaFontSize: getComputedStyle(meta).fontSize,
+                metaGap: getComputedStyle(meta).columnGap,
+              },
       }
     },
   )
 }
 
+const readTitle = 'rgb(212, 212, 216)'
+const unreadTitle = 'rgb(250, 250, 250)'
+
 it.each([
-  { device: 'desktop', isMobile: false, width: 1280, titleLeft: 38 },
-  { device: 'iPhone', isMobile: true, width: 390, titleLeft: 40 },
+  {
+    device: 'desktop',
+    isMobile: false,
+    width: 1280,
+    titleLeft: 38,
+    metaFontSize: '11.5px',
+  },
+  {
+    device: 'iPhone',
+    isMobile: true,
+    width: 390,
+    titleLeft: 40,
+    metaFontSize: '12.5px',
+  },
 ])(
-  'aligns titles, times and checks across wait rows on $device',
-  async ({ isMobile, width, titleLeft }) => {
+  'lays out wait rows as the design does on $device',
+  async ({ isMobile, width, titleLeft, metaFontSize }) => {
     const { innerWidth, innerHeight } = window
     onTestFinished(() => page.viewport(innerWidth, innerHeight))
     await page.viewport(width, 844)
@@ -159,36 +186,55 @@ it.each([
       onCreate: noop,
       onRetry: noop,
     }
+    // Nested as in the app, so the shell's mobile styles apply.
     render(
-      <div className="wait-palette-overlay" data-mobile={isMobile || undefined}>
-        <div className="wait-palette">
-          <div className="wait-palette-content">
-            <WaitPaletteCandidateGroup
-              title="RECENT"
-              activeCandidateId={null}
-              candidates={candidates}
-              isMobile={isMobile}
-              selectedIds={['pr-imaginary-release', session.id]}
-            />
-            <WaitPaletteTaskList
-              {...taskList}
-              list={{ query: '', status: 'ready', tasks: [linkableTask] }}
-            />
-            <WaitPaletteTaskList
-              {...taskList}
-              list={{ query: '', status: 'loading' }}
-            />
+      <div
+        className="agent-watch-shell"
+        data-layout={isMobile ? 'mobile' : 'desktop'}
+      >
+        <div
+          className="wait-palette-overlay"
+          data-mobile={isMobile || undefined}
+        >
+          <div className="wait-palette">
+            <div className="wait-palette-content">
+              <WaitPaletteCandidateGroup
+                title="RECENT"
+                activeCandidateId={null}
+                candidates={candidates}
+                isMobile={isMobile}
+                selectedIds={['pr-imaginary-release', session.id]}
+              />
+              <WaitPaletteTaskList
+                {...taskList}
+                list={{ query: '', status: 'ready', tasks: [linkableTask] }}
+              />
+              <WaitPaletteTaskList
+                {...taskList}
+                list={{ query: '', status: 'loading' }}
+              />
+            </div>
           </div>
         </div>
       </div>,
     )
 
-    const titleOnly = { titleLeft, ageRight: null, check: null }
+    const titleOnly = {
+      titleLeft,
+      ageRight: null,
+      check: null,
+      sessionText: null,
+    }
+    const sessionRow = (titleColor: string) => ({
+      titleLeft,
+      ageRight: 16,
+      sessionText: { titleColor, metaFontSize, metaGap: '6px' },
+    })
     expect(rowLayouts()).toEqual([
       titleOnly,
-      { titleLeft, ageRight: null, check: { right: 16, belowAge: null } },
-      { titleLeft, ageRight: 16, check: { right: 16, belowAge: true } },
-      { titleLeft, ageRight: 16, check: null },
+      { ...titleOnly, check: { right: 16, belowAge: null } },
+      { ...sessionRow(readTitle), check: { right: 16, belowAge: true } },
+      { ...sessionRow(unreadTitle), check: null },
       titleOnly,
       titleOnly,
       titleOnly,
@@ -236,9 +282,23 @@ it('aligns titles and times across command palette rows', () => {
     </div>,
   )
 
-  const titleOnly = { titleLeft: 38, ageRight: null, check: null }
+  const titleOnly = {
+    titleLeft: 38,
+    ageRight: null,
+    check: null,
+    sessionText: null,
+  }
   expect(rowLayouts()).toEqual([
-    { titleLeft: 38, ageRight: 16, check: null },
+    {
+      titleLeft: 38,
+      ageRight: 16,
+      check: null,
+      sessionText: {
+        titleColor: readTitle,
+        metaFontSize: '11.5px',
+        metaGap: '6px',
+      },
+    },
     titleOnly,
     titleOnly,
   ])

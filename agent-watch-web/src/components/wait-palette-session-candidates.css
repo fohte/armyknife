@@ -19,6 +19,21 @@
   font-size: 12.5px;
 }
 
+/* The mobile Inbox styles also match a picker row, so these have to outrank
+   them. */
+.wait-palette-row.wait-palette-row--session
+  .session-row-content.is-mobile
+  .session-title:not(.is-unread) {
+  color: var(--aw-text-body);
+}
+
+.wait-palette-row.wait-palette-row--session
+  .session-row-content.is-mobile.density-compact
+  .session-meta-line {
+  gap: 6px;
+  font-size: 12.5px;
+}
+
 .wait-palette-row--session
   .session-row-content.is-mobile
   .session-row-status
