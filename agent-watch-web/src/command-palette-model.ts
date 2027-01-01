@@ -4,9 +4,12 @@ import {
   parseSearchTerms,
   type SearchDocument,
   searchGroups,
+  type SearchHit,
+  searchHits,
 } from '#palette-search'
 import { closesWithoutAsking } from '#session-child-state'
 import { getSessionCloseState } from '#session-close-copy'
+import { sessionSearchFields } from '#session-row-match'
 import { getSessionTasks } from '#session-task-utils'
 import type { Session } from '#types'
 
@@ -219,19 +222,20 @@ export function describeSession(
   session: Session,
   recentSessionIds: readonly string[],
 ): SearchDocument {
+  const searched = sessionSearchFields(session)
   const tasks = getSessionTasks(session)
   const recentRank = recentSessionIds.indexOf(session.id)
   return {
     title: session.title,
     fields: [
-      [8, session.title],
-      [6, session.workType],
-      [6, session.workTypeNavLabel],
+      [8, searched.title],
+      [6, searched.role],
+      [6, searched.navRole],
       ...tasks.map((task) => [4, task.title] as const),
-      [2, session.branch],
-      [2, session.repo],
-      [2, session.project],
-      [1, session.kind],
+      [2, searched.branch],
+      [2, searched.repo],
+      [2, searched.project],
+      [1, searched.state],
     ],
     numbers: tasks.map((task) => task.number),
     ended: session.isEnded === true,
@@ -390,5 +394,22 @@ export function buildPickedSessionGroups(
     [{ heading: 'SESSIONS', items }],
     input,
     recentSessionIds,
+  )
+}
+
+// What each row matched, for the rows in `groups`. `text` is the input without
+// its scope prefix.
+export function paletteSearchHits(
+  groups: readonly PaletteGroup[],
+  text: string,
+): ReadonlyMap<string, readonly SearchHit[]> {
+  const terms = parseSearchTerms(text)
+  if (terms.length === 0) return new Map()
+  return new Map(
+    groups.flatMap((group) =>
+      group.items.map(
+        (item) => [item.id, searchHits(terms, describeItem(item, []))] as const,
+      ),
+    ),
   )
 }

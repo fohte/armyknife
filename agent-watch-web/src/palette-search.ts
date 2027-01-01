@@ -31,7 +31,10 @@ export type SearchDocument = {
   tiesKeepOrder?: boolean
 }
 
-function normalize(text: string) {
+const SEPARATORS = /[\s\-_/.:#,()[\]・、。「」]+/g
+
+// The spellings that count as the same character.
+function fold(text: string) {
   return (
     text
       .normalize('NFKC')
@@ -40,9 +43,11 @@ function normalize(text: string) {
       .replace(/[\u30a1-\u30f6]/g, (char) =>
         String.fromCharCode(char.charCodeAt(0) - 0x60),
       )
-      .replace(/[\s\-_/.:#,()[\]・、。「」]+/g, ' ')
-      .trim()
   )
+}
+
+function normalize(text: string) {
+  return fold(text).replace(SEPARATORS, ' ').trim()
 }
 
 export function parseSearchTerms(query: string): SearchTerm[] {
@@ -101,33 +106,56 @@ function isOneTypoAway(term: string, word: string) {
   )
 }
 
-function strength(term: SearchTerm, field: Target, typos: boolean) {
+// The places where `term` is written in `field`, as ranges of `field.text`.
+function* occurrences(term: SearchTerm, field: Target) {
   // One or two letters are too common inside words to match there.
   const short = /^[a-z0-9]{1,2}$/.test(term.text)
-  let best = 0
   for (
-    let i = field.text.indexOf(term.text);
-    i >= 0;
-    i = field.text.indexOf(term.text, i + 1)
+    let start = field.text.indexOf(term.text);
+    start >= 0;
+    start = field.text.indexOf(term.text, start + 1)
   ) {
-    if (isBoundary(field.text, i)) {
-      if (isBoundary(field.text, i + term.text.length)) return WHOLE
-      best = START
+    const end = start + term.text.length
+    if (isBoundary(field.text, start)) {
+      const strength = isBoundary(field.text, end) ? WHOLE : START
+      yield { start, end, strength }
     } else if (!short) {
-      best = Math.max(best, INSIDE)
+      yield { start, end, strength: INSIDE }
     }
   }
-  if (best > 0) return best
-  if (
-    term.joined.length >= 3 &&
-    field.starts.some((start) => field.joined.startsWith(term.joined, start))
-  ) {
-    return START
+}
+
+// The places where `term` matches from the start of a word with the separators
+// left out, as ranges of `field.text`.
+function* joinedOccurrences(term: SearchTerm, field: Target) {
+  if (term.joined.length < 3) return
+  // `field.text` has one separator before each word but the first.
+  const inText = (index: number) =>
+    index + field.starts.filter((start) => start <= index).length - 1
+  for (const start of field.starts) {
+    if (!field.joined.startsWith(term.joined, start)) continue
+    yield {
+      start: inText(start),
+      end: inText(start + term.joined.length - 1) + 1,
+    }
   }
+}
+
+function allowsTypos(term: SearchTerm) {
+  return /^[a-z0-9]{4,}$/.test(term.joined) && !/^\d+$/.test(term.joined)
+}
+
+function strength(term: SearchTerm, field: Target, typos: boolean) {
+  let best = 0
+  for (const occurrence of occurrences(term, field)) {
+    if (occurrence.strength === WHOLE) return WHOLE
+    best = Math.max(best, occurrence.strength)
+  }
+  if (best > 0) return best
+  if (joinedOccurrences(term, field).next().done !== true) return START
   if (
     typos &&
-    /^[a-z0-9]{4,}$/.test(term.joined) &&
-    !/^\d+$/.test(term.joined) &&
+    allowsTypos(term) &&
     field.words.some((word) => isOneTypoAway(term.joined, word))
   ) {
     return TYPO
@@ -135,7 +163,10 @@ function strength(term: SearchTerm, field: Target, typos: boolean) {
   return 0
 }
 
-function numberStrength(term: SearchTerm, document: SearchDocument) {
+function numberStrength(
+  term: SearchTerm,
+  document: Pick<SearchDocument, 'numbers' | 'githubNumbers'>,
+) {
   const { number } = term
   const { numbers } = document
   if (number === null) return 0
@@ -236,4 +267,80 @@ export function searchGroups<T>(
   return exact.some((items) => items.length > 0)
     ? exact
     : groups.map((items) => rank(items, terms, describe, true))
+}
+
+export type SearchHit = {
+  term: SearchTerm
+  // The term is nowhere in the document as typed, so a word one typo away is
+  // what matched.
+  typos: boolean
+}
+
+export function searchHits(
+  terms: readonly SearchTerm[],
+  document: SearchDocument,
+): SearchHit[] {
+  const fields = document.fields.flatMap(([, text]) =>
+    text === null || text === undefined ? [] : [target(text)],
+  )
+  return terms.map((term) => ({
+    term,
+    typos:
+      numberStrength(term, document) === 0 &&
+      fields.every((field) => strength(term, field, false) === 0),
+  }))
+}
+
+// Start and end indexes into a string.
+export type Range = readonly [start: number, end: number]
+
+const graphemes = new Intl.Segmenter()
+
+// `normalize`, keeping the range of `raw` that each character came from.
+function normalizeWithOrigins(raw: string) {
+  let text = ''
+  const origins: Range[] = []
+  // By grapheme, so that a half-width kana folds with its voiced mark.
+  for (const { segment, index } of graphemes.segment(raw)) {
+    const folded = fold(segment).replace(SEPARATORS, ' ')
+    for (let i = 0; i < folded.length; i++) {
+      const char = folded.charAt(i)
+      if (char === ' ' && (text === '' || text.endsWith(' '))) continue
+      text += char
+      origins.push([index, index + segment.length])
+    }
+  }
+  return { text: text.trimEnd(), origins }
+}
+
+// The ranges of `raw` that `hit` matched. They may overlap.
+export function matchRanges({ term, typos }: SearchHit, raw: string): Range[] {
+  const { text, origins } = normalizeWithOrigins(raw)
+  const field = target(text)
+  const found: Range[] = [
+    ...occurrences(term, field),
+    ...joinedOccurrences(term, field),
+  ].map(({ start, end }) => [start, end])
+  if (typos && allowsTypos(term)) {
+    for (const { 0: word, index } of text.matchAll(/[a-z0-9]+/g)) {
+      if (isOneTypoAway(term.joined, word)) {
+        found.push([index, index + word.length])
+      }
+    }
+  }
+  return found.flatMap(([start, end]): Range[] => {
+    const first = origins[start]
+    const last = origins[end - 1]
+    return first === undefined || last === undefined
+      ? []
+      : [[first[0], last[1]]]
+  })
+}
+
+// The range of the digits of `number` that `hit` matched.
+export function matchNumber({ term }: SearchHit, number: number): Range[] {
+  const digits = term.number
+  return digits === null || numberStrength(term, { numbers: [number] }) === 0
+    ? []
+    : [[0, digits.length]]
 }

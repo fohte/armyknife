@@ -2,12 +2,19 @@ import '#components/repository-label.css'
 
 import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react'
 
+import { HighlightedText } from '#components/highlighted-text'
+import type { Range } from '#palette-search'
+import { sliceMarked } from '#search-highlight'
+
 export function RepositoryLabel({
   className,
   repository,
+  ranges = [],
 }: {
   className?: string | undefined
   repository: string
+  // The characters of `repository` to highlight.
+  ranges?: readonly Range[] | undefined
 }) {
   const repositoryRef = useRef<HTMLSpanElement>(null)
   const measureRef = useRef<HTMLSpanElement>(null)
@@ -17,6 +24,7 @@ export function RepositoryLabel({
   const isPlaceholder = repository === '—'
   const owner = separator < 0 ? '' : repository.slice(0, separator)
   const name = separator < 0 ? repository : repository.slice(separator + 1)
+  const marked = { text: repository, ranges }
   const classNames = [
     'session-repo',
     className,
@@ -197,15 +205,21 @@ export function RepositoryLabel({
         {owner.length > 0 ? (
           <>
             <span className="session-repo-owner">
-              {shortenOwner ? '…' : owner}
+              {shortenOwner ? (
+                '…'
+              ) : (
+                <HighlightedText marked={sliceMarked(marked, 0, separator)} />
+              )}
             </span>
             <span aria-hidden="true" className="session-repo-owner-separator">
-              /
+              <HighlightedText
+                marked={sliceMarked(marked, separator, separator + 1)}
+              />
             </span>
           </>
         ) : null}
         <span className="session-repo-name" style={repositoryNameStyle}>
-          {name}
+          <HighlightedText marked={sliceMarked(marked, separator + 1)} />
         </span>
       </span>
       {owner.length > 0 ? (
@@ -224,13 +238,15 @@ export function RepositoryLabel({
 export function BranchLabel({
   branch,
   title = branch,
+  ranges = [],
 }: {
   branch: string
   title?: string | null | undefined
+  ranges?: readonly Range[] | undefined
 }) {
   return (
     <span className="session-branch" title={title ?? undefined}>
-      {branch}
+      <HighlightedText marked={{ text: branch, ranges }} />
     </span>
   )
 }

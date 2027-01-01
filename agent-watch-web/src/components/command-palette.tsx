@@ -7,6 +7,7 @@ import {
   buildPickedSessionGroups,
   type PaletteItem,
   type PaletteScope,
+  paletteSearchHits,
   type PickedPaletteItem,
   splitScopePrefix,
 } from '#command-palette-model'
@@ -111,6 +112,14 @@ export function CommandPalette({
             recentSessionIds,
           ),
     [openSessionId, picked, query, recentSessionIds, scope, sessions],
+  )
+  const hits = useMemo(
+    () =>
+      paletteSearchHits(
+        groups,
+        picked === null ? splitScopePrefix(query).rest : query,
+      ),
+    [groups, picked, query],
   )
   const items = groups.flatMap((group) => group.items)
   const shortcut = getCommandPaletteShortcut(navigator.platform)
@@ -386,6 +395,7 @@ export function CommandPalette({
         >
           <CommandPaletteResults
             groups={groups}
+            hits={hits}
             activeIndex={
               menu.sheet
                 ? items.findIndex((item) => item.id === menu.item?.id)
