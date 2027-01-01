@@ -416,13 +416,6 @@ it.each([
     name: 'a press elsewhere',
     dismiss: () => click('.directory-field-label'),
   },
-  {
-    name: 'typing a message',
-    dismiss: () =>
-      act(async () => {
-        await userEvent.type(requireElement('textarea'), 'a')
-      }),
-  },
   { name: 'Escape', dismiss: () => press('{Escape}') },
 ])('closes only the note on $name', async ({ dismiss }) => {
   await render()
@@ -432,5 +425,29 @@ it.each([
 
   await vi.waitFor(() => {
     expect(outcome()).toEqual({ ...on, closed: 0 })
+  })
+})
+
+// The focus stays in the message field, so only the key itself can close it.
+it.each([
+  { name: 'typing a character', keys: 'a' },
+  { name: 'Escape', keys: '{Escape}' },
+])('closes only the note on $name in the message field', async ({ keys }) => {
+  await render()
+  await pressVibe()
+  act(() => {
+    requireElement('textarea').focus()
+  })
+  await choose(scratch)
+  const shown = view()
+  await press(keys)
+  const outcome = () => ({ shown, after: view(), closed })
+
+  await vi.waitFor(() => {
+    expect(outcome()).toEqual({
+      shown: { ...off, note: turnedOffNote },
+      after: off,
+      closed: 0,
+    })
   })
 })

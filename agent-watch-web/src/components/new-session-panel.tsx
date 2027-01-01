@@ -198,7 +198,9 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
           return
         }
         event.preventDefault()
-        onClose()
+        // The popover's own Escape runs after this handler unless focus is in it.
+        if (state.vibe.note === null) onClose()
+        else state.vibe.dismissNote()
       }}
       onMouseDown={(event) => {
         event.stopPropagation()
