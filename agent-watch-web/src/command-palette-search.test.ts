@@ -303,28 +303,48 @@ it('keeps a session above a command when both titles start with the input', () =
 it.each([
   {
     name: 'Close all done',
+    query: 'close',
     openSessionId: undefined,
     commands: ['close-done'],
   },
   {
     name: 'Close this session',
+    query: 'close',
     openSessionId: 'finished',
     commands: ['close-session', 'close-done'],
   },
+  {
+    name: 'Cancel all scheduled restarts',
+    query: 'cancel',
+    openSessionId: undefined,
+    commands: ['cancel-all-restarts'],
+  },
 ])(
   'keeps a tied session above $name, which runs without asking',
-  ({ openSessionId, commands }) => {
+  ({ query, openSessionId, commands }) => {
     const list = [
-      session('screen', '画面の close を直す'),
+      session('screen', `ダイアログの ${query} を直す`),
       session('finished', 'Tidy up', { category: 'done' }),
     ]
 
-    expect(ordered('close', list, openSessionId)).toEqual([
+    expect(ordered(query, list, openSessionId)).toEqual([
       ['SESSIONS', ['screen']],
       ['COMMANDS', commands],
     ])
   },
 )
+
+it('does not move down a Close this session that asks first', () => {
+  const list = [
+    session('screen', 'ダイアログの close を直す'),
+    session('running', 'Tidy up'),
+  ]
+
+  expect(ordered('close', list, 'running')).toEqual([
+    ['COMMANDS', ['close-session', 'close-done']],
+    ['SESSIONS', ['screen']],
+  ])
+})
 
 it('lists tq tasks above projects when their first rows tie', () => {
   const list = [
