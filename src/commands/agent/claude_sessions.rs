@@ -197,9 +197,9 @@ pub fn get_last_title(project_path: &Path, session_id: &str) -> Option<String> {
 ///
 /// Most sessions have no `custom-title`/`ai-title` entry at all (transcripts
 /// predating this feature, or subagent sidechains), so this deliberately
-/// does *not* fall back to a full-file forward scan the way the sibling
-/// assistant-message / usage-token readers do -- that fallback is cheap for
-/// them because a hit is the common case, but here it would mean linearly
+/// does *not* fall back to a full-file forward scan. The sibling context-token
+/// reader has that fallback because usage records are common in recent entries.
+/// Here, forwarding would mean linearly
 /// scanning every large, title-less transcript on every call (`agent list`'s
 /// per-session loop, and the TUI's title cache rebuild on each `Modified`
 /// event). Forward scanning is only used for files small enough that it's
@@ -521,8 +521,8 @@ fn get_last_context_tokens_in_home(
 }
 
 /// Reverse-scan for the last assistant entry that carries a usage record.
-/// Uses progressive buffer expansion so a tail of tool_use-only entries
-/// (which omit usage) doesn't silently drop us back to "unknown".
+/// Checks at most `MAX_LINES_TO_SCAN` lines; `None` does not mean the file has
+/// no usage record, so callers need the forward-read fallback.
 fn read_last_context_tokens_reverse(file: &File) -> Option<u64> {
     let metadata = file.metadata().ok()?;
     let file_size = metadata.len();
@@ -605,6 +605,20 @@ fn usage_total_from_line(line: &str) -> Option<u64> {
     Some(usage.total())
 }
 
+fn assistant_text(record: &serde_json::Value) -> Option<&str> {
+    if record.get("type").and_then(serde_json::Value::as_str) != Some("assistant") {
+        return None;
+    }
+
+    record
+        .pointer("/message/content")?
+        .as_array()?
+        .iter()
+        .filter(|content| content.get("type").and_then(serde_json::Value::as_str) == Some("text"))
+        .filter_map(|content| content.get("text").and_then(serde_json::Value::as_str))
+        .find(|text| !text.is_empty())
+}
+
 /// Internal function for testing: allows overriding the home directory.
 fn get_last_assistant_message_in_home(
     home: &Path,
@@ -622,31 +636,10 @@ fn get_last_assistant_message_in_home(
         return None;
     }
 
-    super::transcript::last_record(&jsonl_path, None, |record| {
-        record.get("type").and_then(serde_json::Value::as_str) == Some("assistant")
-            && record
-                .pointer("/message/content")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|contents| {
-                    contents.iter().any(|content| {
-                        content.get("type").and_then(serde_json::Value::as_str) == Some("text")
-                            && content
-                                .get("text")
-                                .and_then(serde_json::Value::as_str)
-                                .is_some_and(|text| !text.is_empty())
-                    })
-                })
-    })?
-    .pointer("/message/content")?
-    .as_array()?
-    .iter()
-    .find_map(|content| {
-        (content.get("type").and_then(serde_json::Value::as_str) == Some("text"))
-            .then(|| content.get("text").and_then(serde_json::Value::as_str))
-            .flatten()
-            .filter(|text| !text.is_empty())
-    })
-    .map(normalize_title)
+    let record = super::transcript::last_record(&jsonl_path, None, |record| {
+        assistant_text(record).is_some()
+    })?;
+    assistant_text(&record).map(normalize_title)
 }
 
 #[cfg(test)]
@@ -693,6 +686,13 @@ mod tests {
             {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"},{"type":"text","text":"I've read the file."}]}}
         "#},
         Some("I've read the file.")
+    )]
+    #[case::skips_user_text_block(
+        indoc! {r#"
+            {"type":"assistant","message":{"content":[{"type":"text","text":"Reply"}]}}
+            {"type":"user","message":{"content":[{"type":"text","text":"Follow-up"}]}}
+        "#},
+        Some("Reply")
     )]
     #[case::skips_tool_use_only(
         indoc! {r#"
@@ -1068,10 +1068,6 @@ mod tests {
     fn test_normalize_title(#[case] input: &str, #[case] expected: &str) {
         assert_eq!(normalize_title(input), expected);
     }
-
-    // =========================================================================
-    // Tests for tail scanning
-    // =========================================================================
 
     #[test]
     fn test_reverse_read_finds_last_message_in_large_file() {
