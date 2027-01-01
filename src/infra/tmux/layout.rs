@@ -429,6 +429,15 @@ pub(crate) struct InitialPromptMarker<'a> {
     pub(crate) prefix_watch_web_message: Option<&'a WatchWebMessagePrefix<'a>>,
 }
 
+/// Saves the session of a Codex launch whose settings must already apply to its first turn.
+/// Passing one attaches the launch to the app-server even without a prompt.
+#[derive(Clone, Copy)]
+pub(crate) struct CodexSessionRecord<'a> {
+    pub(crate) record: &'a dyn Fn(&str) -> anyhow::Result<()>,
+    /// Removes the saved session when the launch fails before its first turn.
+    pub(crate) discard: &'a dyn Fn(&str) -> anyhow::Result<()>,
+}
+
 type WatchWebMessagePrefix<'a> = dyn Fn(&str, &str) -> anyhow::Result<String> + 'a;
 
 /// Inputs for `build_layout`, grouped to keep its argument count in check.
@@ -444,12 +453,13 @@ pub struct LayoutSpec<'a> {
 ///
 /// Creates a new tmux window and returns the route used for the initial prompt.
 pub fn build_layout(spec: LayoutSpec) -> anyhow::Result<AgentLaunchRoute> {
-    build_layout_with_initial_prompt_marker(spec, None)
+    build_layout_with_initial_prompt_marker(spec, None, None)
 }
 
 pub(crate) fn build_layout_with_initial_prompt_marker<'a>(
     spec: LayoutSpec<'a>,
     initial_prompt_marker: Option<InitialPromptMarker<'a>>,
+    session_record: Option<CodexSessionRecord<'a>>,
 ) -> anyhow::Result<AgentLaunchRoute> {
     let LayoutSpec {
         common,
@@ -473,6 +483,7 @@ pub(crate) fn build_layout_with_initial_prompt_marker<'a>(
         prompt,
         count_agent_panes(layout, engine),
         Path::new(cwd),
+        session_record.is_some(),
     )?;
     let prompt_file = prompt.map(write_prompt_file).transpose()?;
     let prompt_path = prompt_file.as_deref();
@@ -537,6 +548,7 @@ pub(crate) fn build_layout_with_initial_prompt_marker<'a>(
         prompt_file: prompt_path,
         pane_id: agent_pane_id.as_deref(),
         initial_prompt_marker,
+        session_record,
     })
 }
 

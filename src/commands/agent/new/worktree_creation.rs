@@ -320,6 +320,7 @@ pub(super) fn run_worktree_creation(
             env_vars: &env_refs,
             background,
             watch_web_launch_id: args.common.watch_web_launch_id.as_deref(),
+            watch_web_vibe: args.watch_web_vibe,
         }),
         config,
     )?;
@@ -349,6 +350,7 @@ struct WorktreeWindowContext<'a> {
     env_vars: &'a [(&'a str, &'a str)],
     background: bool,
     watch_web_launch_id: Option<&'a str>,
+    watch_web_vibe: bool,
 }
 
 fn worktree_window_spec(context: WorktreeWindowContext<'_>) -> TmuxWindowSpec<'_> {
@@ -367,6 +369,7 @@ fn worktree_window_spec(context: WorktreeWindowContext<'_>) -> TmuxWindowSpec<'_
         env_vars: context.env_vars,
         background: context.background,
         watch_web_launch: context.watch_web_launch_id.is_some(),
+        watch_web_vibe: context.watch_web_vibe,
         restore_automatic_rename: false,
     }
 }
@@ -486,6 +489,7 @@ mod tests {
             env_vars: &[],
             background: false,
             watch_web_launch_id: None,
+            watch_web_vibe: false,
         });
         let expected_path = linked_worktree.path.clone();
         let expected_path_str = expected_path.to_string_lossy().to_string();
@@ -617,6 +621,7 @@ mod tests {
             env_vars,
             background: false,
             watch_web_launch_id: None,
+            watch_web_vibe: false,
         });
 
         assert_eq!(
@@ -645,11 +650,12 @@ mod tests {
             env_vars: &[],
             background: true,
             watch_web_launch_id: Some("launch-fixture"),
+            watch_web_vibe: true,
         });
 
         assert_eq!(
-            (spec.watch_web_launch, spec.prompt),
-            (true, Some("Inspect the example.")),
+            (spec.watch_web_launch, spec.watch_web_vibe, spec.prompt),
+            (true, true, Some("Inspect the example.")),
         );
     }
 

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use chrono::Utc;
 
 use crate::commands::agent::session_pr_context::Capture;
@@ -26,6 +26,51 @@ pub(super) fn record_codex_daemon_metadata(
             "[armyknife] warning: failed to save session metadata for Codex session {thread_id}: {error}"
         );
     }
+}
+
+/// Saves a Codex session before its first turn, so that the vibe mode its launch grants is on for
+/// that turn. Fails rather than let the turn start with vibe mode off.
+pub(super) fn record_codex_vibe_session(
+    session_id: &str,
+    cwd: &Path,
+    env_vars: &[(&str, &str)],
+) -> Result<()> {
+    record_codex_vibe_session_in(
+        &store::sessions_dir()?,
+        session_id,
+        cwd,
+        env_vars,
+        Some(super::super::session_pr_context::capture),
+    )
+}
+
+fn record_codex_vibe_session_in(
+    sessions_dir: &Path,
+    session_id: &str,
+    cwd: &Path,
+    env_vars: &[(&str, &str)],
+    capture_pr_context: Option<Capture>,
+) -> Result<()> {
+    let pr_context = capture_pr_context.and_then(|capture| capture(cwd));
+    // The launch prompt stays unclaimed until the turn starts, so a failed launch can remove it.
+    record_in(
+        sessions_dir,
+        session_id,
+        cwd,
+        pr_context,
+        metadata_from_env(env_vars),
+    )?;
+    ensure!(
+        store::load_session_from(sessions_dir, session_id)?
+            .is_some_and(|session| session.vibe_enabled),
+        "failed to turn on vibe mode for Codex session {session_id}"
+    );
+    Ok(())
+}
+
+pub(super) fn discard_codex_session(session_id: &str) -> Result<()> {
+    store::delete_session_from(&store::sessions_dir()?, session_id)?;
+    Ok(())
 }
 
 fn record_from_env(session_id: &str, cwd: &Path, env_vars: &[(&str, &str)]) -> Result<()> {
@@ -59,7 +104,20 @@ fn record_from_env_in(
     }
 
     let pr_context = capture_pr_context.and_then(|capture| capture(cwd));
-    record_in(sessions_dir, session_id, cwd, pr_context, metadata)
+    let launch_id = metadata.launch_id;
+    record_in(sessions_dir, session_id, cwd, pr_context, metadata)?;
+    if let Some(launch_id) = launch_id
+        && let Err(error) =
+            store::claim_watch_web_launch_prompt_from(sessions_dir, launch_id, session_id)
+    {
+        tracing::warn!(
+            event = "agent.new.watch_web_launch_prompt_claim_failed",
+            session = session_id,
+            launch_id,
+            error = %error,
+        );
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -184,19 +242,8 @@ fn record_in(
         session.last_prompted_at = Some(now);
     }
 
+    session_lock.apply_pending_launch_vibe(&mut session)?;
     session_lock.save(&session)?;
-    drop(session_lock);
-    if let Some(launch_id) = metadata.launch_id
-        && let Err(error) =
-            store::claim_watch_web_launch_prompt_from(sessions_dir, launch_id, session_id)
-    {
-        tracing::warn!(
-            event = "agent.new.watch_web_launch_prompt_claim_failed",
-            session = session_id,
-            launch_id,
-            error = %error,
-        );
-    }
     Ok(())
 }
 
@@ -394,6 +441,70 @@ mod tests {
                     hold: None,
                 }],
             ),
+        );
+    }
+
+    fn vibe_enabled(sessions_dir: &Path, session_id: &str) -> Option<bool> {
+        store::load_session_from(sessions_dir, session_id)
+            .expect("load should succeed")
+            .map(|session| session.vibe_enabled)
+    }
+
+    #[rstest]
+    #[case::granted(true, None, true)]
+    #[case::not_granted(
+        false,
+        Some("failed to turn on vibe mode for Codex session thread-a"),
+        false
+    )]
+    fn codex_vibe_session_is_recorded_before_its_turn(
+        sessions_dir: TempDir,
+        #[case] granted: bool,
+        #[case] expected_error: Option<&str>,
+        #[case] expected_vibe: bool,
+    ) {
+        if granted {
+            store::grant_pending_launch_vibe(sessions_dir.path(), "launch-fixture").unwrap();
+        }
+        let env_vars = [(EnvVars::session_launch_id_name(), "launch-fixture")];
+
+        let result = record_codex_vibe_session_in(
+            sessions_dir.path(),
+            "thread-a",
+            Path::new("/workspace/project"),
+            &env_vars,
+            None,
+        );
+
+        assert_eq!(
+            (
+                result.err().map(|error| error.to_string()),
+                vibe_enabled(sessions_dir.path(), "thread-a"),
+            ),
+            (expected_error.map(str::to_string), Some(expected_vibe)),
+        );
+    }
+
+    #[rstest]
+    fn a_launch_grant_turns_on_vibe_mode_for_one_session(sessions_dir: TempDir) {
+        store::grant_pending_launch_vibe(sessions_dir.path(), "launch-fixture").unwrap();
+        let env_vars = [(EnvVars::session_launch_id_name(), "launch-fixture")];
+
+        // The first session is recorded twice, as a Codex vibe launch does.
+        for session_id in ["thread-a", "thread-a", "thread-b"] {
+            record_from_env_in(
+                sessions_dir.path(),
+                session_id,
+                Path::new("/workspace/project"),
+                &env_vars,
+                None,
+            )
+            .unwrap();
+        }
+
+        assert_eq!(
+            ["thread-a", "thread-b"].map(|id| vibe_enabled(sessions_dir.path(), id)),
+            [Some(true), Some(false)],
         );
     }
 

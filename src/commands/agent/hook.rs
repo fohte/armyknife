@@ -828,6 +828,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
             session.model = model;
             session.effort = effort;
             ensure_watch_web_user_marker(&session_lock, event, input.engine)?;
+            session_lock.apply_pending_launch_vibe(&mut session)?;
             session_lock.save(&session)?;
             remember_persistent_skill_session(&config_cache, &session);
             drop(session_lock);
@@ -1260,6 +1261,11 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     }
     if event == HookEvent::UserPromptSubmit && input.agent_id.is_none() {
         session_lock.clear_watch_web_until_done_needs_action()?;
+    }
+
+    // Only a new record takes the grant: an existing one keeps the setting the user left.
+    if saved_session.is_none() {
+        session_lock.apply_pending_launch_vibe(&mut session)?;
     }
 
     if vibe_setting_requested {
@@ -2926,6 +2932,54 @@ mod tests {
         expected["created_at"] = serde_json::json!("<timestamp>");
         expected["updated_at"] = serde_json::json!("<timestamp>");
 
+        assert_eq!(actual, expected);
+    }
+
+    #[rstest]
+    #[case::startup_granted(HookEvent::SessionStart, Some("startup"), true, [true, false])]
+    #[case::first_prompt_granted(HookEvent::UserPromptSubmit, None, true, [true, false])]
+    #[case::startup_not_granted(HookEvent::SessionStart, Some("startup"), false, [false, false])]
+    #[case::first_prompt_not_granted(HookEvent::UserPromptSubmit, None, false, [false, false])]
+    fn a_launch_grant_turns_on_vibe_mode_for_the_first_session_only(
+        #[case] event: HookEvent,
+        #[case] source: Option<&str>,
+        #[case] granted: bool,
+        #[case] expected: [bool; 2],
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temporary directory should be created");
+        if granted {
+            store::grant_pending_launch_vibe(temp_dir.path(), "launch-fixture")
+                .expect("grant should be saved");
+        }
+
+        // The second session is what `/clear` starts in the same process.
+        for (event, input) in [
+            (event, create_test_input_with_source(None, source)),
+            (
+                HookEvent::SessionStart,
+                create_test_input_with_session_and_source("test-456", None, Some("clear")),
+            ),
+        ] {
+            process_hook_event_impl_with_env(
+                event,
+                input,
+                temp_dir.path(),
+                &SideEffects::none(),
+                None,
+                EnvVars {
+                    session_launch_id: Some("launch-fixture".to_string()),
+                    ..EnvVars::default()
+                },
+            )
+            .expect("hook should save the session");
+        }
+
+        let actual = ["test-123", "test-456"].map(|session_id| {
+            store::load_session_from(temp_dir.path(), session_id)
+                .expect("session should load")
+                .expect("session should exist")
+                .vibe_enabled
+        });
         assert_eq!(actual, expected);
     }
 

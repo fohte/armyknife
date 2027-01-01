@@ -56,12 +56,13 @@ pub struct SplitResult {
 /// `--worktree` uses it to keep a handoff session visually attached to the
 /// pane it continues, instead of opening in a separate window.
 pub fn split_pane(spec: SplitSpec) -> anyhow::Result<SplitResult> {
-    split_pane_with_initial_prompt_marker(spec, None)
+    split_pane_with_initial_prompt_marker(spec, None, None)
 }
 
 pub(crate) fn split_pane_with_initial_prompt_marker<'a>(
     spec: SplitSpec<'a>,
     initial_prompt_marker: Option<super::InitialPromptMarker<'a>>,
+    session_record: Option<super::CodexSessionRecord<'a>>,
 ) -> anyhow::Result<SplitResult> {
     let SplitSpec {
         common:
@@ -79,7 +80,7 @@ pub(crate) fn split_pane_with_initial_prompt_marker<'a>(
         command,
     } = spec;
 
-    let launch = AgentLaunch::prepare(engine, prompt, 1, Path::new(cwd))?;
+    let launch = AgentLaunch::prepare(engine, prompt, 1, Path::new(cwd), session_record.is_some())?;
     let managed_codex_launch = launch.uses_remote();
     let launch_env_vars = launch_env_vars(env_vars, engine, managed_codex_launch);
     let prompt_file = prompt.map(write_prompt_file).transpose()?;
@@ -134,6 +135,7 @@ pub(crate) fn split_pane_with_initial_prompt_marker<'a>(
         prompt_file: prompt_file.as_deref(),
         pane_id: Some(&new_pane_id),
         initial_prompt_marker,
+        session_record,
     })?;
 
     Ok(SplitResult {

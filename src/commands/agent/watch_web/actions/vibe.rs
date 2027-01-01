@@ -9,6 +9,7 @@ use super::super::messages::action_event::{
 };
 use crate::commands::agent::types::{Engine, SessionStatus};
 use crate::commands::agent::{store, vibe};
+use crate::shared::config::Config;
 
 use super::messages::{QueuedPromptDelivery, lock_session_action, send_queued_prompt};
 use super::{ActionState, ApiError, load_session, resolve_sessions_dir, run_blocking};
@@ -16,6 +17,20 @@ use super::{ActionState, ApiError, load_session, resolve_sessions_dir, run_block
 #[derive(Deserialize)]
 pub(super) struct VibeRequest {
     enabled: bool,
+}
+
+/// Refuses to turn on vibe mode unless the repository is known and allows it.
+pub(super) fn require_repo_vibe_access(
+    config: &Config,
+    repo_identity: Option<&(String, String)>,
+) -> Result<(), ApiError> {
+    let Some((owner, repo)) = repo_identity else {
+        return Err(ApiError::conflict(
+            "vibe mode is disabled because the session repository could not be identified",
+        ));
+    };
+    vibe::ensure_repo_vibe_access(config, owner, repo)
+        .map_err(|error| ApiError::conflict(error.to_string()))
 }
 
 pub(super) async fn set_vibe(
@@ -37,13 +52,7 @@ pub(super) async fn set_vibe(
     let cwd = session.cwd.clone();
     let repo_identity = run_blocking(move || Ok(repo_identity_resolver(&cwd))).await?;
     if request.enabled {
-        let Some((owner, repo)) = repo_identity.as_ref() else {
-            return Err(ApiError::conflict(
-                "vibe mode is disabled because the session repository could not be identified",
-            ));
-        };
-        vibe::ensure_repo_vibe_access(&vibe_config, owner, repo)
-            .map_err(|error| ApiError::conflict(error.to_string()))?;
+        require_repo_vibe_access(&vibe_config, repo_identity.as_ref())?;
     }
 
     let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;

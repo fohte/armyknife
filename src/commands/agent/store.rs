@@ -69,6 +69,7 @@ pub(crate) use database::{
 pub(crate) use database::{
     event_subscription_ids, forget_event_subscription, record_event_subscription,
 };
+pub(crate) use database::{grant_pending_launch_vibe, revoke_pending_launch_vibe};
 pub(crate) use peer_out_messages::insert_watch_web_peer_out_message_from;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered_from,

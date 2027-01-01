@@ -3,6 +3,7 @@ use std::path::Path;
 use anyhow::{Context, bail};
 
 use super::AgentLaunchRoute;
+use super::CodexSessionRecord;
 use crate::commands::agent::codex_steer;
 use crate::commands::agent::types::{Engine, ReasoningEffort, TMUX_SESSION_OPTION};
 use crate::infra::tmux;
@@ -41,7 +42,7 @@ enum LaunchState {
     Standard,
     Connected {
         client: Box<dyn AppServerClient>,
-        prompt: String,
+        prompt: Option<String>,
         _lock: Option<LockedFile>,
     },
 }
@@ -52,6 +53,7 @@ pub(super) struct RecoverySpec<'a> {
     pub prompt_file: Option<&'a Path>,
     pub pane_id: Option<&'a str>,
     pub initial_prompt_marker: Option<super::InitialPromptMarker<'a>>,
+    pub session_record: Option<CodexSessionRecord<'a>>,
 }
 
 impl Launch {
@@ -60,8 +62,9 @@ impl Launch {
         prompt: Option<&str>,
         pane_count: usize,
         cwd: &Path,
+        records_session: bool,
     ) -> anyhow::Result<Self> {
-        Self::prepare_with(engine, prompt, pane_count, || {
+        Self::prepare_with(engine, prompt, pane_count, records_session, || {
             let launch_lock = codex_steer::acquire_launch_lock(cwd)?;
             let client = codex_steer::Client::connect()?;
             Ok((Box::new(client), Some(launch_lock)))
@@ -72,9 +75,10 @@ impl Launch {
         engine: Engine,
         prompt: Option<&str>,
         pane_count: usize,
+        records_session: bool,
         connect: impl FnOnce() -> anyhow::Result<(Box<dyn AppServerClient>, Option<LockedFile>)>,
     ) -> anyhow::Result<Self> {
-        let state = if engine != Engine::Codex || prompt.is_none() {
+        let state = if engine != Engine::Codex || (prompt.is_none() && !records_session) {
             LaunchState::Standard
         } else if pane_count != 1 {
             bail!("Codex daemon launch requires exactly one Codex pane, found {pane_count}");
@@ -83,7 +87,7 @@ impl Launch {
                 connect().context("Failed to connect to Codex app-server")?;
             LaunchState::Connected {
                 client,
-                prompt: prompt.unwrap_or_default().to_string(),
+                prompt: prompt.map(str::to_string),
                 _lock: launch_lock,
             }
         };
@@ -99,7 +103,14 @@ impl Launch {
         effort: Option<ReasoningEffort>,
         prompt_file: Option<&'a Path>,
     ) -> (Option<ReasoningEffort>, Option<&'a Path>) {
-        if self.uses_daemon() {
+        // `turn/start` carries both, so a launch without a first turn keeps them on the command.
+        if matches!(
+            self.state,
+            LaunchState::Connected {
+                prompt: Some(_),
+                ..
+            }
+        ) {
             (None, None)
         } else {
             (effort, prompt_file)
@@ -129,13 +140,27 @@ impl Launch {
         else {
             return Ok(AgentLaunchRoute::Standard);
         };
+        let step = if prompt.is_some() {
+            "initial prompt delivery"
+        } else {
+            "session setup"
+        };
         let delivery_failed = || {
             spec.pane_id.map_or_else(
-                || "Codex initial prompt delivery failed after creating a pane".to_string(),
-                |pane_id| {
-                    format!("Codex pane {pane_id} was created, but initial prompt delivery failed")
-                },
+                || format!("Codex {step} failed after creating a pane"),
+                |pane_id| format!("Codex pane {pane_id} was created, but {step} failed"),
             )
+        };
+        let discard_session = |thread_id: &str| {
+            if let Some(session_record) = spec.session_record
+                && let Err(error) = (session_record.discard)(thread_id)
+            {
+                tracing::warn!(
+                    event = "agent.new.codex_session_discard_failed",
+                    session_id = %thread_id,
+                    error = %error,
+                );
+            }
         };
         let thread_id = client
             .wait_for_thread_started(spec.cwd)
@@ -158,6 +183,15 @@ impl Launch {
                 error = %error,
             );
         }
+        if let Some(session_record) = spec.session_record {
+            (session_record.record)(&thread_id)
+                .inspect_err(|_| discard_session(&thread_id))
+                .context("Failed to record the Codex session before its first turn")
+                .with_context(delivery_failed)?;
+        }
+        let Some(prompt) = prompt else {
+            return Ok(AgentLaunchRoute::CodexDaemon { thread_id });
+        };
         let route = match client.start_turn(&thread_id, &prompt, spec.effort) {
             Ok(()) => AgentLaunchRoute::CodexDaemon { thread_id },
             Err(codex_steer::DeliveryError::Unconfirmed(error)) => {
@@ -177,6 +211,7 @@ impl Launch {
                         error = %clear_error,
                     );
                 }
+                discard_session(&thread_id);
                 return Err(error)
                     .context("Codex app-server rejected the initial turn/start request")
                     .with_context(delivery_failed);
@@ -232,10 +267,13 @@ mod tests {
         Bind(String, String),
         Mark(String),
         StartTurn(String, String),
+        Record(String),
+        Discard(String),
     }
 
     struct OrderedClient {
         calls: Arc<Mutex<Vec<Call>>>,
+        rejects_turn: bool,
     }
 
     impl AppServerClient for OrderedClient {
@@ -254,6 +292,11 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(Call::StartTurn(thread_id.to_string(), prompt.to_string()));
+            if self.rejects_turn {
+                return Err(codex_steer::DeliveryError::NotDelivered(anyhow::anyhow!(
+                    "rejected"
+                )));
+            }
             Ok(())
         }
     }
@@ -270,10 +313,11 @@ mod tests {
             Ok(())
         };
         let clear_pending = |_session_id: &str| Ok(());
-        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
+        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, false, || {
             Ok((
                 Box::new(OrderedClient {
                     calls: calls.clone(),
+                    rejects_turn: false,
                 }),
                 None,
             ))
@@ -292,6 +336,7 @@ mod tests {
                     clear_pending: &clear_pending,
                     prefix_watch_web_message: None,
                 }),
+                session_record: None,
             },
             |pane_id, thread_id| {
                 calls
@@ -340,7 +385,7 @@ mod tests {
                 .push(format!("clear:{session_id}"));
             Ok(())
         };
-        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
+        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, false, || {
             Ok((
                 Box::new(StubClient {
                     thread: Ok("thread-example".to_string()),
@@ -363,6 +408,7 @@ mod tests {
                     clear_pending: &clear_pending,
                     prefix_watch_web_message: None,
                 }),
+                session_record: None,
             },
             |_, _| Ok(()),
         );
@@ -386,10 +432,11 @@ mod tests {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let mark_pending = |_session_id: &str| Err(anyhow::anyhow!("database unavailable"));
         let clear_pending = |_session_id: &str| Ok(());
-        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
+        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, false, || {
             Ok((
                 Box::new(OrderedClient {
                     calls: calls.clone(),
+                    rejects_turn: false,
                 }),
                 None,
             ))
@@ -408,6 +455,7 @@ mod tests {
                     clear_pending: &clear_pending,
                     prefix_watch_web_message: None,
                 }),
+                session_record: None,
             },
             |_, _| Ok(()),
         );
@@ -438,7 +486,7 @@ mod tests {
             clear_ids.lock().unwrap().push(session_id.to_string());
             Ok(())
         };
-        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
+        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, false, || {
             Ok((
                 Box::new(StubClient {
                     thread: Ok("thread-example".to_string()),
@@ -464,6 +512,7 @@ mod tests {
                     clear_pending: &clear_pending,
                     prefix_watch_web_message: None,
                 }),
+                session_record: None,
             },
             |pane_id, thread_id| {
                 binding = Some((pane_id.to_string(), thread_id.to_string()));
@@ -504,7 +553,7 @@ mod tests {
                 .push(format!("clear:{session_id}"));
             Ok(())
         };
-        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
+        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, false, || {
             Ok((
                 Box::new(StubClient {
                     thread: Ok("thread-example".to_string()),
@@ -530,6 +579,7 @@ mod tests {
                     clear_pending: &clear_pending,
                     prefix_watch_web_message: None,
                 }),
+                session_record: None,
             },
             |pane_id, thread_id| {
                 binding = Some((pane_id.to_string(), thread_id.to_string()));
@@ -560,6 +610,7 @@ mod tests {
                     prompt_file: None,
                     pane_id: Some("%42"),
                     initial_prompt_marker: None,
+                    session_record: None,
                 },
                 |_, _| Ok(()),
             )
@@ -575,7 +626,7 @@ mod tests {
         #[case] pane_count: usize,
         #[case] expected: AgentLaunchRoute,
     ) {
-        let launch = Launch::prepare_with(engine, prompt, pane_count, || {
+        let launch = Launch::prepare_with(engine, prompt, pane_count, false, || {
             Err(anyhow::anyhow!("connect should not run"))
         })
         .expect("preflight should succeed");
@@ -585,7 +636,7 @@ mod tests {
 
     #[test]
     fn multiple_panes_fail_before_connecting() {
-        let result = Launch::prepare_with(Engine::Codex, Some("prompt"), 2, || {
+        let result = Launch::prepare_with(Engine::Codex, Some("prompt"), 2, false, || {
             panic!("app-server should not be contacted")
         });
 
@@ -595,9 +646,155 @@ mod tests {
         );
     }
 
-    #[test]
-    fn connection_failure_is_reported_before_pane_creation() {
-        let result = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
+    #[rstest]
+    #[case::turn_starts_after_the_record(
+        Some("prompt"),
+        true,
+        false,
+        Ok(AgentLaunchRoute::CodexDaemon {
+            thread_id: "thread-example".to_string(),
+        }),
+        vec![
+            Call::Wait,
+            Call::Bind("%42".to_string(), "thread-example".to_string()),
+            Call::Record("thread-example".to_string()),
+            Call::StartTurn("thread-example".to_string(), "prompt".to_string()),
+        ]
+    )]
+    #[case::no_prompt_records_without_a_turn(
+        None,
+        true,
+        false,
+        Ok(AgentLaunchRoute::CodexDaemon {
+            thread_id: "thread-example".to_string(),
+        }),
+        vec![
+            Call::Wait,
+            Call::Bind("%42".to_string(), "thread-example".to_string()),
+            Call::Record("thread-example".to_string()),
+        ]
+    )]
+    #[case::record_failure_sends_no_turn(
+        Some("prompt"),
+        false,
+        false,
+        Err("Codex pane %42 was created, but initial prompt delivery failed: Failed to record the Codex session before its first turn: database unavailable".to_string()),
+        vec![
+            Call::Wait,
+            Call::Bind("%42".to_string(), "thread-example".to_string()),
+            Call::Record("thread-example".to_string()),
+            Call::Discard("thread-example".to_string()),
+        ]
+    )]
+    #[case::rejected_turn_discards_the_record(
+        Some("prompt"),
+        true,
+        true,
+        Err("Codex pane %42 was created, but initial prompt delivery failed: Codex app-server rejected the initial turn/start request: rejected".to_string()),
+        vec![
+            Call::Wait,
+            Call::Bind("%42".to_string(), "thread-example".to_string()),
+            Call::Record("thread-example".to_string()),
+            Call::StartTurn("thread-example".to_string(), "prompt".to_string()),
+            Call::Discard("thread-example".to_string()),
+        ]
+    )]
+    fn recorded_launch(
+        #[case] prompt: Option<&str>,
+        #[case] records: bool,
+        #[case] rejects_turn: bool,
+        #[case] expected_route: Result<AgentLaunchRoute, String>,
+        #[case] expected_calls: Vec<Call>,
+    ) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let record = |thread_id: &str| {
+            calls
+                .lock()
+                .unwrap()
+                .push(Call::Record(thread_id.to_string()));
+            anyhow::ensure!(records, "database unavailable");
+            Ok(())
+        };
+        let discard = |thread_id: &str| {
+            calls
+                .lock()
+                .unwrap()
+                .push(Call::Discard(thread_id.to_string()));
+            Ok(())
+        };
+        let launch = Launch::prepare_with(Engine::Codex, prompt, 1, true, || {
+            Ok((
+                Box::new(OrderedClient {
+                    calls: calls.clone(),
+                    rejects_turn,
+                }),
+                None,
+            ))
+        })
+        .expect("app-server client should be created");
+
+        let route = launch.finish_and_recover_with(
+            RecoverySpec {
+                cwd: Path::new("/workspace/project-a"),
+                effort: None,
+                prompt_file: None,
+                pane_id: Some("%42"),
+                initial_prompt_marker: None,
+                session_record: Some(CodexSessionRecord {
+                    record: &record,
+                    discard: &discard,
+                }),
+            },
+            |pane_id, thread_id| {
+                calls
+                    .lock()
+                    .unwrap()
+                    .push(Call::Bind(pane_id.to_string(), thread_id.to_string()));
+                Ok(())
+            },
+        );
+
+        assert_eq!(
+            (
+                route.map_err(|error| format!("{error:#}")),
+                calls.lock().unwrap().clone(),
+            ),
+            (expected_route, expected_calls),
+        );
+    }
+
+    #[rstest]
+    #[case::first_turn_carries_effort(Some("prompt"), None)]
+    #[case::no_first_turn_keeps_effort(None, Some(ReasoningEffort::High))]
+    fn command_effort_of_a_daemon_launch(
+        #[case] prompt: Option<&str>,
+        #[case] expected: Option<ReasoningEffort>,
+    ) {
+        let launch = Launch::prepare_with(Engine::Codex, prompt, 1, true, || {
+            Ok((
+                Box::new(StubClient {
+                    thread: Ok("thread-example".to_string()),
+                    turn: None,
+                }),
+                None,
+            ))
+        })
+        .expect("connection should succeed");
+
+        assert_eq!(
+            launch.command_options(Some(ReasoningEffort::High), None),
+            (expected, None),
+        );
+    }
+
+    #[rstest]
+    #[case::with_prompt(Some("prompt"), false)]
+    #[case::recorded_without_prompt(None, true)]
+    fn connection_failure_is_reported_before_pane_creation(
+        #[case] prompt: Option<&str>,
+        #[case] records_session: bool,
+    ) {
+        let result = Launch::prepare_with(Engine::Codex, prompt, 1, records_session, || {
             Err(anyhow::anyhow!("app-server unavailable"))
         });
 
@@ -641,7 +838,7 @@ mod tests {
         #[case] client: StubClient,
         #[case] expected: Result<AgentLaunchRoute, String>,
     ) {
-        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
+        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, false, || {
             Ok((Box::new(client), None))
         })
         .expect("connection should succeed");
@@ -651,7 +848,7 @@ mod tests {
 
     #[test]
     fn unconfirmed_turn_binds_its_existing_thread_to_the_pane() {
-        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
+        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, false, || {
             Ok((
                 Box::new(StubClient {
                     thread: Ok("thread-example".to_string()),
@@ -672,6 +869,7 @@ mod tests {
                 prompt_file: None,
                 pane_id: Some("%42"),
                 initial_prompt_marker: None,
+                session_record: None,
             },
             |pane_id, thread_id| {
                 binding = Some((pane_id.to_string(), thread_id.to_string()));
@@ -696,7 +894,7 @@ mod tests {
         prompt_file: (tempfile::TempDir, PathBuf),
     ) {
         let (_dir, prompt_path) = prompt_file;
-        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
+        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, false, || {
             Ok((
                 Box::new(StubClient {
                     thread: Ok("thread-example".to_string()),
@@ -715,6 +913,7 @@ mod tests {
                 prompt_file: Some(&prompt_path),
                 pane_id: Some("%42"),
                 initial_prompt_marker: None,
+                session_record: None,
             },
             |pane_id, thread_id| {
                 binding = Some((pane_id.to_string(), thread_id.to_string()));
@@ -762,10 +961,11 @@ mod tests {
             Ok(())
         };
         let clear_pending = |_session_id: &str| Ok(());
-        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
+        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, false, || {
             Ok((
                 Box::new(OrderedClient {
                     calls: calls.clone(),
+                    rejects_turn: false,
                 }),
                 None,
             ))
@@ -784,6 +984,7 @@ mod tests {
                     clear_pending: &clear_pending,
                     prefix_watch_web_message: None,
                 }),
+                session_record: None,
             },
             |_, _| bound,
         );

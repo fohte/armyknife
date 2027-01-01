@@ -20,6 +20,7 @@ mod event_subscriptions;
 pub(crate) mod held_prompts;
 mod initial_prompt;
 mod initialization;
+mod launch_vibe;
 mod migration;
 mod migrations;
 mod one_time_permissions;
@@ -53,6 +54,7 @@ pub(crate) use event_subscriptions::{
 };
 pub(crate) use held_prompts::WatchWebPromptHold;
 pub(crate) use initial_prompt::{clear_pending_initial_prompt, mark_pending_initial_prompt};
+pub(crate) use launch_vibe::{grant_pending_launch_vibe, revoke_pending_launch_vibe};
 pub(crate) use one_time_permissions::{
     consume_permission_retry_approval, insert_permission_retry_approval,
     revoke_permission_retry_approval,
@@ -331,6 +333,19 @@ impl SessionLock {
     pub(crate) fn consume_pending_initial_prompt(&self) -> Result<bool> {
         self.ensure_transaction()?;
         initial_prompt::consume_pending_initial_prompt(&self.connection, &self.session_id)
+    }
+
+    /// Turns on vibe mode when the session's launch holds an unused grant. The next `save` commits
+    /// both, so call it only for a record that is about to be saved.
+    pub(crate) fn apply_pending_launch_vibe(&self, session: &mut Session) -> Result<()> {
+        let Some(launch_id) = session.launch_id.as_deref() else {
+            return Ok(());
+        };
+        self.ensure_transaction()?;
+        if launch_vibe::consume_pending_launch_vibe(&self.connection, launch_id)? {
+            session.vibe_enabled = true;
+        }
+        Ok(())
     }
 
     pub(crate) fn register_permission_request(

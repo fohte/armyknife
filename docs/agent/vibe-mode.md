@@ -42,6 +42,8 @@ Use `a config get repo.vibe` to inspect the effective permission for the current
 
 The session can also enable its marker when its main-thread prompt starts with `/enable-vibe-coding` in Claude Code or `$enable-vibe-coding` in Codex. This does not bypass repository permission checks.
 
+Watch-web's `POST /api/sessions` accepts `"vibe": true` to start a new session with its marker already on before the first message is processed. The request is rejected unless the directory's repository can be identified and allows vibe mode, and a Codex launch fails when the Codex app-server is unreachable. No notice is sent to the session. This is deliberately unavailable as a CLI flag or environment variable, which an agent could set itself.
+
 ## Inheritance
 
 A child launched with `a agent new` while its caller's effective vibe mode is enabled is marked as eligible to inherit it. The child is not given a copy of the caller's explicit marker: inheritance remains active only while a recorded ancestor is still enabled. Turning the ancestor off therefore removes the child's inherited status unless the child enabled itself.

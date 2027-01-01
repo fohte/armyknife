@@ -735,4 +735,11 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 66] = [
         "add_sessions_rev_session_id_index",
         "CREATE INDEX sessions_rev_session_id ON sessions (rev, session_id);",
     ),
+    MigrationEntry::new(
+        "create_pending_launch_vibe",
+        "CREATE TABLE pending_launch_vibe (
+            launch_id TEXT PRIMARY KEY,
+            created_at INTEGER NOT NULL
+        );",
+    ),
 ];
