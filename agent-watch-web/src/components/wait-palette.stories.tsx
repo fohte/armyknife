@@ -51,6 +51,7 @@ const relatedSession: WaitCandidate = {
     branch: null,
     engine: 'claude',
     workType: 'development',
+    workTypeDisplay: { icon: 'code', color: '#34d399' },
   },
 }
 
@@ -106,6 +107,10 @@ const recent: WaitCandidate[] = [
 
 const meta = {
   component: WaitPalette,
+  parameters: {
+    // The chip row scrolls sideways.
+    overflowCheck: { ignoreSelectors: ['.wait-palette-selected'] },
+  },
   args: {
     sessionTitle: 'Prepare an imaginary announcement',
     sessionCategory: 'in_progress',
@@ -265,6 +270,7 @@ const tasklessSession: WaitCandidate = {
     branch: 'lighthouse-sketch',
     engine: 'codex',
     workType: 'research',
+    workTypeDisplay: { icon: 'search', color: '#a78bfa' },
   },
 }
 
