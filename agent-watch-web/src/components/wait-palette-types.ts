@@ -1,4 +1,5 @@
 import type { SessionRowData } from '#components/session-row'
+import type { SearchHit } from '#palette-search'
 import type { OpenTqTask } from '#session-task-api'
 import type { PullRequestCondition } from '#types'
 
@@ -21,6 +22,8 @@ export type WaitCandidate = {
   // A matching session stands for this task where sessions are listed too.
   listedAsSession?: boolean
   sessionDetails?: SessionRowData
+  // Set on a search result: what the search matched in it.
+  hits?: readonly SearchHit[]
 }
 
 export type WaitPaletteError = {

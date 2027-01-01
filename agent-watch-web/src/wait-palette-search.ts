@@ -4,6 +4,7 @@ import {
   parseSearchTerms,
   type SearchDocument,
   searchGroups,
+  searchHits,
 } from '#palette-search'
 import type { OpenTqTask } from '#session-task-api'
 import type { Session } from '#types'
@@ -121,7 +122,7 @@ export function searchWaitCandidates({
       reference === undefined || relatedIds.has(id) ? [] : [reference],
     ),
   )
-  return [
+  const found = [
     ...tasks.map((candidate) =>
       candidate.reference !== undefined &&
       sessionTaskReferences.has(candidate.reference) &&
@@ -133,6 +134,25 @@ export function searchWaitCandidates({
     ...links,
     ...matchedSessions,
   ]
+  return terms.length === 0
+    ? found
+    : found.map((candidate) => ({
+        ...candidate,
+        hits: searchHits(terms, describe(candidate)),
+      }))
+}
+
+export function describeLinkableTask(
+  task: OpenTqTask,
+  // The input that tq returned `task` for.
+  query: string,
+): SearchDocument {
+  return {
+    title: task.title,
+    fields: [[8, task.title], [2, task.project], tqMatch(query)],
+    numbers: [task.number],
+    tiesKeepOrder: true,
+  }
 }
 
 // `tasks` are those tq returned for `query`, so none is dropped.
@@ -140,15 +160,8 @@ export function rankLinkableTasks(
   tasks: readonly OpenTqTask[],
   query: string,
 ): readonly OpenTqTask[] {
-  const [ranked = []] = searchGroups(
-    [tasks],
-    parseSearchTerms(query),
-    (task) => ({
-      title: task.title,
-      fields: [[8, task.title], [2, task.project], tqMatch(query)],
-      numbers: [task.number],
-      tiesKeepOrder: true,
-    }),
+  const [ranked = []] = searchGroups([tasks], parseSearchTerms(query), (task) =>
+    describeLinkableTask(task, query),
   )
   return ranked
 }

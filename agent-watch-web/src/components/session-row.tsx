@@ -70,7 +70,7 @@ type SessionRowProps = {
   // Chosen in a list that takes several, such as what to wait for.
   picked?: boolean
   // Set on a search result: what the search matched in this session.
-  hits?: readonly SearchHit[]
+  hits?: readonly SearchHit[] | undefined
 }
 
 export function SessionAge({

@@ -9,15 +9,20 @@ export function isPathQuery(query: string) {
   return query === '~' || query.startsWith('~/') || query.startsWith('/')
 }
 
-function describeDirectory({ path }: SessionDirectory): SearchDocument {
-  // Candidates are repositories at `<root>/<host>/<owner>/<repo>`.
-  const segments = path.split('/').slice(-3)
-  const name = segments.at(-1) ?? path
+// The end of `path` that is searched: candidates are repositories at
+// `<root>/<host>/<owner>/<repo>`.
+export function searchedPath(path: string) {
+  return path.split('/').slice(-3).join('/')
+}
+
+export function describeDirectory({ path }: SessionDirectory): SearchDocument {
+  const searched = searchedPath(path)
+  const name = searched.split('/').at(-1) ?? path
   return {
     title: name,
     fields: [
       [8, name],
-      [2, segments.join('/')],
+      [2, searched],
     ],
     numbers: [],
     tiesKeepOrder: true,

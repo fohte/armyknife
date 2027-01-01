@@ -1,11 +1,17 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 
 import { formatDirectoryName } from '#components/format-directory-name'
 import { formatLastUsed } from '#components/format-last-used'
+import { HighlightedText } from '#components/highlighted-text'
+import { describeDirectory, searchedPath } from '#directory-search'
 import type { SessionDirectory } from '#new-session-api'
+import { parseSearchTerms, type SearchHit, searchHits } from '#palette-search'
+import { joinMarked, mark, plain, sliceMarked } from '#search-highlight'
 
 type SessionDirectoryListProps = {
   directories: readonly SessionDirectory[]
+  // The input that `directories` were searched with.
+  query?: string
   error?: string | null
   isLoading: boolean
   activeIndex: number
@@ -27,8 +33,33 @@ const SOURCES: ReadonlyArray<{
   { source: 'path', label: 'PATHS' },
 ]
 
+function markPath(hits: readonly SearchHit[], path: string) {
+  const searched = searchedPath(path)
+  return joinMarked([
+    plain(path.slice(0, path.length - searched.length)),
+    mark(hits, searched),
+  ])
+}
+
+function markDirectory(directory: SessionDirectory, query: string) {
+  const { path, displayPath, source } = directory
+  // A typed path that exists is listed without a search.
+  const hits =
+    source === 'path'
+      ? []
+      : searchHits(parseSearchTerms(query), describeDirectory(directory))
+  const name = formatDirectoryName(path)
+  // Not at the very end of a path with a trailing slash.
+  const nameStart = path.lastIndexOf(name)
+  return {
+    name: sliceMarked(markPath(hits, path), nameStart, nameStart + name.length),
+    path: markPath(hits, displayPath ?? path),
+  }
+}
+
 export function SessionDirectoryList({
   directories,
+  query = '',
   error = null,
   isLoading,
   activeIndex,
@@ -42,6 +73,16 @@ export function SessionDirectoryList({
 }: SessionDirectoryListProps) {
   const currentTime = now ?? new Date()
   const listRef = useRef<HTMLDivElement>(null)
+  // Kept across renders that only move the active row.
+  const rows = useMemo(
+    () =>
+      directories.map((directory, index) => ({
+        directory,
+        index,
+        marked: markDirectory(directory, query),
+      })),
+    [directories, query],
+  )
 
   // A new list starts at its top, so that the heading above the first row shows.
   useEffect(() => {
@@ -76,15 +117,14 @@ export function SessionDirectoryList({
         <p className="session-directory-feedback">No matching directories</p>
       ) : (
         SOURCES.map(({ source, label }) => {
-          const options = directories.filter(
-            (directory) => directory.source === source,
+          const options = rows.filter(
+            ({ directory }) => directory.source === source,
           )
           if (options.length === 0) return null
           return (
             <section className="session-directory-group" key={source}>
               <h2>{label}</h2>
-              {options.map((directory) => {
-                const index = directories.indexOf(directory)
+              {options.map(({ directory, index, marked }) => {
                 const lastUsed =
                   directory.source === 'recent' &&
                   directory.lastUsedAt !== undefined
@@ -116,11 +156,11 @@ export function SessionDirectoryList({
                   >
                     <span className="session-directory-option-label">
                       <span className="session-directory-option-title">
-                        {formatDirectoryName(directory.path)}
+                        <HighlightedText marked={marked.name} />
                       </span>{' '}
                       {isMobile ? null : (
                         <span className="session-directory-option-path">
-                          {directory.displayPath ?? directory.path}
+                          <HighlightedText marked={marked.path} />
                         </span>
                       )}
                     </span>

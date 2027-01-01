@@ -1,9 +1,21 @@
 import '#components/wait-palette.css'
 import '#components/wait-palette-task.css'
 
+import { useMemo } from 'react'
+
 import { formatLastUsed } from '#components/format-last-used'
+import { HighlightedText } from '#components/highlighted-text'
 import type { WaitPaletteTaskList as TaskList } from '#components/wait-palette-types'
+import { parseSearchTerms, searchHits } from '#palette-search'
+import {
+  joinMarked,
+  mark,
+  type Marked,
+  markNumber,
+  plain,
+} from '#search-highlight'
 import type { OpenTqTask } from '#session-task-api'
+import { describeLinkableTask } from '#wait-palette-search'
 
 export const WAIT_PALETTE_TASK_LIST_ID = 'wait-palette-tq-tasks'
 
@@ -22,15 +34,31 @@ type WaitPaletteTaskListProps = {
   onRetry: () => void
 }
 
-function taskDetail(task: OpenTqTask, now: Date) {
-  return [
-    'tq task',
-    task.priority === undefined ? null : `P${String(task.priority)}`,
-    task.project ?? null,
-    task.updatedAt === null ? null : formatLastUsed(task.updatedAt, now),
-  ]
-    .filter((part) => part !== null)
-    .join(' · ')
+function taskDetail(task: OpenTqTask, project: Marked | null, now: Date) {
+  const updated =
+    task.updatedAt === null ? null : formatLastUsed(task.updatedAt, now)
+  return joinMarked(
+    [
+      plain('tq task'),
+      task.priority === undefined ? null : plain(`P${String(task.priority)}`),
+      project,
+      updated === null ? null : plain(updated),
+    ].filter((part) => part !== null),
+    ' · ',
+  )
+}
+
+function markTask(task: OpenTqTask, query: string) {
+  const hits = searchHits(
+    parseSearchTerms(query),
+    describeLinkableTask(task, query),
+  )
+  return {
+    task,
+    reference: joinMarked([plain('tq-'), markNumber(hits, task.number)]),
+    title: mark(hits, task.title),
+    project: task.project === undefined ? null : mark(hits, task.project),
+  }
 }
 
 function Message({
@@ -73,6 +101,14 @@ export function WaitPaletteTaskList({
   onCreate,
   onRetry,
 }: WaitPaletteTaskListProps) {
+  // Kept across renders that only move the active row.
+  const rows = useMemo(
+    () =>
+      list.status === 'ready'
+        ? list.tasks.map((task) => markTask(task, list.query))
+        : [],
+    [list],
+  )
   if (list.status === 'loading') {
     return (
       <div
@@ -116,7 +152,7 @@ export function WaitPaletteTaskList({
     <section className="wait-palette-group">
       <h3>{HEADING}</h3>
       <div aria-label={HEADING} id={WAIT_PALETTE_TASK_LIST_ID} role="listbox">
-        {list.tasks.map((task) => {
+        {rows.map(({ task, reference, title, project }) => {
           const active = task.id === activeTaskId
           return (
             <button
@@ -137,11 +173,15 @@ export function WaitPaletteTaskList({
               </span>
               <span className="wait-palette-row-copy">
                 <span className="wait-palette-row-title">
-                  <code>tq-{task.number}</code>
-                  <strong>{task.title}</strong>
+                  <code>
+                    <HighlightedText marked={reference} />
+                  </code>
+                  <strong>
+                    <HighlightedText marked={title} />
+                  </strong>
                 </span>
                 <span className="wait-palette-row-detail">
-                  {taskDetail(task, now)}
+                  <HighlightedText marked={taskDetail(task, project, now)} />
                 </span>
               </span>
               <span>{active && !isMobile ? <kbd>↵</kbd> : null}</span>

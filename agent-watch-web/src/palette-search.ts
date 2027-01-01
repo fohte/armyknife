@@ -378,9 +378,15 @@ export function matchRanges({ term, typos }: SearchHit, raw: string): Range[] {
 }
 
 // The range of the digits of `number` that `hit` matched.
-export function matchNumber({ term }: SearchHit, number: number): Range[] {
+export function matchNumber(
+  { term }: SearchHit,
+  number: number,
+  // Set when `number` is that of an issue or a PR.
+  githubNumbers = false,
+): Range[] {
   const digits = term.number
-  return digits === null || numberStrength(term, { numbers: [number] }) === 0
+  return digits === null ||
+    numberStrength(term, { numbers: [number], githubNumbers }) === 0
     ? []
     : [[0, digits.length]]
 }

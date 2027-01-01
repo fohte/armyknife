@@ -86,6 +86,7 @@ export function DirectorySearch({
         idPrefix={id}
         isLoading={state.isLoadingDirectories}
         isMobile={isMobile}
+        query={state.directoryQuery}
         {...(now === undefined ? {} : { now })}
         onActiveIndexChange={setActiveIndex}
         onSelect={onSelect}
