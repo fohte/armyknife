@@ -92,6 +92,18 @@ it.each([
     title: 'Water the seedlings',
     expected: 'Water the [seedlings]',
   },
+  {
+    name: 'half-width kana in the title',
+    query: 'レシピ',
+    title: 'ﾚｼﾋﾟの並べ替え',
+    expected: '[ﾚｼﾋﾟ]の並べ替え',
+  },
+  {
+    name: 'a match after a run of separators',
+    query: 'oven',
+    title: 'Fix -- the oven',
+    expected: 'Fix -- the [oven]',
+  },
 ])('highlights $name', ({ query, title, expected }) => {
   expect(
     sessionRow(query, { title }).map(({ hits }) => brackets(mark(hits, title))),

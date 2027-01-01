@@ -1803,3 +1803,16 @@ it('scrolls the scope tabs through to the last one on a narrow phone', async () 
   })
   expect(snapshot()).toEqual({ overflowX: 'auto', lastTabReached: true })
 })
+
+it('highlights what a typed query matched, without its scope prefix', async () => {
+  renderPalette()
+
+  await typeQuery('>done')
+
+  expect(
+    Array.from(
+      container.querySelectorAll('mark.search-match'),
+      (mark) => mark.textContent,
+    ),
+  ).toEqual(['done', 'done'])
+})
