@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1335](https://github.com/fohte/armyknife/compare/v0.1.1334...v0.1.1335) (2027-01-01)
+
+
+### Features
+
+* **agent/watch-web:** match the Start from search by word ([#3452](https://github.com/fohte/armyknife/issues/3452)) ([c50520b](https://github.com/fohte/armyknife/commit/c50520b2c3c7a62cdab4cf1e81caec0ff98d14c0))
+
 ## [0.1.1334](https://github.com/fohte/armyknife/compare/v0.1.1333...v0.1.1334) (2027-01-01)
 
 
