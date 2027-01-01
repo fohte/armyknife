@@ -223,6 +223,20 @@ it.each([
     options: ['setup'],
     added: 'setup',
   },
+  {
+    name: 'puts a stronger match first',
+    suggestions: ['observability', 'server'],
+    query: 'ser',
+    options: ['server', 'observability'],
+    added: 'server',
+  },
+  {
+    name: 'keeps a letter typed after kana as part of the input',
+    suggestions: ['グループa'],
+    query: 'グループb',
+    options: [],
+    added: 'グループb',
+  },
 ])('$name', async ({ suggestions, query, options, added }) => {
   render(suggestions)
   await act(async () => {

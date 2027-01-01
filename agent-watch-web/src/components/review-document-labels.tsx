@@ -37,7 +37,9 @@ function getMatchingLabels(
   labels: readonly string[],
   query: string,
 ) {
-  const terms = parseSearchTerms(query)
+  // The trailing space stops `parseSearchTerms` from dropping letters typed
+  // after kana as unfinished romaji, so `グループb` does not suggest `グループa`.
+  const terms = parseSearchTerms(`${query} `)
   // `searchGroups` returns every row without terms, as for `-`.
   if (terms.length === 0) return []
   const selectedLabels = new Set(labels.map((label) => label.toLowerCase()))
