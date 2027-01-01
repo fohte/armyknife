@@ -38,6 +38,7 @@ mod start_branches;
 mod tq_tasks;
 mod until_done;
 mod usage;
+mod vibe_access;
 mod web_ui_proxy;
 mod web_ui_relays;
 
@@ -684,6 +685,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         .merge(model_options::router())
         .merge(repository_labels::router())
         .merge(start_branches::router())
+        .merge(vibe_access::router())
         .merge(pull_requests::router())
         .merge(tq_tasks::router())
         .merge(events::router(
