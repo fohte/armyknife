@@ -289,7 +289,8 @@ impl TqClient {
         }
     }
 
-    /// Searches tasks across contexts and statuses for watch-web wait candidates.
+    /// Searches up to 50 open tasks across contexts, most recently updated first,
+    /// for watch-web wait candidates.
     pub async fn search_tasks(&self, query: &str) -> Result<Vec<TqTaskSearchResult>> {
         let query = query.to_string();
         let args = task_query::build_task_search_args(&query);

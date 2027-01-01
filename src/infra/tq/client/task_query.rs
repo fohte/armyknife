@@ -22,9 +22,9 @@ const TASK_LIST_ARGS: &[&str] = &[
     "priority",
 ];
 const TASK_SEARCH_ARGS: &[&str] = &["task", "search"];
-const OPEN_TASK_LIST_ARGS: &[&str] = &[
-    "task",
-    "list",
+const OPEN_TASK_LIST_ARGS: &[&str] = &["task", "list"];
+/// Filtering by status in tq keeps done tasks from using up the limit.
+const RECENT_OPEN_TASK_ARGS: &[&str] = &[
     "--context",
     "all",
     "--status",
@@ -80,7 +80,11 @@ pub(super) fn build_task_list_args(task_ids: &[String]) -> Vec<String> {
 }
 
 pub(super) fn build_open_task_list_args(filter: &TqOpenTasks) -> Vec<String> {
-    let mut args: Vec<String> = OPEN_TASK_LIST_ARGS.iter().map(|s| s.to_string()).collect();
+    let mut args: Vec<String> = [OPEN_TASK_LIST_ARGS, RECENT_OPEN_TASK_ARGS]
+        .concat()
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     match filter {
         TqOpenTasks::All => {}
         // Joined with `=` so that text starting with `-` is not read as a flag.
@@ -96,26 +100,11 @@ pub(super) fn run_open_task_list(args: &[String]) -> Result<Vec<TqTaskSummary>> 
 }
 
 pub(super) fn build_task_search_args(query: &str) -> Vec<String> {
-    let mut args = TASK_SEARCH_ARGS
+    [TASK_SEARCH_ARGS, RECENT_OPEN_TASK_ARGS, &["--", query]]
+        .concat()
         .iter()
-        .map(|arg| arg.to_string())
-        .collect::<Vec<_>>();
-    args.extend([
-        "--context".to_string(),
-        "all".to_string(),
-        // Done tasks must not use up the limit: the only caller offers open ones.
-        "--status".to_string(),
-        "todo".to_string(),
-        "--sort-by".to_string(),
-        "updated".to_string(),
-        "--order".to_string(),
-        "desc".to_string(),
-        "--limit".to_string(),
-        "50".to_string(),
-        "--".to_string(),
-        query.to_string(),
-    ]);
-    args
+        .map(|s| s.to_string())
+        .collect()
 }
 
 pub(super) fn run_task_search(args: &[String]) -> Result<Vec<TqTaskSearchResult>> {
