@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1332](https://github.com/fohte/armyknife/compare/v0.1.1331...v0.1.1332) (2027-01-01)
+
+
+### Bug Fixes
+
+* **agent/watch-web:** keep done tasks from hiding open ones in wait search ([#3445](https://github.com/fohte/armyknife/issues/3445)) ([5a8aa8f](https://github.com/fohte/armyknife/commit/5a8aa8f05600ff218ae2b54e2f450f8bae7e8e02))
+
 ## [0.1.1331](https://github.com/fohte/armyknife/compare/v0.1.1330...v0.1.1331) (2027-01-01)
 
 
