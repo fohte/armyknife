@@ -253,6 +253,7 @@
 
 .session-row-content .session-matched-project {
   flex: none;
+  font-family: var(--font-mono);
 }
 
 /* Keeps the project beside the branch. */
