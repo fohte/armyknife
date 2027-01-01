@@ -246,6 +246,20 @@ function storeChosenDirectory() {
   )
 }
 
+it('shows a scrolled directory list from its top after typing', async () => {
+  await openPicker()
+  const list = requireElement('[aria-label="Directories"]')
+  list.scrollTop = list.scrollHeight
+  const scrolled = list.scrollTop > 0
+
+  await act(async () => {
+    await userEvent.type(requireElement('input[role="combobox"]'), 'project')
+  })
+
+  const snapshot = () => ({ scrolled, scrollTop: list.scrollTop })
+  expect(snapshot()).toEqual({ scrolled: true, scrollTop: 0 })
+})
+
 it('starts from a pull request through the command palette', async () => {
   storeChosenDirectory()
   await openPicker()

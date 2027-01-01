@@ -89,6 +89,7 @@ let directoryRequestCount = 0
 let lastDirectoryPath: string | null = null
 let pathCheckPending = false
 let failingDirectoryRequests = 0
+let pathMatches: SessionDirectory[] = []
 let fileChooserOpened = false
 const skillSuggestionsByEngine = {
   claude: [
@@ -466,7 +467,7 @@ function mockApi() {
         lastDirectoryPath = path
         return pathCheckPending
           ? new Promise<Response>(() => undefined)
-          : Promise.resolve(Response.json({ directories: [] }))
+          : Promise.resolve(Response.json({ directories: pathMatches }))
       }
       if (failingDirectoryRequests > 0) {
         failingDirectoryRequests -= 1
@@ -535,6 +536,7 @@ beforeEach(() => {
   lastDirectoryPath = null
   pathCheckPending = false
   failingDirectoryRequests = 0
+  pathMatches = []
   fileChooserOpened = false
   vi.stubGlobal('fetch', mockApi())
 })
@@ -1976,8 +1978,9 @@ it('Enter chooses nothing while a typed path is being checked', async () => {
   pathCheckPending = true
   await renderPanel({})
 
+  // It also matches a candidate, which must not be chosen in the meantime.
   await act(async () => {
-    await userEvent.type(requireInput(), '~/work')
+    await userEvent.type(requireInput(), '/service')
     await userEvent.keyboard('{Enter}')
   })
 
@@ -1986,6 +1989,29 @@ it('Enter chooses nothing while a typed path is being checked', async () => {
     loading: currentState?.isLoadingDirectories,
   })
   expect(snapshot()).toEqual({ selected: null, loading: true })
+})
+
+it('Enter chooses the directory at a typed path once it is checked', async () => {
+  const typed = { path: '/service', source: 'path' as const }
+  pathMatches = [typed]
+  await renderPanel({})
+  const options = () =>
+    Array.from(
+      container.querySelectorAll('[aria-label="Directories"] [role="option"]'),
+      (option) => option.getAttribute('aria-label'),
+    )
+
+  await act(async () => {
+    await userEvent.type(requireInput(), '/service')
+  })
+  await vi.waitFor(() => {
+    expect(options()).toEqual(['Select directory /service'])
+  })
+  await act(async () => {
+    await userEvent.keyboard('{Enter}')
+  })
+
+  expect(currentState?.selectedDirectory).toEqual(typed)
 })
 
 const places = [{ place: 'palette' as const }, { place: 'pane' as const }]

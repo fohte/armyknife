@@ -31,14 +31,14 @@ export function searchDirectories(
   pathMatches: readonly SessionDirectory[],
   query: string,
 ): SessionDirectory[] {
+  // A typed path that exists is what Enter has to choose, so nothing goes above.
+  if (pathMatches.length > 0) return [...pathMatches]
   const recent = candidates.filter(({ source }) => source === 'recent')
   // An empty search box lists only the recent ones.
   if (query.trim() === '') return recent
-  const found = searchGroups(
+  return searchGroups(
     [recent, candidates.filter(({ source }) => source === 'repo')],
     parseSearchTerms(query),
     describeDirectory,
   ).flat()
-  const listed = new Set(found.map(({ path }) => path))
-  return [...found, ...pathMatches.filter(({ path }) => !listed.has(path))]
 }
