@@ -54,7 +54,8 @@ export type PaletteGroup = {
 
 const RECENT_SESSION_IDS_KEY = 'agentWatchRecentSessionIds'
 const RECENT_SESSION_LIMIT = 8
-// Keeps a keystroke from rendering every one of thousands of sessions.
+// Caps the search hits per group, so that a keystroke does not render thousands
+// of rows. An empty query is browsing and lists every row.
 const SEARCH_RESULT_LIMIT = 50
 
 function safely<T>(action: () => T) {
@@ -270,6 +271,8 @@ function describeItem(
           [4, item.closeSessionId === undefined ? item.description : null],
         ],
         numbers: [],
+        // It acts on the open session, the most recently opened one.
+        ...(item.closeSessionId === undefined ? {} : { recentRank: 0 }),
       }
   }
 }

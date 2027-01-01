@@ -821,8 +821,8 @@ it.each([
         }),
       ),
     ).toEqual([
-      { title: 'Close all done', subtitle: 'Close every done session' },
       { title: 'Close this session', subtitle },
+      { title: 'Close all done', subtitle: 'Close every done session' },
     ])
   },
 )
