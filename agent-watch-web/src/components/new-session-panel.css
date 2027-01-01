@@ -165,7 +165,17 @@
   min-height: 32px;
 }
 
+/* Vibe and the send button wrap to the next row together. */
 .new-session-panel .composer-send-actions {
+  flex: 1 1 auto;
+  gap: 8px;
+}
+
+.new-session-panel.is-mobile .composer-send-actions {
+  gap: 6px;
+}
+
+.new-session-panel .composer-send-button {
   margin-left: auto;
 }
 

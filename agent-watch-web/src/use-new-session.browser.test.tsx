@@ -546,6 +546,7 @@ it.each([
     engine: saved.engine,
     selections: saved.selections,
     startFrom: { kind: 'no-worktree' },
+    vibe: false,
     initialMessage: saved.initialMessage,
   })
 })
@@ -1016,6 +1017,7 @@ it('changes Codex model and effort without changing Claude and stores the draft'
         codex: { model: 'fixture-model-codex', effort: 'xhigh' },
       },
       startFrom: { kind: 'no-worktree' },
+      vibe: false,
       initialMessage: '',
     },
   })

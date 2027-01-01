@@ -274,6 +274,9 @@ async function renderHarness(
     'fetch',
     vi.fn<typeof fetch>((input) => {
       const url = new URL(requestUrl(input), window.location.href)
+      if (url.pathname === '/api/vibe-access') {
+        return Promise.resolve(response({ allowed: true }))
+      }
       if (url.pathname === '/api/branches') {
         branchRequestCount += 1
         if (holdBranchRequest)

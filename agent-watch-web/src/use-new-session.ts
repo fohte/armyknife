@@ -29,6 +29,7 @@ import {
 } from '#new-session-start-from-model'
 import type { SkillSuggestion } from '#types'
 import { useNewSessionModelOptions } from '#use-new-session-model-options'
+import { useNewSessionVibe } from '#use-new-session-vibe'
 
 const NEW_SESSION_ATTACHMENT_SCOPE = 'new-session'
 
@@ -73,6 +74,11 @@ export function useNewSession(active: boolean) {
   const [initialMessage, setInitialMessage] = useState(
     () => initialDraft?.initialMessage ?? '',
   )
+  const {
+    requested: vibeRequested,
+    reset: resetVibe,
+    vibe,
+  } = useNewSessionVibe(active, selectedDirectory, initialDraft?.vibe ?? false)
   const [skillSuggestions, setSkillSuggestions] = useState<SkillSuggestion[]>(
     [],
   )
@@ -91,6 +97,7 @@ export function useNewSession(active: boolean) {
             engine: initialDraft.engine,
             selections: initialDraft.selections,
             startFrom: initialDraft.startFrom,
+            vibe: initialDraft.vibe,
             initialMessage: initialDraft.initialMessage,
           },
     ),
@@ -107,6 +114,7 @@ export function useNewSession(active: boolean) {
     engine,
     selections,
     startFrom,
+    vibe: vibeRequested,
     initialMessage,
   }
   const draftFieldsRef = useRef(currentFields)
@@ -126,6 +134,7 @@ export function useNewSession(active: boolean) {
       engine,
       selections,
       startFrom,
+      vibe: vibeRequested,
       initialMessage,
     }
     const serializedFields = JSON.stringify(fields)
@@ -145,6 +154,7 @@ export function useNewSession(active: boolean) {
     selections,
     updateDraft,
     startFrom,
+    vibeRequested,
   ])
 
   const updateSelection = useCallback(
@@ -253,10 +263,11 @@ export function useNewSession(active: boolean) {
     selectionsRef.current = emptySelections
     setSelections(emptySelections)
     setStartFrom(DEFAULT_NEW_SESSION_START_FROM)
+    resetVibe()
     setInitialMessage('')
     setLaunchError(null)
     setRestoredAt(null)
-  }, [clearAttachmentError, updateDraft])
+  }, [clearAttachmentError, resetVibe, updateDraft])
 
   const reset = useCallback(() => {
     requestSequence.current += 1
@@ -323,6 +334,8 @@ export function useNewSession(active: boolean) {
         engine,
         worktree: startFromWorktree(startFrom),
         ...(branch === undefined ? {} : { branch }),
+        // Only what the button shows as on starts in vibe mode.
+        ...(vibe.on ? { vibe: true } : {}),
         ...(launchModel === null ? {} : { model: launchModel }),
         ...(launchEffort === null ? {} : { reasoningEffort: launchEffort }),
         initialMessage,
@@ -353,6 +366,7 @@ export function useNewSession(active: boolean) {
       selectedDirectory,
       sendWithAttachments,
       startFrom,
+      vibe.on,
     ],
   )
 
@@ -363,6 +377,7 @@ export function useNewSession(active: boolean) {
     engine,
     engineOptions,
     startFrom,
+    vibe,
     initialMessage,
     attachments,
     attachmentError,

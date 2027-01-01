@@ -35,6 +35,7 @@ export type LaunchSessionRequest = {
   engine: SessionEngine
   worktree: boolean
   branch?: string
+  vibe?: true
   model?: string
   reasoningEffort?: string
   initialMessage?: string
@@ -184,6 +185,18 @@ export function getSessionModelOptions(engine: SessionEngine) {
     `/api/model-options?${search.toString()}`,
     isSessionModelOptions,
   )
+}
+
+function isVibeAccessResponse(value: unknown): value is { allowed: boolean } {
+  return isRecord(value) && typeof value['allowed'] === 'boolean'
+}
+
+export function getVibeAccess(directory: string) {
+  const search = new URLSearchParams({ directory })
+  return requestJson(
+    `/api/vibe-access?${search.toString()}`,
+    isVibeAccessResponse,
+  ).map(({ allowed }) => allowed)
 }
 
 export function getStartFromBranches(directory: string) {

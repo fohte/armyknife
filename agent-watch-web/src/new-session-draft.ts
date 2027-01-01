@@ -20,6 +20,7 @@ export type NewSessionDraftFields = {
   engine: SessionEngine
   selections: Record<SessionEngine, NewSessionModelSelection>
   startFrom: NewSessionStartFrom
+  vibe: boolean
   initialMessage: string
 }
 
@@ -74,7 +75,9 @@ function isDraftFields(value: Record<string, unknown>) {
   )
 }
 
-function isNewSessionDraft(value: unknown): value is NewSessionDraft {
+function isNewSessionDraft(
+  value: unknown,
+): value is Omit<NewSessionDraft, 'vibe'> & { vibe?: unknown } {
   return (
     isRecord(value) &&
     value['version'] === 2 &&
@@ -100,7 +103,10 @@ export function decodeNewSessionDraft(raw: string): NewSessionDraft | null {
     (error: unknown) => error,
   )().match(
     (value) => {
-      if (isNewSessionDraft(value)) return value
+      // A draft saved without the field restores as off.
+      if (isNewSessionDraft(value)) {
+        return { ...value, vibe: value.vibe === true }
+      }
       if (!isLegacyNewSessionDraft(value)) return null
       const { worktree, ...fields } = value
       return {
@@ -109,6 +115,7 @@ export function decodeNewSessionDraft(raw: string): NewSessionDraft | null {
         startFrom: worktree
           ? { kind: 'new-worktree' }
           : DEFAULT_NEW_SESSION_START_FROM,
+        vibe: false,
       }
     },
     () => null,
@@ -125,6 +132,7 @@ export function isDefaultNewSessionDraft(fields: NewSessionDraftFields) {
     fields.selections.codex.model === null &&
     fields.selections.codex.effort === null &&
     fields.startFrom.kind === 'no-worktree' &&
+    !fields.vibe &&
     fields.initialMessage === ''
   )
 }
@@ -151,6 +159,7 @@ export function emptyNewSessionDraftFields(): NewSessionDraftFields {
       codex: { ...defaultSelections.codex },
     },
     startFrom: DEFAULT_NEW_SESSION_START_FROM,
+    vibe: false,
     initialMessage: '',
   }
 }
