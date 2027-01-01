@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1333](https://github.com/fohte/armyknife/compare/v0.1.1332...v0.1.1333) (2027-01-01)
+
+
+### Features
+
+* **watch-web:** allow choosing vibe mode before a session starts ([#3449](https://github.com/fohte/armyknife/issues/3449)) ([7cffdf2](https://github.com/fohte/armyknife/commit/7cffdf28972c5f6f86b701514092bcb6573b851a))
+
+
+### Bug Fixes
+
+* **agent/watch-web:** ignore IME keys in palettes ([#3446](https://github.com/fohte/armyknife/issues/3446)) ([038a24b](https://github.com/fohte/armyknife/commit/038a24b6ff145c63190558dfd67c90725476b993))
+
 ## [0.1.1332](https://github.com/fohte/armyknife/compare/v0.1.1331...v0.1.1332) (2027-01-01)
 
 
