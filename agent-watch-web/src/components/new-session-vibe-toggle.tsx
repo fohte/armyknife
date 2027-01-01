@@ -1,3 +1,5 @@
+// For `.new-session-popup`, which the note uses.
+import '#components/new-session-settings.css'
 import '#components/new-session-vibe-toggle.css'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@fohte/ui/popover'
