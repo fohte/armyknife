@@ -5576,7 +5576,14 @@ it('searches in the phone palette while a launch is pending', async () => {
   window.history.replaceState(null, '', '/?newSession=form')
   renderMobileApp()
   publishSessions({ revision: 1, sessions: [] })
-  await waitForDirectoryResults()
+  // A restored directory hides the result rows
+  await vi.waitFor(async () => {
+    await flushAppUpdates()
+    expect(
+      container.querySelector<HTMLButtonElement>('[aria-label="Start session"]')
+        ?.disabled,
+    ).toBe(false)
+  })
   await clickButtonAndFlush('[aria-label="Start session"]')
   act(() => {
     dispatchKey(window, 'k', { ctrlKey: true })
