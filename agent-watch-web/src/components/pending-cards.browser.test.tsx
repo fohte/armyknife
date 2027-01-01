@@ -1322,28 +1322,26 @@ it('keeps the desktop card open when Escape closes an image lightbox', async () 
 })
 
 it.each([
-  { name: 'an IME composition', isComposing: true, role: null },
-  { name: 'a menu', isComposing: false, role: 'menu' },
-])(
-  'leaves the card open while Escape belongs to $name',
-  ({ isComposing, role }) => {
-    render(props({ cards: [proposal] }))
-    const boundary = document.createElement('div')
-    if (role !== null) boundary.setAttribute('role', role)
-    document.body.append(boundary)
-    const event = new KeyboardEvent('keydown', {
-      key: 'Escape',
-      bubbles: true,
-      isComposing,
-    })
-    act(() => {
-      boundary.dispatchEvent(event)
-    })
+  { name: 'an IME composition', init: { isComposing: true }, role: null },
+  { name: 'an IME confirmation', init: { keyCode: 229 }, role: null },
+  { name: 'a menu', init: {}, role: 'menu' },
+])('leaves the card open while Escape belongs to $name', ({ init, role }) => {
+  render(props({ cards: [proposal] }))
+  const boundary = document.createElement('div')
+  if (role !== null) boundary.setAttribute('role', role)
+  document.body.append(boundary)
+  const event = new KeyboardEvent('keydown', {
+    key: 'Escape',
+    bubbles: true,
+    ...init,
+  })
+  act(() => {
+    boundary.dispatchEvent(event)
+  })
 
-    expect(document.querySelector('.pending-card-body') !== null).toBe(true)
-    boundary.remove()
-  },
-)
+  expect(document.querySelector('.pending-card-body') !== null).toBe(true)
+  boundary.remove()
+})
 
 it('opens a tq link from a phone card that stays open', async () => {
   const task = {

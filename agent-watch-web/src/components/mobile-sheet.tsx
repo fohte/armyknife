@@ -3,6 +3,7 @@ import '#components/mobile-sheet.css'
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
+import { isImeKey } from '#components/compose-keys'
 import { useFocusTrap } from '#components/use-focus-trap'
 
 type MobileSheetProps = {
@@ -73,6 +74,7 @@ export function MobileSheet({
       if (
         event.key !== 'Escape' ||
         event.defaultPrevented ||
+        isImeKey(event) ||
         isInAnotherLayer(event.target)
       ) {
         return

@@ -1777,6 +1777,34 @@ it('closes the filter dialog with Escape', () => {
   expect(dialogSnapshot()).toEqual({ isOpen: false })
 })
 
+it.each([
+  { name: 'while composing', init: { isComposing: true } },
+  { name: 'that confirms a composition', init: { keyCode: 229 } },
+])('keeps the filter dialog open on an Escape $name', ({ init }) => {
+  renderInbox()
+  act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: '/',
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+  act(() => {
+    container.querySelector('[aria-label="Inbox filter query"]')?.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      }),
+    )
+  })
+
+  expect(dialogSnapshot()).toEqual({ isOpen: true })
+})
+
 it('applies the query when the dialog form is submitted', () => {
   renderInbox()
   act(() => {

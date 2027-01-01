@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
+import { isImeKey } from '#components/compose-keys'
 import type { ConversationSelectionReplyPosition } from '#components/conversation-selection-reply'
 
 type SelectionReply = {
@@ -121,7 +122,7 @@ export function useConversationSelectionReply({
       return
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSelectionReply(null)
+      if (event.key === 'Escape' && !isImeKey(event)) setSelectionReply(null)
     }
     document.addEventListener('selectionchange', updateSelectionReply)
     document.addEventListener('keydown', onKeyDown)

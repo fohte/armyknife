@@ -101,6 +101,37 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
+it.each([
+  { name: 'while composing', init: { isComposing: true } },
+  { name: 'that confirms a composition', init: { keyCode: 229 } },
+])('closes Activity on Escape but not on one $name', ({ init }) => {
+  const calls: string[] = []
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  act(() => {
+    root?.render(<ActivityHarness actions={[failedMerge]} calls={calls} />)
+  })
+  const pressEscape = (eventInit: KeyboardEventInit) => {
+    act(() => {
+      document.body.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          ...eventInit,
+        }),
+      )
+    })
+  }
+
+  pressEscape(init)
+  const afterImeEscape = [...calls]
+  pressEscape({})
+
+  const snapshot = () => ({ afterImeEscape, afterEscape: calls })
+  expect(snapshot()).toEqual({ afterImeEscape: [], afterEscape: ['close'] })
+})
+
 it('closes Activity before retrying a failed action', () => {
   const calls: string[] = []
   container = document.createElement('div')

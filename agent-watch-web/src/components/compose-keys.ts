@@ -1,10 +1,11 @@
 import { type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
-export function isImeKey(event: ReactKeyboardEvent) {
+export function isImeKey(event: ReactKeyboardEvent | KeyboardEvent) {
+  const native = 'nativeEvent' in event ? event.nativeEvent : event
   return (
-    event.nativeEvent.isComposing ||
+    native.isComposing ||
     // Some browsers clear isComposing before dispatching the IME confirmation key.
-    Reflect.get(event.nativeEvent, 'keyCode') === 229
+    Reflect.get(native, 'keyCode') === 229
   )
 }
 

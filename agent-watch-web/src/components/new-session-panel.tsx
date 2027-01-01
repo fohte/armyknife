@@ -191,12 +191,8 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
       }}
       onKeyDown={(event) => {
         // An open list or popover has already taken its own Escape.
-        if (event.key !== 'Escape' || event.defaultPrevented) return
-        if (isImeKey(event)) {
-          // The document-level listener that dismisses suggestions must not see it.
-          event.stopPropagation()
+        if (event.key !== 'Escape' || event.defaultPrevented || isImeKey(event))
           return
-        }
         event.preventDefault()
         // The popover's own Escape runs after this handler unless focus is in it.
         if (state.vibe.note === null) onClose()

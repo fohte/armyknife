@@ -3,6 +3,7 @@ import '#components/inbox-filter-mobile.css'
 import { Button } from '@fohte/ui/button'
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 
+import { isImeKey } from '#components/compose-keys'
 import { InboxFilterSavedViews } from '#components/inbox-filter-saved-views'
 import { MobileSheet } from '#components/mobile-sheet'
 import {
@@ -103,10 +104,7 @@ export function InboxFilterDialog({
   }
 
   function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (
-      event.nativeEvent.isComposing ||
-      Reflect.get(event.nativeEvent, 'keyCode') === 229
-    ) {
+    if (isImeKey(event)) {
       // Keeps the Enter that confirms an IME conversion from submitting.
       if (event.key === 'Enter') event.preventDefault()
       return
@@ -311,7 +309,7 @@ export function InboxFilterDialog({
       className="inbox-filter-overlay"
       onClick={onClose}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
+        if (event.key === 'Escape' && !isImeKey(event)) {
           event.preventDefault()
           onClose()
         }

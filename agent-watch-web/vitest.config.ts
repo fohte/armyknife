@@ -183,6 +183,8 @@ const appTestFiles = [
   'src/components/session-usage-row.browser.test.tsx',
   'src/components/use-session-work-type.browser.test.tsx',
   'src/components/quota-panel.browser.test.tsx',
+  'src/components/use-dismissable-layer.browser.test.tsx',
+  'src/components/review-document-preview/issue-frontmatter.browser.test.tsx',
 ]
 const unitTestExcludedFiles = [
   ...configDefaults.exclude,

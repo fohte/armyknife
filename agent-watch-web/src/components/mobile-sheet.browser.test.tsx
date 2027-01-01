@@ -84,6 +84,22 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it.each([
+  { name: 'while composing', init: { isComposing: true } },
+  { name: 'that confirms a composition', init: { keyCode: 229 } },
+])('stays open on an Escape $name', async ({ init }) => {
+  const onClose = vi.fn()
+  await openSheet({ onClose })
+
+  act(() => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, ...init }),
+    )
+  })
+
+  expect(onClose.mock.calls).toEqual([])
+})
+
 it('traps focus in a dialog and restores it after Escape closes the sheet', async () => {
   const onClose = vi.fn()
   const opener = await openSheet({ onClose })

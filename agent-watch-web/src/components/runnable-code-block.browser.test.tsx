@@ -143,13 +143,14 @@ async function finish(result: object) {
   await flush()
 }
 
-const pressEscape = () => {
+const pressEscape = (init: KeyboardEventInit = {}) => {
   act(() => {
     container.querySelector('textarea')?.dispatchEvent(
       new KeyboardEvent('keydown', {
         key: 'Escape',
         bubbles: true,
         cancelable: true,
+        ...init,
       }),
     )
   })
@@ -214,6 +215,17 @@ it('does not run a canceled command', async () => {
   seen.push(toolbar(), focused, requests)
 
   expect(seen).toEqual(['shRunCopy', 'Run', ['commands/preview']])
+})
+
+it.each([
+  { name: 'while composing', init: { isComposing: true } },
+  { name: 'that confirms a composition', init: { keyCode: 229 } },
+])('keeps counting on an Escape $name', ({ init }) => {
+  render()
+  click('.code-block-run-button')
+  pressEscape(init)
+
+  expect(toolbar()).toEqual('Runs in 3 sCancel')
 })
 
 it('cancels with Escape in the reply field without stopping the turn', async () => {
