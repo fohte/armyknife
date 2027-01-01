@@ -667,6 +667,7 @@ it('reloads skill suggestions when the selected engine and directory change', as
       '/api/model-options?engine=codex',
       '/api/skill-suggestions?engine=claude',
       '/api/skill-suggestions?engine=codex',
+      '/api/vibe-access?directory=%2Ffixture%2Fproject',
       '/api/skill-suggestions?engine=codex&directory=%2Ffixture%2Fproject',
     ],
   })
