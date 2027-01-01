@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1330](https://github.com/fohte/armyknife/compare/v0.1.1329...v0.1.1330) (2027-01-01)
+
+
+### Features
+
+* **agent/watch-web:** add an API to check if vibe mode is allowed ([#3440](https://github.com/fohte/armyknife/issues/3440)) ([41b86a7](https://github.com/fohte/armyknife/commit/41b86a735d6a5dd695084b44faaf692bd42083e6))
+
 ## [0.1.1329](https://github.com/fohte/armyknife/compare/v0.1.1328...v0.1.1329) (2027-01-01)
 
 
