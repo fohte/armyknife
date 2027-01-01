@@ -445,13 +445,51 @@ it('shows an em dash when a task has no priority', () => {
   ).toBe('P— · 1 session')
 })
 
+const newSession = {
+  icon: '+',
+  title: 'New session',
+  subtitle: 'Start Claude Code or Codex in a directory',
+}
+const closeAllDone = {
+  icon: '›',
+  title: 'Close all done',
+  subtitle: 'Close every done session',
+}
+const restartNow = {
+  icon: '›',
+  title: 'Restart all sessions now',
+  subtitle: 'Restart every live session immediately',
+}
+const restartWhenIdle = {
+  icon: '›',
+  title: 'Restart all sessions when idle',
+  subtitle: 'Restart every live session after it becomes idle',
+}
+const cancelRestarts = {
+  icon: '›',
+  title: 'Cancel all scheduled restarts',
+  subtitle: 'Cancel every restart scheduled for when idle',
+}
+const listedCommands = [
+  newSession,
+  closeAllDone,
+  restartNow,
+  restartWhenIdle,
+  cancelRestarts,
+]
+
 it.each([
-  ['before anything is typed', ''],
-  ['in a search', 's'],
-  ['in the Commands scope', '>'],
+  ['before anything is typed', '', listedCommands],
+  // Only the title of Close all done has no word starting with "s".
+  [
+    'in a search',
+    's',
+    [newSession, restartNow, restartWhenIdle, cancelRestarts, closeAllDone],
+  ],
+  ['in the Commands scope', '>', listedCommands],
 ])(
   'shows the five designed commands with their descriptions %s',
-  (_label, initialQuery) => {
+  (_label, initialQuery, commands) => {
     renderPalette({ initialQuery })
 
     const getActual = () => ({
@@ -471,33 +509,7 @@ it.each([
       ),
     })
     expect(getActual()).toEqual({
-      commands: [
-        {
-          icon: '+',
-          title: 'New session',
-          subtitle: 'Start Claude Code or Codex in a directory',
-        },
-        {
-          icon: '›',
-          title: 'Close all done',
-          subtitle: 'Close every done session',
-        },
-        {
-          icon: '›',
-          title: 'Restart all sessions now',
-          subtitle: 'Restart every live session immediately',
-        },
-        {
-          icon: '›',
-          title: 'Restart all sessions when idle',
-          subtitle: 'Restart every live session after it becomes idle',
-        },
-        {
-          icon: '›',
-          title: 'Cancel all scheduled restarts',
-          subtitle: 'Cancel every restart scheduled for when idle',
-        },
-      ],
+      commands,
       scopes: ['All', 'Sessions', 'tq tasks #', 'Projects @', 'Commands >'],
     })
   },
@@ -522,6 +534,21 @@ it('switches the scope with Tab and shows each scope prefix on its tab', async (
     { label: 'Projects @', selected: 'false' },
     { label: 'Commands >', selected: 'false' },
   ])
+})
+
+it('picks a scope from a full-width prefix and drops it on a tab press', async () => {
+  renderPalette()
+  const state = () => ({
+    selected: container.querySelector('[role="tab"][aria-selected="true"]')
+      ?.textContent,
+    query: container.querySelector('input')?.value,
+  })
+
+  await pressKeys('＠', 'n')
+  expect(state()).toEqual({ selected: 'Projects @', query: '＠n' })
+
+  await pressKeys('{Tab}')
+  expect(state()).toEqual({ selected: 'Commands >', query: 'n' })
 })
 
 it('shows nothing at the right end of a project row', () => {
@@ -1142,7 +1169,7 @@ const unrelated: Session = {
   task: {
     id: 'task-guide',
     number: 57,
-    title: 'Write the notification guide',
+    title: 'Write the notifications guide',
     priority: 2,
   },
   project: 'developer guides',
@@ -1223,7 +1250,10 @@ const taskList = {
   focused: true,
   scope: 'tq tasks #',
   headings: ['TQ TASKS'],
-  rows: ['> tq-42 Improve notifications', 'tq-57 Write the notification guide'],
+  rows: [
+    '> tq-42 Improve notifications',
+    'tq-57 Write the notifications guide',
+  ],
   hints: [
     '↵ Show sessions',
     `${openBesideModifier}↵ Open in tq`,
@@ -1300,7 +1330,12 @@ it('lists the sessions of a project with its name in the chip', async () => {
 
 it.each([
   ['retry', ['> Retry failed notifications'], [...sessionHints, '⌫ Back']],
-  ['#', [], ['⌫ Back']],
+  // A separator alone is an empty query.
+  [
+    '#',
+    ['> Review notification settings', 'Retry failed notifications'],
+    [...sessionHints, '⌫ Back'],
+  ],
   ['@', [], ['⌫ Back']],
   ['>', [], ['⌫ Back']],
 ])(
@@ -1339,7 +1374,7 @@ it.each([
     ...taskList,
     rows: [
       'tq-42 Improve notifications',
-      '> tq-57 Write the notification guide',
+      '> tq-57 Write the notifications guide',
     ],
   })
 })
@@ -1434,7 +1469,7 @@ it('selects the picked row again after the list has changed', async () => {
     rows: [
       'tq-12 Plan the notification rollout',
       'tq-42 Improve notifications',
-      '> tq-57 Write the notification guide',
+      '> tq-57 Write the notifications guide',
     ],
   })
 })
@@ -1621,7 +1656,10 @@ function overlaySnapshot() {
 }
 
 const secondTask = {
-  rows: ['tq-42 Improve notifications', '> tq-57 Write the notification guide'],
+  rows: [
+    'tq-42 Improve notifications',
+    '> tq-57 Write the notifications guide',
+  ],
   value: '#notification',
 }
 
@@ -1739,7 +1777,7 @@ it('keeps the row of the actions menu selected when the list changes', async () 
     rows: [
       'tq-12 Plan the notification rollout',
       'tq-42 Improve notifications',
-      '> tq-57 Write the notification guide',
+      '> tq-57 Write the notifications guide',
     ],
     action: showSessions,
     value: '#notification',
