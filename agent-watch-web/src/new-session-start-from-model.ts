@@ -160,6 +160,7 @@ function searchDocument(item: SearchItem): SearchDocument {
           [2, item.branch],
         ],
         numbers: [item.number],
+        githubNumbers: true,
         tiesKeepOrder: true,
       }
     : {
