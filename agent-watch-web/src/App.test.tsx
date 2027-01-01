@@ -9269,6 +9269,8 @@ it('omits resolved work and done sessions from WaitPalette candidates', async ()
       'Complete a sample dependency',
       'issue #42 Track a sample concern',
       'Sample active search session',
+      // Matched by its project name, as in the ⌘K list.
+      'Recent active session',
     ],
   })
 })
@@ -9286,7 +9288,12 @@ it.each([
     requested: '44',
     found: ['tq-44 Find a sample task'],
   },
-  { name: 'the number prefix alone', typed: 'tq', requested: 'tq', found: [] },
+  {
+    name: 'text only tq matched',
+    typed: 'tq',
+    requested: 'tq',
+    found: ['tq-44 Find a sample task'],
+  },
 ])('shows the WaitPalette task match for $name', async (query) => {
   const candidates = {
     related: [],
