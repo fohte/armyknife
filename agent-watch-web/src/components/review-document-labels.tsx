@@ -47,11 +47,19 @@ function getMatchingLabels(
     (label) => !selectedLabels.has(label.toLowerCase()),
   )
   const [matches = []] = searchGroups([available], terms, describeLabel)
+  // The search drops symbols, which would read `C#` as `c`.
+  const symbolWords = terms
+    .map(({ raw }) => raw.toLowerCase())
+    .filter((word) => /^[^\p{L}\p{N}]|[^\p{L}\p{N}]$/u.test(word))
   // Enter adds a suggestion in place of the input, so `size/S` must not
   // suggest `size/M`.
-  return matches.filter((label) =>
-    searchHits(terms, describeLabel(label)).every((hit) => !hit.typos),
-  )
+  return matches.filter((label) => {
+    const folded = label.normalize('NFKC').toLowerCase()
+    return (
+      symbolWords.every((word) => folded.includes(word)) &&
+      searchHits(terms, describeLabel(label)).every((hit) => !hit.typos)
+    )
+  })
 }
 
 export function ReviewDocumentLabels({

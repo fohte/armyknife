@@ -237,6 +237,20 @@ it.each([
     options: [],
     added: 'グループb',
   },
+  {
+    name: 'does not read a word ending in a symbol as the word without it',
+    suggestions: ['ci', 'chore'],
+    query: 'C#',
+    options: [],
+    added: 'C#',
+  },
+  {
+    name: 'suggests only labels that contain the symbol of a typed word',
+    suggestions: ['ci', 'C#'],
+    query: 'c#',
+    options: ['C#'],
+    added: 'C#',
+  },
 ])('$name', async ({ suggestions, query, options, added }) => {
   render(suggestions)
   await act(async () => {
