@@ -63,7 +63,7 @@ pub(crate) fn state_for_with_ancestor_loader(
     })
 }
 
-fn repo_vibe_allowed(repo_identity: Option<(&str, &str)>, config: &Config) -> bool {
+pub(crate) fn repo_vibe_allowed(repo_identity: Option<(&str, &str)>, config: &Config) -> bool {
     repo_identity.is_some_and(|(owner, repo)| config.is_vibe_allowed_for_repo(owner, repo))
 }
 
