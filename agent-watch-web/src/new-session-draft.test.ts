@@ -24,6 +24,7 @@ const validDraft: NewSessionDraft = {
     branch: 'feature/example-guard',
     isDraft: false,
   },
+  vibe: true,
   initialMessage: 'Continue the setup.',
 }
 
@@ -51,6 +52,11 @@ it.each([
       directory: { ...validDraft.directory, displayPath: 1 },
     }),
     expected: null,
+  },
+  {
+    name: 'a draft saved without vibe as off',
+    raw: JSON.stringify({ ...validDraft, vibe: undefined }),
+    expected: { ...validDraft, vibe: false },
   },
   { name: 'broken JSON', raw: '{broken', expected: null },
   {
@@ -135,6 +141,7 @@ it.each([
       engine: validDraft.engine,
       selections: validDraft.selections,
       startFrom,
+      vibe: false,
       initialMessage: validDraft.initialMessage,
     })
   },

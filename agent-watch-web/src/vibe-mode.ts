@@ -77,12 +77,16 @@ export function vibeModeHeading(mode: VibeMode) {
   }
 }
 
+export function vibeModeOnDescription(repoName: string) {
+  return `This session may merge PRs and submit without human review in ${repoName}. Child sessions it launches while vibe mode is on inherit it.`
+}
+
 export function vibeModeReason(mode: VibeMode, repo: string) {
   const repoName = repo === '' ? 'this repository' : repo
   switch (mode.mode) {
     case 'enabled':
       return mode.parentTitle === undefined
-        ? `This session may merge PRs and submit without human review in ${repoName}. Child sessions it launches while vibe mode is on inherit it.`
+        ? vibeModeOnDescription(repoName)
         : `Set on this session. ${mode.parentTitle} also has it on, so after you turn it off here it stays on (inherited).`
     case 'inherited':
       return `Inherited from the parent session ${mode.parentTitle}. Turn it on here too to keep it on after that session turns it off.`

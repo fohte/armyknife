@@ -25,7 +25,7 @@ export function newSessionKeyHintModeOf(
   if (target.matches('.composer-send-button')) return 'start'
   if (
     target.matches(
-      '.composer-attachment-remove, .composer-attachment-image-trigger, .new-session-restored-notice button',
+      '.composer-attachment-remove, .composer-attachment-image-trigger, .new-session-vibe, .new-session-restored-notice button',
     )
   ) {
     return 'next'

@@ -12,6 +12,7 @@ import { handleComposeEnter, isImeKey } from '#components/compose-keys'
 import { Composer } from '#components/composer'
 import { DirectoryField } from '#components/directory-field'
 import { DirectorySearch } from '#components/directory-search'
+import { formatDirectoryName } from '#components/format-directory-name'
 import {
   type NewSessionKeyHintMode,
   newSessionKeyHintModeOf,
@@ -23,6 +24,7 @@ import {
   NewSessionSettings,
 } from '#components/new-session-settings'
 import { NewSessionStartFrom } from '#components/new-session-start-from'
+import { NewSessionVibeToggle } from '#components/new-session-vibe-toggle'
 import {
   skillCompletionTextareaAttributes,
   SkillSuggestionList,
@@ -196,7 +198,9 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
           return
         }
         event.preventDefault()
-        onClose()
+        // The popover's own Escape runs after this handler unless focus is in it.
+        if (state.vibe.note === null) onClose()
+        else state.vibe.dismissNote()
       }}
       onMouseDown={(event) => {
         event.stopPropagation()
@@ -315,6 +319,22 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
                     state={state}
                   />
                 }
+                trailingAction={
+                  <NewSessionVibeToggle
+                    access={state.vibe.access}
+                    directoryName={formatDirectoryName(
+                      state.selectedDirectory.path,
+                    )}
+                    disabled={locked}
+                    isMobile={isMobile}
+                    note={state.vibe.note}
+                    on={state.vibe.on}
+                    onDismissNote={state.vibe.dismissNote}
+                    onPress={state.vibe.press}
+                    onRetry={state.vibe.retry}
+                    place={place}
+                  />
+                }
                 onSend={start}
                 sendLabel="Start session"
                 sendState={
@@ -343,6 +363,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
                   disabled={locked}
                   onChange={(event) => {
                     resizeMessageField(event.currentTarget)
+                    state.vibe.dismissNote()
                     skillCompletion.handleChange(event)
                   }}
                   onSelect={skillCompletion.handleSelect}
@@ -409,12 +430,14 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
                   skillCompletion.isOpen ||
                   startFrom.isOpen
                 ? 'choose'
-                : openSetting === null
-                  ? focusedMode
-                  : openSetting === 'model' &&
-                      state.engineOptions[state.engine].error !== null
-                    ? 'retry'
-                    : 'choose'
+                : state.vibe.note === 'failed'
+                  ? 'retry'
+                  : openSetting === null
+                    ? focusedMode
+                    : openSetting === 'model' &&
+                        state.engineOptions[state.engine].error !== null
+                      ? 'retry'
+                      : 'choose'
           }
         />
       )}

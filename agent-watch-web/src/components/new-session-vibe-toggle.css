@@ -1,0 +1,83 @@
+/* The width is the same on and off, so pressing it moves nothing. */
+.new-session-vibe {
+  display: flex;
+  box-sizing: border-box;
+  min-width: 90px;
+  height: 32px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--aw-border-control);
+  border-radius: var(--aw-radius);
+  background: transparent;
+  color: var(--aw-text-primary);
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.new-session-vibe.is-mobile {
+  height: 44px;
+}
+
+.new-session-vibe.is-on {
+  border-color: var(--aw-text-muted);
+  background: var(--aw-bg-active);
+}
+
+.new-session-vibe.is-checking,
+.new-session-vibe.is-denied {
+  border-color: var(--aw-border);
+  color: var(--aw-text-secondary);
+}
+
+.new-session-vibe.is-failed {
+  border-color: var(--aw-color-error);
+}
+
+.new-session-vibe:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.new-session-vibe:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.new-session-vibe-note.new-session-vibe-note {
+  width: 340px;
+  padding: 10px 12px;
+}
+
+.new-session-vibe-note.new-session-vibe-note.is-mobile {
+  width: 300px;
+}
+
+.new-session-vibe-note p {
+  margin: 0;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+}
+
+.new-session-vibe-note.is-failed p {
+  color: var(--aw-color-error);
+}
+
+.new-session-vibe-note button {
+  height: 28px;
+  margin-top: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--aw-border-control);
+  background: transparent;
+  color: var(--aw-text-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.new-session-vibe-note.is-mobile button {
+  height: 44px;
+}

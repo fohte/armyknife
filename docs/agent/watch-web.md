@@ -109,6 +109,10 @@ New session marks the default model and effort with **(default)**. For Claude Co
 
 Use **Start from** to choose **No worktree**, **New worktree from main**, an open pull request from the same repository (up to the 100 most recently updated), a local branch, or a branch from `origin`. Starting from a pull request or branch creates a worktree for that branch and reuses an existing worktree when one is available. Sessions sharing a worktree use the same files. Changing the directory resets a selected pull request or branch; the two fixed choices stay selected. The Start from choice is saved with the New session draft.
 
+## Starting a new session in vibe mode
+
+Press the **Vibe off** button in New session to start the session with [vibe mode](vibe-mode.md) on from its first message. The button cannot be turned on for a repository that does not [allow vibe mode](vibe-mode.md#allow-vibe-mode-for-a-repository), while that is being checked, or after the check fails (press it, then **Retry**). The choice is saved with the New session draft and turned off if the chosen repository does not allow it.
+
 ## Session files and images
 
 Files attached in the browser are added to the prompt sent to the session. A message can include up to 16 files with a combined size of 50 MiB. watch-web stores uploaded files for 30 days, subject to a 1 GiB storage cap. Uploaded files keep their names, including non-ASCII characters, but path components are dropped, long names are shortened, and control characters, bidirectional controls, zero-width spaces, and characters such as `$`, `?`, and `~` are replaced.

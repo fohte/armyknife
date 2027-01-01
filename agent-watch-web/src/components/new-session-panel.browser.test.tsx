@@ -2379,6 +2379,7 @@ it('disables the form while the session is launching', async () => {
     ['Engine', true],
     ['Model', true],
     ['Effort', true],
+    ['Vibe mode', true],
     ['Start session', true],
     ['Clear', true],
   ])
@@ -2539,7 +2540,7 @@ it('Tab moves from the message along the footer controls', async () => {
   requireInput().focus()
 
   const sequence: (string | null)[] = []
-  for (let count = 0; count < 5; count += 1) {
+  for (let count = 0; count < 6; count += 1) {
     await act(async () => {
       await userEvent.keyboard('{Tab}')
     })
@@ -2551,6 +2552,7 @@ it('Tab moves from the message along the footer controls', async () => {
     'Engine',
     'Model',
     'Effort',
+    'Vibe mode',
     'Start session',
   ])
 })

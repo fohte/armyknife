@@ -546,6 +546,7 @@ it.each([
     engine: saved.engine,
     selections: saved.selections,
     startFrom: { kind: 'no-worktree' },
+    vibe: false,
     initialMessage: saved.initialMessage,
   })
 })
@@ -666,6 +667,7 @@ it('reloads skill suggestions when the selected engine and directory change', as
       '/api/model-options?engine=codex',
       '/api/skill-suggestions?engine=claude',
       '/api/skill-suggestions?engine=codex',
+      '/api/vibe-access?directory=%2Ffixture%2Fproject',
       '/api/skill-suggestions?engine=codex&directory=%2Ffixture%2Fproject',
     ],
   })
@@ -1016,6 +1018,7 @@ it('changes Codex model and effort without changing Claude and stores the draft'
         codex: { model: 'fixture-model-codex', effort: 'xhigh' },
       },
       startFrom: { kind: 'no-worktree' },
+      vibe: false,
       initialMessage: '',
     },
   })
