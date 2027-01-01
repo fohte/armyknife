@@ -231,11 +231,7 @@ export function NewSessionStartFrom({
           onClose()
       }}
       onKeyDown={(event) => {
-        if (!isOpen || event.key !== 'Escape') return
-        if (isImeKey(event)) {
-          event.stopPropagation()
-          return
-        }
+        if (!isOpen || event.key !== 'Escape' || isImeKey(event)) return
         event.preventDefault()
         event.stopPropagation()
         closeList()

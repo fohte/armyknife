@@ -9,6 +9,7 @@ import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
+import { isImeKey } from '#components/compose-keys'
 import { OPEN_COMMAND } from '#components/open-command'
 import { PendingCardItem } from '#components/pending-card-item'
 import { PendingCardList } from '#components/pending-card-list'
@@ -157,7 +158,7 @@ export function PendingCards({
       if (
         !sessionConversationKeyboardActive ||
         event.key !== 'Escape' ||
-        event.isComposing ||
+        isImeKey(event) ||
         (event.target instanceof Element &&
           event.target.closest(ESCAPE_OWNERS) !== null)
       ) {

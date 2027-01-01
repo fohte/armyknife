@@ -3,6 +3,7 @@ import '#components/vibe-panel.css'
 import { Popover } from '@base-ui/react/popover'
 import { useCallback, useEffect, useState } from 'react'
 
+import { isImeKey } from '#components/compose-keys'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { VibePanel } from '#components/vibe-panel'
 import type { VibeMode } from '#types'
@@ -62,7 +63,7 @@ export function VibeModeControl({
   useEffect(() => {
     if (!isOpen || !isMobile) return
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key === 'Escape' && !isImeKey(event)) setOpen(false)
     }
     window.addEventListener('keydown', closeOnEscape)
     return () => {

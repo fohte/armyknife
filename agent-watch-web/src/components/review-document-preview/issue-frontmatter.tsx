@@ -2,6 +2,7 @@ import '#components/review-document-preview.css'
 
 import { useState } from 'react'
 
+import { isImeKey } from '#components/compose-keys'
 import { ReviewDocumentIssueReference } from '#components/review-document-issue-reference'
 import { ReviewDocumentLabels } from '#components/review-document-labels'
 import { isJsonObject } from '#components/review-document-panel/json'
@@ -52,6 +53,7 @@ function AddIssueValue({
         }}
         onBlur={commit}
         onKeyDown={(event) => {
+          if (isImeKey(event)) return
           if (event.key === 'Escape') {
             setValue('')
             setAdding(false)

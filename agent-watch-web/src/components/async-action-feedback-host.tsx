@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 
 import { type AsyncAction, formatAsyncActionTime } from '#async-action-feedback'
 import { AsyncActionItem } from '#components/async-action-item'
+import { isImeKey } from '#components/compose-keys'
 import { ReplyNoticeToast } from '#components/reply-notice-toast'
 import { useReplyNoticeToasts } from '#reply-notice-toasts'
 
@@ -65,7 +66,7 @@ export function AsyncActionFeedbackHost({
     if (!activityOpen) return
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || isImeKey(event)) return
       event.preventDefault()
       event.stopPropagation()
       closeActivity()

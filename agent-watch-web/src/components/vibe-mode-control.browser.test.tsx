@@ -242,6 +242,34 @@ it('closes the mobile sheet on Escape', async () => {
   expect(onOpenChange.mock.calls).toEqual([[false]])
 })
 
+it.each([
+  { name: 'while composing', init: { isComposing: true } },
+  { name: 'that confirms a composition', init: { keyCode: 229 } },
+])('keeps the mobile sheet open on an Escape $name', ({ init }) => {
+  const onOpenChange = vi.fn()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <VibeModeControl
+        sessionId="fixture-session"
+        repo="example/service"
+        mode={{ mode: 'disabled' }}
+        isMobile
+        open
+        onOpenChange={onOpenChange}
+      />,
+    )
+  })
+
+  act(() => {
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, ...init }),
+    )
+  })
+
+  expect(onOpenChange.mock.calls).toEqual([])
+})
+
 it('keeps the mobile sheet open when its contents are clicked', async () => {
   const onOpenChange = vi.fn()
   root = createRoot(container)

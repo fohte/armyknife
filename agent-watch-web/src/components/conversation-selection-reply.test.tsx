@@ -427,6 +427,28 @@ it.each([
   expect(snapshot()).toEqual({ menuVisible: false })
 })
 
+it.each([
+  { name: 'while composing', init: { isComposing: true } },
+  { name: 'that confirms a composition', init: { keyCode: 229 } },
+])('keeps the reply menu on an Escape $name', ({ init }) => {
+  render([{ type: 'assistant', text: 'Select this sentence.' }])
+  selectText(
+    requireElement(container.querySelector('.chat-assistant-message p')),
+  )
+
+  act(() => {
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, ...init }),
+    )
+  })
+
+  const snapshot = () => ({
+    menuVisible:
+      container.querySelector('.conversation-selection-reply') !== null,
+  })
+  expect(snapshot()).toEqual({ menuVisible: true })
+})
+
 it('quotes selected narration text into the composer', () => {
   render([{ type: 'narration', text: 'A fictional narrated sentence.' }])
   selectText(

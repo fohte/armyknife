@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import type { CodeBlockRunState } from '#components/code-block-toolbar'
+import { isImeKey } from '#components/compose-keys'
 import type { MarkdownComponentContextValue } from '#components/markdown-component-context'
 import {
   findCommandAction,
@@ -119,7 +120,7 @@ export function useCommandRun({
       // Captured on the window, so that Escape does nothing else while
       // counting, such as interrupting the turn.
       const onKeyDown = (event: KeyboardEvent) => {
-        if (event.key !== 'Escape' || event.isComposing) return
+        if (event.key !== 'Escape' || isImeKey(event)) return
         event.preventDefault()
         event.stopPropagation()
         cancel()

@@ -1,5 +1,7 @@
 import { type RefObject, useEffect } from 'react'
 
+import { isImeKey } from '#components/compose-keys'
+
 export function useDismissableLayer(
   open: boolean,
   onOpenChange: (open: boolean) => void,
@@ -19,7 +21,7 @@ export function useDismissableLayer(
       onOpenChange(false)
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || isImeKey(event)) return
       event.preventDefault()
       onOpenChange(false)
     }
