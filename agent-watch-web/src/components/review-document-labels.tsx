@@ -8,6 +8,13 @@ import {
   useState,
 } from 'react'
 
+import {
+  parseSearchTerms,
+  type SearchDocument,
+  searchGroups,
+  searchHits,
+} from '#palette-search'
+
 type ReviewDocumentLabelsProps = {
   labels: readonly string[]
   suggestions: readonly string[]
@@ -16,25 +23,33 @@ type ReviewDocumentLabelsProps = {
   onChange: (labels: string[]) => void
 }
 
+function describeLabel(label: string): SearchDocument {
+  return {
+    title: label,
+    fields: [[8, label]],
+    numbers: [],
+    tiesKeepOrder: true,
+  }
+}
+
 function getMatchingLabels(
   suggestions: readonly string[],
   labels: readonly string[],
   query: string,
 ) {
-  const normalizedQuery = query.trim().toLowerCase()
+  const terms = parseSearchTerms(query)
+  // `searchGroups` returns every row without terms, as for `-`.
+  if (terms.length === 0) return []
   const selectedLabels = new Set(labels.map((label) => label.toLowerCase()))
   const available = suggestions.filter(
     (label) => !selectedLabels.has(label.toLowerCase()),
   )
-  const startsWith = available.filter((label) =>
-    label.toLowerCase().startsWith(normalizedQuery),
+  const [matches = []] = searchGroups([available], terms, describeLabel)
+  // Enter adds a suggestion in place of the input, so `size/S` must not
+  // suggest `size/M`.
+  return matches.filter((label) =>
+    searchHits(terms, describeLabel(label)).every((hit) => !hit.typos),
   )
-  const contains = available.filter(
-    (label) =>
-      !label.toLowerCase().startsWith(normalizedQuery) &&
-      label.toLowerCase().includes(normalizedQuery),
-  )
-  return [...startsWith, ...contains]
 }
 
 export function ReviewDocumentLabels({
@@ -51,8 +66,7 @@ export function ReviewDocumentLabels({
   const suggestionsId = useId()
   const query = inputValue.trim()
   const matchingLabels = getMatchingLabels(suggestions, labels, query)
-  const isOpen =
-    query.length > 0 && matchingLabels.length > 0 && dismissedQuery !== query
+  const isOpen = matchingLabels.length > 0 && dismissedQuery !== query
   const selectedIndex = Math.min(
     activeIndex,
     Math.max(matchingLabels.length - 1, 0),
