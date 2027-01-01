@@ -244,6 +244,23 @@
 .session-row-content .session-repo-line .session-repo {
   flex: 0 1 auto;
 }
+
+/* Names that a search result spells out because they matched. */
+.session-row-content .session-matched-role {
+  flex: none;
+  color: var(--aw-text-muted);
+}
+
+.session-row-content .session-matched-project {
+  flex: none;
+}
+
+/* Keeps the project beside the branch. */
+.session-row-content
+  .session-repo-line:has(.session-matched-project)
+  .session-branch {
+  max-width: max-content;
+}
 .session-row-content.is-mobile.density-full {
   padding: 10px 16px;
   grid-template-columns: 16px minmax(0, 1fr);

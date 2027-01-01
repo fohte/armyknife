@@ -1,14 +1,21 @@
 import type { PaletteItem } from '#command-palette-model'
+import { matchNumber, matchRanges, type SearchHit } from '#palette-search'
+import {
+  joinMarked,
+  mark,
+  type Marked,
+  markNumber,
+  plain,
+} from '#search-highlight'
 import { sessionKindTone } from '#session-kind-label'
-import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session } from '#types'
 
-function itemTitle(item: PaletteItem) {
+export function itemResultTitle(item: PaletteItem) {
   switch (item.type) {
     case 'session':
       return item.session.title
     case 'task':
-      return item.task.title
+      return `tq-${String(item.task.number)} ${item.task.title}`
     case 'project':
       return item.name
     case 'command':
@@ -16,45 +23,94 @@ function itemTitle(item: PaletteItem) {
   }
 }
 
-export function itemResultTitle(item: PaletteItem) {
-  if (item.type === 'task') {
-    return `tq-${String(item.task.number)} ${item.task.title}`
-  }
-  return itemTitle(item)
-}
-
-export function itemSubtitle(item: PaletteItem) {
+// The two lines of a row that is not a session.
+export function itemMarkedText(
+  item: Exclude<PaletteItem, { type: 'session' }>,
+  hits: readonly SearchHit[],
+): { title: Marked; subtitle: Marked } {
   switch (item.type) {
-    case 'session': {
-      const linkedTaskCount = formatLinkedTaskCount(item.session.tasks)
-      const task = item.session.task
-        ? `P${String(item.session.task.priority ?? '—')} tq-${String(item.session.task.number)} ${item.session.task.title}${linkedTaskCount}`
-        : ''
-      const repo = item.session.repo.trim()
-      const branch = item.session.branch?.trim()
-      const labels = [task, repo, branch].filter(
-        (label): label is string => label !== undefined && label.length > 0,
-      )
-      return labels.join(' · ')
-    }
-    case 'task': {
-      const count = item.sessions.length
-      const sessionLabel = count === 1 ? 'session' : 'sessions'
-      return `P${String(item.task.priority ?? '—')} · ${String(count)} ${sessionLabel}`
-    }
+    case 'task':
+      return {
+        title: joinMarked([
+          plain('tq-'),
+          markNumber(hits, item.task.number),
+          plain(' '),
+          mark(hits, item.task.title),
+        ]),
+        subtitle: taskSubtitle(item, hits),
+      }
     case 'project':
-      return aggregateSubtitle(item.sessions)
+      return {
+        title: mark(hits, item.name),
+        subtitle: aggregateSubtitle(item.sessions, hits),
+      }
     case 'command':
-      return item.description
+      return {
+        title: mark(hits, item.label),
+        // The description of this command is a session title, which is not
+        // searched.
+        subtitle:
+          item.closeSessionId === undefined
+            ? mark(hits, item.description)
+            : plain(item.description),
+      }
   }
 }
 
-function aggregateSubtitle(sessions: readonly Session[]) {
+function repositories(sessions: readonly Session[]) {
+  return Array.from(new Set(sessions.map((session) => session.repo)))
+}
+
+function taskSubtitle(
+  item: Extract<PaletteItem, { type: 'task' }>,
+  hits: readonly SearchHit[],
+) {
+  const count = item.sessions.length
+  const sessionLabel = count === 1 ? 'session' : 'sessions'
+  const summary = plain(
+    `P${String(item.task.priority ?? '—')} · ${String(count)} ${sessionLabel}`,
+  )
+  // A repository is named only for the words that the title does not show.
+  const unshown = hits.filter(
+    (hit) =>
+      matchNumber(hit, item.task.number).length === 0 &&
+      matchRanges(hit, item.task.title).length === 0,
+  )
+  const matched = repositories(item.sessions).filter((repo) =>
+    unshown.some((hit) => matchRanges(hit, repo).length > 0),
+  )
+  if (matched.length === 0) return summary
+  return joinMarked(
+    [
+      summary,
+      joinMarked(
+        matched.map((repo) => mark(hits, repo)),
+        ', ',
+      ),
+    ],
+    ' · ',
+  )
+}
+
+function aggregateSubtitle(
+  sessions: readonly Session[],
+  hits: readonly SearchHit[],
+) {
   const needsActionCount = sessions.filter(
     (session) => session.category === 'needs_action',
   ).length
-  const repos = Array.from(new Set(sessions.map((session) => session.repo)))
-  return `${String(sessions.length)} sessions · ${String(needsActionCount)} need action · ${repos.join(', ')}`
+  return joinMarked(
+    [
+      plain(
+        `${String(sessions.length)} sessions · ${String(needsActionCount)} need action`,
+      ),
+      joinMarked(
+        repositories(sessions).map((repo) => mark(hits, repo)),
+        ', ',
+      ),
+    ],
+    ' · ',
+  )
 }
 
 export function itemColor(item: PaletteItem) {

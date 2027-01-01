@@ -4,9 +4,12 @@ import {
   parseSearchTerms,
   type SearchDocument,
   searchGroups,
+  type SearchHit,
+  searchHits,
 } from '#palette-search'
 import { closesWithoutAsking } from '#session-child-state'
 import { getSessionCloseState } from '#session-close-copy'
+import { sessionRowStatusLabel } from '#session-row-status'
 import { getSessionTasks } from '#session-task-utils'
 import type { Session } from '#types'
 
@@ -234,7 +237,7 @@ function describeItem(
           [2, session.branch],
           [2, session.repo],
           [2, session.project],
-          [1, session.kind],
+          [1, sessionRowStatusLabel(session)],
         ],
         numbers: tasks.map((task) => task.number),
         ended: session.isEnded === true,
@@ -385,5 +388,22 @@ export function buildPickedSessionGroups(
     [{ heading: 'SESSIONS', items }],
     input,
     recentSessionIds,
+  )
+}
+
+// What each row matched, for the rows in `groups`. `text` is the input without
+// its scope prefix.
+export function paletteSearchHits(
+  groups: readonly PaletteGroup[],
+  text: string,
+): ReadonlyMap<string, readonly SearchHit[]> {
+  const terms = parseSearchTerms(text)
+  if (terms.length === 0) return new Map()
+  return new Map(
+    groups.flatMap((group) =>
+      group.items.map(
+        (item) => [item.id, searchHits(terms, describeItem(item, []))] as const,
+      ),
+    ),
   )
 }
