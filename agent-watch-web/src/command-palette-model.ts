@@ -3,7 +3,8 @@ import { Result } from 'neverthrow'
 import {
   parseSearchTerms,
   type SearchDocument,
-  searchGroupsBestFirst,
+  searchGroups,
+  sortGroupsByFirstRow,
 } from '#palette-search'
 import { closesWithoutAsking } from '#session-child-state'
 import { getSessionCloseState } from '#session-close-copy'
@@ -289,13 +290,19 @@ function searchPaletteGroups(
   recentSessionIds: readonly string[],
 ): PaletteGroup[] {
   const terms = parseSearchTerms(input)
-  return searchGroupsBestFirst(groups, terms, (item) =>
-    describeItem(item, recentSessionIds),
-  ).flatMap(({ heading, items }) => {
-    const shown =
-      terms.length === 0 ? [...items] : items.slice(0, SEARCH_RESULT_LIMIT)
-    return shown.length === 0 ? [] : [{ heading, items: shown }]
+  const describe = (item: PaletteItem) => describeItem(item, recentSessionIds)
+  const results = searchGroups(
+    groups.map((group) => group.items),
+    terms,
+    describe,
+  )
+  const found = groups.flatMap(({ heading }, index) => {
+    const hits = results[index] ?? []
+    const items =
+      terms.length === 0 ? [...hits] : hits.slice(0, SEARCH_RESULT_LIMIT)
+    return items.length === 0 ? [] : [{ heading, items }]
   })
+  return sortGroupsByFirstRow(found, terms, describe)
 }
 
 export function buildCommandPaletteGroups(

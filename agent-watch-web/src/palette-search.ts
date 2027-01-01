@@ -202,7 +202,6 @@ function rank<T>(
               {
                 item,
                 total: result.total,
-                leads: result.leads && document.runsAtOnce !== true,
                 coverage: document.tiesKeepOrder === true ? 0 : result.coverage,
                 ended: document.ended === true,
                 recentRank: document.recentRank ?? Number.MAX_SAFE_INTEGER,
@@ -217,18 +216,8 @@ function rank<T>(
           a.recentRank - b.recentRank ||
           b.coverage - a.coverage,
       )
+      .map(({ item }) => item)
   )
-}
-
-function rankGroups<T>(
-  groups: ReadonlyArray<readonly T[]>,
-  terms: readonly SearchTerm[],
-  describe: (item: T) => SearchDocument,
-) {
-  const exact = groups.map((items) => rank(items, terms, describe, false))
-  return exact.some((hits) => hits.length > 0)
-    ? exact
-    : groups.map((items) => rank(items, terms, describe, true))
 }
 
 // Filters and ranks each group on its own. Typos are forgiven only when no group
@@ -239,33 +228,35 @@ export function searchGroups<T>(
   describe: (item: T) => SearchDocument,
 ): Array<readonly T[]> {
   if (terms.length === 0) return [...groups]
-  return rankGroups(groups, terms, describe).map((hits) =>
-    hits.map(({ item }) => item),
-  )
+  const exact = groups.map((items) => rank(items, terms, describe, false))
+  return exact.some((items) => items.length > 0)
+    ? exact
+    : groups.map((items) => rank(items, terms, describe, true))
 }
 
-// `searchGroups` for headed groups, listed by their first rows: by score, then a
-// title that starts with the input, then the order of `groups`.
-export function searchGroupsBestFirst<T>(
-  groups: ReadonlyArray<{ heading: string; items: readonly T[] }>,
+// Lists groups that `searchGroups` has ranked by their first rows: by score, then
+// a title that starts with the input, then the given order. Empty groups are
+// dropped. Without terms the groups are returned as they are.
+export function sortGroupsByFirstRow<T, G extends { items: readonly T[] }>(
+  groups: readonly G[],
   terms: readonly SearchTerm[],
   describe: (item: T) => SearchDocument,
-): Array<{ heading: string; items: readonly T[] }> {
+): G[] {
   if (terms.length === 0) return [...groups]
-  const ranked = rankGroups(
-    groups.map((group) => group.items),
-    terms,
-    describe,
-  )
   return groups
-    .map(({ heading }, index) => ({ heading, hits: ranked[index] ?? [] }))
-    .sort(
-      (a, b) =>
-        (b.hits[0]?.total ?? 0) - (a.hits[0]?.total ?? 0) ||
-        Number(b.hits[0]?.leads === true) - Number(a.hits[0]?.leads === true),
+    .flatMap((group) =>
+      group.items.slice(0, 1).map((item) => {
+        const document = describe(item)
+        // A row found only through a typo has no exact score.
+        const result =
+          score(terms, document, false) ?? score(terms, document, true)
+        return {
+          group,
+          total: result?.total ?? 0,
+          leads: result?.leads === true && document.runsAtOnce !== true,
+        }
+      }),
     )
-    .map(({ heading, hits }) => ({
-      heading,
-      items: hits.map(({ item }) => item),
-    }))
+    .sort((a, b) => b.total - a.total || Number(b.leads) - Number(a.leads))
+    .map(({ group }) => group)
 }
