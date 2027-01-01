@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1338](https://github.com/fohte/armyknife/compare/v0.1.1337...v0.1.1338) (2027-01-01)
+
+
+### Features
+
+* **agent/watch-web:** show what ⌘K leaves out ([#3461](https://github.com/fohte/armyknife/issues/3461)) ([ce20cc2](https://github.com/fohte/armyknife/commit/ce20cc29bd1a4d7317189409d1c914ab4d07632f))
+
 ## [0.1.1337](https://github.com/fohte/armyknife/compare/v0.1.1336...v0.1.1337) (2027-01-01)
 
 
