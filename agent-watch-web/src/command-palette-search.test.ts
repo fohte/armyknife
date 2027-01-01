@@ -311,6 +311,20 @@ it('lists a tq task matched by title above a session matched by branch', () => {
   ])
 })
 
+it('lists a stronger match above a title that starts with the input', () => {
+  const list = [
+    session('manual', 'Descaler manual'),
+    session('linked', 'Clean the counter', {
+      task: task('a', 11, 'Order descale tablets'),
+    }),
+  ]
+
+  expect(ordered('descale', list)).toEqual([
+    ['TQ TASKS', ['task:a']],
+    ['SESSIONS', ['manual', 'linked']],
+  ])
+})
+
 describe('the number of rows in a group', () => {
   const many = Array.from({ length: 60 }, (_, index) =>
     session(`mop-${String(index)}`, 'Mop floor'),
