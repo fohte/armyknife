@@ -111,7 +111,7 @@ Use **Start from** to choose **No worktree**, **New worktree from main**, an ope
 
 ## Starting a new session in vibe mode
 
-Press the **Vibe off** button in New session to start the session with [vibe mode](vibe-mode.md) on from its first message. The button cannot be turned on for a repository that does not [allow vibe mode](vibe-mode.md#allow-vibe-mode-for-a-repository), while that is being checked, or after the check fails (press it to retry). The choice is saved with the New session draft and turned off if the chosen repository does not allow it.
+Press the **Vibe off** button in New session to start the session with [vibe mode](vibe-mode.md) on from its first message. The button cannot be turned on for a repository that does not [allow vibe mode](vibe-mode.md#allow-vibe-mode-for-a-repository), while that is being checked, or after the check fails (press it, then **Retry**). The choice is saved with the New session draft and turned off if the chosen repository does not allow it.
 
 ## Session files and images
 
