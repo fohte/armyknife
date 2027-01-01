@@ -107,7 +107,7 @@ New session marks the default model and effort with **(default)**. For Claude Co
 
 ## Choosing where a new session starts
 
-Use **Start from** to choose **No worktree**, **New worktree from main**, an open pull request from the same repository (up to the 100 most recently updated), a local branch, or a branch from `origin`. Starting from a pull request or branch creates a worktree for that branch and reuses an existing worktree when one is available. Sessions sharing a worktree use the same files. Changing the directory resets a selected pull request or branch; the two fixed choices stay selected. The Start from choice is saved with the New session draft.
+Use **Start from** to choose **No worktree**, **New worktree from main**, an open pull request from the same repository (up to the 100 most recently updated), a local branch, or a branch from `origin`. Starting from a pull request or branch creates a worktree for that branch and reuses an existing worktree when one is available. Its search matches like the command palette's, and Enter takes the top match unless you move the highlight. Sessions sharing a worktree use the same files. Changing the directory resets a selected pull request or branch; the two fixed choices stay selected. The Start from choice is saved with the New session draft.
 
 ## Starting a new session in vibe mode
 
