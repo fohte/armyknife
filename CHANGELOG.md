@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1328](https://github.com/fohte/armyknife/compare/v0.1.1327...v0.1.1328) (2027-01-01)
+
+
+### Bug Fixes
+
+* **agent/bg:** stop commands at the log limit ([#3437](https://github.com/fohte/armyknife/issues/3437)) ([ebba02e](https://github.com/fohte/armyknife/commit/ebba02e9e9fac9d62b798750e5836d242c2b7ff4))
+
 ## [0.1.1327](https://github.com/fohte/armyknife/compare/v0.1.1326...v0.1.1327) (2027-01-01)
 
 
