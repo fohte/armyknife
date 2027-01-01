@@ -1857,3 +1857,60 @@ it('highlights what a typed query matched, without its scope prefix', async () =
     ),
   ).toEqual(['done', 'done'])
 })
+
+it('counts a cut group and names the word that no row has', () => {
+  renderPalette({
+    sessions: Array.from({ length: 51 }, (_, index) => ({
+      ...session,
+      id: `session-${String(index)}`,
+    })),
+    initialScope: 'sessions',
+    initialQuery: 'notification giraffe',
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll('[role="status"], h2'),
+      (element) => element.textContent,
+    ),
+  ).toEqual(['No results with giraffe', 'SESSIONS 50 of 51'])
+})
+
+it('scrolls to the top for typed words and the first row, not for a live update', async () => {
+  const sessions = Array.from({ length: 30 }, (_, index) => ({
+    ...session,
+    id: `session-${String(index)}`,
+  }))
+  renderPalette({
+    sessions,
+    initialScope: 'sessions',
+    initialQuery: 'notification giraffe',
+  })
+  const list = container.querySelector<HTMLElement>('[role="listbox"]')
+  if (list === null) throw new Error('The result list was not rendered')
+  const scrollAway = () => {
+    list.scrollTop = 200
+  }
+
+  const scrollPositions = async () => {
+    scrollAway()
+    renderPalette({ sessions: [...sessions] })
+    const afterUpdate = list.scrollTop
+
+    await typeQuery(' settings')
+    const afterTyping = list.scrollTop
+
+    await pressKeys('{ArrowDown}')
+    scrollAway()
+    await pressKeys('{ArrowUp}')
+    const afterGoingBack = list.scrollTop
+
+    return { afterUpdate, afterTyping, afterGoingBack }
+  }
+
+  expect(await scrollPositions()).toEqual({
+    afterUpdate: 200,
+    afterTyping: 0,
+    afterGoingBack: 0,
+  })
+})

@@ -78,8 +78,8 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const [picked, setPicked] = useState<Picked | null>(() => {
     const item = [
-      ...buildCommandPaletteGroups(sessions, '', 'tasks', []),
-      ...buildCommandPaletteGroups(sessions, '', 'projects', []),
+      ...buildCommandPaletteGroups(sessions, '', 'tasks', []).groups,
+      ...buildCommandPaletteGroups(sessions, '', 'projects', []).groups,
     ]
       .flatMap((group) => group.items)
       .find((item) => item.id === initialPickedItemId)
@@ -95,7 +95,8 @@ export function CommandPalette({
   const [restartConfirmationSession, setRestartConfirmationSession] =
     useState<Session | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const groups = useMemo(
+  const listRef = useRef<HTMLDivElement>(null)
+  const results = useMemo(
     () =>
       picked === null
         ? buildCommandPaletteGroups(
@@ -113,14 +114,8 @@ export function CommandPalette({
           ),
     [openSessionId, picked, query, recentSessionIds, scope, sessions],
   )
-  const hits = useMemo(
-    () =>
-      paletteSearchHits(
-        groups,
-        picked === null ? splitScopePrefix(query).rest : query,
-      ),
-    [groups, picked, query],
-  )
+  const hits = useMemo(() => paletteSearchHits(results), [results])
+  const { groups, missing } = results
   const items = groups.flatMap((group) => group.items)
   const shortcut = getCommandPaletteShortcut(navigator.platform)
   const modifierLabel = getCommandPaletteModifierLabel(shortcut)
@@ -196,11 +191,17 @@ export function CommandPalette({
     if (index >= 0) setActiveIndex(index)
   }, [groups, menu.item, menu.sheet])
 
+  // The first row is reached by scrolling to the top, as scrolling only to the
+  // row would hide the heading and the missing words above it.
   useEffect(() => {
+    if (activeIndex === 0) {
+      if (listRef.current !== null) listRef.current.scrollTop = 0
+      return
+    }
     document
       .querySelector<HTMLElement>('[data-palette-active="true"]')
       ?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex, picked])
+  }, [activeIndex, picked, query, scope])
 
   function runCommand(command: Extract<PaletteItem, { type: 'command' }>) {
     if (command.closeSessionId !== undefined) {
@@ -239,7 +240,7 @@ export function CommandPalette({
       recentSessionIds,
       openSessionId,
     )
-      .flatMap((group) => group.items)
+      .groups.flatMap((group) => group.items)
       .findIndex((item) => item.id === picked.item.id)
     menu.close()
     setPicked(null)
@@ -411,10 +412,12 @@ export function CommandPalette({
         <div
           aria-label="Jump results"
           className="command-palette-results"
+          ref={listRef}
           role="listbox"
         >
           <CommandPaletteResults
             groups={groups}
+            missing={missing}
             hits={hits}
             activeIndex={
               menu.sheet

@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import {
   buildCommandPaletteGroups,
   paletteSearchHits,
-  splitScopePrefix,
 } from '#command-palette-model'
 import { itemMarkedText } from '#components/command-palette-item'
 import { mark, type Marked, markedSegments } from '#search-highlight'
@@ -35,9 +34,9 @@ function task(id: string, number: number, title: string): SessionTask {
 }
 
 function search(query: string, list: readonly Session[], openId?: string) {
-  const groups = buildCommandPaletteGroups(list, query, 'all', [], openId)
-  const hits = paletteSearchHits(groups, splitScopePrefix(query).rest)
-  return groups.flatMap((group) =>
+  const results = buildCommandPaletteGroups(list, query, 'all', [], openId)
+  const hits = paletteSearchHits(results)
+  return results.groups.flatMap((group) =>
     group.items.map((item) => ({ item, hits: hits.get(item.id) ?? [] })),
   )
 }
@@ -316,7 +315,7 @@ describe('rows other than sessions', () => {
 })
 
 it('highlights nothing without words', () => {
-  const groups = buildCommandPaletteGroups([session()], '', 'all', [])
+  const results = buildCommandPaletteGroups([session()], '', 'all', [])
 
-  expect(paletteSearchHits(groups, '')).toEqual(new Map())
+  expect(paletteSearchHits(results)).toEqual(new Map())
 })

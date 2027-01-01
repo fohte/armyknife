@@ -1,11 +1,20 @@
-import { describe, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 
 import {
-  buildCommandPaletteGroups,
-  buildPickedSessionGroups,
+  buildCommandPaletteGroups as buildPaletteResults,
+  buildPickedSessionGroups as buildPickedResults,
   type PaletteGroup,
+  paletteSearchHits,
 } from '#command-palette-model'
 import type { Session, SessionTask } from '#types'
+
+const buildCommandPaletteGroups = (
+  ...args: Parameters<typeof buildPaletteResults>
+) => buildPaletteResults(...args).groups
+
+const buildPickedSessionGroups = (
+  ...args: Parameters<typeof buildPickedResults>
+) => buildPickedResults(...args).groups
 
 function session(
   id: string,
@@ -429,22 +438,138 @@ it('lists a stronger match above a title that starts with the input', () => {
   ])
 })
 
-describe('the number of rows in a group', () => {
-  const many = Array.from({ length: 60 }, (_, index) =>
-    session(`mop-${String(index)}`, 'Mop floor'),
-  )
+it('orders the kinds and highlights the rows by the words left', () => {
+  const list = [
+    session('manual', 'Descaler manual'),
+    session('linked', 'Clean the counter', {
+      task: task('a', 11, 'Order descale tablets'),
+    }),
+  ]
+  const results = buildPaletteResults(list, 'descale giraffe', 'all', [])
+  const hits = paletteSearchHits(results)
 
-  it.each([
-    { query: 'mop', expected: 50 },
-    { query: '', expected: 60 },
-  ])('is $expected for the query "$query"', ({ query, expected }) => {
-    expect(
-      buildCommandPaletteGroups(many, query, 'sessions', []).map(
-        (group) => group.items.length,
-      ),
-    ).toEqual([expected])
-  })
+  expect(
+    results.groups.map((group) => [
+      group.heading,
+      group.items.map((item) => [
+        item.id,
+        hits.get(item.id)?.map((hit) => hit.term.raw),
+      ]),
+    ]),
+  ).toEqual([
+    ['TQ TASKS', [['task:a', ['descale']]]],
+    [
+      'SESSIONS',
+      [
+        ['manual', ['descale']],
+        ['linked', ['descale']],
+      ],
+    ],
+  ])
 })
+
+it.each([
+  { query: 'mop', matched: 51, listed: 50, total: 51 },
+  { query: 'mop giraffe', matched: 51, listed: 50, total: 51 },
+  { query: 'mop', matched: 50, listed: 50, total: undefined },
+  { query: '', matched: 60, listed: 60, total: undefined },
+])(
+  'lists $listed of $matched rows for the query "$query"',
+  ({ query, matched, listed, total }) => {
+    const many = Array.from({ length: matched }, (_, index) =>
+      session(`mop-${String(index)}`, 'Mop floor'),
+    )
+
+    expect(
+      buildCommandPaletteGroups(many, query, 'sessions', []).map((group) => ({
+        listed: group.items.length,
+        total: group.total,
+      })),
+    ).toEqual([{ listed, total }])
+  },
+)
+
+function summary({ groups, missing }: ReturnType<typeof buildPaletteResults>) {
+  return { missing, groups: ids(groups) }
+}
+
+const nothing = { missing: [], groups: {} }
+
+it.each([
+  {
+    name: 'one word',
+    query: 'giraffe pm kitchen',
+    expected: { missing: ['giraffe'], groups: kitchenPm },
+  },
+  {
+    name: 'two words, once each, in the typed order and case',
+    query: 'Giraffe pm ａｃｃｏｒｄｉｏｎ kitchen giraffe',
+    expected: { missing: ['giraffe', 'accordion'], groups: kitchenPm },
+  },
+  {
+    name: 'a task number written with a space',
+    query: 'TQ 12 pm kitchen',
+    expected: { missing: ['TQ-12'], groups: kitchenPm },
+  },
+  { name: 'every word', query: 'giraffe accordion', expected: nothing },
+  {
+    name: 'words that only different rows have',
+    query: 'inventory seedlings',
+    expected: nothing,
+  },
+  {
+    name: 'words left that only different rows have',
+    query: 'inventory seedlings giraffe',
+    expected: nothing,
+  },
+  {
+    name: 'a word beside one that a typo finds',
+    query: 'inventroy giraffe',
+    expected: { missing: ['giraffe'], groups: { SESSIONS: ['inventory'] } },
+  },
+  {
+    name: 'a word that only another kind has',
+    query: '#inventory オーブン',
+    expected: { missing: ['inventory'], groups: { 'TQ TASKS': ['task:905'] } },
+  },
+  {
+    name: 'a word beside one of commands that run at once',
+    query: '>all giraffe',
+    expected: {
+      missing: ['giraffe'],
+      groups: { COMMANDS: ['restart-all-now', 'restart-all-when-idle'] },
+    },
+  },
+  {
+    name: 'a word beside one of only a command that runs at once',
+    query: '>done giraffe',
+    expected: nothing,
+  },
+])('leaves out of the search $name', ({ query, expected }) => {
+  expect(summary(buildPaletteResults(sessions, query, 'all', []))).toEqual(
+    expected,
+  )
+})
+
+it.each([
+  { query: 'giraffe oven', missing: ['giraffe'] },
+  // Only a session outside the picked project has it.
+  { query: 'garden oven', missing: ['garden'] },
+])(
+  'leaves a word that no session of a picked project has out of "$query"',
+  ({ query, missing }) => {
+    const picked = {
+      type: 'project' as const,
+      id: 'project:kitchen',
+      name: 'kitchen',
+      sessions: sessions.filter((item) => item.project === 'kitchen'),
+    }
+
+    expect(
+      summary(buildPickedResults(sessions, picked, query, ['ended-pm'])),
+    ).toEqual({ missing, groups: timer })
+  },
+)
 
 it.each([
   { query: 'pm kitchen', expected: kitchenPm },

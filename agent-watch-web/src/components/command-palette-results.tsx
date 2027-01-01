@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { Fragment, memo } from 'react'
 
 import type { PaletteGroup, PaletteItem } from '#command-palette-model'
 import {
@@ -13,6 +13,8 @@ import type { SearchHit } from '#palette-search'
 
 type CommandPaletteResultsProps = {
   groups: readonly PaletteGroup[]
+  // The words of the input that were left out of the search.
+  missing?: readonly string[] | undefined
   // What the search matched in each row, by item ID.
   hits?: ReadonlyMap<string, readonly SearchHit[]> | undefined
   activeIndex?: number
@@ -55,6 +57,7 @@ const PaletteItemText = memo(function PaletteItemText({
 
 export function CommandPaletteResults({
   groups,
+  missing = [],
   hits,
   activeIndex = 0,
   onHover,
@@ -66,9 +69,25 @@ export function CommandPaletteResults({
     return <p className="command-palette-empty">No results found</p>
   }
   const items = groups.flatMap((group) => group.items)
-  return groups.map((group) => (
+  const notice =
+    missing.length === 0 ? null : (
+      <p className="command-palette-missing" role="status">
+        No results with{' '}
+        {missing.map((word, index) => (
+          <Fragment key={word}>
+            {index === 0 ? null : ', '}
+            <span>{word}</span>
+          </Fragment>
+        ))}
+      </p>
+    )
+  const sections = groups.map((group) => (
     <section className="command-palette-group" key={group.heading}>
-      <h2>{group.heading}</h2>
+      <h2>
+        {group.total === undefined
+          ? group.heading
+          : `${group.heading} ${String(group.items.length)} of ${String(group.total)}`}
+      </h2>
       {group.items.map((item) => {
         const index = items.indexOf(item)
         const active = index === activeIndex
@@ -105,4 +124,10 @@ export function CommandPaletteResults({
       })}
     </section>
   ))
+  return (
+    <>
+      {notice}
+      {sections}
+    </>
+  )
 }
