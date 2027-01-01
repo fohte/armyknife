@@ -129,27 +129,21 @@ it('does not forgive a typo in a number', () => {
   expect(search('8081', list)).toEqual({})
 })
 
-it.each(['>session', '>ses', '>close'])(
-  'keeps tied commands in their listed order: %s',
-  (query) => {
-    const expected = {
-      '>session': [
-        'new-session',
-        'close-session',
-        'restart-all-now',
-        'restart-all-when-idle',
-        'close-done',
-      ],
-      '>ses': [
-        'new-session',
-        'close-session',
-        'restart-all-now',
-        'restart-all-when-idle',
-        'close-done',
-      ],
-      '>close': ['close-session', 'close-done'],
-    }[query]
+const sessionCommands = [
+  'new-session',
+  'close-session',
+  'restart-all-now',
+  'restart-all-when-idle',
+  'close-done',
+]
 
+it.each([
+  { query: '>session', expected: sessionCommands },
+  { query: '>ses', expected: sessionCommands },
+  { query: '>close', expected: ['close-session', 'close-done'] },
+])(
+  'keeps tied commands in their listed order: $query',
+  ({ query, expected }) => {
     expect(
       ids(buildCommandPaletteGroups(sessions, query, 'all', [], 'kitchen-pm')),
     ).toEqual({ COMMANDS: expected })
