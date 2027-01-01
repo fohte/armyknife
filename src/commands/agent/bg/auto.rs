@@ -25,6 +25,8 @@ pub(super) use protocol::{Stream, WorkerMessage, write_worker_message};
 pub(super) const FOREGROUND_WINDOW: Duration = Duration::from_secs(8);
 pub(super) const POST_EXIT_OUTPUT_GRACE: Duration = Duration::from_millis(50);
 pub(super) const MESSAGE_QUEUE_CAPACITY: usize = 32;
+pub(super) const GIBIBYTE: u64 = 1024 * 1024 * 1024;
+pub(super) const MAX_LOG_SIZE: u64 = GIBIBYTE;
 const INCOMPLETE_OUTPUT_NOTICE: &[u8] =
     b"Command output may be incomplete because a child process kept stdout or stderr open after the shell exited.\n";
 

@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
-use super::super::auto::{AutoWorkerArgs, Stream, WorkerMessage, write_worker_message};
+use super::super::auto::{
+    AutoWorkerArgs, GIBIBYTE, MAX_LOG_SIZE, Stream, WorkerMessage, write_worker_message,
+};
 
 pub(super) enum Event {
     Chunk {
@@ -29,6 +31,7 @@ pub(super) enum Event {
 
 pub(super) trait WorkerEffects {
     fn register_task(&mut self, args: &AutoWorkerArgs, command_pid: u32) -> Result<()>;
+    fn stop_command(&mut self, args: &AutoWorkerArgs, command_pid: u32) -> bool;
     fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]);
     fn wait_for_receipt(&mut self, args: &AutoWorkerArgs, tool_use_id: &str) -> bool;
     fn finish_without_notification(&mut self);
@@ -37,6 +40,11 @@ pub(super) trait WorkerEffects {
 pub(super) struct WorkerEvents {
     receiver: Receiver<Event>,
     exit_state: Arc<Mutex<Option<(i32, Duration)>>>,
+}
+
+struct SupervisorSettings {
+    output_drain_window: Duration,
+    log_limit: u64,
 }
 
 impl WorkerEvents {
@@ -55,9 +63,32 @@ pub(super) fn run(
     args: &AutoWorkerArgs,
     command_pid: u32,
     events: WorkerEvents,
-    mut log: Option<File>,
+    log: Option<File>,
     protocol: &mut impl Write,
     output_drain_window: Duration,
+    effects: &mut impl WorkerEffects,
+) -> Result<()> {
+    run_with_settings(
+        args,
+        command_pid,
+        events,
+        log,
+        protocol,
+        SupervisorSettings {
+            output_drain_window,
+            log_limit: MAX_LOG_SIZE,
+        },
+        effects,
+    )
+}
+
+fn run_with_settings(
+    args: &AutoWorkerArgs,
+    command_pid: u32,
+    events: WorkerEvents,
+    mut log: Option<File>,
+    protocol: &mut impl Write,
+    settings: SupervisorSettings,
     effects: &mut impl WorkerEffects,
 ) -> Result<()> {
     let WorkerEvents {
@@ -68,13 +99,20 @@ pub(super) fn run(
     let mut eof_count = 0;
     let mut handed_off = false;
     let mut finish_requested = false;
+    let mut logged_bytes = 0_u64;
+    let mut log_limit_reached = false;
+    let mut log_limit_stop_started = false;
     let mut exited_at: Option<Instant> = None;
     let mut log_incomplete = Vec::new();
     loop {
         let event = if (finish_requested || handed_off)
             && let Some(exited_at) = exited_at
         {
-            match receiver.recv_timeout(output_drain_window.saturating_sub(exited_at.elapsed())) {
+            match receiver.recv_timeout(
+                settings
+                    .output_drain_window
+                    .saturating_sub(exited_at.elapsed()),
+            ) {
                 Ok(event) => event,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if let Some(code) = status {
@@ -108,7 +146,8 @@ pub(super) fn run(
         match event {
             Event::Chunk { stream, bytes } => {
                 if let Some(log) = log.as_mut()
-                    && let Err(error) = log.write_all(&bytes)
+                    && let Err(error) =
+                        write_log_chunk(log, &bytes, &mut logged_bytes, settings.log_limit)
                 {
                     log_incomplete.push("log write failed".to_owned());
                     tracing::warn!(
@@ -228,10 +267,29 @@ pub(super) fn run(
             }
         }
 
+        if logged_bytes >= settings.log_limit && !log_limit_reached {
+            log_limit_reached = true;
+            let limit = display_log_limit(settings.log_limit);
+            log_incomplete.push(format!("combined log was truncated at its {limit} limit"));
+        }
+
+        if handed_off && log_limit_reached && !log_limit_stop_started {
+            log_limit_stop_started = true;
+            let limit = display_log_limit(settings.log_limit);
+            let warning = if effects.stop_command(args, command_pid) {
+                format!("command was stopped because its log reached the {limit} limit")
+            } else {
+                format!(
+                    "command reached the {limit} log limit, but stopping it could not be confirmed"
+                )
+            };
+            log_incomplete.push(warning);
+        }
+
         if let Some(code) = status {
             let output_drained = eof_count >= 2;
-            let drain_window_elapsed =
-                exited_at.is_some_and(|exited_at| exited_at.elapsed() >= output_drain_window);
+            let drain_window_elapsed = exited_at
+                .is_some_and(|exited_at| exited_at.elapsed() >= settings.output_drain_window);
             if handed_off && (output_drained || drain_window_elapsed) {
                 if !output_drained {
                     log_incomplete.push("output pipes remained open after command exit".to_owned());
@@ -251,6 +309,36 @@ pub(super) fn run(
                 return Ok(());
             }
         }
+    }
+}
+
+fn write_log_chunk(
+    log: &mut File,
+    bytes: &[u8],
+    logged_bytes: &mut u64,
+    log_limit: u64,
+) -> io::Result<()> {
+    let remaining = log_limit.saturating_sub(*logged_bytes);
+    let mut bytes = &bytes[..bytes.len().min(remaining as usize)];
+    while !bytes.is_empty() {
+        let written = log.write(bytes)?;
+        if written == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "failed to write log",
+            ));
+        }
+        *logged_bytes += written as u64;
+        bytes = &bytes[written..];
+    }
+    Ok(())
+}
+
+fn display_log_limit(log_limit: u64) -> String {
+    if log_limit.is_multiple_of(GIBIBYTE) {
+        format!("{} GiB", log_limit / GIBIBYTE)
+    } else {
+        format!("{log_limit}-byte")
     }
 }
 
@@ -358,6 +446,7 @@ mod tests {
     #[derive(Debug, Default, PartialEq, Eq)]
     struct RecordingEffects {
         registered_tasks: Vec<(String, u32)>,
+        stopped_commands: Vec<u32>,
         completed_tasks: Vec<(String, i32, Vec<String>)>,
         receipt_waits: Vec<(String, String)>,
         finish_without_notifications: usize,
@@ -432,6 +521,11 @@ mod tests {
                 .push((args.session.clone(), code, log_incomplete.to_vec()));
         }
 
+        fn stop_command(&mut self, _args: &AutoWorkerArgs, command_pid: u32) -> bool {
+            self.stopped_commands.push(command_pid);
+            true
+        }
+
         fn wait_for_receipt(&mut self, args: &AutoWorkerArgs, tool_use_id: &str) -> bool {
             self.receipt_waits
                 .push((args.session.clone(), tool_use_id.to_owned()));
@@ -480,15 +574,38 @@ mod tests {
         output_drain_window: Duration,
         effects: &mut impl WorkerEffects,
     ) -> Vec<u8> {
+        run_supervise_with_limit(
+            args,
+            events,
+            completed_early,
+            log,
+            output_drain_window,
+            MAX_LOG_SIZE,
+            effects,
+        )
+    }
+
+    fn run_supervise_with_limit(
+        args: &AutoWorkerArgs,
+        events: impl IntoIterator<Item = Event>,
+        completed_early: Option<(i32, Duration)>,
+        log: Option<File>,
+        output_drain_window: Duration,
+        log_limit: u64,
+        effects: &mut impl WorkerEffects,
+    ) -> Vec<u8> {
         let (receiver, _sender) = event_queue(events);
         let mut protocol = encoded_messages(&[WorkerMessage::Started]);
-        run(
+        run_with_settings(
             args,
             42,
             WorkerEvents::new(receiver, Arc::new(Mutex::new(completed_early))),
             log,
             &mut protocol,
-            output_drain_window,
+            SupervisorSettings {
+                output_drain_window,
+                log_limit,
+            },
             effects,
         )
         .expect("worker supervision succeeds");
@@ -709,6 +826,145 @@ mod tests {
                     completed_tasks: vec![("fixture-session".to_owned(), 0, Vec::new())],
                     ..RecordingEffects::default()
                 },
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::reaches_limit_after_handoff(
+        vec![
+            Event::Control(Ok(1)),
+            Event::Chunk { stream: Stream::Stdout, bytes: b"123".to_vec() },
+            Event::Chunk { stream: Stream::Stderr, bytes: b"abc".to_vec() },
+            Event::Chunk { stream: Stream::Stdout, bytes: b"ignored".to_vec() },
+            exit_event(143, Duration::from_secs(9)),
+            Event::Eof,
+            Event::Eof,
+        ],
+        vec![WorkerMessage::HandoffAccepted { command_pid: 42 }],
+        b"123ab".to_vec()
+    )]
+    #[case::reaches_limit_before_handoff(
+        vec![
+            Event::Chunk { stream: Stream::Stdout, bytes: b"123456".to_vec() },
+            Event::Control(Ok(1)),
+            exit_event(143, Duration::from_secs(9)),
+            Event::Eof,
+            Event::Eof,
+        ],
+        vec![
+            WorkerMessage::Chunk { stream: Stream::Stdout, bytes: b"123456".to_vec() },
+            WorkerMessage::HandoffAccepted { command_pid: 42 },
+        ],
+        b"12345".to_vec()
+    )]
+    fn stops_at_the_log_limit(
+        worker_args: AutoWorkerArgs,
+        #[case] events: Vec<Event>,
+        #[case] expected_messages: Vec<WorkerMessage>,
+        #[case] expected_log: Vec<u8>,
+        mut recording_effects: RecordingEffects,
+    ) {
+        let log = tempfile::NamedTempFile::new().expect("temporary log file is available");
+        let protocol = run_supervise_with_limit(
+            &worker_args,
+            events,
+            None,
+            Some(log.reopen().expect("log file can be reopened")),
+            POST_EXIT_OUTPUT_GRACE,
+            5,
+            &mut recording_effects,
+        );
+
+        assert_eq!(
+            (
+                protocol,
+                recording_effects,
+                fs::read(log.path()).expect("combined log is readable"),
+            ),
+            (
+                encoded_messages(
+                    &std::iter::once(WorkerMessage::Started)
+                        .chain(expected_messages)
+                        .collect::<Vec<_>>(),
+                ),
+                RecordingEffects {
+                    registered_tasks: vec![("fixture-session".to_owned(), 42)],
+                    stopped_commands: vec![42],
+                    completed_tasks: vec![(
+                        "fixture-session".to_owned(),
+                        143,
+                        vec![
+                            "combined log was truncated at its 5-byte limit".to_owned(),
+                            "command was stopped because its log reached the 5-byte limit"
+                                .to_owned()
+                        ],
+                    )],
+                    ..RecordingEffects::default()
+                },
+                expected_log,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn reports_log_truncation_when_a_command_finishes_before_handoff(
+        mut worker_args: AutoWorkerArgs,
+        mut recording_effects: RecordingEffects,
+    ) {
+        worker_args.tool_use_id = Some("tool-call".to_owned());
+        let log = tempfile::NamedTempFile::new().expect("temporary log file is available");
+        let protocol = run_supervise_with_limit(
+            &worker_args,
+            [
+                Event::Chunk {
+                    stream: Stream::Stdout,
+                    bytes: b"123456".to_vec(),
+                },
+                Event::Control(Ok(1)),
+                Event::Control(Ok(2)),
+                exit_event(0, Duration::from_secs(1)),
+                Event::Eof,
+                Event::Eof,
+            ],
+            Some((0, Duration::from_secs(1))),
+            Some(log.reopen().expect("log file can be reopened")),
+            POST_EXIT_OUTPUT_GRACE,
+            5,
+            &mut recording_effects,
+        );
+
+        assert_eq!(
+            (
+                protocol,
+                recording_effects,
+                fs::read(log.path()).expect("combined log is readable"),
+            ),
+            (
+                encoded_messages(&[
+                    WorkerMessage::Started,
+                    WorkerMessage::Chunk {
+                        stream: Stream::Stdout,
+                        bytes: b"123456".to_vec(),
+                    },
+                    WorkerMessage::HandoffRejected(
+                        "command finished before the handoff deadline".to_owned(),
+                    ),
+                    WorkerMessage::ForegroundResult {
+                        code: 0,
+                        output_incomplete: false,
+                    },
+                ]),
+                RecordingEffects {
+                    completed_tasks: vec![(
+                        "fixture-session".to_owned(),
+                        0,
+                        vec!["combined log was truncated at its 5-byte limit".to_owned()],
+                    )],
+                    receipt_waits: vec![("fixture-session".to_owned(), "tool-call".to_owned())],
+                    ..RecordingEffects::default()
+                },
+                b"12345".to_vec(),
             ),
         );
     }

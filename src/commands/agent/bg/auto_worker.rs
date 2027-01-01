@@ -7,8 +7,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use chrono::Utc;
 mod supervisor;
 
+use super::super::process_stop::{Process, Stop, recorded_process};
 use super::super::{bg_tasks, window_status};
 use super::auto::{
     AutoWorkerArgs, POST_EXIT_OUTPUT_GRACE, Stream, WorkerMessage, write_worker_message,
@@ -54,6 +56,7 @@ impl WorkerDependencies for ProductionDependencies {
 struct ProductionEffects<'a> {
     record: Option<WorkerRecord>,
     dependencies: &'a mut dyn WorkerDependencies,
+    command_recorded_at: chrono::DateTime<Utc>,
 }
 
 impl ProductionEffects<'_> {
@@ -76,6 +79,21 @@ impl WorkerEffects for ProductionEffects<'_> {
         register_task_with_sync(args, command_pid, |session_id| {
             self.dependencies.sync_window_status(session_id);
         })
+    }
+
+    fn stop_command(&mut self, args: &AutoWorkerArgs, command_pid: u32) -> bool {
+        let stopped = stop_recorded_command(command_pid, self.command_recorded_at, |processes| {
+            Stop::default().stop_detached(processes)
+        });
+        if !stopped {
+            tracing::warn!(
+                event = "agent.bg_auto.log_limit_stop_incomplete",
+                session = %args.session,
+                task = %args.task_id,
+                command_pid,
+            );
+        }
+        stopped
     }
 
     fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) {
@@ -109,6 +127,17 @@ impl WorkerEffects for ProductionEffects<'_> {
             );
         }
     }
+}
+
+fn stop_recorded_command(
+    command_pid: u32,
+    recorded_at: chrono::DateTime<Utc>,
+    stop_detached: impl FnOnce(&[Process]) -> bool,
+) -> bool {
+    let Some(process) = recorded_process(command_pid, recorded_at) else {
+        return false;
+    };
+    stop_detached(&[process])
 }
 
 pub fn run(args: &AutoWorkerArgs) -> Result<()> {
@@ -193,10 +222,12 @@ fn run_with(
         }
         Err(CommandStartError::Setup(error)) => return Err(error),
     };
+    let command_recorded_at = Utc::now();
 
     let mut effects = ProductionEffects {
         record,
         dependencies,
+        command_recorded_at,
     };
     supervisor::run(
         args,
@@ -425,6 +456,17 @@ mod tests {
 
     use super::*;
     use crate::shared::sanitize::strip_angle_brackets;
+
+    #[test]
+    fn passes_the_recorded_command_to_the_stop_handler() {
+        let mut stop_called = false;
+        let stopped = stop_recorded_command(std::process::id(), Utc::now(), |processes| {
+            stop_called = true;
+            processes.len() == 1
+        });
+
+        assert_eq!((stopped, stop_called), (true, true));
+    }
 
     #[test]
     fn completion_message_includes_combined_log_tail() {
