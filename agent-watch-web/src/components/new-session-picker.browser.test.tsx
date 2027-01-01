@@ -154,9 +154,9 @@ const manyDirectories = [
   ...exampleSessionDirectories,
   ...Array.from({ length: 30 }, (_, index) => ({
     path: `/Users/example/work/project-${String(index)}`,
-    source: 'repo' as const,
   })),
-]
+  // All recent, as an empty search lists only those.
+].map((directory) => ({ ...directory, source: 'recent' as const }))
 const pickerBranches: StartFromBranch[] = [
   {
     name: 'feature/sample-payload',

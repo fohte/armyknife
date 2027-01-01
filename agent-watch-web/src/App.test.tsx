@@ -1004,7 +1004,7 @@ function mockJsonResponse(body: unknown, status = 200) {
 
 const exampleLaunchDirectory = {
   path: '/Users/example/work/service',
-  source: 'repo' as const,
+  source: 'recent' as const,
 }
 
 function createSessionLaunchFetcher(
@@ -5829,7 +5829,7 @@ it('restores the first message and notice after closing and reopening the form',
     storedDraft: {
       version: 2,
       savedAt: '<saved-at>',
-      directory: { path: '/Users/example/work/service', source: 'repo' },
+      directory: { path: '/Users/example/work/service', source: 'recent' },
       directoryQuery: '',
       engine: 'claude',
       selections: {
@@ -6178,7 +6178,7 @@ it('shows a launch failure and allows another attempt', async () => {
     storedDraft: {
       version: 2,
       savedAt: '<saved-at>',
-      directory: { path: '/Users/example/work/service', source: 'repo' },
+      directory: { path: '/Users/example/work/service', source: 'recent' },
       directoryQuery: '',
       engine: 'claude',
       selections: {

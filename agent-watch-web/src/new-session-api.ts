@@ -158,10 +158,10 @@ function isStartFromPullRequestsResponse(
   )
 }
 
-export function getSessionDirectories(query: string) {
-  const search = new URLSearchParams()
-  if (query.length > 0) search.set('q', query)
-  const suffix = search.size === 0 ? '' : `?${search.toString()}`
+// Without `path`, every candidate. With it, that directory alone if it exists.
+export function getSessionDirectories(path?: string) {
+  const suffix =
+    path === undefined ? '' : `?${new URLSearchParams({ path }).toString()}`
   return requestJson(`/api/directories${suffix}`, isDirectoriesResponse).map(
     ({ directories }) => directories,
   )

@@ -13,7 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('searches directory suggestions with the encoded query', async () => {
+it('looks up a directory with the encoded path', async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
     new Response(
       JSON.stringify({
@@ -32,7 +32,7 @@ it('searches directory suggestions with the encoded query', async () => {
   )
   vi.stubGlobal('fetch', fetcher)
 
-  const result = await getSessionDirectories('service docs')
+  const result = await getSessionDirectories('~/service docs')
 
   const snapshot = () => ({
     result: result.match(
@@ -51,7 +51,7 @@ it('searches directory suggestions with the encoded query', async () => {
       },
       { path: '/Users/example/work/handbook', source: 'repo' },
     ],
-    requests: [['/api/directories?q=service+docs']],
+    requests: [['/api/directories?path=%7E%2Fservice+docs']],
   })
 })
 
@@ -72,7 +72,7 @@ it('rejects directory suggestions with a non-string last-used time', async () =>
   )
   vi.stubGlobal('fetch', fetcher)
 
-  const result = await getSessionDirectories('')
+  const result = await getSessionDirectories()
 
   expect(
     result.match(
