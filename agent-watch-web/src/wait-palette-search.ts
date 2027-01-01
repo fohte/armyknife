@@ -8,8 +8,8 @@ import {
 import type { OpenTqTask } from '#session-task-api'
 import type { Session } from '#types'
 
-// What to send to tq, which does not match full-width input against half-width
-// text and reads a number only in the forms `12`, `#12` and `tq-12`.
+// What to send to tq, which matches a task number only as `12` or `#12`, and
+// does not match full-width input against half-width text.
 export function serverQuery(text: string) {
   const [term, ...rest] = parseSearchTerms(text)
   if (rest.length === 0 && typeof term?.number === 'string') return term.number
