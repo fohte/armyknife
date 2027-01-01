@@ -84,9 +84,7 @@ struct MessageContent {
 }
 
 /// Assistant entry restricted to the fields auto-compact's threshold check
-/// needs. Kept separate from `AssistantJsonlEntry` because the message-text
-/// scanner is a hot path that should not pay the deserialization cost of the
-/// full `usage` object.
+/// needs.
 #[derive(Debug, Deserialize)]
 struct AssistantUsageEntry {
     #[serde(rename = "type")]
