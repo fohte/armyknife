@@ -158,7 +158,7 @@ export function NewSessionStartFrom({
         )
   const resolvedActiveOptionIndex =
     activeOptionIndex === -1 ? matchingPullRequestIndex : activeOptionIndex
-  // While searching, ↵ takes the best match, not the current choice.
+  // While searching, ↵ takes the top row, not the current choice.
   const selectedIndex =
     resolvedActiveOptionIndex !== -1
       ? resolvedActiveOptionIndex
