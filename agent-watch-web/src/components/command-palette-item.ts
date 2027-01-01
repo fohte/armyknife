@@ -58,6 +58,10 @@ export function itemMarkedText(
   }
 }
 
+function projects(sessions: readonly Session[]) {
+  return Array.from(new Set(sessions.map((session) => session.project)))
+}
+
 function repositories(sessions: readonly Session[]) {
   return Array.from(new Set(sessions.map((session) => session.repo)))
 }
@@ -71,22 +75,26 @@ function taskSubtitle(
   const summary = plain(
     `P${String(item.task.priority ?? '—')} · ${String(count)} ${sessionLabel}`,
   )
-  // A repository is named only for the words that the title does not show.
+  // A repository or a project is named only for the words that the title does
+  // not show.
   const unshown = hits.filter((hit) => !matchesTask(hit, item.task))
-  const matched = repositories(item.sessions).filter((repo) =>
-    unshown.some((hit) => matchRanges(hit, repo).length > 0),
-  )
-  if (matched.length === 0) return summary
-  return joinMarked(
-    [
-      summary,
-      joinMarked(
-        matched.map((repo) => mark(hits, repo)),
-        ', ',
-      ),
-    ],
-    ' · ',
-  )
+  const matched = [
+    repositories(item.sessions),
+    projects(item.sessions),
+  ].flatMap((names) => {
+    const found = names.filter((name) =>
+      unshown.some((hit) => matchRanges(hit, name).length > 0),
+    )
+    return found.length === 0
+      ? []
+      : [
+          joinMarked(
+            found.map((name) => mark(hits, name)),
+            ', ',
+          ),
+        ]
+  })
+  return joinMarked([summary, ...matched], ' · ')
 }
 
 function aggregateSubtitle(
