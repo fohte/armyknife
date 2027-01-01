@@ -197,6 +197,31 @@ it('finds a session by a linked task other than its primary one', () => {
   expect(found).toEqual([{ SESSIONS: ['linked'] }, { SESSIONS: ['linked'] }])
 })
 
+it.each([
+  {
+    query: '12',
+    expected: {
+      SESSIONS: ['kettle', 'node'],
+      'TQ TASKS': ['task:b', 'task:a'],
+    },
+  },
+  { query: '#12', expected: { 'TQ TASKS': ['task:b', 'task:a'] } },
+])(
+  'ranks a whole number above a title that contains it: $query',
+  ({ query, expected }) => {
+    const list = [
+      session('node', 'Upgrade to Node 12', {
+        task: task('a', 40, 'Revert #12'),
+      }),
+      session('kettle', 'Rake leaves', {
+        task: task('b', 12, 'Tune the kettle'),
+      }),
+    ]
+
+    expect(search(query, list)).toEqual(expected)
+  },
+)
+
 it('ranks by the field and the strength of the match', () => {
   const list = [
     session('inside', 'Repaint'),
