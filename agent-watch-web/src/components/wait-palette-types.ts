@@ -18,7 +18,6 @@ export type WaitCandidate = {
   status?: string
   disabled?: boolean
   condition?: PullRequestCondition
-  waitsForTask?: string
   sessionDetails?: SessionRowData
 }
 

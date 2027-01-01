@@ -1,13 +1,9 @@
 import '#components/wait-palette.css'
 import '#components/wait-palette-session-candidates.css'
 
-import { Check, CircleDot, GitPullRequest } from 'lucide-react'
+import { CircleDot, GitPullRequest } from 'lucide-react'
 
-import {
-  SessionAge,
-  SessionRow,
-  type SessionRowData,
-} from '#components/session-row'
+import { SessionRow, type SessionRowData } from '#components/session-row'
 import type { WaitCandidate } from '#components/wait-palette-types'
 
 export function waitCandidateDomId(candidateId: string) {
@@ -185,27 +181,19 @@ function CandidateRow({
   candidate,
   selected,
   active,
+  isMobile,
   onToggle,
   onActiveCandidateChange,
 }: {
   candidate: WaitCandidate
   selected: boolean
   active: boolean
+  isMobile: boolean
   onToggle?: ((candidate: WaitCandidate) => void) | undefined
   onActiveCandidateChange?: ((candidateId: string) => void) | undefined
 }) {
-  const rightContent =
-    candidate.disabled === true ? (
-      <span className="wait-palette-row-disabled">No tq task</span>
-    ) : selected ? (
-      <span className="wait-palette-row-check">
-        <Check aria-hidden="true" />
-      </span>
-    ) : active ? (
-      <kbd className="wait-palette-row-space">Space</kbd>
-    ) : null
-  const isSession = candidate.kind === 'session'
-  const session = isSession ? sessionRowData(candidate) : null
+  const session =
+    candidate.kind === 'session' ? sessionRowData(candidate) : null
   const hasSessionDetails = candidate.sessionDetails !== undefined
 
   return (
@@ -231,10 +219,12 @@ function CandidateRow({
       {session !== null ? (
         <SessionRow
           density="compact"
+          isMobile={isMobile}
+          picked={selected}
           session={session}
           showEmptyRepo={hasSessionDetails}
           showEmptyTask={hasSessionDetails}
-          showAge={false}
+          showAge={hasSessionDetails}
           showRole={hasSessionDetails}
           showStatus={hasSessionDetails || candidate.status !== undefined}
         />
@@ -256,26 +246,13 @@ function CandidateRow({
               </span>
             )}
           </span>
+          {selected ? (
+            <span aria-hidden="true" className="wait-palette-row-check">
+              ✓
+            </span>
+          ) : null}
         </>
       )}
-      {isSession &&
-      (candidate.sessionDetails !== undefined ||
-        candidate.waitsForTask !== undefined) ? (
-        <span className="wait-palette-session-side">
-          {candidate.sessionDetails === undefined ? null : (
-            <SessionAge
-              elapsedSeconds={candidate.sessionDetails.elapsedSeconds}
-              sessionId={candidate.sessionDetails.id}
-            />
-          )}
-          {candidate.waitsForTask === undefined ? null : (
-            <span className="wait-palette-session-wait">
-              {candidate.waitsForTask}
-            </span>
-          )}
-        </span>
-      ) : null}
-      {rightContent}
     </div>
   )
 }
@@ -285,6 +262,7 @@ export function WaitPaletteCandidateGroup({
   candidates,
   selectedIds,
   activeCandidateId,
+  isMobile = false,
   onToggleCandidate,
   onActiveCandidateChange,
 }: {
@@ -292,6 +270,7 @@ export function WaitPaletteCandidateGroup({
   candidates: readonly WaitCandidate[]
   selectedIds: readonly string[]
   activeCandidateId: string | null
+  isMobile?: boolean | undefined
   onToggleCandidate?: ((candidate: WaitCandidate) => void) | undefined
   onActiveCandidateChange?: ((candidateId: string) => void) | undefined
 }) {
@@ -312,6 +291,7 @@ export function WaitPaletteCandidateGroup({
             key={candidate.id}
             active={candidate.id === activeCandidateId}
             candidate={candidate}
+            isMobile={isMobile}
             selected={selectedIds.includes(candidate.id)}
             onActiveCandidateChange={onActiveCandidateChange}
             onToggle={onToggleCandidate}

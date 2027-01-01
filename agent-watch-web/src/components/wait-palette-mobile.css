@@ -103,12 +103,15 @@
   }
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-row {
-    min-height: 58px;
-    padding: 8px 18px;
+    min-height: 60px;
+    gap: 8px;
+    padding: 5px 16px;
+    font-size: 15px;
   }
 
-  .wait-palette-overlay[data-mobile='true'] .wait-palette-row-title strong {
-    font-size: 13px;
+  .wait-palette-overlay[data-mobile='true'] .wait-palette-row-detail,
+  .wait-palette-overlay[data-mobile='true'] .wait-palette-row-check {
+    font-size: 12.5px;
   }
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-group h3 {

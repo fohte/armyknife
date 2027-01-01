@@ -381,6 +381,7 @@ export function WaitPalette({
                 <WaitPaletteCandidateGroup
                   key={group.title}
                   activeCandidateId={shownActiveCandidateId}
+                  isMobile={isMobile}
                   candidates={group.candidates.map((candidate) =>
                     approvedIds.has(candidate.id)
                       ? { ...candidate, condition: 'approved' as const }
