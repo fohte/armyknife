@@ -432,7 +432,7 @@ it.each([
 it.each([
   { name: 'typing a character', keys: 'a' },
   { name: 'Escape', keys: '{Escape}' },
-])('closes only the note on $name in the message field', async ({ keys }) => {
+])('in the message field, $name closes only the note', async ({ keys }) => {
   await render()
   await pressVibe()
   act(() => {
