@@ -4752,6 +4752,187 @@ it('opens the new-session form with c when no field has focus', () => {
   })
 })
 
+it('opens the new-session form with Cmd+N when no field has focus', () => {
+  renderApp()
+
+  let shortcutEvent: KeyboardEvent | null = null
+  act(() => {
+    shortcutEvent = dispatchKey(window, 'n', { metaKey: true })
+  })
+
+  const snapshot = () => ({
+    openedForm: container.querySelector('.new-session-view') !== null,
+    shortcutPrevented: shortcutEvent?.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({ openedForm: true, shortcutPrevented: true })
+})
+
+it('opens the new-session form with Cmd+N from the reply field and keeps both drafts', async () => {
+  mockComposerActions(true)
+  const storedNewSessionDraft = encodeNewSessionDraft(
+    {
+      ...emptyNewSessionDraftFields(),
+      directory: exampleLaunchDirectory,
+      initialMessage: 'Keep this launch draft',
+    },
+    '2026-05-06T12:03:00.000Z',
+  )
+  window.localStorage.setItem(
+    NEW_SESSION_DRAFT_STORAGE_KEY,
+    storedNewSessionDraft,
+  )
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-draft', 'Draft session')],
+  })
+  await waitForComposerActions()
+  const reply = container.querySelector<HTMLTextAreaElement>(
+    '.conversation-composer textarea',
+  )
+  if (reply === null) throw new Error('Reply field was not rendered')
+  await act(async () => {
+    await userEvent.fill(reply, 'Keep this reply draft')
+  })
+
+  let shortcutEvent: KeyboardEvent | null = null
+  act(() => {
+    shortcutEvent = dispatchKey(reply, 'n', { metaKey: true })
+  })
+
+  const snapshot = () => ({
+    composerDraft: window.localStorage.getItem(
+      'agent-watch-web:composer-draft:session-draft',
+    ),
+    newSessionDraft: window.localStorage.getItem(NEW_SESSION_DRAFT_STORAGE_KEY),
+    openedForm: container.querySelector('.new-session-view') !== null,
+    shortcutPrevented: shortcutEvent?.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({
+    composerDraft: 'Keep this reply draft',
+    newSessionDraft: storedNewSessionDraft,
+    openedForm: true,
+    shortcutPrevented: true,
+  })
+})
+
+it('keeps the open new-session form and its focus when Cmd+N is pressed again', async () => {
+  window.history.replaceState(null, '', '/?newSession=form')
+  renderApp()
+  const search = container.querySelector<HTMLInputElement>(
+    '.new-session-view input[role="combobox"]',
+  )
+  if (search === null) throw new Error('New-session search was not rendered')
+  await act(async () => {
+    await userEvent.type(search, 'existing search')
+  })
+
+  let shortcutEvent: KeyboardEvent | null = null
+  act(() => {
+    shortcutEvent = dispatchKey(search, 'n', { metaKey: true })
+  })
+
+  const snapshot = () => ({
+    focused: document.activeElement === search,
+    openedForm: container.querySelector('.new-session-view') !== null,
+    searchValue: search.value,
+    shortcutPrevented: shortcutEvent?.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({
+    focused: true,
+    openedForm: true,
+    searchValue: 'existing search',
+    shortcutPrevented: true,
+  })
+})
+
+it('leaves a modal and its focused input unchanged when Cmd+N is pressed', () => {
+  renderApp()
+  const modal = document.createElement('div')
+  modal.setAttribute('aria-modal', 'true')
+  const input = document.createElement('input')
+  input.value = 'unfinished dialog input'
+  modal.append(input)
+  container.append(modal)
+  input.focus()
+
+  let shortcutEvent: KeyboardEvent | null = null
+  act(() => {
+    shortcutEvent = dispatchKey(input, 'n', { metaKey: true })
+  })
+
+  const snapshot = () => ({
+    focused: document.activeElement === input,
+    inputValue: input.value,
+    modalOpen: modal.isConnected,
+    openedForm: container.querySelector('.new-session-view') !== null,
+    shortcutPrevented: shortcutEvent?.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({
+    focused: true,
+    inputValue: 'unfinished dialog input',
+    modalOpen: true,
+    openedForm: false,
+    shortcutPrevented: false,
+  })
+})
+
+it('leaves the Later menu open when Cmd+N is pressed', async () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-later', 'Later session')],
+  })
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+
+  let shortcutEvent: KeyboardEvent | null = null
+  act(() => {
+    shortcutEvent = dispatchKey(window, 'n', { metaKey: true })
+  })
+
+  const snapshot = () => ({
+    laterMenuOpen: document.querySelector('.later-menu') !== null,
+    openedForm: container.querySelector('.new-session-view') !== null,
+    shortcutPrevented: shortcutEvent?.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({
+    laterMenuOpen: true,
+    openedForm: false,
+    shortcutPrevented: false,
+  })
+})
+
+it.each([
+  { name: 'the phone layout', isMobile: true, isComposing: false },
+  { name: 'an IME composition', isMobile: false, isComposing: true },
+])(
+  'does not open the new-session form with Cmd+N during $name',
+  ({ isMobile, isComposing }) => {
+    if (isMobile) renderMobileApp()
+    else renderApp()
+
+    let shortcutEvent: KeyboardEvent | null = null
+    act(() => {
+      shortcutEvent = dispatchKey(window, 'n', {
+        isComposing,
+        metaKey: true,
+      })
+    })
+
+    const snapshot = () => ({
+      openedForm: container.querySelector('.new-session-view') !== null,
+      shortcutPrevented: shortcutEvent?.defaultPrevented,
+    })
+    expect(snapshot()).toEqual({
+      openedForm: false,
+      shortcutPrevented: false,
+    })
+  },
+)
+
 it('limits keyboard navigation to sessions matching the Inbox filters', () => {
   renderApp()
   publishSessions({

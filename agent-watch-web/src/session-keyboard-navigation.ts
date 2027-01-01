@@ -81,13 +81,21 @@ export function useSessionKeyboardNavigation({
       newSessionMode,
     })
     const onKeyDown = (event: KeyboardEvent) => {
+      const isNewSessionShortcut =
+        event.metaKey &&
+        !event.ctrlKey &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.isComposing &&
+        event.key.toLowerCase() === 'n'
       if (
         event.defaultPrevented ||
         document.querySelector('[aria-modal="true"]') !== null ||
         event.altKey ||
         (event.target instanceof HTMLElement &&
           (event.target.isContentEditable ||
-            ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)))
+            ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) &&
+          !isNewSessionShortcut)
       ) {
         return
       }
@@ -132,6 +140,12 @@ export function useSessionKeyboardNavigation({
       }
 
       if (isMobile) return
+
+      if (isNewSessionShortcut) {
+        event.preventDefault()
+        openNewSession()
+        return
+      }
 
       if (event.ctrlKey || event.metaKey) return
 
