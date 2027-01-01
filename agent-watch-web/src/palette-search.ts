@@ -431,10 +431,30 @@ function normalizeWithOrigins(raw: string) {
   return { text: text.trimEnd(), origins }
 }
 
+// The rows of a list ask about the same strings once per word, and again on each
+// input.
+// shortcut: emptied when full, so a list with more distinct strings than this
+// reuses little between inputs; raise the limit if typing there gets slow.
+const HIGHLIGHT_CACHE_LIMIT = 10_000
+const highlightCache = new Map<
+  string,
+  ReturnType<typeof normalizeWithOrigins> & { field: Target }
+>()
+
+function highlightTarget(raw: string) {
+  let cached = highlightCache.get(raw)
+  if (cached === undefined) {
+    const normalized = normalizeWithOrigins(raw)
+    cached = { ...normalized, field: target(normalized.text) }
+    if (highlightCache.size >= HIGHLIGHT_CACHE_LIMIT) highlightCache.clear()
+    highlightCache.set(raw, cached)
+  }
+  return cached
+}
+
 // The ranges of `raw` that `hit` matched. They may overlap.
 export function matchRanges({ term, typos }: SearchHit, raw: string): Range[] {
-  const { text, origins } = normalizeWithOrigins(raw)
-  const field = target(text)
+  const { text, origins, field } = highlightTarget(raw)
   const found: Range[] = [
     ...occurrences(term, field),
     ...joinedOccurrences(term, field),
