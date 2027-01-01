@@ -4907,7 +4907,7 @@ it('leaves the Later menu open when Cmd+N is pressed', async () => {
 
 it.each([
   {
-    name: 'the phone layout',
+    name: 'Cmd+N in the phone layout',
     isMobile: true,
     isComposing: false,
     shiftKey: false,
@@ -4915,7 +4915,7 @@ it.each([
     altKey: false,
   },
   {
-    name: 'an IME composition',
+    name: 'Cmd+N during an IME composition',
     isMobile: false,
     isComposing: true,
     shiftKey: false,
