@@ -57,3 +57,26 @@ export const IPhoneRecentDirectories: Story = {
   name: 'The iPhone candidate list shows names and timestamps without paths',
   args: { isMobile: true },
 }
+
+const matched = {
+  state: createNewSessionStoryState({
+    directoryQuery: 'handbook',
+    directories: [
+      {
+        path: '/Users/example/work/handbook',
+        displayPath: '~/work/handbook',
+        source: 'repo',
+      },
+    ],
+  }),
+}
+
+export const MatchesAreHighlighted: Story = {
+  name: 'The search highlights what matched in the name and the path',
+  args: matched,
+}
+
+export const IPhoneMatchesAreHighlighted: Story = {
+  name: 'The iPhone search highlights what matched in the name',
+  args: { ...matched, isMobile: true },
+}

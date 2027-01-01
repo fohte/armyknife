@@ -2,9 +2,19 @@ import '#components/wait-palette.css'
 import '#components/wait-palette-session-candidates.css'
 
 import { CircleDot, GitPullRequest } from 'lucide-react'
+import { useMemo } from 'react'
 
+import { HighlightedText } from '#components/highlighted-text'
 import { SessionRow, type SessionRowData } from '#components/session-row'
 import type { WaitCandidate } from '#components/wait-palette-types'
+import type { SearchHit } from '#palette-search'
+import {
+  joinMarked,
+  mark,
+  type Marked,
+  markNumber,
+  plain,
+} from '#search-highlight'
 
 export function waitCandidateDomId(candidateId: string) {
   return `wait-candidate-${encodeURIComponent(candidateId)}`
@@ -97,37 +107,91 @@ function ciStateLabel(ciState: string | undefined) {
   }
 }
 
-function candidateDescription(candidate: WaitCandidate) {
-  if (candidate.kind === 'task') {
-    return [
-      'tq task',
-      candidate.priority === undefined
-        ? null
-        : `P${String(candidate.priority)}`,
-      candidate.parentTaskNumber === undefined
-        ? null
-        : `subtask of tq-${String(candidate.parentTaskNumber)}`,
-      'waits until it is closed',
-    ]
-      .filter((part): part is string => part !== null)
-      .join(' · ')
+function candidateDescriptionParts(
+  { kind, priority, parentTaskNumber, ciState, condition }: WaitCandidate,
+  // The only searched part.
+  repository: Marked | null,
+): Array<string | Marked | null> | null {
+  switch (kind) {
+    case 'task':
+      return [
+        'tq task',
+        priority === undefined ? null : `P${String(priority)}`,
+        parentTaskNumber === undefined
+          ? null
+          : `subtask of tq-${String(parentTaskNumber)}`,
+        'waits until it is closed',
+      ]
+    case 'pull-request':
+      return [
+        'PR',
+        repository,
+        ciStateLabel(ciState),
+        `waits until it is ${condition ?? 'merged'}`,
+      ]
+    case 'issue':
+      return ['issue', repository, 'waits until it is closed']
+    case 'session':
+      return null
   }
-  if (candidate.kind === 'pull-request') {
-    return [
-      'PR',
-      candidate.repository,
-      ciStateLabel(candidate.ciState),
-      `waits until it is ${candidate.condition ?? 'merged'}`,
-    ]
-      .filter((part): part is string => part !== undefined && part !== null)
-      .join(' · ')
-  }
-  if (candidate.kind === 'issue') {
-    return ['issue', candidate.repository, 'waits until it is closed']
-      .filter((part): part is string => part !== undefined)
-      .join(' · ')
-  }
-  return null
+}
+
+function candidateDescription(
+  candidate: WaitCandidate,
+  repository: Marked | null,
+) {
+  const parts = candidateDescriptionParts(candidate, repository)
+  if (parts === null) return null
+  return joinMarked(
+    parts
+      .filter((part) => part !== null)
+      .map((part) => (typeof part === 'string' ? plain(part) : part)),
+    ' · ',
+  )
+}
+
+const NO_HITS: readonly SearchHit[] = []
+
+// The two lines of a row that is not a session.
+function CandidateCopy({ candidate }: { candidate: WaitCandidate }) {
+  const { hits = NO_HITS, kind, number, title, repository } = candidate
+  const reference = candidateReference(candidate)
+  // Kept across renders that only move the active row.
+  const marked = useMemo(
+    () => ({
+      reference:
+        number === undefined
+          ? null
+          : joinMarked([
+              plain(reference.slice(0, -String(number).length)),
+              markNumber(hits, number, kind !== 'task'),
+            ]),
+      title: mark(hits, title),
+      repository: repository === undefined ? null : mark(hits, repository),
+    }),
+    [hits, kind, number, reference, repository, title],
+  )
+  const description = candidateDescription(candidate, marked.repository)
+
+  return (
+    <span className="wait-palette-row-copy">
+      <span className="wait-palette-row-title">
+        {marked.reference === null ? null : (
+          <code>
+            <HighlightedText marked={marked.reference} />
+          </code>
+        )}
+        <strong>
+          <HighlightedText marked={marked.title} />
+        </strong>
+      </span>
+      {description === null ? null : (
+        <span className="wait-palette-row-detail">
+          <HighlightedText marked={description} />
+        </span>
+      )}
+    </span>
+  )
 }
 
 function CandidateChip({
@@ -219,6 +283,7 @@ function CandidateRow({
       {session !== null ? (
         <SessionRow
           density="compact"
+          hits={candidate.hits}
           isMobile={isMobile}
           picked={selected}
           session={session}
@@ -233,19 +298,7 @@ function CandidateRow({
           <span className="wait-palette-row-icon">
             <CandidateKindIcon kind={candidate.kind} />
           </span>
-          <span className="wait-palette-row-copy">
-            <span className="wait-palette-row-title">
-              {candidate.number === undefined ? null : (
-                <code>{candidateReference(candidate)}</code>
-              )}
-              <strong>{candidate.title}</strong>
-            </span>
-            {candidateDescription(candidate) === null ? null : (
-              <span className="wait-palette-row-detail">
-                {candidateDescription(candidate)}
-              </span>
-            )}
-          </span>
+          <CandidateCopy candidate={candidate} />
           {selected ? (
             <span aria-hidden="true" className="wait-palette-row-check">
               ✓

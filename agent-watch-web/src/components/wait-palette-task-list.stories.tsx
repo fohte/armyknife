@@ -66,3 +66,22 @@ export const Failed: Story = {
   name: 'offers to retry when the tasks could not be loaded',
   args: { list: { query: '', status: 'failed' } },
 }
+
+export const Matches: Story = {
+  name: 'highlights what matched the search in the number, title and project',
+  args: {
+    list: {
+      query: 'pantry 64',
+      status: 'ready',
+      tasks: [
+        {
+          id: 'task-imaginary-pantry',
+          number: 64,
+          title: 'Label the fictional pantry',
+          project: 'pantry',
+          updatedAt: null,
+        },
+      ],
+    },
+  },
+}

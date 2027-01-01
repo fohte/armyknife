@@ -142,7 +142,23 @@ describe('searching what to wait for', () => {
         ownTaskId: null,
         recentSessionIds: [],
       }),
-    ).toEqual([related])
+    ).toEqual([
+      {
+        ...related,
+        hits: [
+          {
+            term: {
+              raw: 'cupboard',
+              text: 'cupboard',
+              joined: 'cupboard',
+              number: null,
+              tqNumber: false,
+            },
+            typos: false,
+          },
+        ],
+      },
+    ])
   })
 
   it('keeps the given order of equal matches, whatever the title length', () => {

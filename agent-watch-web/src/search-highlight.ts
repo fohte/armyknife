@@ -29,10 +29,16 @@ export function mark(hits: readonly SearchHit[], text: string): Marked {
   return { text, ranges: merge(hits.flatMap((hit) => matchRanges(hit, text))) }
 }
 
-export function markNumber(hits: readonly SearchHit[], number: number): Marked {
+export function markNumber(
+  hits: readonly SearchHit[],
+  number: number,
+  githubNumbers?: boolean,
+): Marked {
   return {
     text: String(number),
-    ranges: merge(hits.flatMap((hit) => matchNumber(hit, number))),
+    ranges: merge(
+      hits.flatMap((hit) => matchNumber(hit, number, githubNumbers)),
+    ),
   }
 }
 

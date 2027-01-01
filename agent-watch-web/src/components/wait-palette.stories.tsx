@@ -5,6 +5,8 @@ import {
   NO_TASK_SETUP,
   type WaitCandidate,
 } from '#components/wait-palette-types'
+import type { Session } from '#types'
+import { searchWaitCandidates } from '#wait-palette-search'
 
 const currentTask: WaitCandidate = {
   id: 'task-imaginary-launch',
@@ -300,6 +302,64 @@ export const IPhoneExplainsWaitRequiresLinkedTask: Story = {
     relatedCandidates: [],
     recentCandidates: [],
   },
+  decorators: IPhoneShowsTheWaitPicker.decorators ?? [],
+  parameters: IPhoneShowsTheWaitPicker.parameters ?? {},
+}
+
+const searchedSession: Session = {
+  id: 'imaginary-polish',
+  category: 'waiting',
+  isPaused: false,
+  kind: null,
+  engine: 'claude',
+  title: 'Polish a fictional lamp',
+  preview: null,
+  elapsedSeconds: 1800,
+  unread: false,
+  task: {
+    id: 'task-imaginary-system',
+    number: 73,
+    title: 'Map an imaginary system',
+    priority: 1,
+  },
+  repo: 'paper-boat',
+  project: 'lantern',
+  parent: null,
+  ancestorSessionIds: [],
+  pullRequest: null,
+}
+
+const searched = searchWaitCandidates({
+  text: 'lantern',
+  taskOnly: false,
+  relatedCandidates: [
+    { ...relatedTask, title: 'Draw an imaginary lantern' },
+    { ...relatedPullRequest, repository: 'example/lantern' },
+  ],
+  searchRecords: [],
+  sessions: [
+    {
+      session: searchedSession,
+      candidate: {
+        id: 'session-imaginary-polish',
+        kind: 'session',
+        title: searchedSession.title,
+        sessionDetails: searchedSession,
+      },
+    },
+  ],
+  ownTaskId: null,
+  recentSessionIds: [],
+})
+
+export const DesktopSearchHighlightsMatches: Story = {
+  name: 'The desktop search highlights what matched and adds the project of a session',
+  args: { query: 'lantern', candidates: searched },
+}
+
+export const IPhoneSearchHighlightsMatches: Story = {
+  name: 'The iPhone search highlights what matched and adds the project of a session',
+  args: { query: 'lantern', candidates: searched, isMobile: true },
   decorators: IPhoneShowsTheWaitPicker.decorators ?? [],
   parameters: IPhoneShowsTheWaitPicker.parameters ?? {},
 }
