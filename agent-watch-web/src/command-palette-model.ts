@@ -3,9 +3,10 @@ import { Result } from 'neverthrow'
 import {
   parseSearchTerms,
   type SearchDocument,
-  searchGroups,
+  searchGroupsSkippingMissing,
   type SearchHit,
   searchHits,
+  type SearchTerm,
   sortGroupsByFirstRow,
 } from '#palette-search'
 import { closesWithoutAsking } from '#session-child-state'
@@ -55,6 +56,16 @@ export type PaletteItem =
 export type PaletteGroup = {
   heading: string
   items: PaletteItem[]
+  // How many rows matched, when not all of them are in `items`.
+  total?: number
+}
+
+type PaletteResults = {
+  groups: PaletteGroup[]
+  // The searched terms, without those in `missing`.
+  terms: readonly SearchTerm[]
+  // The words of the input that no row has, left out of the search.
+  missing: readonly string[]
 }
 
 const RECENT_SESSION_IDS_KEY = 'agentWatchRecentSessionIds'
@@ -297,21 +308,32 @@ function searchPaletteGroups(
   groups: readonly PaletteGroup[],
   input: string,
   recentSessionIds: readonly string[],
-): PaletteGroup[] {
-  const terms = parseSearchTerms(input)
+): PaletteResults {
   const describe = (item: PaletteItem) => describeItem(item, recentSessionIds)
-  const results = searchGroups(
+  const search = searchGroupsSkippingMissing(
     groups.map((group) => group.items),
-    terms,
+    parseSearchTerms(input),
     describe,
   )
-  const found = groups.flatMap(({ heading }, index) => {
-    const hits = results[index] ?? []
-    const items =
-      terms.length === 0 ? [...hits] : hits.slice(0, SEARCH_RESULT_LIMIT)
-    return items.length === 0 ? [] : [{ heading, items }]
+  const { terms, missing } = search
+  const found = groups.flatMap(({ heading }, index): PaletteGroup[] => {
+    const hits = search.groups[index] ?? []
+    if (hits.length === 0) return []
+    return terms.length === 0 || hits.length <= SEARCH_RESULT_LIMIT
+      ? [{ heading, items: [...hits] }]
+      : [
+          {
+            heading,
+            items: hits.slice(0, SEARCH_RESULT_LIMIT),
+            total: hits.length,
+          },
+        ]
   })
-  return sortGroupsByFirstRow(found, terms, describe)
+  return {
+    groups: sortGroupsByFirstRow(found, terms, describe),
+    terms,
+    missing,
+  }
 }
 
 export function buildCommandPaletteGroups(
@@ -320,7 +342,7 @@ export function buildCommandPaletteGroups(
   selectedScope: PaletteScope,
   recentSessionIds: readonly string[],
   openSessionId?: string,
-): PaletteGroup[] {
+): PaletteResults {
   const prefixed = splitScopePrefix(input)
   const scope = prefixed.scope ?? selectedScope
 
@@ -357,7 +379,11 @@ export function buildCommandPaletteGroups(
       { heading: 'RECENT', items: recentSessions },
       { heading: 'COMMANDS', items: baseCommands() },
     ]
-    return groups.filter((group) => group.items.length > 0)
+    return {
+      groups: groups.filter((group) => group.items.length > 0),
+      terms: [],
+      missing: [],
+    }
   }
 
   // Groups whose first rows tie are listed in this order.
@@ -394,7 +420,7 @@ export function buildPickedSessionGroups(
   picked: PickedPaletteItem,
   input: string,
   recentSessionIds: readonly string[],
-): PaletteGroup[] {
+): PaletteResults {
   const pickedIds = new Set(picked.sessions.map((session) => session.id))
   const items = sessions
     .filter((session) => pickedIds.has(session.id))
@@ -406,13 +432,11 @@ export function buildPickedSessionGroups(
   )
 }
 
-// What each row matched, for the rows in `groups`. `text` is the input without
-// its scope prefix.
-export function paletteSearchHits(
-  groups: readonly PaletteGroup[],
-  text: string,
-): ReadonlyMap<string, readonly SearchHit[]> {
-  const terms = parseSearchTerms(text)
+// What each row matched.
+export function paletteSearchHits({
+  groups,
+  terms,
+}: PaletteResults): ReadonlyMap<string, readonly SearchHit[]> {
   if (terms.length === 0) return new Map()
   return new Map(
     groups.flatMap((group) =>

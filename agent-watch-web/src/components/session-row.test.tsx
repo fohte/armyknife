@@ -604,6 +604,7 @@ it('shows the hidden task a search matched and counts the others', () => {
         hits={[
           {
             term: {
+              raw: 'document',
               text: 'document',
               joined: 'document',
               number: null,
@@ -631,6 +632,7 @@ it('highlights a match across the owner and the repository name', () => {
         hits={[
           {
             term: {
+              raw: 'sample_service',
               text: 'sample service',
               joined: 'sampleservice',
               number: null,
@@ -660,7 +662,13 @@ it('highlights the matched digits of the task number', () => {
         density="compact"
         hits={[
           {
-            term: { text: '17', joined: '17', number: '17', tqNumber: false },
+            term: {
+              raw: '17',
+              text: '17',
+              joined: '17',
+              number: '17',
+              tqNumber: false,
+            },
             typos: false,
           },
         ]}
