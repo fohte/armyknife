@@ -245,6 +245,13 @@ it.each([
     added: 'C#',
   },
   {
+    name: 'does not read a word starting with a symbol as the word without it',
+    suggestions: ['network'],
+    query: '.net',
+    options: [],
+    added: '.net',
+  },
+  {
     name: 'suggests only labels that contain the symbol of a typed word',
     suggestions: ['ci', 'C#'],
     query: 'c#',
