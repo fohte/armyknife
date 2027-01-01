@@ -7,8 +7,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use chrono::Utc;
 mod supervisor;
 
+use super::super::process_stop::{Stop, recorded_process};
 use super::super::{bg_tasks, window_status};
 use super::auto::{
     AutoWorkerArgs, POST_EXIT_OUTPUT_GRACE, Stream, WorkerMessage, write_worker_message,
@@ -54,6 +56,7 @@ impl WorkerDependencies for ProductionDependencies {
 struct ProductionEffects<'a> {
     record: Option<WorkerRecord>,
     dependencies: &'a mut dyn WorkerDependencies,
+    command_recorded_at: chrono::DateTime<Utc>,
 }
 
 impl ProductionEffects<'_> {
@@ -76,6 +79,18 @@ impl WorkerEffects for ProductionEffects<'_> {
         register_task_with_sync(args, command_pid, |session_id| {
             self.dependencies.sync_window_status(session_id);
         })
+    }
+
+    fn stop_command(&mut self, command_pid: u32) {
+        let processes = recorded_process(command_pid, self.command_recorded_at)
+            .into_iter()
+            .collect::<Vec<_>>();
+        if !Stop::default().stop_detached(&processes) {
+            tracing::warn!(
+                event = "agent.bg_auto.log_limit_stop_incomplete",
+                command_pid,
+            );
+        }
     }
 
     fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) {
@@ -193,10 +208,12 @@ fn run_with(
         }
         Err(CommandStartError::Setup(error)) => return Err(error),
     };
+    let command_recorded_at = Utc::now();
 
     let mut effects = ProductionEffects {
         record,
         dependencies,
+        command_recorded_at,
     };
     supervisor::run(
         args,
