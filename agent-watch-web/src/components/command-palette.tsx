@@ -8,6 +8,7 @@ import {
   type PaletteItem,
   type PaletteScope,
   type PickedPaletteItem,
+  splitScopePrefix,
 } from '#command-palette-model'
 import {
   getCommandPaletteModifierLabel,
@@ -103,7 +104,12 @@ export function CommandPalette({
             recentSessionIds,
             openSessionId,
           )
-        : buildPickedSessionGroups(sessions, picked.item, query),
+        : buildPickedSessionGroups(
+            sessions,
+            picked.item,
+            query,
+            recentSessionIds,
+          ),
     [openSessionId, picked, query, recentSessionIds, scope, sessions],
   )
   const items = groups.flatMap((group) => group.items)
@@ -219,7 +225,7 @@ export function CommandPalette({
     menu.close()
     setPicked(null)
     setScope(nextScope)
-    setQuery((current) => current.trimStart().replace(/^[#@>]\s*/, ''))
+    setQuery((current) => splitScopePrefix(current).rest)
     setActiveIndex(0)
   }
 
@@ -338,10 +344,8 @@ export function CommandPalette({
               setQuery(nextQuery)
               setActiveIndex(0)
               if (picked !== null) return
-              const prefix = nextQuery.trimStart()[0]
-              if (prefix === '#') setScope('tasks')
-              if (prefix === '@') setScope('projects')
-              if (prefix === '>') setScope('commands')
+              const prefixScope = splitScopePrefix(nextQuery).scope
+              if (prefixScope !== undefined) setScope(prefixScope)
             }}
             onMouseDown={menu.close}
             placeholder={inputLabel}

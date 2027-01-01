@@ -1,8 +1,13 @@
 import { Result } from 'neverthrow'
 
+import {
+  parseSearchTerms,
+  type SearchDocument,
+  searchGroups,
+} from '#palette-search'
 import { closesWithoutAsking } from '#session-child-state'
 import { getSessionCloseState } from '#session-close-copy'
-import { searchableTaskNumber } from '#task-reference'
+import { getSessionTasks } from '#session-task-utils'
 import type { Session } from '#types'
 
 export type PaletteScope =
@@ -49,6 +54,8 @@ export type PaletteGroup = {
 
 const RECENT_SESSION_IDS_KEY = 'agentWatchRecentSessionIds'
 const RECENT_SESSION_LIMIT = 8
+// Keeps a keystroke from rendering every one of thousands of sessions.
+const SEARCH_RESULT_LIMIT = 50
 
 function safely<T>(action: () => T) {
   return Result.fromThrowable(action, (error: unknown) => error)()
@@ -91,32 +98,20 @@ export function recordRecentSessionId(storage: Storage | null, id: string) {
   }).isOk()
 }
 
-function resolveScope(query: string, selectedScope: PaletteScope) {
-  const prefix = query.trimStart()[0]
+// The input without a leading `#`, `@` or `>`, and the scope that prefix picks.
+export function splitScopePrefix(input: string) {
+  const trimmed = input.trimStart()
   const scopeByPrefix: Record<string, PaletteScope> = {
     '#': 'tasks',
     '@': 'projects',
     '>': 'commands',
   }
-  const prefixScope = prefix === undefined ? undefined : scopeByPrefix[prefix]
+  // NFKC folds the full-width `＃`, `＠` and `＞`.
+  const scope = scopeByPrefix[trimmed.charAt(0).normalize('NFKC')]
   return {
-    scope: prefixScope ?? selectedScope,
-    query:
-      prefixScope === undefined ? query.trim() : query.trim().slice(1).trim(),
+    scope,
+    rest: scope === undefined ? trimmed : trimmed.slice(1).trimStart(),
   }
-}
-
-function matches(query: string, ...values: Array<string | null | undefined>) {
-  const needle = query.toLocaleLowerCase()
-  return (
-    needle.length === 0 ||
-    values.some(
-      (value) =>
-        value !== null &&
-        value !== undefined &&
-        value.toLocaleLowerCase().includes(needle),
-    )
-  )
 }
 
 function taskItems(sessions: readonly Session[]): PaletteTaskItem[] {
@@ -219,45 +214,83 @@ function baseCommands(
   ]
 }
 
-function itemMatches(query: string, item: PaletteItem) {
+function describeItem(
+  item: PaletteItem,
+  recentSessionIds: readonly string[],
+): SearchDocument {
   switch (item.type) {
-    case 'session':
-      return matches(
-        query,
-        item.session.title,
-        item.session.kind,
-        item.session.workType,
-        item.session.workTypeNavLabel,
-        item.session.task?.title,
-        item.session.task === null
-          ? null
-          : searchableTaskNumber(query, item.session.task.number),
-        item.session.branch,
-        item.session.project,
-        item.session.repo,
-      )
+    case 'session': {
+      const { session } = item
+      const tasks = getSessionTasks(session)
+      const recentRank = recentSessionIds.indexOf(session.id)
+      return {
+        title: session.title,
+        fields: [
+          [8, session.title],
+          [6, session.workType],
+          [6, session.workTypeNavLabel],
+          ...tasks.map((task) => [4, task.title] as const),
+          [2, session.branch],
+          [2, session.repo],
+          [2, session.project],
+          [1, session.kind],
+        ],
+        numbers: tasks.map((task) => task.number),
+        ended: session.isEnded === true,
+        ...(recentRank < 0 ? {} : { recentRank }),
+      }
+    }
     case 'task':
-      return matches(
-        query,
-        item.task.title,
-        searchableTaskNumber(query, item.task.number),
-        ...item.sessions.map((session) => session.repo),
-        ...item.sessions.map((session) => session.project),
-      )
+      return {
+        title: item.task.title,
+        fields: [
+          [8, item.task.title],
+          ...item.sessions.flatMap((session) => [
+            [2, session.repo] as const,
+            [2, session.project] as const,
+          ]),
+        ],
+        numbers: [item.task.number],
+      }
     case 'project':
-      return matches(
-        query,
-        item.name,
-        ...item.sessions.map((session) => session.repo),
-      )
+      return {
+        title: item.name,
+        fields: [
+          [8, item.name],
+          ...item.sessions.map((session) => [2, session.repo] as const),
+        ],
+        numbers: [],
+      }
     case 'command':
-      // The description holds a session title, which a session search would hit.
-      return matches(
-        query,
-        item.label,
-        item.closeSessionId === undefined ? item.description : null,
-      )
+      return {
+        title: item.label,
+        fields: [
+          [8, item.label],
+          // The description holds a session title, which a session search would hit.
+          [4, item.closeSessionId === undefined ? item.description : null],
+        ],
+        numbers: [],
+      }
   }
+}
+
+function searchPaletteGroups(
+  groups: readonly PaletteGroup[],
+  input: string,
+  recentSessionIds: readonly string[],
+): PaletteGroup[] {
+  const terms = parseSearchTerms(input)
+  const results = searchGroups(
+    groups.map((group) => group.items),
+    terms,
+    (item) => describeItem(item, recentSessionIds),
+  )
+  return groups.flatMap(({ heading }, index) => {
+    const found = results[index] ?? []
+    const items =
+      terms.length === 0 ? [...found] : found.slice(0, SEARCH_RESULT_LIMIT)
+    return items.length === 0 ? [] : [{ heading, items }]
+  })
 }
 
 export function buildCommandPaletteGroups(
@@ -267,11 +300,10 @@ export function buildCommandPaletteGroups(
   recentSessionIds: readonly string[],
   openSessionId?: string,
 ): PaletteGroup[] {
-  const { scope, query } = resolveScope(input, selectedScope)
-  const tasks = taskItems(sessions)
-  const projects = projectItems(sessions)
+  const prefixed = splitScopePrefix(input)
+  const scope = prefixed.scope ?? selectedScope
 
-  if (query.length === 0 && scope === 'all') {
+  if (scope === 'all' && parseSearchTerms(prefixed.rest).length === 0) {
     const sessionItem = (session: Session): PaletteSessionItem => ({
       type: 'session',
       id: session.id,
@@ -307,37 +339,47 @@ export function buildCommandPaletteGroups(
     return groups.filter((group) => group.items.length > 0)
   }
 
-  const sessionItems = sessions
-    .filter((session) =>
-      itemMatches(query, { type: 'session', id: session.id, session }),
-    )
-    .map((session) => ({ type: 'session' as const, id: session.id, session }))
-  const commands = baseCommands(closeSessionCommands(sessions, openSessionId))
-  const candidates: Array<[PaletteScope, string, PaletteItem[]]> = [
-    ['sessions', 'SESSIONS', sessionItems],
-    ['tasks', 'TQ TASKS', tasks],
-    ['projects', 'PROJECTS', projects],
-    ['commands', 'COMMANDS', commands],
+  const candidates: Array<PaletteGroup & { scope: PaletteScope }> = [
+    {
+      scope: 'sessions',
+      heading: 'SESSIONS',
+      items: sessions.map((session) => ({
+        type: 'session',
+        id: session.id,
+        session,
+      })),
+    },
+    { scope: 'tasks', heading: 'TQ TASKS', items: taskItems(sessions) },
+    { scope: 'projects', heading: 'PROJECTS', items: projectItems(sessions) },
+    {
+      scope: 'commands',
+      heading: 'COMMANDS',
+      items: baseCommands(closeSessionCommands(sessions, openSessionId)),
+    },
   ]
-  return candidates.flatMap(([candidateScope, heading, items]) => {
-    if (scope !== 'all' && scope !== candidateScope) return []
-    const filtered = items.filter((item) => itemMatches(query, item))
-    return filtered.length === 0 ? [] : [{ heading, items: filtered }]
-  })
+  return searchPaletteGroups(
+    candidates.filter((group) => scope === 'all' || scope === group.scope),
+    prefixed.rest,
+    recentSessionIds,
+  )
 }
 
-// The list inside a picked task or project: `#`, `@` and `>` are plain text
+// The list inside a picked task or project: `#`, `@` and `>` do not pick a scope
 // here, unlike in `buildCommandPaletteGroups`. It holds the sessions the row had
 // when it was picked, so later ones are not added.
 export function buildPickedSessionGroups(
   sessions: readonly Session[],
   picked: PickedPaletteItem,
   input: string,
+  recentSessionIds: readonly string[],
 ): PaletteGroup[] {
   const pickedIds = new Set(picked.sessions.map((session) => session.id))
   const items = sessions
     .filter((session) => pickedIds.has(session.id))
     .map((session) => ({ type: 'session' as const, id: session.id, session }))
-    .filter((item) => itemMatches(input.trim(), item))
-  return items.length === 0 ? [] : [{ heading: 'SESSIONS', items }]
+  return searchPaletteGroups(
+    [{ heading: 'SESSIONS', items }],
+    input,
+    recentSessionIds,
+  )
 }

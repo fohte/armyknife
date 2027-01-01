@@ -1,0 +1,234 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  buildCommandPaletteGroups,
+  buildPickedSessionGroups,
+  type PaletteGroup,
+} from '#command-palette-model'
+import type { Session, SessionTask } from '#types'
+
+function session(
+  id: string,
+  title: string,
+  overrides: Partial<Session> = {},
+): Session {
+  return {
+    id,
+    category: 'in_progress',
+    isPaused: false,
+    kind: null,
+    title,
+    preview: null,
+    elapsedSeconds: 120,
+    unread: false,
+    task: null,
+    repo: 'example/pantry',
+    project: 'home',
+    parent: null,
+    ancestorSessionIds: [],
+    pullRequest: null,
+    ...overrides,
+  }
+}
+
+function task(id: string, number: number, title: string): SessionTask {
+  return { id, number, title, priority: 1 }
+}
+
+const kitchen = { repo: 'example/kitchen', project: 'kitchen' }
+const garden = { repo: 'example/garden', project: 'garden' }
+
+const sessions = [
+  session('ended-pm', 'kitchen PM', { ...kitchen, isEnded: true }),
+  session('kitchen-pm', 'kitchen PM', kitchen),
+  session('garden-pm', 'garden PM', garden),
+  session('timer', 'Calibrate the oven timer', {
+    ...kitchen,
+    branch: 'oven_timer-v2',
+    task: task('905', 905, 'オーブンの時間がずれる'),
+  }),
+  session('recipe', 'レシピの並べ替えを実装'),
+  session('inventory', 'Equipment inventory'),
+  session('seedlings', 'Water the seedlings'),
+]
+
+function ids(groups: readonly PaletteGroup[]) {
+  return Object.fromEntries(
+    groups.map((group) => [group.heading, group.items.map((item) => item.id)]),
+  )
+}
+
+function search(
+  query: string,
+  list: readonly Session[] = sessions,
+  recentSessionIds: readonly string[] = [],
+) {
+  return ids(buildCommandPaletteGroups(list, query, 'all', recentSessionIds))
+}
+
+const kitchenPm = { SESSIONS: ['kitchen-pm', 'ended-pm'] }
+const timer = { SESSIONS: ['timer'] }
+const timerAndTask = { SESSIONS: ['timer'], 'TQ TASKS': ['task:905'] }
+const recipe = { SESSIONS: ['recipe'] }
+
+it.each([
+  { query: 'pm kitchen', expected: kitchenPm },
+  { query: 'kitchen pm', expected: kitchenPm },
+  { query: 'ＰＭ　ＫＩＴＣＨＥＮ', expected: kitchenPm },
+  // The same score, so the title covered more by the query comes first.
+  {
+    query: 'pm',
+    expected: { SESSIONS: ['garden-pm', 'kitchen-pm', 'ended-pm'] },
+  },
+])(
+  'puts a live session before an ended one opened more recently: $query',
+  ({ query, expected }) => {
+    expect(search(query, sessions, ['ended-pm'])).toEqual(expected)
+  },
+)
+
+it.each([
+  { query: 'kitchen 905', expected: timerAndTask },
+  { query: 'timer oven', expected: timer },
+  { query: 'オーブン kitchen', expected: timerAndTask },
+  { query: 'ﾚｼﾋﾟ', expected: recipe },
+  { query: '並べ替え レシピ', expected: recipe },
+  { query: 'おーぶん', expected: timerAndTask },
+  { query: 'おーぶn', expected: timerAndTask },
+  { query: 'オーブn', expected: timerAndTask },
+  { query: 'oven-timer', expected: timer },
+  { query: 'oventimer', expected: timer },
+  { query: 'OVEN/timer.v2', expected: timer },
+  { query: 'oventimerv2', expected: timer },
+  { query: 'seedlngs', expected: { SESSIONS: ['seedlings'] } },
+  { query: 'kichen pm', expected: kitchenPm },
+  {
+    query: 'ktichen',
+    expected: {
+      SESSIONS: ['kitchen-pm', 'ended-pm', 'timer'],
+      'TQ TASKS': ['task:905'],
+      PROJECTS: ['project:kitchen'],
+    },
+  },
+  { query: 'pm oven', expected: {} },
+  { query: 'garden kitchen', expected: {} },
+])('finds by every word typed as $query', ({ query, expected }) => {
+  expect(search(query)).toEqual(expected)
+})
+
+it.each([
+  { query: '905', expected: timerAndTask },
+  { query: 'tq-905', expected: timerAndTask },
+  { query: 'tq 905', expected: timerAndTask },
+  { query: 'ｔｑ－９０５', expected: timerAndTask },
+  { query: 'tqー905', expected: timerAndTask },
+  { query: '#905', expected: { 'TQ TASKS': ['task:905'] } },
+  { query: '＃905', expected: { 'TQ TASKS': ['task:905'] } },
+  { query: '＠kitchen', expected: { PROJECTS: ['project:kitchen'] } },
+  {
+    query: '＞close done',
+    expected: { COMMANDS: ['close-done'] },
+  },
+])('finds a number or a scope typed as $query', ({ query, expected }) => {
+  expect(search(query)).toEqual(expected)
+})
+
+it('treats a query of separators only as an empty one', () => {
+  expect(search(' - _ ')).toEqual(search(''))
+})
+
+it('ranks a whole number above the start of one', () => {
+  const list = [
+    session('longer', 'Prune roses', { task: task('a', 9051, 'Roses') }),
+    session('whole', 'Rake leaves', { task: task('b', 905, 'Leaves') }),
+  ]
+
+  expect(search('905', list)).toEqual({
+    SESSIONS: ['whole', 'longer'],
+    'TQ TASKS': ['task:b', 'task:a'],
+  })
+})
+
+it('finds a session by a linked task other than its primary one', () => {
+  const primary = task('a', 11, 'Sharpen knives')
+  const list = [
+    session('linked', 'Tidy up', {
+      task: primary,
+      tasks: [primary, task('b', 22, 'Descale kettle')],
+    }),
+  ]
+
+  const found = ['descale', 'tq-22'].map((query) => search(query, list))
+
+  expect(found).toEqual([{ SESSIONS: ['linked'] }, { SESSIONS: ['linked'] }])
+})
+
+it('ranks by the field and the strength of the match', () => {
+  const list = [
+    session('inside', 'Repaint'),
+    session('branch', 'Tidy up', { branch: 'paint' }),
+    session('start', 'Painting'),
+    session('whole', 'Paint the fence'),
+  ]
+
+  expect(search('paint', list)).toEqual({
+    SESSIONS: ['whole', 'start', 'inside', 'branch'],
+  })
+})
+
+it('orders ties by how recently they were opened', () => {
+  const list = [
+    session('first', 'Mop floor'),
+    session('second', 'Mop floor'),
+    session('third', 'Mop floor'),
+  ]
+
+  expect(search('mop', list, ['third', 'second'])).toEqual({
+    SESSIONS: ['third', 'second', 'first'],
+  })
+})
+
+it('forgives a typo only when nothing matches exactly', () => {
+  const list = [
+    session('times', 'Print the times sheet'),
+    session('timer', 'Reset the timer'),
+  ]
+
+  expect(search('timer', list)).toEqual({ SESSIONS: ['timer'] })
+})
+
+describe('the number of rows in a group', () => {
+  const many = Array.from({ length: 60 }, (_, index) =>
+    session(`mop-${String(index)}`, 'Mop floor'),
+  )
+
+  it.each([
+    { query: 'mop', expected: 50 },
+    { query: '', expected: 60 },
+  ])('is $expected for the query "$query"', ({ query, expected }) => {
+    expect(
+      buildCommandPaletteGroups(many, query, 'sessions', []).map(
+        (group) => group.items.length,
+      ),
+    ).toEqual([expected])
+  })
+})
+
+it.each([
+  { query: 'pm kitchen', expected: kitchenPm },
+  { query: '', expected: { SESSIONS: ['ended-pm', 'kitchen-pm', 'timer'] } },
+])(
+  'searches the sessions of a picked project by the same rules: "$query"',
+  ({ query, expected }) => {
+    const picked = {
+      type: 'project' as const,
+      id: 'project:kitchen',
+      name: 'kitchen',
+      sessions: sessions.filter((item) => item.project === 'kitchen'),
+    }
+
+    expect(
+      ids(buildPickedSessionGroups(sessions, picked, query, ['ended-pm'])),
+    ).toEqual(expected)
+  },
+)
