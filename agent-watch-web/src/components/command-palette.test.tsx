@@ -1793,6 +1793,7 @@ it('runs the selected action with the modifier and Enter when no action has that
         id: 'close-done',
         label: 'Close all done',
         description: 'Close every done session',
+        runsAtOnce: true,
       },
     ],
   ])
