@@ -28,7 +28,7 @@ a agent bg auto -- 'make example-check && make example-report'
 
 Quote the complete shell command as one argument so operators such as `&&` stay inside the command. A command that finishes quickly returns its output and exit code directly. After handoff, output is written to one combined log and the session receives a completion message with the log path.
 
-The combined log is limited to 1 GiB. When its cumulative stdout and stderr reach that limit, the worker stops the handed-off command and its descendants, then includes the reason in the completion message's log warning. Output before handoff counts toward the limit; a command that reaches it before handoff is stopped only after handoff succeeds.
+The combined log is limited to 1 GiB. When cumulative stdout and stderr reach that limit, the worker truncates the log and includes that reason in any completion warning. It also stops the handed-off command and its descendants; output before handoff counts toward the limit, but the command is stopped only after handoff succeeds.
 
 Interactive terminal commands and commands run outside a tracked, active session stay in the foreground. If the wrapper recognizes a command that is already running from its log path, it skips the duplicate invocation and asks the agent to wait for `<background-task-complete>`. Do not poll or reread the log before that message; the completion message points to the log when it is ready to read.
 

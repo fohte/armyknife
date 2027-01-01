@@ -100,6 +100,7 @@ fn run_with_settings(
     let mut handed_off = false;
     let mut finish_requested = false;
     let mut logged_bytes = 0_u64;
+    let mut log_limit_reached = false;
     let mut log_limit_stop_started = false;
     let mut exited_at: Option<Instant> = None;
     let mut log_incomplete = Vec::new();
@@ -266,7 +267,13 @@ fn run_with_settings(
             }
         }
 
-        if handed_off && logged_bytes >= settings.log_limit && !log_limit_stop_started {
+        if logged_bytes >= settings.log_limit && !log_limit_reached {
+            log_limit_reached = true;
+            let limit = display_log_limit(settings.log_limit);
+            log_incomplete.push(format!("combined log was truncated at its {limit} limit"));
+        }
+
+        if handed_off && log_limit_reached && !log_limit_stop_started {
             log_limit_stop_started = true;
             let limit = display_log_limit(settings.log_limit);
             let warning = if effects.stop_command(args, command_pid) {
@@ -888,6 +895,7 @@ mod tests {
                         "fixture-session".to_owned(),
                         143,
                         vec![
+                            "combined log was truncated at its 5-byte limit".to_owned(),
                             "command was stopped because its log reached the 5-byte limit"
                                 .to_owned()
                         ],
@@ -895,6 +903,68 @@ mod tests {
                     ..RecordingEffects::default()
                 },
                 expected_log,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn reports_log_truncation_when_a_command_finishes_before_handoff(
+        mut worker_args: AutoWorkerArgs,
+        mut recording_effects: RecordingEffects,
+    ) {
+        worker_args.tool_use_id = Some("tool-call".to_owned());
+        let log = tempfile::NamedTempFile::new().expect("temporary log file is available");
+        let protocol = run_supervise_with_limit(
+            &worker_args,
+            [
+                Event::Chunk {
+                    stream: Stream::Stdout,
+                    bytes: b"123456".to_vec(),
+                },
+                Event::Control(Ok(1)),
+                Event::Control(Ok(2)),
+                exit_event(0, Duration::from_secs(1)),
+                Event::Eof,
+                Event::Eof,
+            ],
+            Some((0, Duration::from_secs(1))),
+            Some(log.reopen().expect("log file can be reopened")),
+            POST_EXIT_OUTPUT_GRACE,
+            5,
+            &mut recording_effects,
+        );
+
+        assert_eq!(
+            (
+                protocol,
+                recording_effects,
+                fs::read(log.path()).expect("combined log is readable"),
+            ),
+            (
+                encoded_messages(&[
+                    WorkerMessage::Started,
+                    WorkerMessage::Chunk {
+                        stream: Stream::Stdout,
+                        bytes: b"123456".to_vec(),
+                    },
+                    WorkerMessage::HandoffRejected(
+                        "command finished before the handoff deadline".to_owned(),
+                    ),
+                    WorkerMessage::ForegroundResult {
+                        code: 0,
+                        output_incomplete: false,
+                    },
+                ]),
+                RecordingEffects {
+                    completed_tasks: vec![(
+                        "fixture-session".to_owned(),
+                        0,
+                        vec!["combined log was truncated at its 5-byte limit".to_owned()],
+                    )],
+                    receipt_waits: vec![("fixture-session".to_owned(), "tool-call".to_owned())],
+                    ..RecordingEffects::default()
+                },
+                b"12345".to_vec(),
             ),
         );
     }
