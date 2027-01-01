@@ -335,7 +335,7 @@ fn write_log_chunk(
 }
 
 fn display_log_limit(log_limit: u64) -> String {
-    if log_limit % GIBIBYTE == 0 {
+    if log_limit.is_multiple_of(GIBIBYTE) {
         format!("{} GiB", log_limit / GIBIBYTE)
     } else {
         format!("{log_limit}-byte")
