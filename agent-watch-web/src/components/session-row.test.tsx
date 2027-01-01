@@ -644,3 +644,22 @@ it('highlights a match across the owner and the repository name', () => {
     ),
   ).toEqual(['sample', '/', 'service'])
 })
+
+it('highlights the matched digits of the task number', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionRow
+        session={session}
+        density="compact"
+        hits={[
+          { term: { text: '17', joined: '17', number: '17' }, typos: false },
+        ]}
+      />,
+    )
+  })
+
+  expect(
+    Array.from(container.querySelectorAll('mark'), (mark) => mark.textContent),
+  ).toEqual(['17'])
+})

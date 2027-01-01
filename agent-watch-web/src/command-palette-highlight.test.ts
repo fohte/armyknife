@@ -122,13 +122,17 @@ it('does not highlight a typo when the word is written elsewhere', () => {
   ).toEqual([{ title, branch: '[timer]' }])
 })
 
-const hidden = { role: null, state: null, project: null }
+const knives = task('knives', 11, 'Sharpen knives')
+const kettle = task('kettle', 22, 'Descale kettle')
+const filter = task('filter', 33, 'Descale the kettle filter')
+
+const hidden = { task: null, role: null, state: null, project: null }
 
 it.each<{
   name: string
   query: string
   overrides: Partial<Session>
-  expected: Record<keyof typeof hidden, string | null>
+  expected: ReturnType<typeof matchSessionRow>
 }>([
   {
     name: 'the role',
@@ -159,17 +163,40 @@ it.each<{
     },
     expected: hidden,
   },
+  {
+    name: 'nothing when the repository and the branch have the words',
+    query: 'billing research',
+    overrides: {
+      repo: 'example/billing',
+      branch: 'research',
+      workType: 'research',
+      project: 'Billing week',
+    },
+    expected: hidden,
+  },
+  {
+    name: 'nothing when the shown task has the word',
+    query: 'kettle',
+    overrides: { task: kettle, project: 'kettle week' },
+    expected: { ...hidden, task: kettle },
+  },
+  {
+    name: 'nothing that the swapped task explains',
+    query: 'filter kettle',
+    overrides: {
+      task: knives,
+      tasks: [knives, filter],
+      project: 'kettle week',
+    },
+    expected: { ...hidden, task: filter },
+  },
 ])('spells out $name', ({ query, overrides, expected }) => {
   expect(
     sessionRow(query, overrides).map(({ target, hits }) =>
       matchSessionRow(target, hits),
     ),
-  ).toEqual([{ ...expected, task: null }])
+  ).toEqual([expected])
 })
-
-const knives = task('knives', 11, 'Sharpen knives')
-const kettle = task('kettle', 22, 'Descale kettle')
-const filter = task('filter', 33, 'Descale the kettle filter')
 
 it.each([
   { name: 'the first of a tie', query: 'descale', expected: kettle },
@@ -215,8 +242,8 @@ describe('rows other than sessions', () => {
   const alerts = task('alerts', 2048, 'Raise alerts')
   const list = [session({ task: alerts, project: 'kitchen' })]
 
-  function rows(query: string, openId?: string) {
-    return search(query, list, openId).flatMap(({ item, hits }) => {
+  function rows(query: string, sessions = list, openId?: string) {
+    return search(query, sessions, openId).flatMap(({ item, hits }) => {
       if (item.type === 'session') return []
       const { title, subtitle } = itemMarkedText(item, hits)
       return [[item.type, brackets(title), brackets(subtitle)]]
@@ -237,9 +264,22 @@ describe('rows other than sessions', () => {
       ],
     },
     {
-      name: 'nothing more for a project of a task',
+      name: 'the project that only a task row matched',
       query: '#raise kitchen',
-      expected: [['task', 'tq-2048 [Raise] alerts', 'P1 · 1 session']],
+      expected: [
+        ['task', 'tq-2048 [Raise] alerts', 'P1 · 1 session · [kitchen]'],
+      ],
+    },
+    {
+      name: 'the project after the repository of a task',
+      query: '#raise kitchen pantry',
+      expected: [
+        [
+          'task',
+          'tq-2048 [Raise] alerts',
+          'P1 · 1 session · example/[pantry] · [kitchen]',
+        ],
+      ],
     },
     {
       name: 'the repository of a project',
@@ -252,12 +292,24 @@ describe('rows other than sessions', () => {
     expect(rows(query)).toEqual(expected)
   })
 
+  it('name no repository or project for a word of the task title', () => {
+    const sessions = [
+      session({ task: alerts, repo: 'example/alerts', project: 'alerts' }),
+    ]
+
+    expect(rows('#alerts', sessions)).toEqual([
+      ['task', 'tq-2048 Raise [alerts]', 'P1 · 1 session'],
+    ])
+  })
+
   it('leave the session title of the close command as it is', () => {
-    expect(rows('>close this', 'sample')).toEqual([
+    const sessions = [session({ title: 'Tidy this' })]
+
+    expect(rows('>close this', sessions, 'sample')).toEqual([
       [
         'command',
         '[Close] [this] session',
-        'Tidy up · Working · Asks before closing',
+        'Tidy this · Working · Asks before closing',
       ],
     ])
   })

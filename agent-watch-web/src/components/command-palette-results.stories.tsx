@@ -225,3 +225,36 @@ export const TaskNumberPhone: Story = {
   name: 'A phone task number highlights the matched digits',
   globals: phone,
 }
+
+export const TaskProject: Story = {
+  name: 'A task row names the project that matched',
+  args: searchArgs('#boat billing'),
+}
+
+export const TaskProjectPhone: Story = {
+  ...TaskProject,
+  name: 'A phone task row names the project that matched',
+  globals: phone,
+}
+
+export const TaskRepositoryAndProject: Story = {
+  name: 'A task row names the matched project after the repository',
+  args: searchArgs('#boat orchard billing'),
+}
+
+export const TaskRepositoryAndProjectPhone: Story = {
+  ...TaskRepositoryAndProject,
+  name: 'A phone task row names the project after the repository',
+  globals: phone,
+}
+
+export const SessionNumber: Story = {
+  name: 'A session row highlights the matched digits of its task number',
+  args: searchArgs('tq-20'),
+}
+
+export const SessionNumberPhone: Story = {
+  ...SessionNumber,
+  name: 'A phone session row highlights the matched task number digits',
+  globals: phone,
+}
