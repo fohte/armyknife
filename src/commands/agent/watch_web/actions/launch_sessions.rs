@@ -982,6 +982,12 @@ mod tests {
                 args.vibe,
                 host.grants_at_launch.lock().unwrap().clone(),
                 grant_is_pending(sessions.path(), &launch_id),
+                // Vibe mode alone must not queue a prompt; only attachments do.
+                store::watch_web_queued_prompts_from(
+                    sessions.path(),
+                    &store::watch_web_launch_session_id(&launch_id),
+                )
+                .unwrap(),
             ),
             (
                 if fail {
@@ -994,6 +1000,7 @@ mod tests {
                 vec![vibe],
                 // The fake launch consumes nothing, so only a failed launch removes the grant.
                 vibe && !fail,
+                vec![],
             ),
         );
     }
