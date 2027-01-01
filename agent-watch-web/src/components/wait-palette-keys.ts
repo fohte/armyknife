@@ -1,6 +1,5 @@
 import type { KeyboardEvent } from 'react'
 
-import { isImeKey } from '#components/compose-keys'
 import {
   WAIT_PALETTE_SCOPES,
   type WaitPaletteScope,
@@ -27,7 +26,6 @@ export function handleTaskListKeyDown(
     onLink: (task: OpenTqTask) => void
   },
 ) {
-  if (isImeKey(event)) return
   if (event.key === 'Escape') {
     event.preventDefault()
     onBack()
@@ -88,7 +86,6 @@ export function handleWaitPaletteKeyDown(
     onWait: (() => void) | undefined
   },
 ) {
-  if (isImeKey(event)) return
   if (event.key === 'Escape') {
     event.preventDefault()
     if (!isSubmitting) onCancel?.()
