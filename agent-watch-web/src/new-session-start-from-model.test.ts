@@ -64,34 +64,45 @@ it.each([{ query: '12' }, { query: '#12' }])(
   'ranks the pull request numbered exactly $query first',
   ({ query }) => {
     const pullRequests = [
-      { ...pullRequest, number: 120 },
-      { ...pullRequest, number: 12 },
+      { ...pullRequest, number: 40, title: 'Revert #12', branch: 'fix/a' },
+      {
+        ...pullRequest,
+        number: 41,
+        title: 'Upgrade to Node 12',
+        branch: 'fix/b',
+      },
+      { ...pullRequest, number: 12, title: 'Tune the kettle', branch: 'fix/c' },
+      { ...pullRequest, number: 120, title: 'Kettle lid', branch: 'fix/d' },
     ]
     expect(search(query, pullRequests, [])).toEqual({
-      pullRequests: [12, 120],
+      pullRequests: [12, 40, 41, 120],
       branches: [],
     })
   },
 )
 
-it('ranks a title match above a branch match', () => {
+it('weighs the branch of a pull request below its title', () => {
   const pullRequests = [
-    { ...pullRequest, number: 1, title: 'Tune', branch: 'fix/kettle' },
-    { ...pullRequest, number: 2, title: 'Kettle', branch: 'fix/tune' },
+    { ...pullRequest, number: 1, title: 'Lid', branch: 'fix/tune-kettle' },
+    { ...pullRequest, number: 2, title: 'Tune the kettle', branch: 'fix/a' },
   ]
-  expect(search('kettle', pullRequests, [])).toEqual({
+  expect(search('kettle tune', pullRequests, [])).toEqual({
     pullRequests: [2, 1],
     branches: [],
   })
 })
 
 it('keeps the received order of equally good matches', () => {
+  const pullRequests = [
+    { ...pullRequest, number: 1, title: 'Kettle whistle pitch' },
+    { ...pullRequest, number: 2, title: 'Kettle lid' },
+  ]
   const branches = [
     { ...branch, name: 'kettle-whistle-pitch' },
     { ...branch, name: 'kettle-lid' },
   ]
-  expect(search('kettle', [], branches)).toEqual({
-    pullRequests: [],
+  expect(search('kettle', pullRequests, branches)).toEqual({
+    pullRequests: [1, 2],
     branches: ['kettle-whistle-pitch', 'kettle-lid'],
   })
 })
@@ -100,20 +111,20 @@ it.each([
   {
     name: 'forgives a typo when nothing matches exactly',
     branches: ['fix/kettle'],
-    expected: ['fix/kettle'],
+    expected: { pullRequests: [23], branches: ['fix/kettle'] },
   },
   {
-    name: 'ignores typos when something matches exactly',
-    branches: ['fix/kettle', 'fix/ketle'],
-    expected: ['fix/ketle'],
+    name: 'ignores typos in both groups when a branch matches exactly',
+    branches: ['fix/ketle'],
+    expected: { pullRequests: [], branches: ['fix/ketle'] },
   },
 ])('$name', ({ branches, expected }) => {
   const found = search(
     'ketle',
-    [],
+    [{ ...pullRequest, title: 'Polish the kettle' }],
     branches.map((name) => ({ ...branch, name })),
   )
-  expect(found).toEqual({ pullRequests: [], branches: expected })
+  expect(found).toEqual(expected)
 })
 
 it.each([
