@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1327](https://github.com/fohte/armyknife/compare/v0.1.1326...v0.1.1327) (2027-01-01)
+
+
+### Bug Fixes
+
+* **agent:** avoid full transcript scans ([#3435](https://github.com/fohte/armyknife/issues/3435)) ([1022cfa](https://github.com/fohte/armyknife/commit/1022cfa164da0dc7f92030e242dbdbdb13d3bd08))
+
 ## [0.1.1326](https://github.com/fohte/armyknife/compare/v0.1.1325...v0.1.1326) (2026-12-31)
 
 
