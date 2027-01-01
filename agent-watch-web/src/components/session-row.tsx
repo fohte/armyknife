@@ -67,6 +67,8 @@ type SessionRowProps = {
   showEmptyTask?: boolean
   showEmptyRepo?: boolean
   metaSuffix?: string
+  // Chosen in a list that takes several, such as what to wait for.
+  picked?: boolean
   // Set on a search result: what the search matched in this session.
   hits?: readonly SearchHit[]
 }
@@ -133,6 +135,7 @@ export const SessionRow = memo(function SessionRow({
   showEmptyTask = true,
   showEmptyRepo = true,
   metaSuffix,
+  picked = false,
   hits = NO_HITS,
 }: SessionRowProps) {
   const roleName = session.workType?.trim() ?? ''
@@ -205,7 +208,8 @@ export const SessionRow = memo(function SessionRow({
     showRole ||
     session.engine !== undefined ||
     showTask ||
-    (metaSuffix !== undefined && metaSuffix.length > 0)
+    (metaSuffix !== undefined && metaSuffix.length > 0) ||
+    picked
 
   return (
     <div
@@ -331,6 +335,11 @@ export const SessionRow = memo(function SessionRow({
             ) : null}
             {metaSuffix !== undefined && metaSuffix.length > 0 ? (
               <span className="session-row-meta-suffix">· {metaSuffix}</span>
+            ) : null}
+            {picked ? (
+              <span className="session-row-picked" aria-hidden="true">
+                ✓
+              </span>
             ) : null}
           </span>
         ) : null}

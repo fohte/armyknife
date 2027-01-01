@@ -292,11 +292,11 @@
 .wait-palette-row {
   display: grid;
   width: 100%;
-  min-height: 52px;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
+  min-height: 44px;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  padding: 6px 16px;
+  gap: 6px;
+  padding: 5px 16px;
   border: 0;
   background: transparent;
   color: var(--aw-text-body);
@@ -306,17 +306,16 @@
 }
 
 .wait-palette-row[data-active='true']:not([data-selected='true']) {
-  background: var(--aw-bg-pressed);
+  background: var(--aw-bg-selected);
 }
 
 .wait-palette-row[data-selected='true'] {
-  background: transparent;
+  background: #202024;
 }
 
 .wait-palette-row[aria-disabled='true'] {
-  color: var(--aw-text-muted);
   cursor: not-allowed;
-  opacity: 0.62;
+  opacity: 0.55;
 }
 
 .wait-palette-row-icon,
@@ -324,73 +323,59 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--aw-text-secondary);
+  color: var(--aw-text-muted);
 }
 
-.wait-palette-row-icon svg,
-.wait-palette-row-check svg {
-  width: 15px;
-  height: 15px;
+.wait-palette-row-icon svg {
+  width: 14px;
+  height: 14px;
 }
 
 .wait-palette-row-icon .wait-palette-task-mark {
-  font-size: 16px;
+  color: var(--aw-text-muted);
 }
 
 .wait-palette-row-copy {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 2px;
 }
 
 .wait-palette-row-title {
   display: flex;
   min-width: 0;
   align-items: baseline;
-  gap: 7px;
+  gap: 4px;
 }
 
 .wait-palette-row-title code {
   flex: 0 0 auto;
   color: var(--aw-text-primary);
   font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 0.92em;
 }
 
 .wait-palette-row-title strong {
   overflow: hidden;
   color: var(--aw-text-primary);
-  font-size: 12px;
-  font-weight: 450;
+  font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .wait-palette-row-detail {
   overflow: hidden;
-  color: var(--aw-text-secondary);
-  font-size: 10.5px;
+  color: var(--aw-text-muted);
+  font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.wait-palette-row-disabled {
-  color: var(--aw-text-muted);
-  font-size: 10px;
-}
-
 .wait-palette-row-check {
+  padding-left: 2px;
   color: var(--aw-text-primary);
-}
-
-.wait-palette .wait-palette-row-space {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--aw-text-muted);
   font-size: 11.5px;
+  font-weight: 700;
 }
 
 .wait-palette-no-task {

@@ -102,9 +102,6 @@ function sessionWaitCandidate(session: Session): WaitCandidate {
     detail: session.repo,
     status: session.category.replaceAll('_', ' '),
     disabled: task === null,
-    ...(task === null
-      ? {}
-      : { waitsForTask: `waits for tq-${String(task.number)}` }),
     sessionDetails: { ...session, preview: null },
   }
 }

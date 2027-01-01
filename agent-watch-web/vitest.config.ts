@@ -87,6 +87,7 @@ const appTestFiles = [
   'src/components/command-palette.test.tsx',
   'src/components/command-palette-long-press.test.tsx',
   'src/components/wait-palette.test.tsx',
+  'src/components/palette-rows.browser.test.tsx',
   'src/command-palette-controller.browser.test.tsx',
   'src/session-history.browser.test.tsx',
   'src/components/confirm-dialog.browser.test.tsx',

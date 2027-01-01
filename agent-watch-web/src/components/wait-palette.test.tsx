@@ -35,7 +35,6 @@ const session: WaitCandidate = {
   reference: 'task-imaginary-plan',
   kind: 'session',
   title: 'Review an imaginary plan',
-  waitsForTask: 'waits for tq-713',
   sessionDetails: {
     title: 'Review an imaginary plan',
     category: 'in_progress',
@@ -1106,12 +1105,13 @@ it.each([
     expected: [],
   },
   { name: 'no row on iPhone', props: { isMobile: true }, expected: [] },
-])('shows Space on $name', ({ props, expected }) => {
+])('highlights $name for Space', ({ props, expected }) => {
   renderPalette(props)
 
   const snapshot = () =>
-    Array.from(container.querySelectorAll('.wait-palette-row-space'), (hint) =>
-      hint.closest('[role="option"]')?.getAttribute('aria-label'),
+    Array.from(
+      container.querySelectorAll('[role="option"][data-active="true"]'),
+      (row) => row.getAttribute('aria-label'),
     )
   expect(snapshot()).toEqual(expected)
 })
@@ -1195,11 +1195,9 @@ it.each([
       row.click()
     })
 
-    const snapshot = () => ({
-      active: container.querySelectorAll('[data-active="true"]').length,
-      hints: container.querySelectorAll('.wait-palette-row-space').length,
-    })
-    expect(snapshot()).toEqual({ active: 0, hints: 0 })
+    const activeCount = () =>
+      container.querySelectorAll('[data-active="true"]').length
+    expect(activeCount()).toBe(0)
   },
 )
 

@@ -35,7 +35,6 @@ const relatedSession: WaitCandidate = {
   id: 'session-imaginary-review',
   kind: 'session',
   title: 'Review the imaginary system',
-  waitsForTask: 'waits for tq-73',
   sessionDetails: {
     title: 'Review the imaginary system',
     category: 'in_progress',
@@ -52,6 +51,7 @@ const relatedSession: WaitCandidate = {
     branch: null,
     engine: 'claude',
     workType: 'development',
+    workTypeDisplay: { icon: 'code', color: '#34d399' },
   },
 }
 
@@ -107,6 +107,10 @@ const recent: WaitCandidate[] = [
 
 const meta = {
   component: WaitPalette,
+  parameters: {
+    // The chip row scrolls sideways.
+    overflowCheck: { ignoreSelectors: ['.wait-palette-selected'] },
+  },
   args: {
     sessionTitle: 'Prepare an imaginary announcement',
     sessionCategory: 'in_progress',
@@ -246,6 +250,43 @@ export const IPhoneShowsSelectedChips: Story = {
     isMobile: true,
     selectedCandidates: [relatedPullRequest, relatedTask],
   },
+  decorators: IPhoneShowsTheWaitPicker.decorators ?? [],
+  parameters: IPhoneShowsTheWaitPicker.parameters ?? {},
+}
+
+const tasklessSession: WaitCandidate = {
+  id: 'session-imaginary-sketch',
+  kind: 'session',
+  title: 'Sketch a fictional lighthouse',
+  disabled: true,
+  sessionDetails: {
+    title: 'Sketch a fictional lighthouse',
+    category: 'needs_action',
+    kind: 'Plan',
+    elapsedSeconds: 7200,
+    preview: null,
+    task: null,
+    repo: 'paper-boat',
+    branch: 'lighthouse-sketch',
+    engine: 'codex',
+    workType: 'research',
+    workTypeDisplay: { icon: 'search', color: '#a78bfa' },
+  },
+}
+
+const mixedRows = {
+  relatedCandidates: [...related, tasklessSession],
+  selectedCandidates: [relatedSession],
+}
+
+export const DesktopMixesSelectedAndTasklessSessions: Story = {
+  name: 'The desktop palette aligns a picked session and a session without a task with the other rows',
+  args: mixedRows,
+}
+
+export const IPhoneMixesSelectedAndTasklessSessions: Story = {
+  name: 'The iPhone picker aligns a picked session and a session without a task with the other rows',
+  args: { ...mixedRows, isMobile: true },
   decorators: IPhoneShowsTheWaitPicker.decorators ?? [],
   parameters: IPhoneShowsTheWaitPicker.parameters ?? {},
 }

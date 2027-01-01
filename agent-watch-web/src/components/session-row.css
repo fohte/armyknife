@@ -282,3 +282,24 @@
 .session-row-content.is-mobile .session-meta-line {
   font-size: 12.5px;
 }
+
+.session-row-content .session-row-picked {
+  flex: none;
+  margin-left: auto;
+  color: var(--aw-text-primary);
+  font-weight: 700;
+}
+
+/* In a palette list, titles start at the same position as the other kinds of
+   rows. */
+:is(.command-palette-item, .wait-palette-row)
+  .session-row-content.density-compact {
+  padding: 6px 16px 7px;
+  gap: 8px;
+}
+
+:is(.command-palette-item, .wait-palette-row)
+  .session-row-content.density-compact
+  .session-repo-line {
+  padding-left: 0;
+}
