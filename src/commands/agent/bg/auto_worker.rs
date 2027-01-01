@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 mod supervisor;
 
-use super::super::process_stop::{Stop, recorded_process};
+use super::super::process_stop::{Process, Stop, recorded_process};
 use super::super::{bg_tasks, window_status};
 use super::auto::{
     AutoWorkerArgs, POST_EXIT_OUTPUT_GRACE, Stream, WorkerMessage, write_worker_message,
@@ -81,16 +81,19 @@ impl WorkerEffects for ProductionEffects<'_> {
         })
     }
 
-    fn stop_command(&mut self, command_pid: u32) {
-        let processes = recorded_process(command_pid, self.command_recorded_at)
-            .into_iter()
-            .collect::<Vec<_>>();
-        if !Stop::default().stop_detached(&processes) {
+    fn stop_command(&mut self, args: &AutoWorkerArgs, command_pid: u32) -> bool {
+        let stopped = stop_recorded_command(command_pid, self.command_recorded_at, |processes| {
+            Stop::default().stop_detached(processes)
+        });
+        if !stopped {
             tracing::warn!(
                 event = "agent.bg_auto.log_limit_stop_incomplete",
+                session = %args.session,
+                task = %args.task_id,
                 command_pid,
             );
         }
+        stopped
     }
 
     fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) {
@@ -124,6 +127,17 @@ impl WorkerEffects for ProductionEffects<'_> {
             );
         }
     }
+}
+
+fn stop_recorded_command(
+    command_pid: u32,
+    recorded_at: chrono::DateTime<Utc>,
+    stop_detached: impl FnOnce(&[Process]) -> bool,
+) -> bool {
+    let Some(process) = recorded_process(command_pid, recorded_at) else {
+        return false;
+    };
+    stop_detached(&[process])
 }
 
 pub fn run(args: &AutoWorkerArgs) -> Result<()> {
@@ -442,6 +456,17 @@ mod tests {
 
     use super::*;
     use crate::shared::sanitize::strip_angle_brackets;
+
+    #[test]
+    fn passes_the_recorded_command_to_the_stop_handler() {
+        let mut stop_called = false;
+        let stopped = stop_recorded_command(std::process::id(), Utc::now(), |processes| {
+            stop_called = true;
+            processes.len() == 1
+        });
+
+        assert_eq!((stopped, stop_called), (true, true));
+    }
 
     #[test]
     fn completion_message_includes_combined_log_tail() {
