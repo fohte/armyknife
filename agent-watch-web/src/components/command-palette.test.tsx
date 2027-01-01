@@ -1892,19 +1892,25 @@ it('scrolls to the top for typed words and the first row, not for a live update'
     list.scrollTop = 200
   }
 
-  scrollAway()
-  renderPalette({ sessions: [...sessions] })
-  const afterUpdate = list.scrollTop
+  const scrollPositions = async () => {
+    scrollAway()
+    renderPalette({ sessions: [...sessions] })
+    const afterUpdate = list.scrollTop
 
-  await typeQuery(' settings')
-  const afterTyping = list.scrollTop
+    await typeQuery(' settings')
+    const afterTyping = list.scrollTop
 
-  await pressKeys('{ArrowDown}')
-  scrollAway()
-  await pressKeys('{ArrowUp}')
-  const afterGoingBack = list.scrollTop
+    await pressKeys('{ArrowDown}')
+    scrollAway()
+    await pressKeys('{ArrowUp}')
+    const afterGoingBack = list.scrollTop
 
-  expect(afterUpdate).toBe(200)
-  expect(afterTyping).toBe(0)
-  expect(afterGoingBack).toBe(0)
+    return { afterUpdate, afterTyping, afterGoingBack }
+  }
+
+  expect(await scrollPositions()).toEqual({
+    afterUpdate: 200,
+    afterTyping: 0,
+    afterGoingBack: 0,
+  })
 })
