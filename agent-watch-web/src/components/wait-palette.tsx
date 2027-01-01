@@ -3,6 +3,7 @@ import '#components/wait-palette-mobile.css'
 
 import { useEffect, useRef, useState } from 'react'
 
+import { isImeKey } from '#components/compose-keys'
 import { useFocusTrap } from '#components/use-focus-trap'
 import {
   waitCandidateDomId,
@@ -211,6 +212,11 @@ export function WaitPalette({
         ref={dialogRef}
         tabIndex={-1}
         onKeyDown={(event) => {
+          if (isImeKey(event)) {
+            // The focus trap listens on the document and moves focus on Tab.
+            event.stopPropagation()
+            return
+          }
           // A held Enter that opened ⌘K must not press the focused button.
           if (view !== 'choose' && event.key === 'Enter' && event.repeat) {
             event.preventDefault()

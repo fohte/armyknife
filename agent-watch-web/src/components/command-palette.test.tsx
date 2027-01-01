@@ -1487,6 +1487,54 @@ it('keeps the chip on a Backspace that edits an IME composition', async () => {
 })
 
 it.each([
+  ['composing keys', { isComposing: true }],
+  ['keys that confirm a composition', { keyCode: 229 }],
+])('leaves the palette as it is on %s', (_name, ime) => {
+  const onClose = vi.fn()
+  const onOpenSession = vi.fn<(id: string) => void>()
+  renderPalette({ sessions: pickSessions, onClose, onOpenSession })
+  const before = paletteSnapshot()
+  const events = [
+    { key: 'Enter' },
+    { key: 'ArrowDown' },
+    { key: 'ArrowUp' },
+    { key: 'ArrowRight' },
+    { key: 'Tab' },
+    { key: 'Tab', shiftKey: true },
+    { key: 'Escape' },
+  ].map(
+    (init) =>
+      new KeyboardEvent('keydown', {
+        ...init,
+        ...ime,
+        bubbles: true,
+        cancelable: true,
+      }),
+  )
+
+  for (const event of events) {
+    act(() => {
+      paletteInput().dispatchEvent(event)
+    })
+  }
+
+  const snapshot = () => ({
+    palette: paletteSnapshot(),
+    menuOpen: container.querySelector('[role="menu"]') !== null,
+    closed: onClose.mock.calls,
+    opened: onOpenSession.mock.calls,
+    defaultPrevented: events.map((event) => event.defaultPrevented),
+  })
+  expect(snapshot()).toEqual({
+    palette: before,
+    menuOpen: false,
+    closed: [],
+    opened: [],
+    defaultPrevented: [false, false, false, false, false, false, false],
+  })
+})
+
+it.each([
   ['the × of the chip', () => click('.command-palette-chip button'), taskList],
   [
     'another scope tab',

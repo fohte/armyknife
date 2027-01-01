@@ -428,6 +428,43 @@ it('creates a tq task from ⌘K and then saves what to wait for on it', async ()
   })
 })
 
+it.each([
+  ['composing keys', { isComposing: true }],
+  ['keys that confirm a composition', { keyCode: 229 }],
+])('ignores the task list operations of %s', async (_name, ime) => {
+  await render()
+  await openList()
+  await waitForText('.wait-palette-row-detail', 'tq task')
+  const input = find('input[role="combobox"]')
+  const screen = () => ({
+    ...listScreen(),
+    activeRow: input.getAttribute('aria-activedescendant'),
+  })
+  const before = screen()
+  const events = ['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].map(
+    (key) =>
+      new KeyboardEvent('keydown', {
+        key,
+        ...ime,
+        bubbles: true,
+        cancelable: true,
+      }),
+  )
+
+  for (const event of events) input.dispatchEvent(event)
+
+  const snapshot = () => ({
+    screen: screen(),
+    posted,
+    defaultPrevented: events.map((event) => event.defaultPrevented),
+  })
+  expect(snapshot()).toEqual({
+    screen: before,
+    posted: [],
+    defaultPrevented: [false, false, false, false],
+  })
+})
+
 it('links a task picked from the list with the keyboard', async () => {
   await render()
   await openList()

@@ -1,6 +1,5 @@
 import type { KeyboardEvent } from 'react'
 
-import { isImeKey } from '#components/compose-keys'
 import {
   WAIT_PALETTE_SCOPES,
   type WaitPaletteScope,
@@ -27,7 +26,6 @@ export function handleTaskListKeyDown(
     onLink: (task: OpenTqTask) => void
   },
 ) {
-  if (event.nativeEvent.isComposing) return
   if (event.key === 'Escape') {
     event.preventDefault()
     onBack()
@@ -42,7 +40,7 @@ export function handleTaskListKeyDown(
     return
   }
   // A held Enter that opened the list must not go on to link a task.
-  if (event.key === 'Enter' && !event.repeat && !isImeKey(event)) {
+  if (event.key === 'Enter' && !event.repeat) {
     event.preventDefault()
     const task = tasks[activeIndex]
     if (task !== undefined) onLink(task)
@@ -88,7 +86,6 @@ export function handleWaitPaletteKeyDown(
     onWait: (() => void) | undefined
   },
 ) {
-  if (event.nativeEvent.isComposing) return
   if (event.key === 'Escape') {
     event.preventDefault()
     if (!isSubmitting) onCancel?.()
@@ -123,7 +120,6 @@ export function handleWaitPaletteKeyDown(
     query === '' &&
     // A held key that just emptied the search must not go on to the items.
     !event.repeat &&
-    !isImeKey(event) &&
     !isSubmitting &&
     lastSelected !== undefined
   ) {

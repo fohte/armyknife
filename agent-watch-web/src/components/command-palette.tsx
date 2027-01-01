@@ -262,6 +262,7 @@ export function CommandPalette({
           event.stopPropagation()
         }}
         onKeyDown={(event) => {
+          if (isImeKey(event)) return
           const modKey = event[shortcut.modifier]
           if (menu.handleKey(event.key, event.ctrlKey, modKey)) {
             event.preventDefault()
@@ -274,8 +275,7 @@ export function CommandPalette({
             event.key === 'Backspace' &&
             picked !== null &&
             menu.item === null &&
-            query === '' &&
-            !isImeKey(event)
+            query === ''
           ) {
             event.preventDefault()
             unpick()
