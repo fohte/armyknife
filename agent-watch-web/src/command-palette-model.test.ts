@@ -118,8 +118,8 @@ it.each([
     openSessionId: 'todo-session',
     query: '>close',
     expected: [
-      closeAllDone,
       'Close this session: Review checklist · To-do · Asks before closing',
+      closeAllDone,
     ],
   },
   {
@@ -139,8 +139,8 @@ it.each([
     openSessionId: 'stopped-session',
     query: '>close',
     expected: [
-      closeAllDone,
       'Close this session: Inspect service logs · Stopped · Asks before closing',
+      closeAllDone,
     ],
   },
   {
@@ -149,8 +149,8 @@ it.each([
     openSessionId: 'session-a',
     query: '>close',
     expected: [
-      closeAllDone,
       'Close this session: Review alert copy · Question · Asks before closing',
+      closeAllDone,
     ],
   },
   {
@@ -158,7 +158,7 @@ it.each([
     list: sessions,
     openSessionId: 'session-c',
     query: '>close',
-    expected: [closeAllDone, 'Close this session: Update readme · Done'],
+    expected: ['Close this session: Update readme · Done', closeAllDone],
   },
   {
     name: 'a Done session with a living child',
@@ -166,8 +166,8 @@ it.each([
     openSessionId: 'session-c',
     query: '>close',
     expected: [
-      closeAllDone,
       'Close this session: Update readme · Done · Asks before closing',
+      closeAllDone,
     ],
   },
   {
@@ -181,8 +181,8 @@ it.each([
     openSessionId: 'session-c',
     query: '>close',
     expected: [
-      closeAllDone,
       'Close this session: Update readme · Done · Asks before closing',
+      closeAllDone,
     ],
   },
   {

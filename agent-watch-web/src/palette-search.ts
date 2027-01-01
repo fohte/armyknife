@@ -43,8 +43,9 @@ export function parseSearchTerms(query: string): SearchTerm[] {
   return (
     query
       .normalize('NFKC')
-      // Romaji that an input method has not yet turned into kana.
-      .replace(/(?<=[ぁ-ゖァ-ヶ]ー?)[a-z]{1,2}$/i, '')
+      // Romaji that an input method has not yet turned into kana: lowercase
+      // consonants only, so that a word such as `UI` typed after kana is kept.
+      .replace(/(?<=[ぁ-ゖァ-ヶ]ー?)[b-df-hj-np-tv-z]{1,2}$/, '')
       .replace(/(^|\s)tq\s+(?=\d)/gi, '$1tq-')
       .split(/\s+/)
       .flatMap((raw) => {

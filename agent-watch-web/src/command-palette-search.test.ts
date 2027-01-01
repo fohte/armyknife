@@ -102,6 +102,10 @@ it.each([
   { query: 'oventimerv2', expected: timer },
   { query: 'seedlngs', expected: { SESSIONS: ['seedlings'] } },
   { query: 'kichen pm', expected: kitchenPm },
+  { query: 'kitchan pm', expected: kitchenPm },
+  { query: 'kitcchen pm', expected: kitchenPm },
+  // Capitals and vowels after kana are words, not unconverted romaji.
+  { query: 'レシピUI', expected: {} },
   {
     query: 'ktichen',
     expected: {
@@ -185,6 +189,28 @@ it('orders ties by how recently they were opened', () => {
 
   expect(search('mop', list, ['third', 'second'])).toEqual({
     SESSIONS: ['third', 'second', 'first'],
+  })
+})
+
+it('ranks a title made up of the words above a more recent longer one', () => {
+  const list = [
+    session('longer', 'Mop floor today'),
+    session('whole', 'Mop floor'),
+  ]
+
+  expect(search('floor mop', list, ['longer'])).toEqual({
+    SESSIONS: ['whole', 'longer'],
+  })
+})
+
+it('ranks a title with the words in the typed order first', () => {
+  const list = [
+    session('reversed', 'floor mop today'),
+    session('typed', 'mop floor today'),
+  ]
+
+  expect(search('mop floor', list)).toEqual({
+    SESSIONS: ['typed', 'reversed'],
   })
 })
 
