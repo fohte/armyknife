@@ -433,7 +433,8 @@ pub(crate) struct InitialPromptMarker<'a> {
 /// Passing one attaches the launch to the app-server even without a prompt.
 #[derive(Clone, Copy)]
 pub(crate) struct CodexSessionRecord<'a> {
-    pub(crate) record: &'a dyn Fn(&str) -> anyhow::Result<()>,
+    /// Takes the thread ID and the ID of the pane running it.
+    pub(crate) record: &'a dyn Fn(&str, &str) -> anyhow::Result<()>,
     /// Removes the saved session when the launch fails before its first turn.
     pub(crate) discard: &'a dyn Fn(&str) -> anyhow::Result<()>,
 }

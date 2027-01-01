@@ -5,7 +5,8 @@ pub enum AgentLaunchRoute {
     Standard,
     /// Claude received its initial prompt through its messaging socket.
     ClaudeMessaging,
-    /// Codex attached to the shared app-server and received its first turn by RPC.
+    /// Codex attached to the shared app-server. A first turn, if the launch had a prompt, was sent
+    /// by RPC.
     CodexDaemon { thread_id: String },
     /// The initial Codex prompt was sent, but delivery could not be confirmed.
     CodexDaemonTurnUnconfirmed { thread_id: String, reason: String },

@@ -1,14 +1,15 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail};
 use chrono::Utc;
 
 use crate::commands::agent::session_pr_context::Capture;
 use crate::commands::agent::store;
 use crate::commands::agent::types::{
-    ChildLaunchPermission, Engine, Session, SessionPrContext, SessionStatus,
+    ChildLaunchPermission, Engine, Session, SessionPrContext, SessionStatus, TmuxInfo,
 };
+use crate::infra::tmux;
 use crate::infra::tmux::layout::AgentLaunchRoute;
 use crate::shared::env_var::{EnvVars, parse_ancestor_session_ids};
 
@@ -32,15 +33,29 @@ pub(super) fn record_codex_daemon_metadata(
 /// that turn. Fails rather than let the turn start with vibe mode off.
 pub(super) fn record_codex_vibe_session(
     session_id: &str,
+    pane_id: &str,
     cwd: &Path,
     env_vars: &[(&str, &str)],
 ) -> Result<()> {
+    // Without a recorded pane, watch-web cannot act on a session that has no first turn yet.
+    let tmux_info = tmux::get_pane_info_by_pane_id(pane_id)
+        .map(|pane| -> Result<TmuxInfo> {
+            Ok(TmuxInfo {
+                session_name: pane.session_name,
+                window_name: pane.window_name,
+                window_index: pane.window_index,
+                pane_id: pane.pane_id,
+                socket_path: tmux::current_socket_path()?,
+            })
+        })
+        .transpose()?;
     record_codex_vibe_session_in(
         &store::sessions_dir()?,
         session_id,
         cwd,
         env_vars,
         Some(super::super::session_pr_context::capture),
+        tmux_info,
     )
 }
 
@@ -50,6 +65,7 @@ fn record_codex_vibe_session_in(
     cwd: &Path,
     env_vars: &[(&str, &str)],
     capture_pr_context: Option<Capture>,
+    tmux_info: Option<TmuxInfo>,
 ) -> Result<()> {
     let pr_context = capture_pr_context.and_then(|capture| capture(cwd));
     // The launch prompt stays unclaimed until the turn starts, so a failed launch can remove it.
@@ -60,11 +76,15 @@ fn record_codex_vibe_session_in(
         pr_context,
         metadata_from_env(env_vars),
     )?;
-    ensure!(
-        store::load_session_from(sessions_dir, session_id)?
-            .is_some_and(|session| session.vibe_enabled),
-        "failed to turn on vibe mode for Codex session {session_id}"
-    );
+    let session_lock = store::lock_session_for_update(sessions_dir, session_id)?;
+    let session = session_lock.load()?.filter(|session| session.vibe_enabled);
+    let Some(mut session) = session else {
+        bail!("failed to turn on vibe mode for Codex session {session_id}");
+    };
+    if tmux_info.is_some() {
+        session.tmux_info = tmux_info;
+        session_lock.save(&session)?;
+    }
     Ok(())
 }
 
@@ -466,7 +486,25 @@ mod tests {
         if granted {
             store::grant_pending_launch_vibe(sessions_dir.path(), "launch-fixture").unwrap();
         }
+        let launch_session_id = store::watch_web_launch_session_id("launch-fixture");
+        store::insert_watch_web_queued_prompt_from(
+            sessions_dir.path(),
+            &launch_session_id,
+            &launch_session_id,
+            "Inspect the fixture.",
+            &[],
+            None,
+            Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).single().unwrap(),
+        )
+        .unwrap();
         let env_vars = [(EnvVars::session_launch_id_name(), "launch-fixture")];
+        let tmux_info = TmuxInfo {
+            session_name: "main".to_string(),
+            window_name: "codex".to_string(),
+            window_index: 1,
+            pane_id: "%42".to_string(),
+            socket_path: Some("test-socket".to_string()),
+        };
 
         let result = record_codex_vibe_session_in(
             sessions_dir.path(),
@@ -474,14 +512,30 @@ mod tests {
             Path::new("/workspace/project"),
             &env_vars,
             None,
+            Some(tmux_info.clone()),
         );
 
+        let session = store::load_session_from(sessions_dir.path(), "thread-a")
+            .expect("load should succeed")
+            .expect("session should exist");
+        let prompt_counts = [launch_session_id.as_str(), "thread-a"].map(|id| {
+            store::watch_web_queued_prompts_from(sessions_dir.path(), id)
+                .expect("prompts should load")
+                .len()
+        });
         assert_eq!(
             (
                 result.err().map(|error| error.to_string()),
-                vibe_enabled(sessions_dir.path(), "thread-a"),
+                session.vibe_enabled,
+                session.tmux_info,
+                prompt_counts,
             ),
-            (expected_error.map(str::to_string), Some(expected_vibe)),
+            (
+                expected_error.map(str::to_string),
+                expected_vibe,
+                expected_vibe.then_some(tmux_info),
+                [1, 0],
+            ),
         );
     }
 

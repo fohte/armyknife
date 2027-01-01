@@ -47,12 +47,8 @@ pub(super) fn setup_tmux_window(spec: TmuxWindowSpec, config: &Config) -> Result
         .context("Failed to ensure tmux session")?;
 
     let initial_prompt_marker = initial_prompt_marker(spec.prompt, spec.watch_web_launch);
-    let record =
-        |thread_id: &str| record_codex_vibe_session(thread_id, Path::new(spec.cwd), spec.env_vars);
-    let session_record = spec.watch_web_vibe.then_some(CodexSessionRecord {
-        record: &record,
-        discard: &discard_codex_session,
-    });
+    let record = vibe_session_record(spec.cwd, spec.env_vars);
+    let session_record = codex_session_record(spec.watch_web_vibe, &record);
     let route = tmux::layout::build_layout_with_initial_prompt_marker(
         tmux::layout::LayoutSpec {
             common: tmux::layout::TmuxSessionSpec {
@@ -110,12 +106,8 @@ pub(super) fn setup_split_pane(spec: TmuxSplitPaneSpec) -> Result<AgentLaunchRou
     })?;
 
     let initial_prompt_marker = initial_prompt_marker(spec.prompt, spec.watch_web_launch);
-    let record =
-        |thread_id: &str| record_codex_vibe_session(thread_id, Path::new(spec.cwd), spec.env_vars);
-    let session_record = spec.watch_web_vibe.then_some(CodexSessionRecord {
-        record: &record,
-        discard: &discard_codex_session,
-    });
+    let record = vibe_session_record(spec.cwd, spec.env_vars);
+    let session_record = codex_session_record(spec.watch_web_vibe, &record);
     let result = tmux::layout::split_pane_with_initial_prompt_marker(
         tmux::layout::SplitSpec {
             common: tmux::layout::TmuxSessionSpec {
@@ -143,6 +135,26 @@ pub(super) fn setup_split_pane(spec: TmuxSplitPaneSpec) -> Result<AgentLaunchRou
     }
 
     Ok(result.route)
+}
+
+/// Records a Codex session before its first turn, for a launch that starts with vibe mode on.
+fn vibe_session_record<'a>(
+    cwd: &'a str,
+    env_vars: &'a [(&'a str, &'a str)],
+) -> impl Fn(&str, &str) -> Result<()> + 'a {
+    move |thread_id, pane_id| {
+        record_codex_vibe_session(thread_id, pane_id, Path::new(cwd), env_vars)
+    }
+}
+
+fn codex_session_record(
+    vibe: bool,
+    record: &dyn Fn(&str, &str) -> Result<()>,
+) -> Option<CodexSessionRecord<'_>> {
+    vibe.then_some(CodexSessionRecord {
+        record,
+        discard: &discard_codex_session,
+    })
 }
 
 fn prefix_watch_web_initial_message(session_id: &str, content: &str) -> Result<String> {

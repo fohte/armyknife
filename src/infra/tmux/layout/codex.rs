@@ -184,7 +184,7 @@ impl Launch {
             );
         }
         if let Some(session_record) = spec.session_record {
-            (session_record.record)(&thread_id)
+            (session_record.record)(&thread_id, pane_id)
                 .inspect_err(|_| discard_session(&thread_id))
                 .context("Failed to record the Codex session before its first turn")
                 .with_context(delivery_failed)?;
@@ -267,7 +267,7 @@ mod tests {
         Bind(String, String),
         Mark(String),
         StartTurn(String, String),
-        Record(String),
+        Record(String, String),
         Discard(String),
     }
 
@@ -657,7 +657,7 @@ mod tests {
         vec![
             Call::Wait,
             Call::Bind("%42".to_string(), "thread-example".to_string()),
-            Call::Record("thread-example".to_string()),
+            Call::Record("thread-example".to_string(), "%42".to_string()),
             Call::StartTurn("thread-example".to_string(), "prompt".to_string()),
         ]
     )]
@@ -671,7 +671,7 @@ mod tests {
         vec![
             Call::Wait,
             Call::Bind("%42".to_string(), "thread-example".to_string()),
-            Call::Record("thread-example".to_string()),
+            Call::Record("thread-example".to_string(), "%42".to_string()),
         ]
     )]
     #[case::record_failure_sends_no_turn(
@@ -682,7 +682,7 @@ mod tests {
         vec![
             Call::Wait,
             Call::Bind("%42".to_string(), "thread-example".to_string()),
-            Call::Record("thread-example".to_string()),
+            Call::Record("thread-example".to_string(), "%42".to_string()),
             Call::Discard("thread-example".to_string()),
         ]
     )]
@@ -694,7 +694,7 @@ mod tests {
         vec![
             Call::Wait,
             Call::Bind("%42".to_string(), "thread-example".to_string()),
-            Call::Record("thread-example".to_string()),
+            Call::Record("thread-example".to_string(), "%42".to_string()),
             Call::StartTurn("thread-example".to_string(), "prompt".to_string()),
             Call::Discard("thread-example".to_string()),
         ]
@@ -707,11 +707,11 @@ mod tests {
         #[case] expected_calls: Vec<Call>,
     ) {
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let record = |thread_id: &str| {
+        let record = |thread_id: &str, pane_id: &str| {
             calls
                 .lock()
                 .unwrap()
-                .push(Call::Record(thread_id.to_string()));
+                .push(Call::Record(thread_id.to_string(), pane_id.to_string()));
             anyhow::ensure!(records, "database unavailable");
             Ok(())
         };
