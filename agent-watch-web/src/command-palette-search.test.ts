@@ -4,6 +4,7 @@ import {
   buildCommandPaletteGroups as buildPaletteResults,
   buildPickedSessionGroups as buildPickedResults,
   type PaletteGroup,
+  paletteSearchHits,
 } from '#command-palette-model'
 import type { Session, SessionTask } from '#types'
 
@@ -434,6 +435,36 @@ it('lists a stronger match above a title that starts with the input', () => {
   expect(ordered('descale', list)).toEqual([
     ['TQ TASKS', ['task:a']],
     ['SESSIONS', ['manual', 'linked']],
+  ])
+})
+
+it('orders the kinds and highlights the rows by the words left', () => {
+  const list = [
+    session('manual', 'Descaler manual'),
+    session('linked', 'Clean the counter', {
+      task: task('a', 11, 'Order descale tablets'),
+    }),
+  ]
+  const results = buildPaletteResults(list, 'descale giraffe', 'all', [])
+  const hits = paletteSearchHits(results)
+
+  expect(
+    results.groups.map((group) => [
+      group.heading,
+      group.items.map((item) => [
+        item.id,
+        hits.get(item.id)?.map((hit) => hit.term.raw),
+      ]),
+    ]),
+  ).toEqual([
+    ['TQ TASKS', [['task:a', ['descale']]]],
+    [
+      'SESSIONS',
+      [
+        ['manual', ['descale']],
+        ['linked', ['descale']],
+      ],
+    ],
   ])
 })
 

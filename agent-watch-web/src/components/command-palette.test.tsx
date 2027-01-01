@@ -1875,3 +1875,36 @@ it('counts a cut group and names the word that no row has', () => {
     ),
   ).toEqual(['No results with giraffe', 'SESSIONS 50 of 51'])
 })
+
+it('scrolls to the top for typed words and the first row, not for a live update', async () => {
+  const sessions = Array.from({ length: 30 }, (_, index) => ({
+    ...session,
+    id: `session-${String(index)}`,
+  }))
+  renderPalette({
+    sessions,
+    initialScope: 'sessions',
+    initialQuery: 'notification giraffe',
+  })
+  const list = container.querySelector<HTMLElement>('[role="listbox"]')
+  if (list === null) throw new Error('The result list was not rendered')
+  const scrollAway = () => {
+    list.scrollTop = 200
+  }
+
+  scrollAway()
+  renderPalette({ sessions: [...sessions] })
+  const afterUpdate = list.scrollTop
+
+  await typeQuery(' settings')
+  const afterTyping = list.scrollTop
+
+  await pressKeys('{ArrowDown}')
+  scrollAway()
+  await pressKeys('{ArrowUp}')
+  const afterGoingBack = list.scrollTop
+
+  expect(afterUpdate).toBe(200)
+  expect(afterTyping).toBe(0)
+  expect(afterGoingBack).toBe(0)
+})

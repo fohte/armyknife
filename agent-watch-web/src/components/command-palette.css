@@ -360,6 +360,7 @@
 .command-palette-missing {
   margin: 8px 16px 6px;
   color: var(--aw-text-secondary);
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
