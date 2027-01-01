@@ -445,13 +445,51 @@ it('shows an em dash when a task has no priority', () => {
   ).toBe('P— · 1 session')
 })
 
+const newSession = {
+  icon: '+',
+  title: 'New session',
+  subtitle: 'Start Claude Code or Codex in a directory',
+}
+const closeAllDone = {
+  icon: '›',
+  title: 'Close all done',
+  subtitle: 'Close every done session',
+}
+const restartNow = {
+  icon: '›',
+  title: 'Restart all sessions now',
+  subtitle: 'Restart every live session immediately',
+}
+const restartWhenIdle = {
+  icon: '›',
+  title: 'Restart all sessions when idle',
+  subtitle: 'Restart every live session after it becomes idle',
+}
+const cancelRestarts = {
+  icon: '›',
+  title: 'Cancel all scheduled restarts',
+  subtitle: 'Cancel every restart scheduled for when idle',
+}
+const listedCommands = [
+  newSession,
+  closeAllDone,
+  restartNow,
+  restartWhenIdle,
+  cancelRestarts,
+]
+
 it.each([
-  ['before anything is typed', ''],
-  ['in a search', 's'],
-  ['in the Commands scope', '>'],
+  ['before anything is typed', '', listedCommands],
+  // Only the title of Close all done has no word starting with "s".
+  [
+    'in a search',
+    's',
+    [newSession, restartNow, restartWhenIdle, cancelRestarts, closeAllDone],
+  ],
+  ['in the Commands scope', '>', listedCommands],
 ])(
   'shows the five designed commands with their descriptions %s',
-  (_label, initialQuery) => {
+  (_label, initialQuery, commands) => {
     renderPalette({ initialQuery })
 
     const getActual = () => ({
@@ -471,33 +509,7 @@ it.each([
       ),
     })
     expect(getActual()).toEqual({
-      commands: [
-        {
-          icon: '+',
-          title: 'New session',
-          subtitle: 'Start Claude Code or Codex in a directory',
-        },
-        {
-          icon: '›',
-          title: 'Close all done',
-          subtitle: 'Close every done session',
-        },
-        {
-          icon: '›',
-          title: 'Restart all sessions now',
-          subtitle: 'Restart every live session immediately',
-        },
-        {
-          icon: '›',
-          title: 'Restart all sessions when idle',
-          subtitle: 'Restart every live session after it becomes idle',
-        },
-        {
-          icon: '›',
-          title: 'Cancel all scheduled restarts',
-          subtitle: 'Cancel every restart scheduled for when idle',
-        },
-      ],
+      commands,
       scopes: ['All', 'Sessions', 'tq tasks #', 'Projects @', 'Commands >'],
     })
   },
