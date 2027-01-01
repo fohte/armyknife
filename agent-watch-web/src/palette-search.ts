@@ -12,6 +12,8 @@ export type SearchTerm = {
   // `text` without separators, so that `oventimer` finds `oven_timer`.
   joined: string
   number: string | null
+  // Written as `tq-12`, so it is not the number of an issue or a PR.
+  tqNumber: boolean
 }
 
 export type SearchDocument = {
@@ -20,6 +22,8 @@ export type SearchDocument = {
     readonly [weight: number, text: string | null | undefined]
   >
   numbers: readonly number[]
+  // Set when `numbers` are those of an issue or a PR.
+  githubNumbers?: boolean
   ended?: boolean
   // 0 is the most recently opened.
   recentRank?: number
@@ -54,7 +58,8 @@ export function parseSearchTerms(query: string): SearchTerm[] {
         const text = normalize(raw)
         if (text === '') return []
         const number = /^(?:tq[-−ー]?|#)?(\d+)$/i.exec(raw)?.[1] ?? null
-        return [{ text, joined: text.replaceAll(' ', ''), number }]
+        const joined = text.replaceAll(' ', '')
+        return [{ text, joined, number, tqNumber: /^tq/i.test(raw) }]
       })
   )
 }
@@ -130,9 +135,11 @@ function strength(term: SearchTerm, field: Target, typos: boolean) {
   return 0
 }
 
-function numberStrength(term: SearchTerm, numbers: readonly number[]) {
+function numberStrength(term: SearchTerm, document: SearchDocument) {
   const { number } = term
+  const { numbers } = document
   if (number === null) return 0
+  if (term.tqNumber && document.githubNumbers === true) return 0
   if (numbers.some((candidate) => String(candidate) === number)) return WHOLE
   if (numbers.some((candidate) => String(candidate).startsWith(number))) {
     return START
@@ -157,7 +164,7 @@ function score(
   for (const term of terms) {
     const inTitle = strength(term, title, typos)
     const best = Math.max(
-      numberStrength(term, document.numbers) * NUMBER_WEIGHT,
+      numberStrength(term, document) * NUMBER_WEIGHT,
       ...fields.map(
         (field) => strength(term, field.value, typos) * field.weight,
       ),

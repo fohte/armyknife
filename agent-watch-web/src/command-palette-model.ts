@@ -215,32 +215,37 @@ function baseCommands(
   ]
 }
 
+export function describeSession(
+  session: Session,
+  recentSessionIds: readonly string[],
+): SearchDocument {
+  const tasks = getSessionTasks(session)
+  const recentRank = recentSessionIds.indexOf(session.id)
+  return {
+    title: session.title,
+    fields: [
+      [8, session.title],
+      [6, session.workType],
+      [6, session.workTypeNavLabel],
+      ...tasks.map((task) => [4, task.title] as const),
+      [2, session.branch],
+      [2, session.repo],
+      [2, session.project],
+      [1, session.kind],
+    ],
+    numbers: tasks.map((task) => task.number),
+    ended: session.isEnded === true,
+    ...(recentRank < 0 ? {} : { recentRank }),
+  }
+}
+
 function describeItem(
   item: PaletteItem,
   recentSessionIds: readonly string[],
 ): SearchDocument {
   switch (item.type) {
-    case 'session': {
-      const { session } = item
-      const tasks = getSessionTasks(session)
-      const recentRank = recentSessionIds.indexOf(session.id)
-      return {
-        title: session.title,
-        fields: [
-          [8, session.title],
-          [6, session.workType],
-          [6, session.workTypeNavLabel],
-          ...tasks.map((task) => [4, task.title] as const),
-          [2, session.branch],
-          [2, session.repo],
-          [2, session.project],
-          [1, session.kind],
-        ],
-        numbers: tasks.map((task) => task.number),
-        ended: session.isEnded === true,
-        ...(recentRank < 0 ? {} : { recentRank }),
-      }
-    }
+    case 'session':
+      return describeSession(item.session, recentSessionIds)
     case 'task':
       return {
         title: item.task.title,

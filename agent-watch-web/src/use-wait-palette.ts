@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { splitScopePrefix } from '#command-palette-model'
 import type {
   WaitCandidate,
   WaitPaletteTaskSetup,
 } from '#components/wait-palette-types'
-import { searchableTaskNumber } from '#task-reference'
 import type { PullRequestCondition, Session } from '#types'
 import type { SessionTaskSetups } from '#use-session-task-setup'
 import { useWaitPaletteTask } from '#use-wait-palette-task'
@@ -12,6 +12,7 @@ import {
   getWaitCandidates,
   type WaitCandidateRecord,
 } from '#wait-candidates-api'
+import { searchWaitCandidates, toHalfWidth } from '#wait-palette-search'
 
 type UseWaitPaletteOptions = {
   sessionId: string | null
@@ -109,45 +110,9 @@ function sessionWaitCandidate(session: Session): WaitCandidate {
 }
 
 function normalizedQuery(query: string) {
-  const trimmed = query.trim()
-  const taskOnly = trimmed.startsWith('#')
-  return {
-    taskOnly,
-    text: taskOnly ? trimmed.slice(1).trim() : trimmed,
-  }
-}
-
-function matchesQuery(candidate: WaitCandidate, query: string) {
-  if (query === '') return true
-  const session = candidate.sessionDetails
-  const searchableValues = [
-    candidate.title,
-    candidate.detail ?? '',
-    candidate.repository ?? '',
-    candidate.status ?? '',
-    candidate.number === undefined
-      ? ''
-      : candidate.kind === 'task'
-        ? searchableTaskNumber(query, candidate.number)
-        : String(candidate.number),
-    session?.engine ?? '',
-    session?.workType ?? '',
-    session?.task?.title ?? '',
-    session?.repo ?? '',
-  ]
-  const normalized = query.toLocaleLowerCase()
-  return searchableValues.some((value) =>
-    value.toLocaleLowerCase().includes(normalized),
-  )
-}
-
-function uniqueCandidates(candidates: readonly WaitCandidate[]) {
-  const seen = new Set<string>()
-  return candidates.filter((candidate) => {
-    if (seen.has(candidate.id)) return false
-    seen.add(candidate.id)
-    return true
-  })
+  const { scope, rest } = splitScopePrefix(query)
+  const taskOnly = scope === 'tasks'
+  return { taskOnly, text: (taskOnly ? rest : query).trim() }
 }
 
 export function useWaitPalette({
@@ -232,59 +197,32 @@ export function useWaitPalette({
     const { taskOnly, text } = normalizedQuery(query)
     if (text === '' && !taskOnly) return []
 
-    const relatedTaskReferences = new Set(
-      relatedCandidates
-        .filter(({ kind }) => kind === 'task')
-        .map(({ reference }) => reference),
-    )
-    const relatedIds = new Set(relatedCandidates.map(({ id }) => id))
-    const matchingSessions = taskOnly
-      ? []
-      : sessions
-          .filter(
-            (candidate) =>
-              candidate.id !== sessionId && isWaitableSession(candidate),
-          )
-          .map(sessionWaitCandidate)
-          .filter(
-            (candidate) =>
-              !relatedIds.has(candidate.id) &&
-              candidate.reference !== ownTaskId &&
-              matchesQuery(candidate, text),
-          )
-    const matchingSessionTaskReferences = new Set(
-      matchingSessions.flatMap((candidate) =>
-        candidate.reference === undefined ? [] : [candidate.reference],
-      ),
-    )
-    const matchingRelated = relatedCandidates.filter(
-      (candidate) =>
-        (candidate.kind === 'task' || !taskOnly) &&
-        matchesQuery(candidate, text) &&
-        (candidate.kind !== 'task' ||
-          candidate.reference === undefined ||
-          !matchingSessionTaskReferences.has(candidate.reference)),
-    )
-    const matchingTasks = taskOnly
-      ? [...relatedCandidates, ...searchRecords].filter(
+    return searchWaitCandidates({
+      text,
+      taskOnly,
+      relatedCandidates,
+      searchRecords,
+      sessions: sessions
+        .filter(
           (candidate) =>
-            candidate.kind === 'task' &&
-            matchesQuery(candidate, text) &&
-            candidate.reference !== ownTaskId,
+            candidate.id !== sessionId && isWaitableSession(candidate),
         )
-      : searchRecords.filter(
-          (candidate) =>
-            matchesQuery(candidate, text) &&
-            candidate.reference !== ownTaskId &&
-            !relatedTaskReferences.has(candidate.reference) &&
-            !matchingSessionTaskReferences.has(candidate.reference),
-        )
-    return uniqueCandidates([
-      ...matchingRelated,
-      ...matchingTasks,
-      ...matchingSessions,
-    ])
-  }, [ownTaskId, query, relatedCandidates, searchRecords, sessionId, sessions])
+        .map((candidate) => ({
+          session: candidate,
+          candidate: sessionWaitCandidate(candidate),
+        })),
+      ownTaskId,
+      recentSessionIds,
+    })
+  }, [
+    ownTaskId,
+    query,
+    recentSessionIds,
+    relatedCandidates,
+    searchRecords,
+    sessionId,
+    sessions,
+  ])
 
   const recentCandidates = useMemo(() => {
     const relatedIds = new Set(relatedCandidates.map(({ id }) => id))
@@ -323,7 +261,7 @@ export function useWaitPalette({
     const currentRequestId = ++requestId.current
     // tq's search finds a task by its bare number only.
     const { taskOnly, text } = normalizedQuery(query)
-    const requestQuery = text.replace(/^tq-(?=\d+$)/i, '')
+    const requestQuery = toHalfWidth(text).replace(/^tq-(?=\d+$)/i, '')
     const timeout = window.setTimeout(
       () => {
         setIsLoading(true)
