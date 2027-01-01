@@ -143,6 +143,10 @@ pub struct NewArgs {
     #[arg(skip)]
     pub(crate) watch_web_prompt_cache: Option<Option<String>>,
 
+    /// Only watch-web's launch API sets this: a CLI flag would let an agent turn on vibe mode.
+    #[arg(skip)]
+    pub(crate) watch_web_vibe: bool,
+
     /// Makes watch-web use an exact branch and skip origin refresh when a reused worktree is busy or unknown.
     #[arg(skip)]
     pub(crate) watch_web_explicit_branch: bool,
@@ -483,6 +487,7 @@ fn run_session_only_inner_with_launchers(
                 env_vars: &env_refs,
                 background,
                 watch_web_launch: args.common.watch_web_launch_id.is_some(),
+                watch_web_vibe: args.watch_web_vibe,
             })?;
             println!("Split tmux pane in '{cwd}'{background_suffix}{route_suffix}");
         }
@@ -514,6 +519,7 @@ fn run_session_only_inner_with_launchers(
                     env_vars: &env_refs,
                     background,
                     watch_web_launch: args.common.watch_web_launch_id.is_some(),
+                    watch_web_vibe: args.watch_web_vibe,
                     restore_automatic_rename: true,
                 },
                 context.config,
@@ -1630,13 +1636,16 @@ mod tests {
     }
 
     #[rstest]
-    #[case::watch_web_split(Some("%caller-pane"), Some("launch-fixture"), true)]
-    #[case::ordinary_split(Some("%caller-pane"), None, false)]
-    #[case::watch_web_window(None, Some("launch-fixture"), true)]
-    #[case::ordinary_window(None, None, false)]
+    #[case::watch_web_split(Some("%caller-pane"), Some("launch-fixture"), false, true)]
+    #[case::watch_web_vibe_split(Some("%caller-pane"), Some("launch-fixture"), true, true)]
+    #[case::ordinary_split(Some("%caller-pane"), None, false, false)]
+    #[case::watch_web_window(None, Some("launch-fixture"), false, true)]
+    #[case::watch_web_vibe_window(None, Some("launch-fixture"), true, true)]
+    #[case::ordinary_window(None, None, false, false)]
     fn session_only_launch_specs_preserve_watch_web_launch_state(
         #[case] caller_pane: Option<&str>,
         #[case] launch_id: Option<&str>,
+        #[case] vibe: bool,
         #[case] expected_watch_web_launch: bool,
         session_only_root: SessionOnlyRootFixture,
     ) {
@@ -1645,6 +1654,7 @@ mod tests {
                 .unwrap()
                 .args;
         args.common.watch_web_launch_id = launch_id.map(str::to_string);
+        args.watch_web_vibe = vibe;
         let captured_watch_web_launch = Cell::new(None);
 
         let result = run_session_only_inner_with_launchers(
@@ -1652,11 +1662,11 @@ mod tests {
             session_only_root.context(),
             || caller_pane.map(str::to_string),
             |spec| {
-                captured_watch_web_launch.set(Some(spec.watch_web_launch));
+                captured_watch_web_launch.set(Some((spec.watch_web_launch, spec.watch_web_vibe)));
                 Ok(String::new())
             },
             |spec, _| {
-                captured_watch_web_launch.set(Some(spec.watch_web_launch));
+                captured_watch_web_launch.set(Some((spec.watch_web_launch, spec.watch_web_vibe)));
                 Ok(String::new())
             },
             |_, _| Ok(()),
@@ -1664,7 +1674,7 @@ mod tests {
 
         assert_eq!(
             (result.is_ok(), captured_watch_web_launch.get()),
-            (true, Some(expected_watch_web_launch)),
+            (true, Some((expected_watch_web_launch, vibe))),
         );
     }
 

@@ -15,6 +15,7 @@ use crate::commands::agent::types::{Engine, ReasoningEffort};
 use crate::commands::agent::watch_web::attachments;
 use crate::commands::agent::watch_web::messages::queued_prompt;
 use crate::commands::agent::watch_web::paths::normalize_directory;
+use crate::shared::config;
 
 use super::ApiError;
 
@@ -31,6 +32,8 @@ fn router_with_host(host: Arc<dyn LaunchHost>) -> Router {
             let backend = crate::commands::name_branch::detect_backend();
             crate::commands::name_branch::generate_branch_name(message, backend.as_ref())
         }),
+        vibe_config: Arc::new(config::load_config_or_default),
+        repo_identity: Arc::new(crate::commands::agent::vibe::repo_identity_for_path),
     })
 }
 
@@ -45,6 +48,8 @@ fn router_with_host_and_attachment_dir(
         attachment_dir: Some(attachment_dir),
         sessions_dir: Some(sessions_dir),
         branch_name_for_message: Arc::new(|message| Ok(format!("branch-from-{message}"))),
+        vibe_config: Arc::new(config::Config::default),
+        repo_identity: Arc::new(|_| None),
     })
 }
 
@@ -63,6 +68,8 @@ struct LaunchState {
     attachment_dir: Option<PathBuf>,
     sessions_dir: Option<PathBuf>,
     branch_name_for_message: Arc<BranchNameGenerator>,
+    vibe_config: super::VibeConfigLoader,
+    repo_identity: super::RepoIdentityResolver,
 }
 
 type BranchNameGenerator = dyn Fn(&str) -> Result<String> + Send + Sync;
@@ -91,6 +98,9 @@ struct LaunchRequest {
     initial_message: Option<String>,
     #[serde(default)]
     attachments: Vec<attachments::Request>,
+    /// Starts the session with vibe mode already on for its first message.
+    #[serde(default)]
+    vibe: bool,
 }
 
 #[derive(Serialize)]
@@ -130,7 +140,13 @@ async fn launch_session(
     let validated_attachments = attachments::validate(request.attachments, vec![])
         .map_err(|error| ApiError::bad_request(error.to_string()))?;
     let has_attachments = !validated_attachments.is_empty();
-    let sessions_dir = has_attachments
+    if request.vibe {
+        let resolve_repo_identity = state.repo_identity.clone();
+        let cwd = directory.clone();
+        let repo_identity = super::run_blocking(move || Ok(resolve_repo_identity(&cwd))).await?;
+        super::vibe::require_repo_vibe_access(&(state.vibe_config)(), repo_identity.as_ref())?;
+    }
+    let sessions_dir = (has_attachments || request.vibe)
         .then(|| super::support::resolve_sessions_dir(state.sessions_dir.clone()))
         .transpose()
         .map_err(ApiError::internal)?;
@@ -151,33 +167,34 @@ async fn launch_session(
         .collect::<Vec<_>>();
     let launch_session_id = store::watch_web_launch_session_id(&launch_id);
     let queued_attachments = attachments::queued_attachments(&saved_attachments);
-    let queued_prompt_id = if let Some(sessions_dir) = sessions_dir.as_ref() {
-        let sessions_dir = sessions_dir.clone();
-        let launch_session_id = launch_session_id.clone();
-        let content = initial_message.clone().unwrap_or_default();
-        let attachments = queued_attachments.clone();
-        match super::run_blocking(move || {
-            store::insert_watch_web_queued_prompt_from(
-                &sessions_dir,
-                &launch_session_id,
-                &launch_session_id,
-                &content,
-                &attachments,
-                None,
-                Utc::now(),
-            )
-        })
-        .await
-        {
-            Ok(id) => Some(id),
-            Err(error) => {
-                super::messages::remove_attachments(attachment_paths).await;
-                return Err(error);
+    let queued_prompt_id =
+        if let Some(sessions_dir) = sessions_dir.as_ref().filter(|_| has_attachments) {
+            let sessions_dir = sessions_dir.clone();
+            let launch_session_id = launch_session_id.clone();
+            let content = initial_message.clone().unwrap_or_default();
+            let attachments = queued_attachments.clone();
+            match super::run_blocking(move || {
+                store::insert_watch_web_queued_prompt_from(
+                    &sessions_dir,
+                    &launch_session_id,
+                    &launch_session_id,
+                    &content,
+                    &attachments,
+                    None,
+                    Utc::now(),
+                )
+            })
+            .await
+            {
+                Ok(id) => Some(id),
+                Err(error) => {
+                    super::messages::remove_attachments(attachment_paths).await;
+                    return Err(error);
+                }
             }
-        }
-    } else {
-        None
-    };
+        } else {
+            None
+        };
     let mut prompt = attachments::append_paths_to_message(
         initial_message.clone().unwrap_or_default(),
         &attachment_paths,
@@ -191,6 +208,7 @@ async fn launch_session(
         from: None,
         force: false,
         vibe: false,
+        watch_web_vibe: request.vibe,
         watch_web_prompt_cache: has_attachments.then(|| initial_message.clone()),
         watch_web_explicit_branch: request.branch.is_some(),
         common: CommonNewArgs {
@@ -216,6 +234,8 @@ async fn launch_session(
     let branch_name_for_message = state.branch_name_for_message;
     let launch_time = Utc::now();
     let branch_launch_id = launch_id.clone();
+    let vibe_grant_dir = sessions_dir.clone().filter(|_| request.vibe);
+    let grant_dir = vibe_grant_dir.clone();
     let launch_result = tokio::task::spawn_blocking(move || {
         let mut args = args;
         if !args.watch_web_explicit_branch {
@@ -228,28 +248,37 @@ async fn launch_session(
                 |message| branch_name_for_message(message),
             )?;
         }
+        if let Some(sessions_dir) = grant_dir {
+            store::grant_pending_launch_vibe(&sessions_dir, &branch_launch_id)?;
+        }
         host.launch(args)
     })
     .await;
-    match launch_result {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => {
-            if let (Some(sessions_dir), Some(prompt_id)) = (&sessions_dir, queued_prompt_id) {
-                remove_initial_prompt_row(sessions_dir, &launch_session_id, prompt_id).await;
-            }
-            super::messages::remove_attachments(attachment_paths).await;
-            return Err(ApiError::operation(format!("{error:#}")));
-        }
-        Err(error) => {
-            if let (Some(sessions_dir), Some(prompt_id)) = (&sessions_dir, queued_prompt_id) {
-                remove_initial_prompt_row(sessions_dir, &launch_session_id, prompt_id).await;
-            }
-            super::messages::remove_attachments(attachment_paths).await;
-            return Err(ApiError::internal(error));
-        }
+    let error = match launch_result {
+        Ok(Ok(())) => return Ok(Json(LaunchResponse { launch_id })),
+        Ok(Err(error)) => ApiError::operation(format!("{error:#}")),
+        Err(error) => ApiError::internal(error),
+    };
+    if let Some(sessions_dir) = vibe_grant_dir {
+        revoke_launch_vibe(sessions_dir, launch_id).await;
     }
+    if let (Some(sessions_dir), Some(prompt_id)) = (&sessions_dir, queued_prompt_id) {
+        remove_initial_prompt_row(sessions_dir, &launch_session_id, prompt_id).await;
+    }
+    super::messages::remove_attachments(attachment_paths).await;
+    Err(error)
+}
 
-    Ok(Json(LaunchResponse { launch_id }))
+async fn revoke_launch_vibe(sessions_dir: PathBuf, launch_id: String) {
+    if let Err(error) =
+        super::run_blocking(move || store::revoke_pending_launch_vibe(&sessions_dir, &launch_id))
+            .await
+    {
+        tracing::warn!(
+            error = ?error,
+            "failed to revoke the vibe mode grant of a failed watch-web launch"
+        );
+    }
 }
 
 async fn remove_initial_prompt_row(
@@ -308,6 +337,7 @@ fn branch_name_for_time(now: chrono::DateTime<Utc>, launch_id: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::session;
     use super::*;
     use axum::body::{Body, to_bytes};
     use axum::http::{Request, StatusCode};
@@ -322,6 +352,19 @@ mod tests {
     struct FakeLaunchHost {
         calls: Mutex<Vec<NewArgs>>,
         fail: bool,
+        /// When set, records whether each launch could start a session with vibe mode on.
+        vibe_probe: Option<PathBuf>,
+        grants_at_launch: Mutex<Vec<bool>>,
+    }
+
+    /// Whether a session of this launch would start with vibe mode on. Dropping the lock rolls
+    /// the grant's consumption back.
+    fn grant_is_pending(sessions_dir: &std::path::Path, launch_id: &str) -> bool {
+        let lock = store::lock_session_for_update(sessions_dir, "probe").unwrap();
+        let mut probe = session("probe");
+        probe.launch_id = Some(launch_id.to_string());
+        lock.apply_pending_launch_vibe(&mut probe).unwrap();
+        probe.vibe_enabled
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -355,6 +398,12 @@ mod tests {
 
     impl LaunchHost for FakeLaunchHost {
         fn launch(&self, args: NewArgs) -> Result<()> {
+            if let (Some(sessions_dir), Some(launch_id)) =
+                (&self.vibe_probe, &args.common.watch_web_launch_id)
+            {
+                let pending = grant_is_pending(sessions_dir, launch_id);
+                self.grants_at_launch.lock().unwrap().push(pending);
+            }
             self.calls.lock().unwrap().push(args);
             if self.fail {
                 return Err(anyhow::anyhow!("branch is already checked out")
@@ -850,6 +899,160 @@ mod tests {
         assert_eq!(
             (status, host.calls.lock().unwrap().len()),
             (expected_status, 0)
+        );
+    }
+
+    /// A router whose directories all belong to `repo_identity`, with vibe mode allowed for
+    /// `fixture-owner` only.
+    fn vibe_router(
+        host: Arc<FakeLaunchHost>,
+        attachment_dir: &std::path::Path,
+        sessions_dir: &std::path::Path,
+        repo_identity: Option<(&str, &str)>,
+    ) -> Router {
+        let repo_identity =
+            repo_identity.map(|(owner, repo)| (owner.to_string(), repo.to_string()));
+        router_with_state(LaunchState {
+            host,
+            attachment_dir: Some(attachment_dir.to_path_buf()),
+            sessions_dir: Some(sessions_dir.to_path_buf()),
+            branch_name_for_message: Arc::new(|_| Ok("branch-fixture".to_string())),
+            vibe_config: Arc::new(|| {
+                serde_yaml::from_str(indoc::indoc! {"
+                    orgs:
+                      fixture-owner:
+                        vibe: true
+                "})
+                .unwrap()
+            }),
+            repo_identity: Arc::new(move |_| repo_identity.clone()),
+        })
+    }
+
+    #[rstest::rstest]
+    #[case::claude_with_message("claude", false, Some("Inspect the fixture."), true, false)]
+    #[case::claude_without_message("claude", false, None, true, false)]
+    #[case::claude_worktree("claude", true, Some("Inspect the fixture."), true, false)]
+    #[case::codex_with_message("codex", false, Some("Inspect the fixture."), true, false)]
+    #[case::codex_without_message("codex", false, None, true, false)]
+    #[case::codex_worktree_without_message("codex", true, None, true, false)]
+    #[case::not_requested("claude", false, Some("Inspect the fixture."), false, false)]
+    #[case::failed_launch("codex", false, Some("Inspect the fixture."), true, true)]
+    #[tokio::test]
+    async fn grants_vibe_mode_to_the_launch_only_when_requested(
+        #[case] engine: &str,
+        #[case] worktree: bool,
+        #[case] message: Option<&str>,
+        #[case] vibe: bool,
+        #[case] fail: bool,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        let sessions = tempfile::tempdir().unwrap();
+        let host = Arc::new(FakeLaunchHost {
+            fail,
+            vibe_probe: Some(sessions.path().to_path_buf()),
+            ..FakeLaunchHost::default()
+        });
+        let router = vibe_router(
+            host.clone(),
+            storage.path(),
+            sessions.path(),
+            Some(("fixture-owner", "fixture-repo")),
+        );
+
+        let (status, _) = request(
+            &router,
+            json!({
+                "directory": directory.path(),
+                "engine": engine,
+                "worktree": worktree,
+                "initialMessage": message,
+                "vibe": vibe,
+            }),
+        )
+        .await;
+        let args = host.calls.lock().unwrap().pop().unwrap();
+        let launch_id = args.common.watch_web_launch_id.unwrap();
+
+        assert_eq!(
+            (
+                status,
+                args.watch_web_vibe,
+                args.vibe,
+                host.grants_at_launch.lock().unwrap().clone(),
+                grant_is_pending(sessions.path(), &launch_id),
+                // Vibe mode alone must not queue a prompt; only attachments do.
+                store::watch_web_queued_prompts_from(
+                    sessions.path(),
+                    &store::watch_web_launch_session_id(&launch_id),
+                )
+                .unwrap(),
+            ),
+            (
+                if fail {
+                    StatusCode::BAD_GATEWAY
+                } else {
+                    StatusCode::OK
+                },
+                vibe,
+                false,
+                vec![vibe],
+                // The fake launch consumes nothing, so only a failed launch removes the grant.
+                vibe && !fail,
+                vec![],
+            ),
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::disallowed_repository(
+        Some(("other-owner", "fixture-repo")),
+        "Vibe mode is disabled by configuration for repository other-owner/fixture-repo."
+    )]
+    #[case::unidentified_repository(
+        None,
+        "vibe mode is disabled because the session repository could not be identified"
+    )]
+    #[tokio::test]
+    async fn rejects_vibe_mode_before_creating_anything(
+        #[case] repo_identity: Option<(&str, &str)>,
+        #[case] expected_error: &str,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        let sessions = tempfile::tempdir().unwrap();
+        let host = Arc::new(FakeLaunchHost::default());
+        let router = vibe_router(host.clone(), storage.path(), sessions.path(), repo_identity);
+
+        let (status, response) = request(
+            &router,
+            json!({
+                "directory": directory.path(),
+                "engine": "claude",
+                "worktree": true,
+                "initialMessage": "Inspect the fixture.",
+                "attachments": [image_request("fixture.png", PNG_SIGNATURE)],
+                "vibe": true,
+            }),
+        )
+        .await;
+
+        assert_eq!(
+            (
+                status,
+                response,
+                host.calls.lock().unwrap().len(),
+                std::fs::read_dir(storage.path()).unwrap().count(),
+                std::fs::read_dir(sessions.path()).unwrap().count(),
+            ),
+            (
+                StatusCode::CONFLICT,
+                json!({"error": expected_error}),
+                0,
+                0,
+                0,
+            ),
         );
     }
 

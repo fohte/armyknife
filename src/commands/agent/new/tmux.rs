@@ -1,12 +1,17 @@
+use std::path::Path;
+
 use anyhow::{Context, Result};
 
 use crate::commands::agent::types::{Engine, ReasoningEffort};
 use crate::infra::tmux;
 use crate::infra::tmux::layout::AgentLaunchRoute;
+use crate::infra::tmux::layout::CodexSessionRecord;
 use crate::infra::tmux::layout::InitialPromptMarker;
 use crate::shared::config::{Config, LayoutNode};
 
-use super::session_metadata::record_codex_daemon_metadata;
+use super::session_metadata::{
+    discard_codex_session, record_codex_daemon_metadata, record_codex_vibe_session,
+};
 
 /// Inputs for setting up a tmux window, grouped to keep `setup_tmux_window`'s
 /// argument count in check.
@@ -24,6 +29,8 @@ pub(super) struct TmuxWindowSpec<'a> {
     pub env_vars: &'a [(&'a str, &'a str)],
     pub background: bool,
     pub watch_web_launch: bool,
+    /// Whether watch-web asked to start this session with vibe mode on.
+    pub watch_web_vibe: bool,
     /// Turns `automatic-rename` back on right after window creation, undoing
     /// tmux's default of disabling it whenever a window is created with an
     /// explicit name (`-n`). Set for the no-worktree window, whose PID-based
@@ -40,6 +47,8 @@ pub(super) fn setup_tmux_window(spec: TmuxWindowSpec, config: &Config) -> Result
         .context("Failed to ensure tmux session")?;
 
     let initial_prompt_marker = initial_prompt_marker(spec.prompt, spec.watch_web_launch);
+    let record = vibe_session_record(spec.cwd, spec.env_vars);
+    let session_record = codex_session_record(spec.watch_web_vibe, &record);
     let route = tmux::layout::build_layout_with_initial_prompt_marker(
         tmux::layout::LayoutSpec {
             common: tmux::layout::TmuxSessionSpec {
@@ -57,6 +66,7 @@ pub(super) fn setup_tmux_window(spec: TmuxWindowSpec, config: &Config) -> Result
             restore_automatic_rename: spec.restore_automatic_rename,
         },
         initial_prompt_marker,
+        session_record,
     )
     .context("Failed to create tmux layout")?;
 
@@ -79,6 +89,8 @@ pub(super) struct TmuxSplitPaneSpec<'a> {
     pub env_vars: &'a [(&'a str, &'a str)],
     pub background: bool,
     pub watch_web_launch: bool,
+    /// Whether watch-web asked to start this session with vibe mode on.
+    pub watch_web_vibe: bool,
     /// Agent CLI to launch in the new pane.
     pub engine: Engine,
 }
@@ -94,6 +106,8 @@ pub(super) fn setup_split_pane(spec: TmuxSplitPaneSpec) -> Result<AgentLaunchRou
     })?;
 
     let initial_prompt_marker = initial_prompt_marker(spec.prompt, spec.watch_web_launch);
+    let record = vibe_session_record(spec.cwd, spec.env_vars);
+    let session_record = codex_session_record(spec.watch_web_vibe, &record);
     let result = tmux::layout::split_pane_with_initial_prompt_marker(
         tmux::layout::SplitSpec {
             common: tmux::layout::TmuxSessionSpec {
@@ -110,6 +124,7 @@ pub(super) fn setup_split_pane(spec: TmuxSplitPaneSpec) -> Result<AgentLaunchRou
             command: spec.engine.process_name(),
         },
         initial_prompt_marker,
+        session_record,
     )
     .context("Failed to split tmux pane")?;
 
@@ -120,6 +135,26 @@ pub(super) fn setup_split_pane(spec: TmuxSplitPaneSpec) -> Result<AgentLaunchRou
     }
 
     Ok(result.route)
+}
+
+/// Records a Codex session before its first turn, for a launch that starts with vibe mode on.
+fn vibe_session_record<'a>(
+    cwd: &'a str,
+    env_vars: &'a [(&'a str, &'a str)],
+) -> impl Fn(&str, &str) -> Result<()> + 'a {
+    move |thread_id, pane_id| {
+        record_codex_vibe_session(thread_id, pane_id, Path::new(cwd), env_vars)
+    }
+}
+
+fn codex_session_record(
+    vibe: bool,
+    record: &dyn Fn(&str, &str) -> Result<()>,
+) -> Option<CodexSessionRecord<'_>> {
+    vibe.then_some(CodexSessionRecord {
+        record,
+        discard: &discard_codex_session,
+    })
 }
 
 fn prefix_watch_web_initial_message(session_id: &str, content: &str) -> Result<String> {

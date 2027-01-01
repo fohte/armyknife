@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use super::AgentLaunchRoute;
+use super::CodexSessionRecord;
 use super::InitialPromptMarker;
 use super::claude::{Launch as ClaudeLaunch, RecoverySpec as ClaudeRecoverySpec};
 use super::codex::{Launch as CodexLaunch, RecoverySpec as CodexRecoverySpec};
@@ -21,6 +22,7 @@ pub(super) struct RecoverySpec<'a> {
     pub prompt_file: Option<&'a Path>,
     pub pane_id: Option<&'a str>,
     pub initial_prompt_marker: Option<InitialPromptMarker<'a>>,
+    pub session_record: Option<CodexSessionRecord<'a>>,
 }
 
 impl Launch {
@@ -29,14 +31,19 @@ impl Launch {
         prompt: Option<&str>,
         pane_count: usize,
         cwd: &Path,
+        records_codex_session: bool,
     ) -> anyhow::Result<Self> {
         let state = match engine {
             Engine::Claude => {
                 LaunchState::Claude(ClaudeLaunch::prepare(engine, prompt, pane_count)?)
             }
-            Engine::Codex => {
-                LaunchState::Codex(CodexLaunch::prepare(engine, prompt, pane_count, cwd)?)
-            }
+            Engine::Codex => LaunchState::Codex(CodexLaunch::prepare(
+                engine,
+                prompt,
+                pane_count,
+                cwd,
+                records_codex_session,
+            )?),
         };
         Ok(Self { state })
     }
@@ -75,6 +82,7 @@ impl Launch {
                 prompt_file: spec.prompt_file,
                 pane_id: spec.pane_id,
                 initial_prompt_marker: spec.initial_prompt_marker,
+                session_record: spec.session_record,
             }),
         }
     }
