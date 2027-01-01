@@ -47,6 +47,7 @@ let currentState: NewSessionState | null = null
 let access: Record<string, Access> = {}
 let pendingChecks = new Map<string, (allowed: boolean) => void>()
 let requests: LaunchSessionRequest[] = []
+let closed = 0
 
 function Harness({ place, isMobile, active }: Place & { active: boolean }) {
   const state = useNewSession(active)
@@ -58,7 +59,9 @@ function Harness({ place, isMobile, active }: Place & { active: boolean }) {
         ? { place, onOpenForm: () => undefined }
         : { place })}
       isMobile={isMobile}
-      onClose={() => undefined}
+      onClose={() => {
+        closed += 1
+      }}
       onStart={(request) => {
         requests.push(request)
       }}
@@ -138,6 +141,26 @@ async function click(selector: string) {
 
 const pressVibe = () => click('[aria-label="Vibe mode"]')
 
+async function press(keys: string) {
+  await act(async () => {
+    await userEvent.keyboard(keys)
+  })
+  await settle()
+}
+
+function keyboardView() {
+  const focused = document.activeElement
+  return {
+    focused: focused?.getAttribute('aria-label') ?? focused?.textContent,
+    note:
+      document.querySelector('.new-session-vibe-note p')?.textContent ?? null,
+    hints: Array.from(
+      container.querySelectorAll('.new-session-panel-key-hints span'),
+      (hint) => hint.textContent,
+    ),
+  }
+}
+
 async function choose(directory: SessionDirectory) {
   act(() => currentState?.chooseDirectory(directory))
   await settle()
@@ -182,6 +205,7 @@ beforeEach(() => {
   access = { [scratch.path]: 'denied' }
   pendingChecks = new Map()
   requests = []
+  closed = 0
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(fakeApi))
   vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 })
@@ -324,6 +348,33 @@ it('turns the saved choice back on when Retry finds it allowed', async () => {
   })
 })
 
+it('reaches Retry with Tab and returns focus to the button', async () => {
+  access[service.path] = 'failed'
+  await render()
+  act(() => {
+    requireElement('[aria-label="Vibe mode"]').focus()
+  })
+  await press('{Enter}')
+  const opened = keyboardView()
+  await press('{Tab}')
+  const tabbed = keyboardView()
+  access[service.path] = 'allowed'
+  await press('{Enter}')
+  const retried = keyboardView()
+  const outcome = () => ({ opened, tabbed, retried })
+  const retryHints = ['Tab Retry', 'Esc Close']
+
+  expect(outcome()).toEqual({
+    opened: { focused: 'Vibe mode', note: failedNote, hints: retryHints },
+    tabbed: { focused: 'Retry', note: failedNote, hints: retryHints },
+    retried: {
+      focused: 'Vibe mode',
+      note: null,
+      hints: ['Tab Next field', 'Esc Close'],
+    },
+  })
+})
+
 it.each([
   { name: 'an allowed', directory: service, expected: on },
   {
@@ -372,12 +423,14 @@ it.each([
         await userEvent.type(requireElement('textarea'), 'a')
       }),
   },
-])('closes the note on $name', async ({ dismiss }) => {
+  { name: 'Escape', dismiss: () => press('{Escape}') },
+])('closes only the note on $name', async ({ dismiss }) => {
   await render()
   await pressVibe()
   await dismiss()
+  const outcome = () => ({ ...view(), closed })
 
   await vi.waitFor(() => {
-    expect(view()).toEqual(on)
+    expect(outcome()).toEqual({ ...on, closed: 0 })
   })
 })
