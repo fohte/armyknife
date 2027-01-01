@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1334](https://github.com/fohte/armyknife/compare/v0.1.1333...v0.1.1334) (2027-01-01)
+
+
+### Features
+
+* **agent/watch-web:** match the ⌘K search by word ([#3447](https://github.com/fohte/armyknife/issues/3447)) ([a65137f](https://github.com/fohte/armyknife/commit/a65137f2ddb76c00e0287a397cc79b68adc696d6))
+
 ## [0.1.1333](https://github.com/fohte/armyknife/compare/v0.1.1332...v0.1.1333) (2027-01-01)
 
 
