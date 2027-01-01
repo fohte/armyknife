@@ -43,11 +43,16 @@ export function SessionDirectoryList({
   const currentTime = now ?? new Date()
   const listRef = useRef<HTMLDivElement>(null)
 
+  // A new list starts at its top, so that the heading above the first row shows.
+  useEffect(() => {
+    if (listRef.current !== null) listRef.current.scrollTop = 0
+  }, [directories])
+
   useEffect(() => {
     listRef.current
       ?.querySelector<HTMLElement>('[aria-selected="true"]')
       ?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex])
+  }, [activeIndex, directories])
 
   return (
     <div

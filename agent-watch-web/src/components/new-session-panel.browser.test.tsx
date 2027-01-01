@@ -86,7 +86,10 @@ let container: HTMLDivElement
 let root: Root | null = null
 let currentState: NewSessionState | null = null
 let directoryRequestCount = 0
-let lastDirectoryQuery: string | null = null
+let lastDirectoryPath: string | null = null
+let pathCheckPending = false
+let failingDirectoryRequests = 0
+let pathMatches: SessionDirectory[] = []
 let fileChooserOpened = false
 const skillSuggestionsByEngine = {
   claude: [
@@ -459,7 +462,22 @@ function mockApi() {
     const url = new URL(requestUrl(input), window.location.href)
     if (url.pathname === '/api/directories') {
       directoryRequestCount += 1
-      lastDirectoryQuery = url.searchParams.get('q') ?? ''
+      const path = url.searchParams.get('path')
+      if (path !== null) {
+        lastDirectoryPath = path
+        return pathCheckPending
+          ? new Promise<Response>(() => undefined)
+          : Promise.resolve(Response.json({ directories: pathMatches }))
+      }
+      if (failingDirectoryRequests > 0) {
+        failingDirectoryRequests -= 1
+        return Promise.resolve(
+          Response.json(
+            { error: 'Directories could not be loaded.' },
+            { status: 500 },
+          ),
+        )
+      }
     }
     if (url.pathname === '/api/model-options') {
       if (modelOptionsResponse === 'loading') {
@@ -473,11 +491,12 @@ function mockApi() {
     }
     const body =
       url.pathname === '/api/directories'
-        ? {
-            directories: exampleSessionDirectories.filter((directory) => {
-              const query = url.searchParams.get('q') ?? ''
-              return directory.path.toLowerCase().includes(query.toLowerCase())
-            }),
+        ? // All recent, so that an empty search lists several rows.
+          {
+            directories: exampleSessionDirectories.map((directory) => ({
+              ...directory,
+              source: 'recent',
+            })),
           }
         : url.pathname === '/api/model-options'
           ? modelOptionsResponse
@@ -514,7 +533,10 @@ beforeEach(() => {
   close = createCallbackMock()
   modelOptionsResponse = exampleModelOptions
   directoryRequestCount = 0
-  lastDirectoryQuery = null
+  lastDirectoryPath = null
+  pathCheckPending = false
+  failingDirectoryRequests = 0
+  pathMatches = []
   fileChooserOpened = false
   vi.stubGlobal('fetch', mockApi())
 })
@@ -635,35 +657,42 @@ it('announces a launch error through the status line', async () => {
   })
 })
 
-it('shows a directory search failure in the candidate list only', async () => {
+it('shows a directory load failure in the list only and loads again on input', async () => {
+  failingDirectoryRequests = 1
   await renderPanel({ initial: { selectedDirectory } })
-  vi.stubGlobal(
-    'fetch',
-    vi.fn<typeof fetch>(() =>
-      Promise.resolve(
-        Response.json(
-          { error: 'Directories could not be loaded.' },
-          { status: 500 },
-        ),
-      ),
-    ),
-  )
   await act(async () => {
     await userEvent.click(requireElement('[aria-label^="Change directory"]'))
-    await userEvent.type(requireInput(), 'x')
   })
-
-  await vi.waitFor(() => {
-    const alerts = Array.from(
+  const snapshot = () => ({
+    alerts: Array.from(
       container.querySelectorAll('[role="alert"]'),
       (alert) => ({ className: alert.className, text: alert.textContent }),
-    )
-    expect(alerts).toEqual([
+    ),
+    options: Array.from(
+      container.querySelectorAll('[aria-label="Directories"] [role="option"]'),
+      (option) => option.getAttribute('aria-label'),
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    alerts: [
       {
         className: 'session-directory-feedback',
         text: 'Directories could not be loaded.',
       },
-    ])
+    ],
+    options: [],
+  })
+
+  await act(async () => {
+    await userEvent.type(requireInput(), 'service')
+  })
+
+  await vi.waitFor(() => {
+    expect(snapshot()).toEqual({
+      alerts: [],
+      options: ['Select directory /Users/example/work/service'],
+    })
   })
 })
 
@@ -696,9 +725,6 @@ const keyCases: PanelCase[] = [
     action: async () => {
       await key('{ArrowDown}')
       await userEvent.type(requireInput(), 'service')
-      await vi.waitFor(() => {
-        expect(lastDirectoryQuery).toBe('service')
-      })
     },
     expected: {
       startCalls: [],
@@ -947,7 +973,7 @@ const keyCases: PanelCase[] = [
     action: async () => {
       await userEvent.type(requireInput(), '/de')
       await vi.waitFor(() => {
-        expect(lastDirectoryQuery).toBe('/de')
+        expect(lastDirectoryPath).toBe('/de')
       })
     },
     expected: {
@@ -1946,6 +1972,46 @@ it.each(clickCases)('$name', async (testCase) => {
     }
   })
   expect(snapshotWithFields(testCase.snapshotFields)).toEqual(testCase.expected)
+})
+
+it('Enter chooses nothing while a typed path is being checked', async () => {
+  pathCheckPending = true
+  await renderPanel({})
+
+  // It also matches a candidate, which must not be chosen in the meantime.
+  await act(async () => {
+    await userEvent.type(requireInput(), '/service')
+    await userEvent.keyboard('{Enter}')
+  })
+
+  const snapshot = () => ({
+    selected: currentState?.selectedDirectory,
+    loading: currentState?.isLoadingDirectories,
+  })
+  expect(snapshot()).toEqual({ selected: null, loading: true })
+})
+
+it('Enter chooses the directory at a typed path once it is checked', async () => {
+  const typed = { path: '/service', source: 'path' as const }
+  pathMatches = [typed]
+  await renderPanel({})
+  const options = () =>
+    Array.from(
+      container.querySelectorAll('[aria-label="Directories"] [role="option"]'),
+      (option) => option.getAttribute('aria-label'),
+    )
+
+  await act(async () => {
+    await userEvent.type(requireInput(), '/service')
+  })
+  await vi.waitFor(() => {
+    expect(options()).toEqual(['Select directory /service'])
+  })
+  await act(async () => {
+    await userEvent.keyboard('{Enter}')
+  })
+
+  expect(currentState?.selectedDirectory).toEqual(typed)
 })
 
 const places = [{ place: 'palette' as const }, { place: 'pane' as const }]

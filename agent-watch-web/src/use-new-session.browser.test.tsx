@@ -663,6 +663,7 @@ it('reloads skill suggestions when the selected engine and directory change', as
       },
     ],
     requests: [
+      '/api/directories',
       '/api/model-options?engine=claude',
       '/api/model-options?engine=codex',
       '/api/skill-suggestions?engine=claude',
@@ -691,6 +692,8 @@ it('keeps the current suggestions when an earlier request resolves last', async 
         }),
       )
     }
+    if (url === '/api/directories')
+      return Promise.resolve(Response.json({ directories: [] }))
     return new Promise((resolve) => {
       pendingRequests.push({
         url,

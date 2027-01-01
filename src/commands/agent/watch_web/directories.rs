@@ -59,7 +59,7 @@ fn ghq_root_from_config(config: &crate::shared::config::Config) -> Option<PathBu
 
 #[derive(Debug, Deserialize)]
 struct DirectoryQuery {
-    q: Option<String>,
+    path: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -95,33 +95,46 @@ async fn directories(
     Query(query): Query<DirectoryQuery>,
 ) -> Result<Json<DirectoriesResponse>, (StatusCode, Json<DirectoryError>)> {
     let source = state.source;
-    let response = tokio::task::spawn_blocking(move || build_directory_list(source, query.q))
+    let response = tokio::task::spawn_blocking(move || build_directory_list(source, query.path))
         .await
         .map_err(|error| internal_error(error.to_string()))?
         .map_err(|error| internal_error(error.to_string()))?;
     Ok(Json(response))
 }
 
+// With `path`, answers only whether that directory exists. The browser does the
+// searching over the list returned without it.
 fn build_directory_list(
     source: Arc<dyn DirectorySource>,
-    query: Option<String>,
+    path: Option<String>,
 ) -> anyhow::Result<DirectoriesResponse> {
-    let sessions = source.sessions()?;
-    let query = query.filter(|query| !query.trim().is_empty());
-    let needle = query.as_deref().map(str::to_lowercase);
-    let repos_root = source.ghq_root().and_then(|root| root.canonicalize().ok());
     // Candidates are canonical, so the home directory must be too to match them.
     let home = source.home_dir();
     let canonical_home = home.as_deref().and_then(|home| home.canonicalize().ok());
+    let mut directories = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(path) = path {
+        if let Some(path) = search_path(&path, home) {
+            push_directory(
+                &mut directories,
+                &mut seen,
+                path,
+                DirectorySourceKind::Path,
+                None,
+                canonical_home.as_deref(),
+            );
+        }
+        return Ok(DirectoriesResponse { directories });
+    }
+
+    let mut sessions = source.sessions()?;
+    let repos_root = source.ghq_root().and_then(|root| root.canonicalize().ok());
     let repositories = repos_root
         .as_deref()
         .map(discover_repositories)
         .unwrap_or_default();
-    let mut sessions = sessions;
     sessions.sort_by_key(|session| std::cmp::Reverse(session.updated_at));
 
-    let mut directories = Vec::new();
-    let mut seen = HashSet::new();
     for session in sessions {
         let Ok(path) = session.cwd.canonicalize() else {
             continue;
@@ -132,47 +145,22 @@ fn build_directory_list(
         let Some(repo) = repository_for_session(&path, &repositories) else {
             continue;
         };
-        if matches_query(
-            repository_relative_path(repo, repos_root.as_deref()),
-            needle.as_deref(),
-        ) {
-            push_directory(
-                &mut directories,
-                &mut seen,
-                repo.clone(),
-                DirectorySourceKind::Recent,
-                Some(session.updated_at),
-                canonical_home.as_deref(),
-            );
-        }
-    }
-
-    if let Some(needle) = needle.as_deref() {
-        for repo in &repositories {
-            if matches_query(
-                repository_relative_path(repo, repos_root.as_deref()),
-                Some(needle),
-            ) {
-                push_directory(
-                    &mut directories,
-                    &mut seen,
-                    repo.clone(),
-                    DirectorySourceKind::Repo,
-                    None,
-                    canonical_home.as_deref(),
-                );
-            }
-        }
-    }
-
-    if let Some(query) = query.as_deref()
-        && let Some(path) = search_path(query, home)
-    {
         push_directory(
             &mut directories,
             &mut seen,
-            path,
-            DirectorySourceKind::Path,
+            repo.clone(),
+            DirectorySourceKind::Recent,
+            Some(session.updated_at),
+            canonical_home.as_deref(),
+        );
+    }
+
+    for repo in &repositories {
+        push_directory(
+            &mut directories,
+            &mut seen,
+            repo.clone(),
+            DirectorySourceKind::Repo,
             None,
             canonical_home.as_deref(),
         );
@@ -186,16 +174,6 @@ fn repository_for_session<'a>(path: &Path, repositories: &'a [PathBuf]) -> Optio
         .iter()
         .filter(|repo| path.starts_with(repo))
         .max_by_key(|repo| repo.components().count())
-}
-
-fn repository_relative_path<'a>(repo: &'a Path, repos_root: Option<&Path>) -> &'a Path {
-    repos_root
-        .and_then(|root| repo.strip_prefix(root).ok())
-        .unwrap_or(repo)
-}
-
-fn matches_query(path: &Path, query: Option<&str>) -> bool {
-    query.is_none_or(|query| path.to_string_lossy().to_lowercase().contains(query))
 }
 
 fn push_directory(
@@ -461,7 +439,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn search_includes_matching_ghq_repositories(sample_repository: RepositoryFixture) {
+    async fn lists_ghq_repositories_without_sessions(sample_repository: RepositoryFixture) {
         let home = tempfile::tempdir().unwrap();
         let repo = sample_repository.path;
         let ghq = sample_repository.root;
@@ -473,7 +451,7 @@ mod tests {
         let router = router_with_source(Arc::new(source));
 
         assert_eq!(
-            get(&router, "/directories?q=sample").await,
+            get(&router, "/directories").await,
             (
                 StatusCode::OK,
                 serde_json::json!({
@@ -502,7 +480,7 @@ mod tests {
         let router = router_with_source(Arc::new(source));
 
         assert_eq!(
-            get(&router, "/directories?q=sample").await,
+            get(&router, "/directories").await,
             (
                 StatusCode::OK,
                 serde_json::json!({
@@ -526,7 +504,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn search_omits_repository_symlinks_that_resolve_outside_the_root() {
+    async fn omits_repository_symlinks_that_resolve_outside_the_root() {
         let repos_root = tempfile::tempdir().unwrap();
         let external_repo = tempfile::tempdir().unwrap();
         let repository_parent = repos_root.path().join("github.com/example.invalid");
@@ -545,44 +523,28 @@ mod tests {
         let router = router_with_source(Arc::new(source));
 
         assert_eq!(
-            get(&router, "/directories?q=external-repo").await,
+            get(&router, "/directories").await,
             (StatusCode::OK, serde_json::json!({"directories": []}),),
         );
     }
 
     #[rstest]
+    #[case::repository_name("sample-app")]
+    #[case::missing("~/missing-directory")]
     #[tokio::test]
-    async fn search_matches_recent_repository_by_relative_path(
+    async fn path_lookup_answers_only_for_an_existing_path(
         sample_repository: RepositoryFixture,
+        #[case] query: &str,
     ) {
-        let repo = sample_repository.path;
-        let repos_root = sample_repository.root;
-        let worktree = repo.join(".worktrees/topic");
-        std::fs::create_dir_all(&worktree).unwrap();
-        let source = FakeDirectorySource {
-            sessions: vec![session(worktree, 10)],
-            ghq_root: Some(repos_root.path().to_path_buf()),
-            home_dir: None,
-        };
-        let router = router_with_source(Arc::new(source));
+        let router = router_with_source(Arc::new(FakeDirectorySource {
+            sessions: Vec::new(),
+            ghq_root: Some(sample_repository.root.path().to_path_buf()),
+            home_dir: Some(sample_repository.root.path().to_path_buf()),
+        }));
 
         assert_eq!(
-            get(
-                &router,
-                "/directories?q=github.com/example.invalid/sample-app"
-            )
-            .await,
-            (
-                StatusCode::OK,
-                serde_json::json!({
-                    "directories": [{
-                        "path": repo.canonicalize().unwrap().to_string_lossy(),
-                        "displayPath": repo.canonicalize().unwrap().to_string_lossy(),
-                        "source": "recent",
-                        "lastUsedAt": "1970-01-01T00:00:10Z",
-                    }],
-                }),
-            ),
+            get(&router, &format!("/directories?path={query}")).await,
+            (StatusCode::OK, serde_json::json!({"directories": []})),
         );
     }
 
@@ -607,7 +569,7 @@ mod tests {
         };
 
         assert_eq!(
-            get(&router, &format!("/directories?q={query}")).await,
+            get(&router, &format!("/directories?path={query}")).await,
             (
                 StatusCode::OK,
                 serde_json::json!({

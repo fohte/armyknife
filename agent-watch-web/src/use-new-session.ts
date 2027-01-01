@@ -6,7 +6,6 @@ import {
 } from '#components/use-attachments'
 import { useDraft } from '#components/use-composer-draft'
 import {
-  getSessionDirectories,
   getSessionSkillSuggestions,
   type LaunchSessionRequest,
   type SessionDirectory,
@@ -28,6 +27,7 @@ import {
   startFromWorktree,
 } from '#new-session-start-from-model'
 import type { SkillSuggestion } from '#types'
+import { useDirectorySearch } from '#use-directory-search'
 import { useNewSessionModelOptions } from '#use-new-session-model-options'
 import { useNewSessionVibe } from '#use-new-session-vibe'
 
@@ -53,7 +53,6 @@ export function useNewSession(active: boolean) {
   const [directoryQuery, setDirectoryQuery] = useState(
     () => initialDraft?.directoryQuery ?? '',
   )
-  const [directories, setDirectories] = useState<SessionDirectory[]>([])
   const [selectedDirectory, setSelectedDirectory] =
     useState<SessionDirectory | null>(() => initialDraft?.directory ?? null)
   const [engine, setEngine] = useState<SessionEngine>(
@@ -82,8 +81,11 @@ export function useNewSession(active: boolean) {
   const [skillSuggestions, setSkillSuggestions] = useState<SkillSuggestion[]>(
     [],
   )
-  const [isLoadingDirectories, setIsLoadingDirectories] = useState(false)
-  const [directoryError, setDirectoryError] = useState<string | null>(null)
+  const {
+    directories,
+    isLoading: isLoadingDirectories,
+    error: directoryError,
+  } = useDirectorySearch(active, directoryQuery)
   const [launchError, setLaunchError] = useState<string | null>(null)
   const [restoredAt, setRestoredAt] = useState<string | null>(null)
   const activeRef = useRef(false)
@@ -102,7 +104,6 @@ export function useNewSession(active: boolean) {
           },
     ),
   )
-  const requestSequence = useRef(0)
   const skillSuggestionsSequence = useRef(0)
   const selectionsRef = useRef(selections)
   selectionsRef.current = selections
@@ -192,33 +193,6 @@ export function useNewSession(active: boolean) {
   }, [active])
 
   useEffect(() => {
-    if (!active) return
-    setDirectoryError(null)
-    const sequence = requestSequence.current + 1
-    requestSequence.current = sequence
-    setIsLoadingDirectories(true)
-    const timeout = window.setTimeout(() => {
-      void getSessionDirectories(directoryQuery).match(
-        (nextDirectories) => {
-          if (requestSequence.current !== sequence) return
-          setDirectories(nextDirectories)
-          setIsLoadingDirectories(false)
-        },
-        (requestError) => {
-          if (requestSequence.current !== sequence) return
-          setDirectories([])
-          setDirectoryError(requestError.message)
-          setIsLoadingDirectories(false)
-        },
-      )
-    }, 150)
-    return () => {
-      window.clearTimeout(timeout)
-      requestSequence.current += 1
-    }
-  }, [active, directoryQuery])
-
-  useEffect(() => {
     if (!active) {
       skillSuggestionsSequence.current += 1
       setSkillSuggestions([])
@@ -270,14 +244,10 @@ export function useNewSession(active: boolean) {
   }, [clearAttachmentError, resetVibe, updateDraft])
 
   const reset = useCallback(() => {
-    requestSequence.current += 1
     skillSuggestionsSequence.current += 1
     clearDraft()
-    setDirectories([])
-    setDirectoryError(null)
     resetModelOptions()
     setSkillSuggestions([])
-    setIsLoadingDirectories(false)
   }, [clearDraft, resetModelOptions])
 
   const changeEngine = useCallback(

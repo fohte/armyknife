@@ -73,7 +73,6 @@ vi.mock('#session-feed', async (importOriginal) => ({
 
 let container: HTMLDivElement
 let root: Root | null = null
-let directoryRequestCount = 0
 let mobileViewportMatches = false
 let wideViewportMatches = false
 const nativeMatchMedia = window.matchMedia.bind(window)
@@ -1004,7 +1003,7 @@ function mockJsonResponse(body: unknown, status = 200) {
 
 const exampleLaunchDirectory = {
   path: '/Users/example/work/service',
-  source: 'repo' as const,
+  source: 'recent' as const,
 }
 
 function createSessionLaunchFetcher(
@@ -1013,7 +1012,6 @@ function createSessionLaunchFetcher(
   return vi.fn<typeof fetch>((input, init) => {
     const url = requestUrl(input)
     if (url === '/api/directories') {
-      directoryRequestCount += 1
       return Promise.resolve(
         jsonResponse({ directories: [exampleLaunchDirectory] }),
       )
@@ -1026,10 +1024,11 @@ function createSessionLaunchFetcher(
 }
 
 async function waitForDirectoryResults() {
-  await act(async () => {
-    await vi.waitFor(() => {
-      expect(directoryRequestCount).toBeGreaterThan(0)
+  await vi.waitFor(async () => {
+    await act(async () => {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
     })
+    expect(container.querySelector('.session-directory-option')).not.toBeNull()
   })
 }
 
@@ -3255,7 +3254,6 @@ beforeEach(() => {
   mobileViewportMatches = false
   wideViewportMatches = false
   window.localStorage.removeItem('agent-watch:session-info-pinned')
-  directoryRequestCount = 0
   window.history.replaceState(null, '', '/')
   window.localStorage.removeItem('agent-watch-web:inbox-sort')
   window.localStorage.removeItem('agent-watch-web:saved-inbox-views')
@@ -5578,7 +5576,14 @@ it('searches in the phone palette while a launch is pending', async () => {
   window.history.replaceState(null, '', '/?newSession=form')
   renderMobileApp()
   publishSessions({ revision: 1, sessions: [] })
-  await waitForDirectoryResults()
+  // A restored directory hides the result rows
+  await vi.waitFor(async () => {
+    await flushAppUpdates()
+    expect(
+      container.querySelector<HTMLButtonElement>('[aria-label="Start session"]')
+        ?.disabled,
+    ).toBe(false)
+  })
   await clickButtonAndFlush('[aria-label="Start session"]')
   act(() => {
     dispatchKey(window, 'k', { ctrlKey: true })
@@ -5677,7 +5682,6 @@ it('opens an existing conversation after selecting it from the open new-session 
   vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
     const url = requestUrl(input)
     if (url === '/api/directories') {
-      directoryRequestCount += 1
       return Promise.resolve(
         jsonResponse({ directories: [exampleLaunchDirectory] }),
       )
@@ -5829,7 +5833,7 @@ it('restores the first message and notice after closing and reopening the form',
     storedDraft: {
       version: 2,
       savedAt: '<saved-at>',
-      directory: { path: '/Users/example/work/service', source: 'repo' },
+      directory: { path: '/Users/example/work/service', source: 'recent' },
       directoryQuery: '',
       engine: 'claude',
       selections: {
@@ -6178,7 +6182,7 @@ it('shows a launch failure and allows another attempt', async () => {
     storedDraft: {
       version: 2,
       savedAt: '<saved-at>',
-      directory: { path: '/Users/example/work/service', source: 'repo' },
+      directory: { path: '/Users/example/work/service', source: 'recent' },
       directoryQuery: '',
       engine: 'claude',
       selections: {
@@ -6375,7 +6379,6 @@ it('shows a background launch failure and retries the POST', async () => {
   const fetcher = vi.fn<typeof fetch>((input, init) => {
     const url = requestUrl(input)
     if (url === '/api/directories') {
-      directoryRequestCount += 1
       return Promise.resolve(
         jsonResponse({ directories: [exampleLaunchDirectory] }),
       )
