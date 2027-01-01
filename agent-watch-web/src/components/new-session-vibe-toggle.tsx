@@ -9,6 +9,7 @@ import type {
   NewSessionVibeAccess,
   NewSessionVibeNote,
 } from '#use-new-session-vibe'
+import { vibeModeOnDescription } from '#vibe-mode'
 
 type NewSessionVibeToggleProps = {
   on: boolean
@@ -26,7 +27,7 @@ type NewSessionVibeToggleProps = {
 function noteText(note: NewSessionVibeNote, directoryName: string) {
   switch (note) {
     case 'on':
-      return `This session may merge PRs and submit without human review in ${directoryName}. Child sessions it launches while vibe mode is on inherit it.`
+      return vibeModeOnDescription(directoryName)
     case 'denied':
       return `${directoryName} does not allow vibe mode. Change the repository setting to allow it.`
     case 'turned-off':
