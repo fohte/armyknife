@@ -271,8 +271,9 @@ function describeItem(
           [4, item.closeSessionId === undefined ? item.description : null],
         ],
         numbers: [],
-        // It acts on the open session, the most recently opened one.
-        ...(item.closeSessionId === undefined ? {} : { recentRank: 0 }),
+        // Enter runs the first command at once, some without asking, so a tie
+        // must not move one above the command listed before it.
+        tiesKeepOrder: true,
       }
   }
 }

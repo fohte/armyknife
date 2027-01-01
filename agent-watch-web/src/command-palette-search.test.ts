@@ -120,6 +120,33 @@ it.each([
   expect(search(query)).toEqual(expected)
 })
 
+it.each(['>session', '>ses', '>close'])(
+  'keeps tied commands in their listed order: %s',
+  (query) => {
+    const expected = {
+      '>session': [
+        'new-session',
+        'close-session',
+        'restart-all-now',
+        'restart-all-when-idle',
+        'close-done',
+      ],
+      '>ses': [
+        'new-session',
+        'close-session',
+        'restart-all-now',
+        'restart-all-when-idle',
+        'close-done',
+      ],
+      '>close': ['close-session', 'close-done'],
+    }[query]
+
+    expect(
+      ids(buildCommandPaletteGroups(sessions, query, 'all', [], 'kitchen-pm')),
+    ).toEqual({ COMMANDS: expected })
+  },
+)
+
 it.each([
   { query: '905', expected: timerAndTask },
   { query: 'tq-905', expected: timerAndTask },

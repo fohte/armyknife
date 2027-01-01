@@ -23,6 +23,8 @@ export type SearchDocument = {
   ended?: boolean
   // 0 is the most recently opened.
   recentRank?: number
+  // Skips the title coverage tie-break, which would favor a shorter title.
+  tiesKeepOrder?: boolean
 }
 
 function normalize(text: string) {
@@ -193,7 +195,8 @@ function rank<T>(
           : [
               {
                 item,
-                ...result,
+                total: result.total,
+                coverage: document.tiesKeepOrder === true ? 0 : result.coverage,
                 ended: document.ended === true,
                 recentRank: document.recentRank ?? Number.MAX_SAFE_INTEGER,
               },
