@@ -1857,3 +1857,21 @@ it('highlights what a typed query matched, without its scope prefix', async () =
     ),
   ).toEqual(['done', 'done'])
 })
+
+it('counts a cut group and names the word that no row has', () => {
+  renderPalette({
+    sessions: Array.from({ length: 51 }, (_, index) => ({
+      ...session,
+      id: `session-${String(index)}`,
+    })),
+    initialScope: 'sessions',
+    initialQuery: 'notification giraffe',
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll('[role="status"], h2'),
+      (element) => element.textContent,
+    ),
+  ).toEqual(['No results with giraffe', 'SESSIONS 50 of 51'])
+})

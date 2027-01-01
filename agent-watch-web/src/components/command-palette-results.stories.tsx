@@ -5,7 +5,6 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import {
   buildCommandPaletteGroups,
   paletteSearchHits,
-  splitScopePrefix,
 } from '#command-palette-model'
 import { CommandPaletteResults } from '#components/command-palette-results'
 import type { Session } from '#types'
@@ -161,11 +160,12 @@ const invoices: Session = {
   project: 'Billing',
 }
 
-function searchArgs(query: string) {
-  const groups = buildCommandPaletteGroups([invoices], query, 'all', [])
+function searchArgs(query: string, list: readonly Session[] = [invoices]) {
+  const results = buildCommandPaletteGroups(list, query, 'all', [])
   return {
-    groups,
-    hits: paletteSearchHits(groups, splitScopePrefix(query).rest),
+    groups: results.groups,
+    missing: results.missing,
+    hits: paletteSearchHits(results),
   }
 }
 
@@ -256,5 +256,46 @@ export const SessionNumber: Story = {
 export const SessionNumberPhone: Story = {
   ...SessionNumber,
   name: 'A phone session row highlights the matched task number digits',
+  globals: phone,
+}
+
+const manyInvoices = Array.from({ length: 132 }, (_, index) => ({
+  ...invoices,
+  id: `session-invoices-${String(index)}`,
+}))
+
+export const CutGroup: Story = {
+  name: 'A heading counts the rows when more than 50 matched',
+  args: searchArgs('invoices', manyInvoices),
+}
+
+export const CutGroupPhone: Story = {
+  ...CutGroup,
+  name: 'A phone heading counts the rows when more than 50 matched',
+  globals: phone,
+}
+
+export const MissingWord: Story = {
+  name: 'A word that no row has is named above the other results',
+  args: searchArgs('pm giraffe'),
+}
+
+export const MissingWordPhone: Story = {
+  ...MissingWord,
+  name: 'A phone list names a word that no row has above the results',
+  globals: phone,
+}
+
+export const MissingWords: Story = {
+  name: 'Several words that no row has wrap onto more lines',
+  args: searchArgs(
+    'pm giraffe accordion submarine thermometer lighthouse marmalade ' +
+      'kaleidoscope pineapple telescope dragonfly chandelier harpsichord',
+  ),
+}
+
+export const MissingWordsPhone: Story = {
+  ...MissingWords,
+  name: 'A phone list wraps several words that no row has',
   globals: phone,
 }

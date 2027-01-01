@@ -1,11 +1,15 @@
 import { expect, it } from 'vitest'
 
 import {
-  buildCommandPaletteGroups,
+  buildCommandPaletteGroups as buildPaletteResults,
   readRecentSessionIds,
   recordRecentSessionId,
 } from '#command-palette-model'
 import type { Session } from '#types'
+
+const buildCommandPaletteGroups = (
+  ...args: Parameters<typeof buildPaletteResults>
+) => buildPaletteResults(...args).groups
 
 function session(
   id: string,

@@ -8,6 +8,8 @@ const TYPO = 0.5
 const NUMBER_WEIGHT = 8
 
 export type SearchTerm = {
+  // As typed, but for the full-width letters and digits.
+  raw: string
   text: string
   // `text` without separators, so that `oventimer` finds `oven_timer`.
   joined: string
@@ -60,14 +62,14 @@ export function parseSearchTerms(query: string): SearchTerm[] {
       // Romaji that an input method has not yet turned into kana: lowercase
       // consonants only, so that a word such as `UI` typed after kana is kept.
       .replace(/(?<=[ぁ-ゖァ-ヶ]ー?)[b-df-hj-np-tv-z]{1,2}$/, '')
-      .replace(/(^|\s)tq\s+(?=\d)/gi, '$1tq-')
+      .replace(/(^|\s)(tq)\s+(?=\d)/gi, '$1$2-')
       .split(/\s+/)
       .flatMap((raw) => {
         const text = normalize(raw)
         if (text === '') return []
         const number = /^(?:tq[-−ー]?|#)?(\d+)$/i.exec(raw)?.[1] ?? null
         const joined = text.replaceAll(' ', '')
-        return [{ text, joined, number, tqNumber: /^tq/i.test(raw) }]
+        return [{ raw, text, joined, number, tqNumber: /^tq/i.test(raw) }]
       })
   )
 }
@@ -181,18 +183,26 @@ function numberStrength(
   return 0
 }
 
+function prepare(document: SearchDocument) {
+  return {
+    document,
+    title: target(document.title),
+    fields: document.fields.flatMap(([weight, text]) =>
+      text === null || text === undefined
+        ? []
+        : [{ weight, value: target(text) }],
+    ),
+  }
+}
+
+type Prepared = ReturnType<typeof prepare>
+
 // Null unless every term matches some field or number.
 function score(
   terms: readonly SearchTerm[],
-  document: SearchDocument,
+  { document, title, fields }: Prepared,
   typos: boolean,
 ) {
-  const title = target(document.title)
-  const fields = document.fields.flatMap(([weight, text]) =>
-    text === null || text === undefined
-      ? []
-      : [{ weight, value: target(text) }],
-  )
   const covered = new Set<number>()
   let total = 0
   for (const term of terms) {
@@ -226,22 +236,33 @@ function score(
   return { total, coverage, leads }
 }
 
-function rank<T>(
-  items: readonly T[],
-  terms: readonly SearchTerm[],
+// Prepared once per search, which may score the same rows several times.
+function prepareGroups<T>(
+  groups: ReadonlyArray<readonly T[]>,
   describe: (item: T) => SearchDocument,
+) {
+  return groups.map((items) =>
+    items.map((item) => ({ item, ...prepare(describe(item)) })),
+  )
+}
+
+type Row<T> = Prepared & { item: T }
+
+function rank<T>(
+  rows: ReadonlyArray<Row<T>>,
+  terms: readonly SearchTerm[],
   typos: boolean,
 ) {
   return (
-    items
-      .flatMap((item) => {
-        const document = describe(item)
-        const result = score(terms, document, typos)
+    rows
+      .flatMap((row) => {
+        const { document } = row
+        const result = score(terms, row, typos)
         return result === null
           ? []
           : [
               {
-                item,
+                row,
                 total: result.total,
                 coverage: document.tiesKeepOrder === true ? 0 : result.coverage,
                 ended: document.ended === true,
@@ -249,7 +270,7 @@ function rank<T>(
               },
             ]
       })
-      // The sort is stable, so full ties keep the order of `items`.
+      // The sort is stable, so full ties keep the order of `rows`.
       .sort(
         (a, b) =>
           b.total - a.total ||
@@ -257,22 +278,76 @@ function rank<T>(
           a.recentRank - b.recentRank ||
           b.coverage - a.coverage,
       )
-      .map(({ item }) => item)
+      .map(({ row }) => row)
   )
 }
 
-// Filters and ranks each group on its own. Typos are forgiven only when no group
-// has an exact match. Without terms the groups are returned as they are.
+// Typos are forgiven only when no group has an exact match.
+function rankGroups<T>(
+  groups: ReadonlyArray<ReadonlyArray<Row<T>>>,
+  terms: readonly SearchTerm[],
+) {
+  const exact = groups.map((rows) => rank(rows, terms, false))
+  return exact.some((rows) => rows.length > 0)
+    ? exact
+    : groups.map((rows) => rank(rows, terms, true))
+}
+
+function itemsOf<T>(groups: ReadonlyArray<ReadonlyArray<Row<T>>>) {
+  return groups.map((rows) => rows.map(({ item }) => item))
+}
+
+// Filters and ranks each group on its own. Without terms the groups are returned
+// as they are.
 export function searchGroups<T>(
   groups: ReadonlyArray<readonly T[]>,
   terms: readonly SearchTerm[],
   describe: (item: T) => SearchDocument,
 ): Array<readonly T[]> {
   if (terms.length === 0) return [...groups]
-  const exact = groups.map((items) => rank(items, terms, describe, false))
-  return exact.some((items) => items.length > 0)
-    ? exact
-    : groups.map((items) => rank(items, terms, describe, true))
+  return itemsOf(rankGroups(prepareGroups(groups, describe), terms))
+}
+
+// `searchGroups`, except that when no row has every term, the terms that no row
+// has are left out of the search and returned as `missing`, as typed. Rows that
+// run at once are then left out too, so that Enter does not run one for an input
+// that was only partly used. `terms` are the ones that were searched.
+export function searchGroupsSkippingMissing<T>(
+  groups: ReadonlyArray<readonly T[]>,
+  terms: readonly SearchTerm[],
+  describe: (item: T) => SearchDocument,
+): {
+  groups: Array<readonly T[]>
+  terms: readonly SearchTerm[]
+  missing: string[]
+} {
+  if (terms.length === 0) return { groups: [...groups], terms, missing: [] }
+  const rows = prepareGroups(groups, describe)
+  const all = rankGroups(rows, terms)
+  const whole = { groups: itemsOf(all), terms, missing: [] }
+  if (all.some((group) => group.length > 0)) return whole
+
+  const kept = terms.filter((term) =>
+    rows.some((group) =>
+      group.some((row) => score([term], row, true) !== null),
+    ),
+  )
+  if (kept.length === 0 || kept.length === terms.length) return whole
+  const partial = rankGroups(rows, kept).map((group) =>
+    group.filter(({ document }) => document.runsAtOnce !== true),
+  )
+  if (partial.every((group) => group.length === 0)) return whole
+
+  const missing = new Map(
+    terms
+      .filter((term) => !kept.includes(term))
+      .map((term) => [term.text, term.raw]),
+  )
+  return {
+    groups: itemsOf(partial),
+    terms: kept,
+    missing: [...missing.values()],
+  }
 }
 
 // Lists groups that `searchGroups` has ranked by their first rows: by score, then
@@ -290,8 +365,9 @@ export function sortGroupsByFirstRow<T, G extends { items: readonly T[] }>(
       group.items.slice(0, 1).map((item) => {
         const document = describe(item)
         // A row found only through a typo has no exact score.
+        const prepared = prepare(document)
         const result =
-          score(terms, document, false) ?? score(terms, document, true)
+          score(terms, prepared, false) ?? score(terms, prepared, true)
         return {
           group,
           total: result?.total ?? 0,

@@ -78,8 +78,8 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const [picked, setPicked] = useState<Picked | null>(() => {
     const item = [
-      ...buildCommandPaletteGroups(sessions, '', 'tasks', []),
-      ...buildCommandPaletteGroups(sessions, '', 'projects', []),
+      ...buildCommandPaletteGroups(sessions, '', 'tasks', []).groups,
+      ...buildCommandPaletteGroups(sessions, '', 'projects', []).groups,
     ]
       .flatMap((group) => group.items)
       .find((item) => item.id === initialPickedItemId)
@@ -95,7 +95,7 @@ export function CommandPalette({
   const [restartConfirmationSession, setRestartConfirmationSession] =
     useState<Session | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const groups = useMemo(
+  const results = useMemo(
     () =>
       picked === null
         ? buildCommandPaletteGroups(
@@ -113,14 +113,8 @@ export function CommandPalette({
           ),
     [openSessionId, picked, query, recentSessionIds, scope, sessions],
   )
-  const hits = useMemo(
-    () =>
-      paletteSearchHits(
-        groups,
-        picked === null ? splitScopePrefix(query).rest : query,
-      ),
-    [groups, picked, query],
-  )
+  const hits = useMemo(() => paletteSearchHits(results), [results])
+  const { groups, missing } = results
   const items = groups.flatMap((group) => group.items)
   const shortcut = getCommandPaletteShortcut(navigator.platform)
   const modifierLabel = getCommandPaletteModifierLabel(shortcut)
@@ -239,7 +233,7 @@ export function CommandPalette({
       recentSessionIds,
       openSessionId,
     )
-      .flatMap((group) => group.items)
+      .groups.flatMap((group) => group.items)
       .findIndex((item) => item.id === picked.item.id)
     menu.close()
     setPicked(null)
@@ -415,6 +409,7 @@ export function CommandPalette({
         >
           <CommandPaletteResults
             groups={groups}
+            missing={missing}
             hits={hits}
             activeIndex={
               menu.sheet
