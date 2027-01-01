@@ -1,3 +1,9 @@
+import {
+  parseSearchTerms,
+  type SearchDocument,
+  searchGroups,
+} from '#palette-search'
+
 export type NewSessionStartFrom =
   | { kind: 'new-worktree' }
   | { kind: 'no-worktree' }
@@ -118,11 +124,6 @@ export function isNewSessionStartFrom(
   )
 }
 
-export function pullRequestNumberFromUrl(query: string) {
-  const target = pullRequestTargetFromUrl(query)
-  return target?.number ?? null
-}
-
 function pullRequestTargetFromUrl(query: string) {
   const match =
     /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(
@@ -140,34 +141,62 @@ function pullRequestTargetFromUrl(query: string) {
   }
 }
 
-function searchValue(value: string) {
-  return value.toLowerCase().replaceAll('#', '').trim()
+type SearchItem = StartFromPullRequest | StartFromBranch
+
+function isPullRequest(item: SearchItem): item is StartFromPullRequest {
+  return 'number' in item
 }
 
-export function matchesStartFromPullRequest(
+function isBranch(item: SearchItem): item is StartFromBranch {
+  return !isPullRequest(item)
+}
+
+function searchDocument(item: SearchItem): SearchDocument {
+  return isPullRequest(item)
+    ? {
+        title: item.title,
+        fields: [
+          [8, item.title],
+          [2, item.branch],
+        ],
+        numbers: [item.number],
+        tiesKeepOrder: true,
+      }
+    : {
+        title: item.name,
+        fields: [[8, item.name]],
+        numbers: [],
+        tiesKeepOrder: true,
+      }
+}
+
+export function searchStartFrom(
   query: string,
-  pullRequest: StartFromPullRequest,
+  pullRequests: readonly StartFromPullRequest[],
+  branches: readonly StartFromBranch[],
 ) {
   const urlTarget = pullRequestTargetFromUrl(query)
   if (urlTarget !== null) {
-    const pullRequestUrl = pullRequestTargetFromUrl(pullRequest.url)
-    return (
-      pullRequestUrl !== null &&
-      pullRequestUrl.owner === urlTarget.owner &&
-      pullRequestUrl.repository === urlTarget.repository &&
-      pullRequestUrl.number === urlTarget.number
-    )
+    return {
+      pullRequests: pullRequests.filter((pullRequest) => {
+        const target = pullRequestTargetFromUrl(pullRequest.url)
+        return (
+          target !== null &&
+          target.owner === urlTarget.owner &&
+          target.repository === urlTarget.repository &&
+          target.number === urlTarget.number
+        )
+      }),
+      branches: [],
+    }
   }
-  const normalizedQuery = searchValue(query)
-  if (normalizedQuery.length === 0) return true
-  return [
-    pullRequest.title,
-    String(pullRequest.number),
-    pullRequest.branch,
-  ].some((value) => searchValue(value).includes(normalizedQuery))
-}
-
-export function matchesStartFromBranch(query: string, branch: StartFromBranch) {
-  if (pullRequestNumberFromUrl(query) !== null) return false
-  return searchValue(branch.name).includes(searchValue(query))
+  const [foundPullRequests = [], foundBranches = []] = searchGroups<SearchItem>(
+    [pullRequests, branches],
+    parseSearchTerms(query),
+    searchDocument,
+  )
+  return {
+    pullRequests: foundPullRequests.filter(isPullRequest),
+    branches: foundBranches.filter(isBranch),
+  }
 }

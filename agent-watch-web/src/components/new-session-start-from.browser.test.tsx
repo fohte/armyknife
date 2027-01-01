@@ -1330,3 +1330,24 @@ it('shows the empty state without fixed choices for an unmatched query', async (
     message: 'No open pull requests or branches match.',
   })
 })
+
+it('picks the top match on Enter while the current branch still matches', async () => {
+  await renderHarness(false, {
+    kind: 'branch',
+    branch: 'maintenance/sample-idle',
+  })
+  await userEvent.click(
+    requireElement('[aria-label="Change what to start from"]'),
+  )
+  await vi.waitFor(() => {
+    if (container.querySelectorAll('.new-session-start-from-option').length < 5)
+      throw new Error('Start from options have not loaded')
+  })
+
+  await userEvent.type(requireInput('[role="combobox"]'), 'maintenance{Enter}')
+
+  expect(currentState?.startFrom).toEqual({
+    kind: 'branch',
+    branch: 'maintenance/sample-cleanup',
+  })
+})
