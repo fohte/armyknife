@@ -12,6 +12,8 @@ export type SearchTerm = {
   // `text` without separators, so that `oventimer` finds `oven_timer`.
   joined: string
   number: string | null
+  // Written as `tq-12`, so it is not the number of an issue or a PR.
+  tqNumber: boolean
 }
 
 export type SearchDocument = {
@@ -20,6 +22,8 @@ export type SearchDocument = {
     readonly [weight: number, text: string | null | undefined]
   >
   numbers: readonly number[]
+  // Set when `numbers` are those of an issue or a PR.
+  githubNumbers?: boolean
   ended?: boolean
   // 0 is the most recently opened.
   recentRank?: number
@@ -59,7 +63,8 @@ export function parseSearchTerms(query: string): SearchTerm[] {
         const text = normalize(raw)
         if (text === '') return []
         const number = /^(?:tq[-−ー]?|#)?(\d+)$/i.exec(raw)?.[1] ?? null
-        return [{ text, joined: text.replaceAll(' ', ''), number }]
+        const joined = text.replaceAll(' ', '')
+        return [{ text, joined, number, tqNumber: /^tq/i.test(raw) }]
       })
   )
 }
@@ -158,9 +163,14 @@ function strength(term: SearchTerm, field: Target, typos: boolean) {
   return 0
 }
 
-function numberStrength(term: SearchTerm, numbers: readonly number[]) {
+function numberStrength(
+  term: SearchTerm,
+  document: Pick<SearchDocument, 'numbers' | 'githubNumbers'>,
+) {
   const { number } = term
+  const { numbers } = document
   if (number === null) return 0
+  if (term.tqNumber && document.githubNumbers === true) return 0
   if (numbers.some((candidate) => String(candidate) === number)) return WHOLE
   if (numbers.some((candidate) => String(candidate).startsWith(number))) {
     return START
@@ -184,7 +194,7 @@ function score(
   let total = 0
   for (const term of terms) {
     const inTitle = strength(term, title, typos)
-    const numbered = numberStrength(term, document.numbers)
+    const numbered = numberStrength(term, document)
     const best = Math.max(
       numbered * NUMBER_WEIGHT,
       ...fields.map(
@@ -276,7 +286,7 @@ export function searchHits(
   return terms.map((term) => ({
     term,
     typos:
-      numberStrength(term, document.numbers) === 0 &&
+      numberStrength(term, document) === 0 &&
       fields.every((field) => strength(term, field, false) === 0),
   }))
 }
@@ -330,7 +340,7 @@ export function matchRanges({ term, typos }: SearchHit, raw: string): Range[] {
 // The range of the digits of `number` that `hit` matched.
 export function matchNumber({ term }: SearchHit, number: number): Range[] {
   const digits = term.number
-  return digits === null || numberStrength(term, [number]) === 0
+  return digits === null || numberStrength(term, { numbers: [number] }) === 0
     ? []
     : [[0, digits.length]]
 }

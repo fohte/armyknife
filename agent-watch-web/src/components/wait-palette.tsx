@@ -3,6 +3,7 @@ import '#components/wait-palette-mobile.css'
 
 import { useEffect, useRef, useState } from 'react'
 
+import { splitScopePrefix } from '#command-palette-model'
 import { isImeKey } from '#components/compose-keys'
 import { useFocusTrap } from '#components/use-focus-trap'
 import {
@@ -142,11 +143,12 @@ export function WaitPalette({
   )
   const searching = query.trim().length > 0
   // iPhone has no scope tabs, so a scope picked at a wider width must not stick.
-  const activeScope = query.trim().startsWith('#')
-    ? 'tasks'
-    : isMobile
-      ? 'all'
-      : scope
+  const activeScope =
+    splitScopePrefix(query).scope === 'tasks'
+      ? 'tasks'
+      : isMobile
+        ? 'all'
+        : scope
   const visibleGroups = visibleCandidateGroups({
     searching,
     scope: activeScope,
@@ -190,8 +192,9 @@ export function WaitPalette({
     setScope(value)
     setActiveCandidateWasNavigated(false)
     onActiveCandidateChange?.(null)
-    if (value !== 'tasks' && query.trimStart().startsWith('#')) {
-      onQueryChange?.(query.replace(/^\s*#\s*/, ''))
+    const prefixed = splitScopePrefix(query)
+    if (value !== 'tasks' && prefixed.scope === 'tasks') {
+      onQueryChange?.(prefixed.rest)
     }
   }
   const openList = () => {

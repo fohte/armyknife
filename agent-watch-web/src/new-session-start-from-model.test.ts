@@ -81,6 +81,13 @@ it.each([{ query: '12' }, { query: '#12' }])(
   },
 )
 
+it('does not read a tq task number as a pull request number', () => {
+  expect(search('tq-23', [pullRequest], [branch])).toEqual({
+    pullRequests: [],
+    branches: [],
+  })
+})
+
 it('weighs the branch of a pull request below its title', () => {
   const pullRequests = [
     { ...pullRequest, number: 1, title: 'Lid', branch: 'fix/tune-kettle' },

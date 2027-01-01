@@ -303,3 +303,38 @@ it.each([
   })
   expect(snapshot()).toEqual({ alignedToTrigger, inside: true, scrollLeft: 0 })
 })
+
+it('drops the tasks of the previous input while the next search runs', async () => {
+  await renderPalette()
+  const requested: (string | null)[] = []
+  vi.stubGlobal('fetch', (url: string) => {
+    const query = new URL(url, window.location.origin).searchParams.get('q')
+    requested.push(query)
+    if (query !== 'water') return new Promise<Response>(() => undefined)
+    return Promise.resolve(
+      new Response(JSON.stringify({ related: [], search: [otherTask] }), {
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+  })
+  const rows = () =>
+    Array.from(container.querySelectorAll('[data-candidate-id]'), (element) =>
+      element.getAttribute('data-candidate-id'),
+    )
+  await userEvent.fill(search(), 'ｗａｔｅｒ')
+  await vi.waitFor(() => {
+    find('[data-candidate-id="task:task-imaginary-other"]')
+  })
+  const found = rows()
+  await userEvent.fill(search(), 'kite')
+  await vi.waitFor(() => {
+    if (!requested.includes('kite')) throw new Error('kite was not searched')
+  })
+
+  const snapshot = () => ({ found, next: rows(), requested })
+  expect(snapshot()).toEqual({
+    found: ['task:task-imaginary-other'],
+    next: [],
+    requested: ['water', 'kite'],
+  })
+})
