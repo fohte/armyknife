@@ -14,7 +14,7 @@ The Inbox lists what waits for your answer, with one row for each question, to-d
 
 The navigation lists every session that has not ended by repository, with child sessions under their parent. A parent starts open when it or one of its descendants is the open conversation, or when a descendant needs action; otherwise it starts closed. A parent you open or close yourself stays that way, also after a reload. Session rows in the Inbox show the configured [work type icon](work-types.md#display-settings); navigation rows show only the session status. Open a session to inspect its conversation and use the available actions for messages, permission requests, questions, proposals, and todos. A permission-denied card can approve a one-time retry only when Claude Code supplied a classifier verdict; without a verdict, the card is display-only and folds to one line once Claude's own retry succeeds.
 
-Press `c` or ⌘N to open a new session; ⌘N also works while you are typing.
+On a desktop layout, press `c` to open a new session; in the Agent Watch desktop app, ⌘N does the same, including while you are typing.
 
 An unopened reply in a starred session makes its title bold in Starred and under its repository until the conversation is opened or the reply is answered elsewhere. On a phone, the navigation button also shows a yellow mark while any such reply remains unopened. An Activity failure keeps the red navigation mark.
 
