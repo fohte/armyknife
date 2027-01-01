@@ -342,6 +342,20 @@ it('lists tq tasks above projects when their first rows tie', () => {
   ])
 })
 
+it('lists a tied tq task above a command that runs without asking', () => {
+  const list = [
+    session('linked', 'Tidy up', {
+      task: task('a', 11, '画面の close を直す'),
+    }),
+  ]
+
+  expect(ordered('close', list)).toEqual([
+    ['TQ TASKS', ['task:a']],
+    ['COMMANDS', ['close-done']],
+    ['SESSIONS', ['linked']],
+  ])
+})
+
 it('lists a tq task matched by title above a session matched by branch', () => {
   const list = [
     session('branch', 'Tidy up', { branch: 'descale' }),

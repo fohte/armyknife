@@ -23,8 +23,8 @@ export type SearchDocument = {
   ended?: boolean
   // 0 is the most recently opened.
   recentRank?: number
-  // A row that Enter runs without asking, so a title that starts with the input
-  // does not move its group above one with the same score.
+  // A row that Enter runs without asking, so its group goes below the others
+  // with the same score.
   runsAtOnce?: boolean
   // Skips the title coverage tie-break, which would favor a shorter title.
   tiesKeepOrder?: boolean
@@ -235,8 +235,9 @@ export function searchGroups<T>(
 }
 
 // Lists groups that `searchGroups` has ranked by their first rows: by score, then
-// a title that starts with the input, then the given order. Empty groups are
-// dropped. Without terms the groups are returned as they are.
+// a row that does not run at once, then a title that starts with the input, then
+// the given order. Empty groups are dropped. Without terms the groups are
+// returned as they are.
 export function sortGroupsByFirstRow<T, G extends { items: readonly T[] }>(
   groups: readonly G[],
   terms: readonly SearchTerm[],
@@ -253,10 +254,16 @@ export function sortGroupsByFirstRow<T, G extends { items: readonly T[] }>(
         return {
           group,
           total: result?.total ?? 0,
-          leads: result?.leads === true && document.runsAtOnce !== true,
+          runsAtOnce: document.runsAtOnce === true,
+          leads: result?.leads === true,
         }
       }),
     )
-    .sort((a, b) => b.total - a.total || Number(b.leads) - Number(a.leads))
+    .sort(
+      (a, b) =>
+        b.total - a.total ||
+        Number(a.runsAtOnce) - Number(b.runsAtOnce) ||
+        Number(b.leads) - Number(a.leads),
+    )
     .map(({ group }) => group)
 }
