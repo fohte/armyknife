@@ -1474,6 +1474,46 @@ it('selects the picked row again after the list has changed', async () => {
   })
 })
 
+it('keeps the selected row when a live update moves commands above it', () => {
+  renderPalette({
+    sessions: [{ ...session, title: 'Close the blinds' }],
+    initialQuery: 'close',
+  })
+
+  renderPalette({
+    sessions: [{ ...session, title: 'Blinds closet' }],
+    initialQuery: 'close',
+  })
+
+  const snapshot = () => {
+    const { headings, rows } = paletteSnapshot()
+    return { headings, rows }
+  }
+  expect(snapshot()).toEqual({
+    headings: ['COMMANDS', 'SESSIONS'],
+    rows: ['Close all done', '> Blinds closet'],
+  })
+})
+
+it('selects a row other than a command when the selected one is gone', () => {
+  const closet = { ...session, id: 'session-closet', title: 'Blinds closet' }
+  renderPalette({
+    sessions: [{ ...session, title: 'Close the blinds' }, closet],
+    initialQuery: 'close',
+  })
+
+  renderPalette({ sessions: [closet], initialQuery: 'close' })
+
+  const snapshot = () => {
+    const { headings, rows } = paletteSnapshot()
+    return { headings, rows }
+  }
+  expect(snapshot()).toEqual({
+    headings: ['COMMANDS', 'SESSIONS'],
+    rows: ['Close all done', '> Blinds closet'],
+  })
+})
+
 it('keeps the chip on Backspace while the actions of a listed session are open', async () => {
   renderPalette({ sessions: pickSessions })
   await typeQuery('#notification')
@@ -1753,6 +1793,7 @@ it('runs the selected action with the modifier and Enter when no action has that
         id: 'close-done',
         label: 'Close all done',
         description: 'Close every done session',
+        runsAtOnce: true,
       },
     ],
   ])

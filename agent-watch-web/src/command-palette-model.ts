@@ -6,6 +6,7 @@ import {
   searchGroups,
   type SearchHit,
   searchHits,
+  sortGroupsByFirstRow,
 } from '#palette-search'
 import { closesWithoutAsking } from '#session-child-state'
 import { getSessionCloseState } from '#session-close-copy'
@@ -45,6 +46,7 @@ type PaletteCommandItem = {
   description: string
   // Set on the command that closes this session.
   closeSessionId?: string
+  runsAtOnce?: boolean
 }
 
 export type PaletteItem =
@@ -174,6 +176,7 @@ function closeSessionCommands(
       type: 'command',
       id: 'close-session',
       closeSessionId: session.id,
+      runsAtOnce: asks === '',
       label: 'Close this session',
       description: `${session.title} · ${getSessionCloseState(session)}${asks}`,
     },
@@ -194,6 +197,7 @@ function baseCommands(
     {
       type: 'command',
       id: 'close-done',
+      runsAtOnce: true,
       label: 'Close all done',
       description: 'Close every done session',
     },
@@ -212,6 +216,7 @@ function baseCommands(
     {
       type: 'command',
       id: 'cancel-all-restarts',
+      runsAtOnce: true,
       label: 'Cancel all scheduled restarts',
       description: 'Cancel every restart scheduled for when idle',
     },
@@ -283,6 +288,7 @@ function describeItem(
         // Enter runs the first command at once, some without asking, so a tie
         // must not move one above the command listed before it.
         tiesKeepOrder: true,
+        runsAtOnce: item.runsAtOnce === true,
       }
   }
 }
@@ -293,17 +299,19 @@ function searchPaletteGroups(
   recentSessionIds: readonly string[],
 ): PaletteGroup[] {
   const terms = parseSearchTerms(input)
+  const describe = (item: PaletteItem) => describeItem(item, recentSessionIds)
   const results = searchGroups(
     groups.map((group) => group.items),
     terms,
-    (item) => describeItem(item, recentSessionIds),
+    describe,
   )
-  return groups.flatMap(({ heading }, index) => {
-    const found = results[index] ?? []
+  const found = groups.flatMap(({ heading }, index) => {
+    const hits = results[index] ?? []
     const items =
-      terms.length === 0 ? [...found] : found.slice(0, SEARCH_RESULT_LIMIT)
+      terms.length === 0 ? [...hits] : hits.slice(0, SEARCH_RESULT_LIMIT)
     return items.length === 0 ? [] : [{ heading, items }]
   })
+  return sortGroupsByFirstRow(found, terms, describe)
 }
 
 export function buildCommandPaletteGroups(
@@ -352,6 +360,7 @@ export function buildCommandPaletteGroups(
     return groups.filter((group) => group.items.length > 0)
   }
 
+  // Groups whose first rows tie are listed in this order.
   const candidates: Array<PaletteGroup & { scope: PaletteScope }> = [
     {
       scope: 'sessions',
@@ -362,13 +371,13 @@ export function buildCommandPaletteGroups(
         session,
       })),
     },
-    { scope: 'tasks', heading: 'TQ TASKS', items: taskItems(sessions) },
-    { scope: 'projects', heading: 'PROJECTS', items: projectItems(sessions) },
     {
       scope: 'commands',
       heading: 'COMMANDS',
       items: baseCommands(closeSessionCommands(sessions, openSessionId)),
     },
+    { scope: 'tasks', heading: 'TQ TASKS', items: taskItems(sessions) },
+    { scope: 'projects', heading: 'PROJECTS', items: projectItems(sessions) },
   ]
   return searchPaletteGroups(
     candidates.filter((group) => scope === 'all' || scope === group.scope),

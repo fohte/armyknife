@@ -278,6 +278,157 @@ it('forgives a typo only when nothing matches exactly', () => {
   expect(search('timer', list)).toEqual({ SESSIONS: ['timer'] })
 })
 
+function ordered(
+  query: string,
+  list: readonly Session[],
+  openSessionId?: string,
+) {
+  return buildCommandPaletteGroups(list, query, 'all', [], openSessionId).map(
+    (group) => [group.heading, group.items.map((item) => item.id)],
+  )
+}
+
+const restartCommands = [
+  'restart-all-now',
+  'restart-all-when-idle',
+  'cancel-all-restarts',
+]
+
+it.each(['restart all', 'ＲＥＳＴＡＲＴ　ＡＬＬ'])(
+  'lists the kinds by their first rows, then by a title starting with %s',
+  (query) => {
+    const list = [
+      session('dialog', '全体の Restart all を見直す', {
+        branch: 'restart-all-dialog',
+        task: task('2064', 2064, 'Restart all を待つあいだの表示'),
+      }),
+      session('workers', '送信ワーカーを入れ直す', {
+        branch: 'restart-all-workers',
+        task: task('2058', 2058, 'ワーカーの入れ替え'),
+      }),
+    ]
+
+    expect(ordered(query, list)).toEqual([
+      ['COMMANDS', restartCommands],
+      ['TQ TASKS', ['task:2064']],
+      ['SESSIONS', ['dialog', 'workers']],
+    ])
+  },
+)
+
+it('keeps a session above a command when both titles start with the input', () => {
+  const list = [session('kiosk', 'Restart the kiosk')]
+
+  expect(ordered('restart', list)).toEqual([
+    ['SESSIONS', ['kiosk']],
+    ['COMMANDS', restartCommands],
+  ])
+})
+
+it.each([
+  {
+    name: 'Close all done',
+    query: 'close',
+    openSessionId: undefined,
+    commands: ['close-done'],
+  },
+  {
+    name: 'Close this session',
+    query: 'close',
+    openSessionId: 'finished',
+    commands: ['close-session', 'close-done'],
+  },
+  {
+    name: 'Cancel all scheduled restarts',
+    query: 'cancel',
+    openSessionId: undefined,
+    commands: ['cancel-all-restarts'],
+  },
+])(
+  'keeps a tied session above $name, which runs without asking',
+  ({ query, openSessionId, commands }) => {
+    const list = [
+      session('screen', `ダイアログの ${query} を直す`),
+      session('finished', 'Tidy up', { category: 'done' }),
+    ]
+
+    expect(ordered(query, list, openSessionId)).toEqual([
+      ['SESSIONS', ['screen']],
+      ['COMMANDS', commands],
+    ])
+  },
+)
+
+it('does not move down a Close this session that asks first', () => {
+  const list = [
+    session('screen', 'ダイアログの close を直す'),
+    session('running', 'Tidy up'),
+  ]
+
+  expect(ordered('close', list, 'running')).toEqual([
+    ['COMMANDS', ['close-session', 'close-done']],
+    ['SESSIONS', ['screen']],
+  ])
+})
+
+it('lists tq tasks above projects when their first rows tie', () => {
+  const list = [
+    session('stock', 'Tidy up', {
+      repo: 'example/shelf',
+      project: 'pantry',
+      task: task('a', 11, 'Pantry'),
+    }),
+  ]
+
+  expect(ordered('pantry', list)).toEqual([
+    ['TQ TASKS', ['task:a']],
+    ['PROJECTS', ['project:pantry']],
+    ['SESSIONS', ['stock']],
+  ])
+})
+
+it('lists a tied tq task above a command that runs without asking', () => {
+  const list = [
+    session('linked', 'Tidy up', {
+      task: task('a', 11, '画面の close を直す'),
+    }),
+  ]
+
+  expect(ordered('close', list)).toEqual([
+    ['TQ TASKS', ['task:a']],
+    ['COMMANDS', ['close-done']],
+    ['SESSIONS', ['linked']],
+  ])
+})
+
+it('lists a tq task matched by title above a session matched by branch', () => {
+  const list = [
+    session('branch', 'Tidy up', { branch: 'descale' }),
+    session('linked', 'Clean the counter', {
+      task: task('a', 11, 'Descale kettle'),
+    }),
+  ]
+
+  expect(ordered('descale', list)).toEqual([
+    ['TQ TASKS', ['task:a']],
+    ['SESSIONS', ['linked', 'branch']],
+  ])
+})
+
+it('lists a stronger match above a title that starts with the input', () => {
+  const list = [
+    session('manual', 'Descaler manual'),
+    session('linked', 'Clean the counter', {
+      task: task('a', 11, 'Order descale tablets'),
+    }),
+  ]
+
+  expect(ordered('descale', list)).toEqual([
+    ['TQ TASKS', ['task:a']],
+    ['SESSIONS', ['manual', 'linked']],
+  ])
+})
+
 describe('the number of rows in a group', () => {
   const many = Array.from({ length: 60 }, (_, index) =>
     session(`mop-${String(index)}`, 'Mop floor'),

@@ -1,6 +1,6 @@
 import '#components/command-palette.css'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import {
   buildCommandPaletteGroups,
@@ -164,6 +164,26 @@ export function CommandPalette({
   useEffect(() => {
     setActiveIndex((index) => Math.min(index, Math.max(0, items.length - 1)))
   }, [items.length])
+
+  // A live update can move a command that runs without asking to the selected
+  // position, so the selection stays on its row, or moves off the commands when
+  // the row is gone and another kind of row is listed. Before paint, ahead of
+  // Enter.
+  const listed = useRef({ sessions, groups })
+  useLayoutEffect(() => {
+    const before = listed.current
+    listed.current = { sessions, groups }
+    if (before.sessions === sessions) return
+    const id = before.groups.flatMap((group) => group.items)[activeIndex]?.id
+    if (id === undefined) return
+    const next = groups.flatMap((group) => group.items)
+    let index = next.findIndex((item) => item.id === id)
+    const samePosition = next[Math.min(activeIndex, next.length - 1)]
+    if (index < 0 && samePosition?.type === 'command') {
+      index = next.findIndex((item) => item.type !== 'command')
+    }
+    if (index >= 0) setActiveIndex(index)
+  }, [sessions, groups, activeIndex])
 
   // The list stays behind the actions menu, so its selection follows the menu's
   // row when a live update reorders the list.

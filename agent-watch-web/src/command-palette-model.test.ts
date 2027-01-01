@@ -267,6 +267,7 @@ it('builds default groups from needs-action, recent, and available commands', ()
             id: 'close-done',
             label: 'Close all done',
             description: 'Close every done session',
+            runsAtOnce: true,
           },
           {
             type: 'command',
@@ -285,6 +286,7 @@ it('builds default groups from needs-action, recent, and available commands', ()
             id: 'cancel-all-restarts',
             label: 'Cancel all scheduled restarts',
             description: 'Cancel every restart scheduled for when idle',
+            runsAtOnce: true,
           },
         ],
       },
@@ -357,6 +359,7 @@ it('shows needs-action and recent sessions without special starred or work-type 
           id: 'close-done',
           label: 'Close all done',
           description: 'Close every done session',
+          runsAtOnce: true,
         },
         {
           type: 'command',
@@ -375,6 +378,7 @@ it('shows needs-action and recent sessions without special starred or work-type 
           id: 'cancel-all-restarts',
           label: 'Cancel all scheduled restarts',
           description: 'Cancel every restart scheduled for when idle',
+          runsAtOnce: true,
         },
       ],
     },

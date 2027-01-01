@@ -27,6 +27,9 @@ export type SearchDocument = {
   ended?: boolean
   // 0 is the most recently opened.
   recentRank?: number
+  // A row that Enter runs without asking, so its group goes below the others
+  // with the same score.
+  runsAtOnce?: boolean
   // Skips the title coverage tie-break, which would favor a shorter title.
   tiesKeepOrder?: boolean
 }
@@ -217,7 +220,10 @@ function score(
   const coverage = covered.size / Math.max(1, title.joined.length)
   if (coverage === 1) total += 2
   if (title.text.includes(terms.map((term) => term.text).join(' '))) total += 1
-  return { total, coverage }
+  const leads = title.joined.startsWith(
+    terms.map((term) => term.joined).join(''),
+  )
+  return { total, coverage, leads }
 }
 
 function rank<T>(
@@ -267,6 +273,40 @@ export function searchGroups<T>(
   return exact.some((items) => items.length > 0)
     ? exact
     : groups.map((items) => rank(items, terms, describe, true))
+}
+
+// Lists groups that `searchGroups` has ranked by their first rows: by score, then
+// a row that does not run at once, then a title that starts with the input, then
+// the given order. Empty groups are dropped. Without terms the groups are
+// returned as they are.
+export function sortGroupsByFirstRow<T, G extends { items: readonly T[] }>(
+  groups: readonly G[],
+  terms: readonly SearchTerm[],
+  describe: (item: T) => SearchDocument,
+): G[] {
+  if (terms.length === 0) return [...groups]
+  return groups
+    .flatMap((group) =>
+      group.items.slice(0, 1).map((item) => {
+        const document = describe(item)
+        // A row found only through a typo has no exact score.
+        const result =
+          score(terms, document, false) ?? score(terms, document, true)
+        return {
+          group,
+          total: result?.total ?? 0,
+          runsAtOnce: document.runsAtOnce === true,
+          leads: result?.leads === true,
+        }
+      }),
+    )
+    .sort(
+      (a, b) =>
+        b.total - a.total ||
+        Number(a.runsAtOnce) - Number(b.runsAtOnce) ||
+        Number(b.leads) - Number(a.leads),
+    )
+    .map(({ group }) => group)
 }
 
 export type SearchHit = {
