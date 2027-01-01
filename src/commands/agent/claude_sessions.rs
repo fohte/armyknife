@@ -231,9 +231,9 @@ fn get_last_title_in_home(home: &Path, project_path: &Path, session_id: &str) ->
 /// Reverse-scan for the last `custom-title`/`ai-title` entry within the last
 /// `MAX_READ_SIZE` bytes of the file.
 ///
-/// Unlike `read_last_assistant_message_reverse` / `read_last_context_tokens_reverse`,
-/// this does not cap the per-window scan to `MAX_LINES_TO_SCAN` lines: these
-/// entries are appended far more sparsely than assistant/usage entries
+/// Unlike the context-token scan, this does not cap the per-window scan to
+/// `MAX_LINES_TO_SCAN` lines: title entries are appended far more sparsely than
+/// assistant/usage entries
 /// (Claude Code only rewrites the title occasionally), so the last one can
 /// sit well beyond 20 lines from EOF even in an actively growing transcript.
 ///
@@ -521,9 +521,8 @@ fn get_last_context_tokens_in_home(
 }
 
 /// Reverse-scan for the last assistant entry that carries a usage record.
-/// Mirrors `read_last_assistant_message_reverse`'s progressive buffer
-/// expansion so a tail of tool_use-only entries (which omit usage) doesn't
-/// silently drop us back to "unknown".
+/// Uses progressive buffer expansion so a tail of tool_use-only entries
+/// (which omit usage) doesn't silently drop us back to "unknown".
 fn read_last_context_tokens_reverse(file: &File) -> Option<u64> {
     let metadata = file.metadata().ok()?;
     let file_size = metadata.len();
@@ -623,140 +622,31 @@ fn get_last_assistant_message_in_home(
         return None;
     }
 
-    let file = File::open(&jsonl_path).ok()?;
-
-    // Try reverse reading first for large files
-    if let Some(text) = read_last_assistant_message_reverse(&file) {
-        return Some(text);
-    }
-
-    // Fallback to forward reading for small files or edge cases
-    read_last_assistant_message_forward(&file)
-}
-
-/// Reads the last assistant message by scanning from the end of file.
-/// Uses progressive buffer expansion: starts with a small buffer and doubles
-/// if no text message is found (e.g., when last entries are tool_use only).
-fn read_last_assistant_message_reverse(file: &File) -> Option<String> {
-    let metadata = file.metadata().ok()?;
-    let file_size = metadata.len();
-
-    // For very small files, use forward reading
-    if file_size < INITIAL_READ_SIZE as u64 {
-        return None;
-    }
-
-    let mut read_size = INITIAL_READ_SIZE;
-
-    // Progressive expansion: try small buffer first, expand if needed
-    while read_size <= MAX_READ_SIZE {
-        let actual_read = std::cmp::min(read_size as u64, file_size) as usize;
-
-        if let Some(text) = try_read_last_lines(file, actual_read, file_size) {
-            return Some(text);
-        }
-
-        // Double the buffer size and try again
-        read_size *= 2;
-    }
-
-    None
-}
-
-/// Attempts to read the last lines from a file and find an assistant text message.
-fn try_read_last_lines(file: &File, read_size: usize, file_size: u64) -> Option<String> {
-    let mut reader = BufReader::new(file);
-
-    // Seek to near the end
-    reader.seek(SeekFrom::End(-(read_size as i64))).ok()?;
-
-    let mut buffer = vec![0u8; read_size];
-    reader.read_exact(&mut buffer).ok()?;
-
-    // Find the last complete lines by locating newlines
-    let content = String::from_utf8_lossy(&buffer);
-
-    // Skip the first line only when reading from middle of file (might be partial).
-    // When read_size >= file_size, we're reading from the start, so all lines are complete.
-    let complete_content = if read_size as u64 >= file_size {
-        &content[..]
-    } else {
-        let first_newline = content.find('\n')?;
-        &content[first_newline + 1..]
-    };
-
-    for line in complete_content.lines().rev().take(MAX_LINES_TO_SCAN) {
-        if line.is_empty() {
-            continue;
-        }
-
-        let Ok(entry) = serde_json::from_str::<AssistantJsonlEntry>(line) else {
-            continue;
-        };
-
-        if entry.entry_type.as_deref() != Some("assistant") {
-            continue;
-        }
-
-        if let Some(message) = entry.message
-            && let Some(contents) = message.content
-        {
-            for content in contents {
-                if content.content_type.as_deref() == Some("text")
-                    && let Some(text) = content.text
-                    && !text.is_empty()
-                {
-                    return Some(normalize_title(&text));
-                }
-            }
-        }
-    }
-
-    None
-}
-
-/// Fallback: reads the entire file forward (original implementation).
-fn read_last_assistant_message_forward(file: &File) -> Option<String> {
-    let mut file = BufReader::new(file);
-    // Reset to beginning in case it was seeked
-    file.seek(SeekFrom::Start(0)).ok()?;
-
-    let mut last_text: Option<String> = None;
-
-    for line in file.lines() {
-        let Ok(line) = line else {
-            continue;
-        };
-        if line.is_empty() {
-            continue;
-        }
-
-        let Ok(entry) = serde_json::from_str::<AssistantJsonlEntry>(&line) else {
-            continue;
-        };
-
-        // Look for "assistant" type entries
-        if entry.entry_type.as_deref() != Some("assistant") {
-            continue;
-        }
-
-        // Extract text from content array
-        if let Some(message) = entry.message
-            && let Some(contents) = message.content
-        {
-            for content in contents {
-                if content.content_type.as_deref() == Some("text")
-                    && let Some(text) = content.text
-                    && !text.is_empty()
-                {
-                    last_text = Some(normalize_title(&text));
-                    break; // Take the first text element in this message
-                }
-            }
-        }
-    }
-
-    last_text
+    super::transcript::last_record(&jsonl_path, None, |record| {
+        record.get("type").and_then(serde_json::Value::as_str) == Some("assistant")
+            && record
+                .pointer("/message/content")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|contents| {
+                    contents.iter().any(|content| {
+                        content.get("type").and_then(serde_json::Value::as_str) == Some("text")
+                            && content
+                                .get("text")
+                                .and_then(serde_json::Value::as_str)
+                                .is_some_and(|text| !text.is_empty())
+                    })
+                })
+    })?
+    .pointer("/message/content")?
+    .as_array()?
+    .iter()
+    .find_map(|content| {
+        (content.get("type").and_then(serde_json::Value::as_str) == Some("text"))
+            .then(|| content.get("text").and_then(serde_json::Value::as_str))
+            .flatten()
+            .filter(|text| !text.is_empty())
+    })
+    .map(normalize_title)
 }
 
 #[cfg(test)]
@@ -1180,7 +1070,7 @@ mod tests {
     }
 
     // =========================================================================
-    // Tests for reverse reading optimization
+    // Tests for tail scanning
     // =========================================================================
 
     #[test]
@@ -1214,7 +1104,7 @@ mod tests {
     }
 
     #[test]
-    fn test_small_file_uses_forward_read() {
+    fn test_finds_last_message_in_small_file() {
         let temp_dir = TempDir::new().unwrap();
         let home_dir = temp_dir.path();
 
@@ -1234,7 +1124,6 @@ mod tests {
         let result =
             get_last_assistant_message_in_home(home_dir, Path::new(project_path), session_id);
 
-        // Should still find the last message via forward read
         assert_eq!(result, Some("Last response".to_string()));
     }
 
@@ -1280,6 +1169,33 @@ mod tests {
 
         // Should find the last message with text content, not tool_use
         assert_eq!(result, Some("This is the real last text".to_string()));
+    }
+
+    #[test]
+    fn test_tail_scan_finds_text_before_large_tool_use_tail() {
+        let temp_dir = TempDir::new().unwrap();
+        let home_dir = temp_dir.path();
+        let project_path = "/test/project";
+        let session_id = "large-tool-use-tail";
+        let padding = "x".repeat(3 * 1024);
+        let mut content = String::from(
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Last text"}]}}"#,
+        );
+        content.push('\n');
+
+        for _ in 0..24 {
+            content.push_str(&format!(
+                r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"SampleTool","input":"{padding}"}}]}}}}"#
+            ));
+            content.push('\n');
+        }
+
+        create_test_project_with_jsonl(home_dir, project_path, session_id, &content);
+
+        let result =
+            get_last_assistant_message_in_home(home_dir, Path::new(project_path), session_id);
+
+        assert_eq!(result, Some("Last text".to_string()));
     }
 
     // =========================================================================
