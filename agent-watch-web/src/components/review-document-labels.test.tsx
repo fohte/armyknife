@@ -132,6 +132,10 @@ function scrollableTabState(optionCount: number, listIsScrollable: boolean) {
   }
 }
 
+function enteredState(options: Array<string | null>) {
+  return { options, changes }
+}
+
 function computedLabelInputStyle() {
   const input = container.querySelector<HTMLInputElement>('[role="combobox"]')
   if (input === null) return null
@@ -176,17 +180,97 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('orders case-insensitive substring matches with prefixes first and excludes selected labels', () => {
+it('keeps the given order among equal matches and excludes selected labels', () => {
   render(
     ['web-server', 'Security', 'service-worker', 'server', 'settings'],
     ' se ',
   )
 
   expect(suggestionState()).toEqual({
-    options: ['Security', 'service-worker', 'server', 'web-server'],
+    options: ['web-server', 'Security', 'service-worker', 'server'],
     expanded: 'true',
     activeOptionMatchesFirstOption: true,
-    selectedOption: 'Security',
+    selectedOption: 'web-server',
+  })
+})
+
+it.each([
+  {
+    name: 'finds a label with the words in another order',
+    suggestions: ['bug report', 'documentation'],
+    query: 'report bug',
+    options: ['bug report'],
+    added: 'bug report',
+  },
+  {
+    name: 'does not suggest a label that only a typo would find',
+    suggestions: ['size/M', 'size/L'],
+    query: 'size/S',
+    options: [],
+    added: 'size/S',
+  },
+  {
+    name: 'suggests nothing for separators alone',
+    suggestions: ['bug-report', 'documentation'],
+    query: '-',
+    options: [],
+    added: '-',
+  },
+  {
+    name: 'excludes a selected label written in another case',
+    suggestions: ['Settings', 'setup'],
+    query: 'set',
+    options: ['setup'],
+    added: 'setup',
+  },
+  {
+    name: 'puts a stronger match first',
+    suggestions: ['observability', 'server'],
+    query: 'ser',
+    options: ['server', 'observability'],
+    added: 'server',
+  },
+  {
+    name: 'keeps a letter typed after kana as part of the input',
+    suggestions: ['グループa'],
+    query: 'グループb',
+    options: [],
+    added: 'グループb',
+  },
+  {
+    name: 'does not read a word ending in a symbol as the word without it',
+    suggestions: ['ci', 'chore'],
+    query: 'C#',
+    options: [],
+    added: 'C#',
+  },
+  {
+    name: 'does not read a word starting with a symbol as the word without it',
+    suggestions: ['network'],
+    query: '.net',
+    options: [],
+    added: '.net',
+  },
+  {
+    name: 'suggests only labels that contain the symbol of a typed word',
+    suggestions: ['ci', 'C#'],
+    query: 'c#',
+    options: ['C#'],
+    added: 'C#',
+  },
+])('$name', async ({ suggestions, query, options, added }) => {
+  render(suggestions)
+  await act(async () => {
+    await page.getByRole('combobox', { name: 'Add label' }).fill(query)
+  })
+  const suggested = suggestionState().options
+  await act(async () => {
+    await userEvent.keyboard('{Enter}')
+  })
+
+  expect(enteredState(suggested)).toEqual({
+    options,
+    changes: [['settings', added]],
   })
 })
 

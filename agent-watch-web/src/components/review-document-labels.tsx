@@ -8,6 +8,13 @@ import {
   useState,
 } from 'react'
 
+import {
+  parseSearchTerms,
+  type SearchDocument,
+  searchGroups,
+  searchHits,
+} from '#palette-search'
+
 type ReviewDocumentLabelsProps = {
   labels: readonly string[]
   suggestions: readonly string[]
@@ -16,25 +23,43 @@ type ReviewDocumentLabelsProps = {
   onChange: (labels: string[]) => void
 }
 
+function describeLabel(label: string): SearchDocument {
+  return {
+    title: label,
+    fields: [[8, label]],
+    numbers: [],
+    tiesKeepOrder: true,
+  }
+}
+
 function getMatchingLabels(
   suggestions: readonly string[],
   labels: readonly string[],
   query: string,
 ) {
-  const normalizedQuery = query.trim().toLowerCase()
+  // The trailing space stops `parseSearchTerms` from dropping letters typed
+  // after kana as unfinished romaji, so `グループb` does not suggest `グループa`.
+  const terms = parseSearchTerms(`${query} `)
+  // `searchGroups` returns every row without terms, as for `-`.
+  if (terms.length === 0) return []
   const selectedLabels = new Set(labels.map((label) => label.toLowerCase()))
   const available = suggestions.filter(
     (label) => !selectedLabels.has(label.toLowerCase()),
   )
-  const startsWith = available.filter((label) =>
-    label.toLowerCase().startsWith(normalizedQuery),
-  )
-  const contains = available.filter(
-    (label) =>
-      !label.toLowerCase().startsWith(normalizedQuery) &&
-      label.toLowerCase().includes(normalizedQuery),
-  )
-  return [...startsWith, ...contains]
+  const [matches = []] = searchGroups([available], terms, describeLabel)
+  // The search drops symbols, which would read `C#` as `c`.
+  const symbolWords = terms
+    .map(({ raw }) => raw.toLowerCase())
+    .filter((word) => /^[^\p{L}\p{N}]|[^\p{L}\p{N}]$/u.test(word))
+  // Enter adds a suggestion in place of the input, so `size/S` must not
+  // suggest `size/M`.
+  return matches.filter((label) => {
+    const folded = label.normalize('NFKC').toLowerCase()
+    return (
+      symbolWords.every((word) => folded.includes(word)) &&
+      searchHits(terms, describeLabel(label)).every((hit) => !hit.typos)
+    )
+  })
 }
 
 export function ReviewDocumentLabels({
@@ -51,8 +76,7 @@ export function ReviewDocumentLabels({
   const suggestionsId = useId()
   const query = inputValue.trim()
   const matchingLabels = getMatchingLabels(suggestions, labels, query)
-  const isOpen =
-    query.length > 0 && matchingLabels.length > 0 && dismissedQuery !== query
+  const isOpen = matchingLabels.length > 0 && dismissedQuery !== query
   const selectedIndex = Math.min(
     activeIndex,
     Math.max(matchingLabels.length - 1, 0),
