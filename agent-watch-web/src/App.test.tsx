@@ -73,7 +73,6 @@ vi.mock('#session-feed', async (importOriginal) => ({
 
 let container: HTMLDivElement
 let root: Root | null = null
-let directoryRequestCount = 0
 let mobileViewportMatches = false
 let wideViewportMatches = false
 const nativeMatchMedia = window.matchMedia.bind(window)
@@ -1013,7 +1012,6 @@ function createSessionLaunchFetcher(
   return vi.fn<typeof fetch>((input, init) => {
     const url = requestUrl(input)
     if (url === '/api/directories') {
-      directoryRequestCount += 1
       return Promise.resolve(
         jsonResponse({ directories: [exampleLaunchDirectory] }),
       )
@@ -1026,10 +1024,11 @@ function createSessionLaunchFetcher(
 }
 
 async function waitForDirectoryResults() {
-  await act(async () => {
-    await vi.waitFor(() => {
-      expect(directoryRequestCount).toBeGreaterThan(0)
+  await vi.waitFor(async () => {
+    await act(async () => {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
     })
+    expect(container.querySelector('.session-directory-option')).not.toBeNull()
   })
 }
 
@@ -3255,7 +3254,6 @@ beforeEach(() => {
   mobileViewportMatches = false
   wideViewportMatches = false
   window.localStorage.removeItem('agent-watch:session-info-pinned')
-  directoryRequestCount = 0
   window.history.replaceState(null, '', '/')
   window.localStorage.removeItem('agent-watch-web:inbox-sort')
   window.localStorage.removeItem('agent-watch-web:saved-inbox-views')
@@ -5677,7 +5675,6 @@ it('opens an existing conversation after selecting it from the open new-session 
   vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
     const url = requestUrl(input)
     if (url === '/api/directories') {
-      directoryRequestCount += 1
       return Promise.resolve(
         jsonResponse({ directories: [exampleLaunchDirectory] }),
       )
@@ -6375,7 +6372,6 @@ it('shows a background launch failure and retries the POST', async () => {
   const fetcher = vi.fn<typeof fetch>((input, init) => {
     const url = requestUrl(input)
     if (url === '/api/directories') {
-      directoryRequestCount += 1
       return Promise.resolve(
         jsonResponse({ directories: [exampleLaunchDirectory] }),
       )
