@@ -3,7 +3,7 @@ import { Result } from 'neverthrow'
 import {
   parseSearchTerms,
   type SearchDocument,
-  searchGroups,
+  searchGroupsBestFirst,
 } from '#palette-search'
 import { closesWithoutAsking } from '#session-child-state'
 import { getSessionCloseState } from '#session-close-copy'
@@ -42,6 +42,7 @@ type PaletteCommandItem = {
   description: string
   // Set on the command that closes this session.
   closeSessionId?: string
+  runsAtOnce?: boolean
 }
 
 export type PaletteItem =
@@ -171,6 +172,7 @@ function closeSessionCommands(
       type: 'command',
       id: 'close-session',
       closeSessionId: session.id,
+      runsAtOnce: asks === '',
       label: 'Close this session',
       description: `${session.title} · ${getSessionCloseState(session)}${asks}`,
     },
@@ -191,6 +193,7 @@ function baseCommands(
     {
       type: 'command',
       id: 'close-done',
+      runsAtOnce: true,
       label: 'Close all done',
       description: 'Close every done session',
     },
@@ -209,6 +212,7 @@ function baseCommands(
     {
       type: 'command',
       id: 'cancel-all-restarts',
+      runsAtOnce: true,
       label: 'Cancel all scheduled restarts',
       description: 'Cancel every restart scheduled for when idle',
     },
@@ -274,6 +278,7 @@ function describeItem(
         // Enter runs the first command at once, some without asking, so a tie
         // must not move one above the command listed before it.
         tiesKeepOrder: true,
+        runsAtOnce: item.runsAtOnce === true,
       }
   }
 }
@@ -284,7 +289,7 @@ function searchPaletteGroups(
   recentSessionIds: readonly string[],
 ): PaletteGroup[] {
   const terms = parseSearchTerms(input)
-  return searchGroups(groups, terms, (item) =>
+  return searchGroupsBestFirst(groups, terms, (item) =>
     describeItem(item, recentSessionIds),
   ).flatMap(({ heading, items }) => {
     const shown =

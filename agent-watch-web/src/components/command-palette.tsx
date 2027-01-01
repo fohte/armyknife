@@ -157,16 +157,21 @@ export function CommandPalette({
   }, [items.length])
 
   // A live update can move a command that runs without asking to the selected
-  // position, so the selection stays on its row. Before paint, ahead of Enter.
+  // position, so the selection stays on its row, or leaves the commands when the
+  // row is gone. Before paint, ahead of Enter.
   const listed = useRef({ sessions, groups })
   useLayoutEffect(() => {
     const before = listed.current
     listed.current = { sessions, groups }
     if (before.sessions === sessions) return
     const id = before.groups.flatMap((group) => group.items)[activeIndex]?.id
-    const index = groups
-      .flatMap((group) => group.items)
-      .findIndex((item) => item.id === id)
+    if (id === undefined) return
+    const next = groups.flatMap((group) => group.items)
+    let index = next.findIndex((item) => item.id === id)
+    const samePosition = next[Math.min(activeIndex, next.length - 1)]
+    if (index < 0 && samePosition?.type === 'command') {
+      index = next.findIndex((item) => item.type !== 'command')
+    }
     if (index >= 0) setActiveIndex(index)
   }, [sessions, groups, activeIndex])
 

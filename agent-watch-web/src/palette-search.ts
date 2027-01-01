@@ -23,6 +23,9 @@ export type SearchDocument = {
   ended?: boolean
   // 0 is the most recently opened.
   recentRank?: number
+  // A row that Enter runs without asking, so a title that starts with the input
+  // does not move its group above one with the same score.
+  runsAtOnce?: boolean
   // Skips the title coverage tie-break, which would favor a shorter title.
   tiesKeepOrder?: boolean
 }
@@ -199,7 +202,7 @@ function rank<T>(
               {
                 item,
                 total: result.total,
-                leads: result.leads,
+                leads: result.leads && document.runsAtOnce !== true,
                 coverage: document.tiesKeepOrder === true ? 0 : result.coverage,
                 ended: document.ended === true,
                 recentRank: document.recentRank ?? Number.MAX_SAFE_INTEGER,
@@ -217,26 +220,45 @@ function rank<T>(
   )
 }
 
-type SearchGroup<T> = { heading: string; items: readonly T[] }
-
-// Filters and ranks each group, then lists the groups by their first rows: by
-// score, then a title that starts with the input, then the order of `groups`.
-// Typos are forgiven only when no group has an exact match. Without terms the
-// groups are returned as they are.
-export function searchGroups<T>(
-  groups: ReadonlyArray<SearchGroup<T>>,
+function rankGroups<T>(
+  groups: ReadonlyArray<readonly T[]>,
   terms: readonly SearchTerm[],
   describe: (item: T) => SearchDocument,
-): Array<SearchGroup<T>> {
+) {
+  const exact = groups.map((items) => rank(items, terms, describe, false))
+  return exact.some((hits) => hits.length > 0)
+    ? exact
+    : groups.map((items) => rank(items, terms, describe, true))
+}
+
+// Filters and ranks each group on its own. Typos are forgiven only when no group
+// has an exact match. Without terms the groups are returned as they are.
+export function searchGroups<T>(
+  groups: ReadonlyArray<readonly T[]>,
+  terms: readonly SearchTerm[],
+  describe: (item: T) => SearchDocument,
+): Array<readonly T[]> {
   if (terms.length === 0) return [...groups]
-  const search = (typos: boolean) =>
-    groups.map(({ heading, items }) => ({
-      heading,
-      hits: rank(items, terms, describe, typos),
-    }))
-  const exact = search(false)
-  const found = exact.some(({ hits }) => hits.length > 0) ? exact : search(true)
-  return found
+  return rankGroups(groups, terms, describe).map((hits) =>
+    hits.map(({ item }) => item),
+  )
+}
+
+// `searchGroups` for headed groups, listed by their first rows: by score, then a
+// title that starts with the input, then the order of `groups`.
+export function searchGroupsBestFirst<T>(
+  groups: ReadonlyArray<{ heading: string; items: readonly T[] }>,
+  terms: readonly SearchTerm[],
+  describe: (item: T) => SearchDocument,
+): Array<{ heading: string; items: readonly T[] }> {
+  if (terms.length === 0) return [...groups]
+  const ranked = rankGroups(
+    groups.map((group) => group.items),
+    terms,
+    describe,
+  )
+  return groups
+    .map(({ heading }, index) => ({ heading, hits: ranked[index] ?? [] }))
     .sort(
       (a, b) =>
         (b.hits[0]?.total ?? 0) - (a.hits[0]?.total ?? 0) ||

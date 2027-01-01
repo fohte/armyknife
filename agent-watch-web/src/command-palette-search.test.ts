@@ -253,11 +253,14 @@ it('forgives a typo only when nothing matches exactly', () => {
   expect(search('timer', list)).toEqual({ SESSIONS: ['timer'] })
 })
 
-function ordered(query: string, list: readonly Session[]) {
-  return buildCommandPaletteGroups(list, query, 'all', []).map((group) => [
-    group.heading,
-    group.items.map((item) => item.id),
-  ])
+function ordered(
+  query: string,
+  list: readonly Session[],
+  openSessionId?: string,
+) {
+  return buildCommandPaletteGroups(list, query, 'all', [], openSessionId).map(
+    (group) => [group.heading, group.items.map((item) => item.id)],
+  )
 }
 
 const restartCommands = [
@@ -294,6 +297,48 @@ it('keeps a session above a command when both titles start with the input', () =
   expect(ordered('restart', list)).toEqual([
     ['SESSIONS', ['kiosk']],
     ['COMMANDS', restartCommands],
+  ])
+})
+
+it.each([
+  {
+    name: 'Close all done',
+    openSessionId: undefined,
+    commands: ['close-done'],
+  },
+  {
+    name: 'Close this session',
+    openSessionId: 'finished',
+    commands: ['close-session', 'close-done'],
+  },
+])(
+  'keeps a tied session above $name, which runs without asking',
+  ({ openSessionId, commands }) => {
+    const list = [
+      session('screen', '画面の close を直す'),
+      session('finished', 'Tidy up', { category: 'done' }),
+    ]
+
+    expect(ordered('close', list, openSessionId)).toEqual([
+      ['SESSIONS', ['screen']],
+      ['COMMANDS', commands],
+    ])
+  },
+)
+
+it('lists tq tasks above projects when their first rows tie', () => {
+  const list = [
+    session('stock', 'Tidy up', {
+      repo: 'example/shelf',
+      project: 'pantry',
+      task: task('a', 11, 'Pantry'),
+    }),
+  ]
+
+  expect(ordered('pantry', list)).toEqual([
+    ['TQ TASKS', ['task:a']],
+    ['PROJECTS', ['project:pantry']],
+    ['SESSIONS', ['stock']],
   ])
 })
 
