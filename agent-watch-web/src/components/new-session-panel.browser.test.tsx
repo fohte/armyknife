@@ -88,6 +88,7 @@ let currentState: NewSessionState | null = null
 let directoryRequestCount = 0
 let lastDirectoryPath: string | null = null
 let pathCheckPending = false
+let failingDirectoryRequests = 0
 let fileChooserOpened = false
 const skillSuggestionsByEngine = {
   claude: [
@@ -467,6 +468,15 @@ function mockApi() {
           ? new Promise<Response>(() => undefined)
           : Promise.resolve(Response.json({ directories: [] }))
       }
+      if (failingDirectoryRequests > 0) {
+        failingDirectoryRequests -= 1
+        return Promise.resolve(
+          Response.json(
+            { error: 'Directories could not be loaded.' },
+            { status: 500 },
+          ),
+        )
+      }
     }
     if (url.pathname === '/api/model-options') {
       if (modelOptionsResponse === 'loading') {
@@ -524,6 +534,7 @@ beforeEach(() => {
   directoryRequestCount = 0
   lastDirectoryPath = null
   pathCheckPending = false
+  failingDirectoryRequests = 0
   fileChooserOpened = false
   vi.stubGlobal('fetch', mockApi())
 })
@@ -644,35 +655,42 @@ it('announces a launch error through the status line', async () => {
   })
 })
 
-it('shows a directory search failure in the candidate list only', async () => {
+it('shows a directory load failure in the list only and loads again on input', async () => {
+  failingDirectoryRequests = 1
   await renderPanel({ initial: { selectedDirectory } })
-  vi.stubGlobal(
-    'fetch',
-    vi.fn<typeof fetch>(() =>
-      Promise.resolve(
-        Response.json(
-          { error: 'Directories could not be loaded.' },
-          { status: 500 },
-        ),
-      ),
-    ),
-  )
   await act(async () => {
     await userEvent.click(requireElement('[aria-label^="Change directory"]'))
-    await userEvent.type(requireInput(), 'x')
   })
-
-  await vi.waitFor(() => {
-    const alerts = Array.from(
+  const snapshot = () => ({
+    alerts: Array.from(
       container.querySelectorAll('[role="alert"]'),
       (alert) => ({ className: alert.className, text: alert.textContent }),
-    )
-    expect(alerts).toEqual([
+    ),
+    options: Array.from(
+      container.querySelectorAll('[aria-label="Directories"] [role="option"]'),
+      (option) => option.getAttribute('aria-label'),
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    alerts: [
       {
         className: 'session-directory-feedback',
         text: 'Directories could not be loaded.',
       },
-    ])
+    ],
+    options: [],
+  })
+
+  await act(async () => {
+    await userEvent.type(requireInput(), 'service')
+  })
+
+  await vi.waitFor(() => {
+    expect(snapshot()).toEqual({
+      alerts: [],
+      options: ['Select directory /Users/example/work/service'],
+    })
   })
 })
 
