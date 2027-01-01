@@ -148,6 +148,7 @@ describe('searching what to wait for', () => {
         hits: [
           {
             term: {
+              raw: 'cupboard',
               text: 'cupboard',
               joined: 'cupboard',
               number: null,
