@@ -9,13 +9,29 @@ type MatchableSession = Pick<
 > &
   Partial<Pick<Session, 'tasks' | 'workType' | 'workTypeNavLabel' | 'project'>>
 
+// The fields of a session that are searched, besides its tasks.
+export function sessionSearchFields(session: MatchableSession) {
+  return {
+    title: session.title,
+    role: session.workType?.trim(),
+    navRole: session.workTypeNavLabel,
+    branch: session.branch,
+    repo: session.repo,
+    project: session.project,
+    state: sessionRowStatusLabel(session),
+  }
+}
+
 function matches(hit: SearchHit, text: string | null | undefined) {
   return (
     text !== null && text !== undefined && matchRanges(hit, text).length > 0
   )
 }
 
-function matchesTask(hit: SearchHit, task: SessionTask) {
+export function matchesTask(
+  hit: SearchHit,
+  task: Pick<SessionTask, 'number' | 'title'>,
+) {
   return matchNumber(hit, task.number).length > 0 || matches(hit, task.title)
 }
 
@@ -25,14 +41,10 @@ export function matchSessionRow(
   session: MatchableSession,
   hits: readonly SearchHit[],
 ) {
-  const role = session.workType?.trim()
-  const navRole = session.workTypeNavLabel
-  const state = sessionRowStatusLabel(session)
-  const project = session.project
+  const { title, role, navRole, branch, repo, project, state } =
+    sessionSearchFields(session)
   const isShown = (hit: SearchHit, task: SessionTask | null) =>
-    [session.title, session.repo, session.branch].some((text) =>
-      matches(hit, text),
-    ) ||
+    [title, repo, branch].some((text) => matches(hit, text)) ||
     (task !== null && matchesTask(hit, task))
 
   const onlyInHiddenTasks = hits.filter(

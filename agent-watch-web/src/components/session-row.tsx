@@ -339,7 +339,9 @@ export const SessionRow = memo(function SessionRow({
             <span className="session-repo-line">
               {showRepository ? (
                 <RepositoryLabel
-                  // Measures again when the project takes room from it.
+                  // Remounts when the project comes or goes: the owner-shortening
+                  // measurement leaves the project's width out, so it could
+                  // stay shortened.
                   key={matchedProject ?? ''}
                   repository={repo}
                   ranges={mark(hits, repo).ranges}

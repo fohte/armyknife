@@ -9,7 +9,7 @@ import {
 } from '#palette-search'
 import { closesWithoutAsking } from '#session-child-state'
 import { getSessionCloseState } from '#session-close-copy'
-import { sessionRowStatusLabel } from '#session-row-status'
+import { sessionSearchFields } from '#session-row-match'
 import { getSessionTasks } from '#session-task-utils'
 import type { Session } from '#types'
 
@@ -225,19 +225,20 @@ function describeItem(
   switch (item.type) {
     case 'session': {
       const { session } = item
+      const searched = sessionSearchFields(session)
       const tasks = getSessionTasks(session)
       const recentRank = recentSessionIds.indexOf(session.id)
       return {
         title: session.title,
         fields: [
-          [8, session.title],
-          [6, session.workType],
-          [6, session.workTypeNavLabel],
+          [8, searched.title],
+          [6, searched.role],
+          [6, searched.navRole],
           ...tasks.map((task) => [4, task.title] as const),
-          [2, session.branch],
-          [2, session.repo],
-          [2, session.project],
-          [1, sessionRowStatusLabel(session)],
+          [2, searched.branch],
+          [2, searched.repo],
+          [2, searched.project],
+          [1, searched.state],
         ],
         numbers: tasks.map((task) => task.number),
         ended: session.isEnded === true,

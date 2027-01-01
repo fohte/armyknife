@@ -1,5 +1,5 @@
 import type { PaletteItem } from '#command-palette-model'
-import { matchNumber, matchRanges, type SearchHit } from '#palette-search'
+import { matchRanges, type SearchHit } from '#palette-search'
 import {
   joinMarked,
   mark,
@@ -8,6 +8,7 @@ import {
   plain,
 } from '#search-highlight'
 import { sessionKindTone } from '#session-kind-label'
+import { matchesTask } from '#session-row-match'
 import type { Session } from '#types'
 
 export function itemResultTitle(item: PaletteItem) {
@@ -47,8 +48,8 @@ export function itemMarkedText(
     case 'command':
       return {
         title: mark(hits, item.label),
-        // The description of this command is a session title, which is not
-        // searched.
+        // The description of this command holds a session title, so it is not
+        // searched and nothing in it is highlighted.
         subtitle:
           item.closeSessionId === undefined
             ? mark(hits, item.description)
@@ -71,11 +72,7 @@ function taskSubtitle(
     `P${String(item.task.priority ?? '—')} · ${String(count)} ${sessionLabel}`,
   )
   // A repository is named only for the words that the title does not show.
-  const unshown = hits.filter(
-    (hit) =>
-      matchNumber(hit, item.task.number).length === 0 &&
-      matchRanges(hit, item.task.title).length === 0,
-  )
+  const unshown = hits.filter((hit) => !matchesTask(hit, item.task))
   const matched = repositories(item.sessions).filter((repo) =>
     unshown.some((hit) => matchRanges(hit, repo).length > 0),
   )
