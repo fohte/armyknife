@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1331](https://github.com/fohte/armyknife/compare/v0.1.1330...v0.1.1331) (2027-01-01)
+
+
+### Features
+
+* **agent/watch-web:** accept a vibe option in the launch API ([#3443](https://github.com/fohte/armyknife/issues/3443)) ([7b1b365](https://github.com/fohte/armyknife/commit/7b1b365aa6268ff4e9a1fb1c88b622e5da0836cf))
+
 ## [0.1.1330](https://github.com/fohte/armyknife/compare/v0.1.1329...v0.1.1330) (2027-01-01)
 
 
