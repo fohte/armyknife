@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1329](https://github.com/fohte/armyknife/compare/v0.1.1328...v0.1.1329) (2027-01-01)
+
+
+### Features
+
+* **agent-watch-web:** open new session with Cmd+N ([#3439](https://github.com/fohte/armyknife/issues/3439)) ([7253778](https://github.com/fohte/armyknife/commit/7253778109f3103432746d7f5e499b813453b31b))
+
 ## [0.1.1328](https://github.com/fohte/armyknife/compare/v0.1.1327...v0.1.1328) (2027-01-01)
 
 
