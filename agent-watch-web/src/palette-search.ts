@@ -8,7 +8,7 @@ const TYPO = 0.5
 const NUMBER_WEIGHT = 8
 
 export type SearchTerm = {
-  // As typed, but for the full-width letters and digits.
+  // As typed, after NFKC folding and with `tq 12` joined into `tq-12`.
   raw: string
   text: string
   // `text` without separators, so that `oventimer` finds `oven_timer`.
@@ -297,8 +297,9 @@ function itemsOf<T>(groups: ReadonlyArray<ReadonlyArray<Row<T>>>) {
   return groups.map((rows) => rows.map(({ item }) => item))
 }
 
-// Filters and ranks each group on its own. Without terms the groups are returned
-// as they are.
+// Filters and ranks each group on its own, except that typos are forgiven only
+// when no group has an exact match. Without terms the groups are returned as
+// they are.
 export function searchGroups<T>(
   groups: ReadonlyArray<readonly T[]>,
   terms: readonly SearchTerm[],
@@ -311,7 +312,8 @@ export function searchGroups<T>(
 // `searchGroups`, except that when no row has every term, the terms that no row
 // has are left out of the search and returned as `missing`, as typed. Rows that
 // run at once are then left out too, so that Enter does not run one for an input
-// that was only partly used. `terms` are the ones that were searched.
+// that was only partly used. If that leaves no row, the groups are empty and so
+// is `missing`. `terms` are the ones that were searched.
 export function searchGroupsSkippingMissing<T>(
   groups: ReadonlyArray<readonly T[]>,
   terms: readonly SearchTerm[],
