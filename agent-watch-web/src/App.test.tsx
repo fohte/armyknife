@@ -4906,19 +4906,60 @@ it('leaves the Later menu open when Cmd+N is pressed', async () => {
 })
 
 it.each([
-  { name: 'the phone layout', isMobile: true, isComposing: false },
-  { name: 'an IME composition', isMobile: false, isComposing: true },
+  {
+    name: 'the phone layout',
+    isMobile: true,
+    isComposing: false,
+    shiftKey: false,
+    ctrlKey: false,
+    altKey: false,
+  },
+  {
+    name: 'an IME composition',
+    isMobile: false,
+    isComposing: true,
+    shiftKey: false,
+    ctrlKey: false,
+    altKey: false,
+  },
+  {
+    name: 'Cmd+Shift+N',
+    isMobile: false,
+    isComposing: false,
+    shiftKey: true,
+    ctrlKey: false,
+    altKey: false,
+  },
+  {
+    name: 'Cmd+Ctrl+N',
+    isMobile: false,
+    isComposing: false,
+    shiftKey: false,
+    ctrlKey: true,
+    altKey: false,
+  },
+  {
+    name: 'Cmd+Option+N',
+    isMobile: false,
+    isComposing: false,
+    shiftKey: false,
+    ctrlKey: false,
+    altKey: true,
+  },
 ])(
-  'does not open the new-session form with Cmd+N during $name',
-  ({ isMobile, isComposing }) => {
+  'does not open the new-session form with $name',
+  ({ isMobile, isComposing, shiftKey, ctrlKey, altKey }) => {
     if (isMobile) renderMobileApp()
     else renderApp()
 
     let shortcutEvent: KeyboardEvent | null = null
     act(() => {
       shortcutEvent = dispatchKey(window, 'n', {
+        altKey,
+        ctrlKey,
         isComposing,
         metaKey: true,
+        shiftKey,
       })
     })
 
