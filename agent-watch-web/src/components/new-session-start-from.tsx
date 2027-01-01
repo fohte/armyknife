@@ -8,10 +8,8 @@ import { isImeKey } from '#components/compose-keys'
 import { SessionStatus } from '#components/session-status'
 import { useDismissableLayer } from '#components/use-dismissable-layer'
 import {
-  matchesStartFromBranch,
-  matchesStartFromPullRequest,
   type NewSessionStartFrom,
-  pullRequestNumberFromUrl,
+  searchStartFrom,
   type StartFromBranch,
   startFromBranchForSelection,
   type StartFromLoadStatus,
@@ -82,20 +80,14 @@ export function NewSessionStartFrom({
   const id = useId()
   const listId = `${id}-list`
   const currentTime = now ?? new Date()
-  const urlNumber = pullRequestNumberFromUrl(query)
   const pullRequestBranches = new Set(pullRequests.map(({ branch }) => branch))
   const branchByName = new Map(branches.map((branch) => [branch.name, branch]))
-  const visiblePullRequests = pullRequests.filter((pullRequest) =>
-    matchesStartFromPullRequest(query, pullRequest),
-  )
-  const visibleBranches =
-    urlNumber === null
-      ? branches.filter(
-          (branch) =>
-            !pullRequestBranches.has(branch.name) &&
-            matchesStartFromBranch(query, branch),
-        )
-      : []
+  const { pullRequests: visiblePullRequests, branches: visibleBranches } =
+    searchStartFrom(
+      query,
+      pullRequests,
+      branches.filter((branch) => !pullRequestBranches.has(branch.name)),
+    )
   const showFixedOptions = query.trim().length === 0
   const showPullRequests =
     pullRequestsStatus === 'loading' ||
@@ -166,14 +158,13 @@ export function NewSessionStartFrom({
         )
   const resolvedActiveOptionIndex =
     activeOptionIndex === -1 ? matchingPullRequestIndex : activeOptionIndex
+  // While searching, ↵ takes the top row, not the current choice.
   const selectedIndex =
     resolvedActiveOptionIndex !== -1
       ? resolvedActiveOptionIndex
-      : selectedOptionIndex !== -1
+      : showFixedOptions
         ? selectedOptionIndex
-        : query.trim().length === 0
-          ? -1
-          : 0
+        : 0
   const highlightedIndex =
     options.length === 0 || selectedIndex === -1
       ? -1

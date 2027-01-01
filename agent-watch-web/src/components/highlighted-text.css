@@ -1,0 +1,5 @@
+/* Only colors: anything else would change the width of the text. */
+.search-match {
+  background: #52525b;
+  color: var(--aw-text-primary);
+}

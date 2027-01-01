@@ -1,14 +1,18 @@
 import '@vscode/codicons/dist/codicon.css'
 import '#components/session-row.css'
 
-import { memo } from 'react'
+import { memo, type ReactNode } from 'react'
 
 import { formatSessionAge } from '#components/format-session-age'
+import { HighlightedText } from '#components/highlighted-text'
 import { BranchLabel, RepositoryLabel } from '#components/repository-label'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { SessionStatus } from '#components/session-status'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { getPageClockTime } from '#page-clock'
+import type { SearchHit } from '#palette-search'
+import { joinMarked, mark, markNumber, plain } from '#search-highlight'
+import { matchSessionRow } from '#session-row-match'
 import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session, SessionTask } from '#types'
 import {
@@ -48,6 +52,8 @@ export type SessionRowData = Pick<
       | 'untilDoneNeedsAction'
       | 'todoLaterCount'
       | 'todoLaterTitle'
+      | 'project'
+      | 'workTypeNavLabel'
     >
   >
 
@@ -63,43 +69,60 @@ type SessionRowProps = {
   metaSuffix?: string
   // Chosen in a list that takes several, such as what to wait for.
   picked?: boolean
+  // Set on a search result: what the search matched in this session.
+  hits?: readonly SearchHit[]
 }
 
 export function SessionAge({
   elapsedSeconds,
   sessionId,
+  prefix,
 }: {
   elapsedSeconds: number
   sessionId?: string | undefined
+  prefix?: ReactNode
 }) {
   const startedAt = useSessionElapsedStartedAt(sessionId)
   if (startedAt === null) {
     return (
-      <span className="session-age">{formatSessionAge(elapsedSeconds)}</span>
+      <span className="session-age">
+        {prefix}
+        {formatSessionAge(elapsedSeconds)}
+      </span>
     )
   }
   return (
-    <LiveSessionAge elapsedSeconds={elapsedSeconds} startedAt={startedAt} />
+    <LiveSessionAge
+      elapsedSeconds={elapsedSeconds}
+      startedAt={startedAt}
+      prefix={prefix}
+    />
   )
 }
 
 function LiveSessionAge({
   elapsedSeconds,
   startedAt,
+  prefix,
 }: {
   elapsedSeconds: number
   startedAt: number
+  prefix: ReactNode
 }) {
   const elapsedOffsetSeconds = useLiveElapsedOffsetSeconds(startedAt)
   return (
     <span className="session-age">
+      {prefix}
       {formatSessionAge(elapsedSeconds + elapsedOffsetSeconds)}
     </span>
   )
 }
 
-function taskReference(task: SessionTask) {
-  return `${task.priority === null ? '—' : `P${String(task.priority)}`} tq-${String(task.number)}`
+const NO_HITS: readonly SearchHit[] = []
+
+function taskReference(task: SessionTask, hits: readonly SearchHit[]) {
+  const priority = task.priority === null ? '—' : `P${String(task.priority)}`
+  return joinMarked([plain(`${priority} tq-`), markNumber(hits, task.number)])
 }
 
 export const SessionRow = memo(function SessionRow({
@@ -113,11 +136,17 @@ export const SessionRow = memo(function SessionRow({
   showEmptyRepo = true,
   metaSuffix,
   picked = false,
+  hits = NO_HITS,
 }: SessionRowProps) {
   const roleName = session.workType?.trim() ?? ''
   const roleLabel = roleName.length === 0 ? 'No role' : roleName
   const roleDisplay = session.workTypeDisplay ?? null
-  const task = session.task
+  const match = hits.length === 0 ? null : matchSessionRow(session, hits)
+  const task = match === null ? session.task : match.task
+  const reference = task === null ? null : taskReference(task, hits)
+  const matchedRole = match?.role ?? null
+  const matchedState = match?.state ?? null
+  const matchedProject = match?.project ?? null
   const repo = session.repo.trim() || '—'
   const showTask = task !== null || showEmptyTask
   const showRepository = session.repo.trim().length > 0 || showEmptyRepo
@@ -194,7 +223,7 @@ export const SessionRow = memo(function SessionRow({
             className={`session-title${session.unread === true ? ' is-unread' : ''}`}
             title={session.title}
           >
-            {session.title}
+            <HighlightedText marked={mark(hits, session.title)} />
           </span>
           {session.vibeMode === undefined ? null : (
             <VibeIndicator
@@ -206,6 +235,13 @@ export const SessionRow = memo(function SessionRow({
             <SessionAge
               elapsedSeconds={session.elapsedSeconds}
               sessionId={session.id}
+              prefix={
+                matchedState === null ? null : (
+                  <>
+                    <HighlightedText marked={mark(hits, matchedState)} />{' '}
+                  </>
+                )
+              }
             />
           ) : null}
         </span>
@@ -245,6 +281,16 @@ export const SessionRow = memo(function SessionRow({
                 </span>
               )
             ) : null}
+            {matchedRole === null ? null : (
+              <>
+                <span className="session-matched-role">
+                  <HighlightedText marked={mark(hits, matchedRole)} />
+                </span>
+                <span className="session-meta-separator" aria-hidden="true">
+                  ·
+                </span>
+              </>
+            )}
             {session.engine ? (
               <>
                 <span className="session-engine">{session.engine}</span>
@@ -259,20 +305,20 @@ export const SessionRow = memo(function SessionRow({
               <span
                 className="session-task"
                 title={
-                  task === null
+                  task === null || reference === null
                     ? undefined
-                    : `${taskReference(task)} ${task.title}${linkedTaskCount}`
+                    : `${reference.text} ${task.title}${linkedTaskCount}`
                 }
               >
-                {task === null ? (
+                {task === null || reference === null ? (
                   '— No task'
                 ) : (
                   <>
                     <span className="session-task-reference">
-                      {taskReference(task)}
+                      <HighlightedText marked={reference} />
                     </span>{' '}
                     <span className="session-task-title">
-                      {task.title}
+                      <HighlightedText marked={mark(hits, task.title)} />
                       {linkedTaskCount}
                     </span>
                   </>
@@ -300,15 +346,32 @@ export const SessionRow = memo(function SessionRow({
         {isCompact ? (
           showRepository || trimmedBranch.length > 0 ? (
             <span className="session-repo-line">
-              {showRepository ? <RepositoryLabel repository={repo} /> : null}
+              {showRepository ? (
+                <RepositoryLabel
+                  // Remounts when the project comes or goes: the owner-shortening
+                  // measurement leaves the project's width out, so it could
+                  // stay shortened.
+                  key={matchedProject ?? ''}
+                  repository={repo}
+                  ranges={mark(hits, repo).ranges}
+                />
+              ) : null}
               {trimmedBranch.length > 0 ? (
                 <>
                   <span className="session-branch-separator" aria-hidden="true">
                     ⑂
                   </span>
-                  <BranchLabel branch={trimmedBranch} />
+                  <BranchLabel
+                    branch={trimmedBranch}
+                    ranges={mark(hits, trimmedBranch).ranges}
+                  />
                 </>
               ) : null}
+              {matchedProject === null ? null : (
+                <span className="session-matched-project">
+                  · <HighlightedText marked={mark(hits, matchedProject)} />
+                </span>
+              )}
             </span>
           ) : null
         ) : null}
